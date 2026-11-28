@@ -1,4 +1,5 @@
 import { h, errorText } from './ui.mjs';
+import { chainLabel } from './chain-ui.mjs';
 import { chosenEvmWallet, evmWallets, requestEvmWallets, withWalletTimeout } from './wallet.mjs';
 
 const chainId = '0x1863d';
@@ -88,7 +89,7 @@ export function renderSafeWiring(ctx, { getJson, address }) {
       else if (count === batch.threshold) action = h('button.btn-accent', { type: 'button', on: { click: () => run(execute) } }, 'Execute Safe batch');
     }
     details.replaceChildren(...[
-      h('dl.op-kv', row('Network', 'Elysium mainnet'), row('Safe', batch.safe), row('Factory', batch.factory), row('Safe transaction hash', batch.hash)),
+      h('dl.op-kv', h('dt', 'Network'), h('dd', chainLabel('elysium-mainnet', 'Elysium mainnet')), row('Safe', batch.safe), row('Factory', batch.factory), row('Safe transaction hash', batch.hash)),
       h('h3', 'Factory changes'), h('ol', batch.calls.map(call => h('li', call))),
       pending ? h('ul', batch.owners.map(owner => h('li', h('span.mono', owner.address), owner.signed ? ' · Signed' : ' · Awaiting signature'))) : null,
       submittedHash ? h('p.small', h('a', { href: `https://elysiumexplore.com/tx/${submittedHash}`, target: '_blank', rel: 'noopener noreferrer' }, 'View submitted transaction')) : null,

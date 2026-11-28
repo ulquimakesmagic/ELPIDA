@@ -22,7 +22,7 @@ test('the shell ships its own fonts, theme and scripts, served same-origin under
   const local = [...html.matchAll(/(?:href|src)="(\/[^"?#]*)/g)].map(m => m[1]).filter(path => !path.startsWith('/#'));
   const required = ['/theme.css', '/explore.css', '/token.css', '/launch.css', '/docs.css', '/theme-boot.js', '/app.mjs', '/assets/fonts/geist-variable.woff2', '/assets/fonts/geist-mono-variable.woff2', '/assets/icons.svg'];
   for (const path of required) assert.ok(local.includes(path), `${path} is referenced by index.html`);
-  for (const path of new Set([...local, '/shell.mjs', '/explore-view.mjs', '/odometer.mjs'])) {
+  for (const path of new Set([...local, '/shell.mjs', '/explore-view.mjs', '/odometer.mjs', '/assets/chains/elysium.svg'])) {
     const response = await fetch(`${app.url}${path}`);
     assert.equal(response.status, 200, `${path} is served`);
     await response.arrayBuffer();

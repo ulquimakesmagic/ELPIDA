@@ -28,11 +28,16 @@ const CHAIN_ICONS = new Map([
   ['elysium', 'elysium.svg'],
 ]);
 
-export function chainIcon(key) {
-  const file = key === 'arbitrum-mainnet' ? 'arbitrum-one.svg' : CHAIN_ICONS.get(key?.split('-')[0]);
+export function chainIcon(key, { label = '' } = {}) {
+  const network = key?.replace(/-v\d+$/, '');
+  const file = network === 'arbitrum-mainnet' ? 'arbitrum-one.svg' : CHAIN_ICONS.get(network?.split('-')[0]);
   return file
-    ? h('img.asset-icon', { src: `/assets/chains/${file}`, alt: '', width: 20, height: 20 })
+    ? h('img.asset-icon', { src: `/assets/chains/${file}`, alt: label, width: 20, height: 20 })
     : icon('flask-conical', 'icon-sm');
+}
+
+export function chainLabel(key, name) {
+  return h('span.chain-label', key ? chainIcon(key) : null, name);
 }
 export function chainSelector({button,networks,current,onSelect,listId='chain-options',simulation=()=>true}){
   const list=h('div.chain-options',{role:'listbox',id:listId,'aria-label':'Choose chain',hidden:true});button.after(list);button.setAttribute('aria-haspopup','listbox');button.setAttribute('aria-controls',list.id);

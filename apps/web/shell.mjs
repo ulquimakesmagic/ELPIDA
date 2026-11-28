@@ -4,6 +4,7 @@ import {bindSearch} from './search.mjs';
 // Views and data stay in app.mjs; this module only drives the frame around them.
 import { $, $$, h, avatar } from './ui.mjs';
 import { nowSeconds } from './clock.mjs';
+import { chainIcon } from './chain-ui.mjs';
 
 const store = {
   get(key) { try { return localStorage.getItem(key); } catch { return null; } },
@@ -53,15 +54,19 @@ export function syncSearch(value) { for (const field of [$('#top-search-input'),
 const ago = seconds => { const s = Math.max(0, Math.round(seconds)); return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.floor(s / 60)}m ago` : s < 86400 ? `${Math.floor(s / 3600)}h ago` : `${Math.floor(s / 86400)}d ago`; };
 let saleSignature = '';
 /** trades: [{network, address, name, symbol, image, side, timestamp}] newest first. Empty hides the strip. */
-export function renderLastSale(trades, { href }) {
+export function renderLastSale(trades, { href, networkName = () => null }) {
   const strip = $('#last-sale'), items = $('#last-sale-items');
   if (!strip || !items) return;
   const list = (trades ?? []).filter(t => t.side === 'buy').slice(0, 12);
   strip.hidden = !list.length;
   if (!list.length) { items.replaceChildren(); saleSignature = ''; return; }
   const now = nowSeconds();
-  const item = t => h('a.sale-item', { href: href(t), title: `${t.name ?? t.symbol} · bought ${ago(now - t.timestamp)}` },
-    avatar({ symbol: t.symbol, name: t.name, metadata: { image: t.image ?? '' } }), h('strong', t.symbol ?? t.name ?? 'Token'), h('span', { 'data-side': t.side }, `Bought ${ago(now - t.timestamp)}`));
+  const item = t => {
+    const network = networkName(t.network);
+    return h('a.sale-item', { href: href(t), title: `${t.name ?? t.symbol}${network ? ` on ${network}` : ''} · bought ${ago(now - t.timestamp)}` },
+      avatar({ symbol: t.symbol, name: t.name, metadata: { image: t.image ?? '' } }), h('strong', t.symbol ?? t.name ?? 'Token'),
+      network ? chainIcon(t.network, { label: network }) : null, h('span', { 'data-side': t.side }, `Bought ${ago(now - t.timestamp)}`));
+  };
   const signature = JSON.stringify(list.map(t => [t.network, t.address, t.timestamp]));
   const rows = list.map(item);
   items.replaceChildren(...rows);

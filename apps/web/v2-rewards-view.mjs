@@ -1,4 +1,5 @@
 import { h, icon, number, compact, short } from './ui.mjs';
+import { chainLabel } from './chain-ui.mjs';
 
 // Analytics page, Rewards section (ELPIDA V2.0), every chain together. Everything here is read from the V2 contracts by
 // the server's rewards index (/api/public/v2-rewards): vault sizes by day, the trader airdrop rounds and
@@ -60,12 +61,12 @@ export function rewardsSection({ api, onData = () => {}, mainnetSite = false }) 
   const ewprOut = h('div.rw-ewpr-you', { 'aria-live': 'polite' });
 
   const chains = () => data.chains;
-  const chainOf = key => data.chains.find(c => c.key === key) ?? { assets: {}, name: key };
+  const chainOf = key => data.chains.find(c => c.key === key) ?? { assets: {}, key, name: key };
   const money = (chain, address, value) => {
     const m = holding(chain, address, value);
     return m.usd === null ? h('span.muted', { title: m.text }, 'Awaiting a price') : h('span', { title: m.text }, usdText(m.usd));
   };
-  const chainTag = chain => h('span.badge.rw-chain', chain.name);
+  const chainTag = chain => h('span.badge.rw-chain', chainLabel(chain.key, chain.name));
 
   /** One countdown per distinct round end; chains whose rounds end together share it. */
   function countdownCards(kind, title) {
@@ -152,11 +153,11 @@ export function rewardsSection({ api, onData = () => {}, mainnetSite = false }) 
     const centre = h('div.rw-donut-centre', h('strong', usdText(total)), h('span', 'all chains'));
     const table = h('table.analytics-table.rw-breakdown-table', h('thead', h('tr', ...['Chain', 'Pool', 'Share', ...VAULTS.map(v => v.label)].map(t => h('th', { scope: 'col' }, t)))),
       h('tbody', ...rows.map(r => h('tr',
-        h('td', h('span.rw-chain-name', h('i', { class: `rw-swatch rw-c-${chainColor(r.chain.key)}`, 'aria-hidden': 'true' }), r.chain.name)),
+        h('td', h('span.rw-chain-name', h('i', { class: `rw-swatch rw-c-${chainColor(r.chain.key)}`, 'aria-hidden': 'true' }), chainLabel(r.chain.key, r.chain.name))),
         h('td', h('strong', r.all.headline), r.all.detail ? h('p.small.muted', r.all.detail) : null),
         h('td', pct(r)),
         ...r.per.map(({ c }) => h('td', c.headline, c.detail ? h('p.small.muted', c.detail) : null)))),
-        rows.some(r => /^solana/.test(r.chain.key)) ? null : h('tr.rw-pending', h('td', h('span.rw-chain-name', h('i', { class: 'rw-swatch rw-c-solana', 'aria-hidden': 'true' }), 'Solana')), h('td', { colspan: String(2 + VAULTS.length) }, h('span.small.muted', 'Not live yet. Solana joins the pool when Elpida V2 launches there.')))));
+        rows.some(r => /^solana/.test(r.chain.key)) ? null : h('tr.rw-pending', h('td', h('span.rw-chain-name', h('i', { class: 'rw-swatch rw-c-solana', 'aria-hidden': 'true' }), chainLabel('solana', 'Solana'))), h('td', { colspan: String(2 + VAULTS.length) }, h('span.small.muted', 'Not live yet. Solana joins the pool when Elpida V2 launches there.')))));
     return h('div.rw-breakdown', h('div.rw-donut-wrap', svg, centre), h('div.analytics-table-scroll', table));
   }
 

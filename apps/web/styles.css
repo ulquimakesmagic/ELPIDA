@@ -628,7 +628,10 @@ button.link-button,.copy { min-height:44px; }
 @media(max-width:1000px) { .analytics-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); } .analytics-columns { grid-template-columns:1fr; } .analytics-page .page-head { flex-wrap:wrap; gap:20px; } }
 @media(max-width:600px) { .analytics-controls { width:100%; } .analytics-filters { flex-wrap:wrap; } .analytics-section-head { flex-wrap:wrap; } .analytics-body .panel { padding:18px; } .analytics-metrics { gap:10px; } .analytics-controls select { max-width:100%; } .analytics-table { min-width:540px; } }
 .analytics-body .panel { margin:0; }
-.analytics-controls select { color:var(--ink); background:var(--surface); border:1px solid var(--line); border-radius:10px; min-height:44px; padding:10px 32px 10px 12px; }
+.analytics-chain-filter { position:relative; min-width:0; }
+.analytics-chain-filter-icon { position:absolute; inset-inline-start:12px; top:50%; transform:translateY(-50%); display:flex; pointer-events:none; }
+.analytics-chain-filter-icon :is(.asset-icon,.icon) { width:16px; height:16px; }
+.analytics-controls select { color:var(--ink); background:var(--surface); border:1px solid var(--line); border-radius:10px; min-height:44px; padding:10px 32px 10px 36px; }
 
 /* Narrow phones: grid tracks must not grow past the panel because of an input's intrinsic width. */
 .step-body{grid-template-columns:minmax(0,1fr)}
@@ -637,6 +640,8 @@ button.link-button,.copy { min-height:44px; }
 .logo-drop,.logo-drop>*,.field-label{min-width:0}
 .logo-drop input[type=file]{width:100%}
 .asset-icon { width:20px; height:20px; object-fit:contain; flex-shrink:0; display:inline-block; vertical-align:middle; }
+.chain-label { display:inline-flex; align-items:center; gap:6px; vertical-align:middle; }
+.chain-label .asset-icon, .chain-label .icon { width:16px; height:16px; flex:none; }
 .chain-options { position:absolute; right:0; top:calc(100% + 8px); z-index:60; min-width:290px; max-width:calc(100vw - 32px); padding:8px; border:1px solid var(--line); border-radius:14px; background:var(--surface); box-shadow:0 16px 40px #0008; }
 .chain-option { width:100%; display:flex; align-items:center; gap:12px; padding:12px; min-height:48px; background:transparent; color:var(--ink); border:0; border-radius:8px; text-align:left; cursor:pointer; }
 .chain-option small { margin-left:auto; color:var(--ink-3); font-size:11px; }
