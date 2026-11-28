@@ -39,6 +39,12 @@ export function chainIcon(key, { label = '' } = {}) {
 export function chainLabel(key, name) {
   return h('span.chain-label', key ? chainIcon(key) : null, name);
 }
+// Mainnet, testnet and versioned launchpads share the network's Analytics palette.
+export function analyticsChainColor(key) {
+  const family = key?.split('-')[0];
+  return CHAIN_ICONS.has(family) || family === 'arbitrum' ? family : 'other';
+}
+
 export function chainSelector({button,networks,current,onSelect,listId='chain-options',simulation=()=>true}){
   const list=h('div.chain-options',{role:'listbox',id:listId,'aria-label':'Choose chain',hidden:true});button.after(list);button.setAttribute('aria-haspopup','listbox');button.setAttribute('aria-controls',list.id);
   const close=()=>{list.hidden=true;button.setAttribute('aria-expanded','false');};
