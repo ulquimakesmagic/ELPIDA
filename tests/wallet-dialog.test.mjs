@@ -11,18 +11,20 @@ function fixture(wallets=[]){
  const children=[],listeners=new Map(),requests=[];
  const body={children,replaceChildren(...nodes){children.splice(0,children.length,...nodes.map(n=>Array.isArray(n)?String(n):n));},querySelectorAll(){return children.filter(n=>n.spec?.startsWith('button'));}};
  const dialog={open:false,showModal(){this.open=true;},close(){this.open=false;listeners.get('close')?.();},addEventListener(name,handler){listeners.set(name,handler);}};
+ const intro={replaceChildren(...nodes){this.children=nodes;}};
  const errorNodes=[];
  const h=(spec,...args)=>{const node={spec,args,disabled:false,textContent:'',querySelector(){return this.note??={textContent:'Detected'};},toString(){return '[object HTMLButtonElement]';}};if(spec==='p.error-text')errorNodes.push(node);return node;};
  const window={addEventListener(){},removeEventListener(){},dispatchEvent(){}};
  const net={key:'base-sepolia',name:'Base Sepolia'};
- const context={h,icon:()=>({spec:'svg'}),$:id=>id==='#wallet-dialog'?dialog:id==='#wallet-body'?body:{textContent:''},evmWallets:()=>wallets,solanaWallets:()=>wallets,chosenEvmWallet:()=>null,chosenSolanaWallet:()=>null,browserWalletCatalog:[],walletIcon:()=>'',window,Event:class{},setTimeout:()=>0,clearTimeout(){},errorText:e=>e.message,toast(){},connect:async(key,id)=>{requests.push([key,id]);},wallet:{net}};
+ const context={h,icon:()=>({spec:'svg'}),chainLabel:(key,name)=>({key,name}),$:id=>id==='#wallet-dialog'?dialog:id==='#wallet-body'?body:intro,evmWallets:()=>wallets,solanaWallets:()=>wallets,chosenEvmWallet:()=>null,chosenSolanaWallet:()=>null,browserWalletCatalog:[],walletIcon:()=>'',window,Event:class{},setTimeout:()=>0,clearTimeout(){},errorText:e=>e.message,toast(){},connect:async(key,id)=>{requests.push([key,id]);},wallet:{net}};
  vm.runInNewContext(fn+'\nopenWalletDialog();',context);
- return {body,dialog,requests,errorNodes,context};
+ return {body,dialog,intro,requests,errorNodes,context};
 }
 
 test('wallet chooser passes actual wallet buttons to replaceChildren, never an array',()=>{
  const f=fixture([{id:'trust',name:'Trust Wallet',icon:'/assets/wallets/trust.svg'},{id:'zerion',name:'Zerion',icon:'/assets/wallets/zerion.svg'},{id:'rabby',name:'Rabby',icon:'/assets/wallets/rabby.svg'}]);
  assert.equal(f.dialog.open,true);
+ assert.deepEqual(f.intro.children[1],{key:'base-sepolia',name:'Base Sepolia'});
  const rows=f.body.children.filter(n=>n.spec==='button.wallet-row');
  assert.equal(rows.length,3);
  assert.ok(f.body.children.every(n=>typeof n!=='string'),'no stringified HTMLButtonElement list');
