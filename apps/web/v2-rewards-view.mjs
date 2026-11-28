@@ -1,5 +1,5 @@
 import { h, icon, number, compact, short } from './ui.mjs';
-import { chainLabel } from './chain-ui.mjs';
+import { analyticsChainColor, chainLabel } from './chain-ui.mjs';
 
 // Analytics page, Rewards section (ELPIDA V2.0), every chain together. Everything here is read from the V2 contracts by
 // the server's rewards index (/api/public/v2-rewards): vault sizes by day, the trader airdrop rounds and
@@ -22,8 +22,6 @@ const pad = n => String(n).padStart(2, '0');
 const dateOf = t => new Date(t * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const dateTimeOf = t => new Date(t * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }) + ' UTC';
 const usdText = n => '$' + (n < 1 ? n.toFixed(n > 0 && n < 0.01 ? 4 : 2) : compact(n));
-/** Fixed colour per chain (identity, not rank). Mainnet keys share their testnet's colour. */
-const chainColor = key => /^base/.test(key) ? 'base' : /^bnb/.test(key) ? 'bnb' : /^ethereum/.test(key) ? 'ethereum' : /^solana/.test(key) ? 'solana' : 'other';
 const names = list => list.length < 3 ? list.join(' and ') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`;
 
 const assetOf = (chain, address) => chain.assets?.[address] ?? chain.assets?.[String(address).toLowerCase()] ?? { symbol: short(address), decimals: 18, usd: null };
@@ -146,18 +144,19 @@ export function rewardsSection({ api, onData = () => {}, mainnetSite = false }) 
     for (const r of live) {
       const len = share(r) * C, seg = document.createElementNS(SVG, 'circle');
       const visible = live.length > 1 ? Math.max(0.5, len - GAP) : len;
-      for (const [k, v] of Object.entries({ cx: 70, cy: 70, r: R, class: `rw-donut-seg rw-c-${chainColor(r.chain.key)}`, 'stroke-dasharray': `${visible} ${C - visible}`, 'stroke-dashoffset': String(-offset), transform: 'rotate(-90 70 70)' })) seg.setAttribute(k, v);
+      for (const [k, v] of Object.entries({ cx: 70, cy: 70, r: R, class: 'rw-donut-seg', 'data-chain-color': analyticsChainColor(r.chain.key), 'stroke-dasharray': `${visible} ${C - visible}`, 'stroke-dashoffset': String(-offset), transform: 'rotate(-90 70 70)' })) seg.setAttribute(k, v);
       const tip = document.createElementNS(SVG, 'title'); tip.textContent = `${r.chain.name}: ${usdText(r.usd)} (${pct(r)})`; seg.append(tip);
       svg.append(seg); offset += len;
     }
     const centre = h('div.rw-donut-centre', h('strong', usdText(total)), h('span', 'all chains'));
+    const swatch = key => h('i.rw-swatch', { 'data-chain-color': analyticsChainColor(key), 'aria-hidden': 'true' });
     const table = h('table.analytics-table.rw-breakdown-table', h('thead', h('tr', ...['Chain', 'Pool', 'Share', ...VAULTS.map(v => v.label)].map(t => h('th', { scope: 'col' }, t)))),
       h('tbody', ...rows.map(r => h('tr',
-        h('td', h('span.rw-chain-name', h('i', { class: `rw-swatch rw-c-${chainColor(r.chain.key)}`, 'aria-hidden': 'true' }), chainLabel(r.chain.key, r.chain.name))),
+        h('td', h('span.rw-chain-name', swatch(r.chain.key), chainLabel(r.chain.key, r.chain.name))),
         h('td', h('strong', r.all.headline), r.all.detail ? h('p.small.muted', r.all.detail) : null),
         h('td', pct(r)),
         ...r.per.map(({ c }) => h('td', c.headline, c.detail ? h('p.small.muted', c.detail) : null)))),
-        rows.some(r => /^solana/.test(r.chain.key)) ? null : h('tr.rw-pending', h('td', h('span.rw-chain-name', h('i', { class: 'rw-swatch rw-c-solana', 'aria-hidden': 'true' }), chainLabel('solana', 'Solana'))), h('td', { colspan: String(2 + VAULTS.length) }, h('span.small.muted', 'Not live yet. Solana joins the pool when Elpida V2 launches there.')))));
+        rows.some(r => /^solana/.test(r.chain.key)) ? null : h('tr.rw-pending', h('td', h('span.rw-chain-name', swatch('solana'), chainLabel('solana', 'Solana'))), h('td', { colspan: String(2 + VAULTS.length) }, h('span.small.muted', 'Not live yet. Solana joins the pool when Elpida V2 launches there.')))));
     return h('div.rw-breakdown', h('div.rw-donut-wrap', svg, centre), h('div.analytics-table-scroll', table));
   }
 

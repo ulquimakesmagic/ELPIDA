@@ -4,6 +4,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import './helpers/browser-modules.mjs';
 const { combine } = await import('../apps/web/v2-rewards-view.mjs');
+const { analyticsChainColor } = await import('../apps/web/chain-ui.mjs');
+
+test('Analytics gives each network a distinct palette shared by its deployments', () => {
+  const families = ['base', 'bnb', 'robinhood', 'ethereum', 'arbitrum', 'hyperevm', 'elysium', 'solana'];
+  assert.deepEqual(families.map(family => analyticsChainColor(`${family}-mainnet`)), families);
+  assert.equal(analyticsChainColor('arbitrum-mainnet-v23'), 'arbitrum');
+  assert.equal(analyticsChainColor('elysium-mainnet-v23'), 'elysium');
+  assert.equal(analyticsChainColor('base-sepolia'), 'base');
+  assert.equal(analyticsChainColor('unknown-mainnet'), 'other');
+});
 
 test('vaults on several chains read as one total', () => {
   const c = combine([{ n: 0.5, symbol: 'ETH', usd: 1500 }, { n: 0.25, symbol: 'ETH', usd: 750 }, { n: 10, symbol: 'USDC', usd: 10 }, { n: 3, symbol: 'tNVDAon', usd: null }]);

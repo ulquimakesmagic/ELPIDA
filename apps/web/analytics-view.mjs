@@ -1,5 +1,5 @@
 import {h,icon,number,compact,short,avatar} from './ui.mjs';
-import {chainIcon,chainLabel} from './chain-ui.mjs';
+import {analyticsChainColor,chainIcon,chainLabel} from './chain-ui.mjs';
 import {rewardsSection} from './v2-rewards-view.mjs';
 import {analyticsHeadline} from './analytics-headline.mjs';
 import {feesSection} from './fee-analytics-view.mjs';
@@ -21,6 +21,7 @@ export function renderAnalytics({api,mainnetSite=false}){
   function chart(){
     const values=data.series.map(b=>b[metric]),max=Math.max(1,...values),plot=h('div.analytics-plot');
     const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 900 220');svg.setAttribute('role','img');svg.setAttribute('aria-label',`${metric.endsWith('Usd')?'Trading volume in reference USD':metric} over the selected period`);
+    if (network !== 'all') svg.setAttribute('data-chain-color', analyticsChainColor(network));
     for(let i=0;i<4;i++){const l=document.createElementNS(svg.namespaceURI,'line');for(const [k,v]of Object.entries({x1:0,x2:900,y1:20+i*60,y2:20+i*60}))l.setAttribute(k,v);l.setAttribute('class','analytics-gridline');svg.append(l);}
     const pts=values.map((v,i)=>`${values.length===1?450:i/(values.length-1)*900},${200-v/max*180}`),area=document.createElementNS(svg.namespaceURI,'polygon');area.setAttribute('points',`${values.length===1?450:0},200 ${pts.join(' ')} ${values.length===1?450:900},200`);area.setAttribute('class','analytics-area');svg.append(area);const line=document.createElementNS(svg.namespaceURI,'polyline');line.setAttribute('points',values.map((v,i)=>`${values.length===1?450:i/(values.length-1)*900},${200-v/max*180}`).join(' '));line.setAttribute('class','analytics-line');svg.append(line);plot.append(svg);
     const date=t=>new Date(t*1000).toLocaleDateString(undefined,{month:'short',day:'numeric',...(period==='24h'?{hour:'numeric'}:{})});
