@@ -2,7 +2,8 @@
 // stock pair). Assets without a fresh price are left out of the total and named, never shown as units.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { combine } from '../apps/web/v2-rewards-view.mjs';
+import './helpers/browser-modules.mjs';
+const { combine } = await import('../apps/web/v2-rewards-view.mjs');
 
 test('vaults on several chains read as one total', () => {
   const c = combine([{ n: 0.5, symbol: 'ETH', usd: 1500 }, { n: 0.25, symbol: 'ETH', usd: 750 }, { n: 10, symbol: 'USDC', usd: 10 }, { n: 3, symbol: 'tNVDAon', usd: null }]);

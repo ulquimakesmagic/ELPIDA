@@ -3,7 +3,8 @@
 // whose source is missing are left out, never shown as zero.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { headlineFigures } from '../apps/web/analytics-headline.mjs';
+import './helpers/browser-modules.mjs';
+const { headlineFigures } = await import('../apps/web/analytics-headline.mjs');
 
 const E = n => (BigInt(Math.round(n * 1e6)) * 10n ** 12n).toString(), U = n => String(Math.round(n * 1e6));
 const USDC = '0x036cbd53842c5426634e7929541ec2318f3dcf7e', ETH = '0x0000000000000000000000000000000000000000', SOL = 'So11111111111111111111111111111111111111112';

@@ -4,6 +4,7 @@
 // from the visitor's own wallet, only ever to Kyber's router. Stocks follow the same region rule as stock pairs.
 import { Contract, parseUnits, formatUnits } from '/vendor/ethers.js';
 import { h, icon, callout, number, errorText, toast } from './ui.mjs';
+import { chainLabel } from './chain-ui.mjs';
 import { stockPicker, loadStockCatalog } from './stock-picker.mjs';
 import { stockRegionOff } from '/pairs.mjs';
 
@@ -34,7 +35,8 @@ export function toUnits(text, decimals) {
 export function renderSwap(ctx) {
   const root = h('section.swap-page', { 'aria-label': 'Swap' });
   const net = ctx.wallet?.net, key = net?.key;
-  const head = h('div.page-head', h('div', h('h1', 'Swap'), h('p.muted', 'Convert between assets available on the selected network.')));
+  const head = h('div.page-head', h('div', h('h1', 'Swap'), h('p.muted', 'Convert between assets available on the selected network.')),
+    ctx.mode !== 'local' && net?.mainnet ? chainLabel(key, net.name) : null);
   if (ctx.mode === 'local' || !net?.mainnet || net.kind === 'solana') {
     root.append(head, callout('', 'info', 'Swap works on mainnet networks. Choose one with the network menu.'));
     return { root };

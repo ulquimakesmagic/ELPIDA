@@ -4,7 +4,7 @@ import { devLabel } from '/curve-model.mjs';
 import { usdReferenceFor, setStockRegion } from '/pairs.mjs';
 import { exploreHash, overlayToken, tokenKey, pairTokenReferences } from './discovery.mjs';
 import { createExplore, exploreSkeleton } from './explore-view.mjs';
-import { assetIcon, chainIcon, chainSelector } from './chain-ui.mjs';
+import { chainIcon, chainLabel, chainSelector } from './chain-ui.mjs';
 import { initConsent } from './consent.mjs';
 import { renderTermsPage } from './terms.mjs';
 // Elpida web app shell: environment (local simulation or public testnet), wallets, routing, discovery,
@@ -380,7 +380,7 @@ function openWalletDialog(net = wallet.net) {
   const dialog = $('#wallet-dialog'), body = $('#wallet-body'), error = h('p.error-text', { role: 'alert' });
   if (dialog.open) return;
   let connecting = false, refreshTimer;
-  $('#wallet-intro').textContent = `Choose your wallet to connect on ${net.name}.`;
+  $('#wallet-intro').replaceChildren('Choose your wallet to connect on ', chainLabel(net.key, net.name), '.');
   const draw = () => {
     const solana = net.kind === 'solana';
     const list = solana ? solanaWallets(net.mainnet ? 'solana:mainnet' : 'solana:devnet') : evmWallets();
@@ -426,6 +426,10 @@ function openWalletDialog(net = wallet.net) {
 async function connectCurrent() { openWalletDialog(wallet.net); }
 
 /* ---------- Last sale strip ---------- */
+const saleLinks = {
+  href: t => `#/token/${t.address}?network=${encodeURIComponent(t.network)}`,
+  networkName: key => networkByKey(key)?.name,
+};
 // Recent buys feed the top bar strip (public networks only) and the Explore Live feed (the simulation's
 // own buys in the simulation).
 function syncLiveStream() {
@@ -447,7 +451,7 @@ async function refreshLastSale() {
   try { trades = await api(local ? 'recent-trades?limit=20' : 'public/recent-trades?limit=20'); } catch { return; }
   if (mode !== asked) return;
   recentBuys = Array.isArray(trades) ? trades : [];
-  if (!local) renderLastSale(recentBuys, { href: t => `#/token/${t.address}?network=${encodeURIComponent(t.network)}` });
+  if (!local) renderLastSale(recentBuys, saleLinks);
   exploreView?.setTrades(recentBuys);
 }
 let liveListTimer=null;
@@ -461,7 +465,7 @@ function applyLiveTrades(trades) {
   const merged=mergeTrades(recentBuys,trades);
   if(!merged.added)return;
   recentBuys=merged.trades;
-  renderLastSale(recentBuys,{ href: t => `#/token/${t.address}?network=${encodeURIComponent(t.network)}` });
+  renderLastSale(recentBuys, saleLinks);
   exploreView?.setTrades(recentBuys);
 }
 async function openTools() {
@@ -473,7 +477,7 @@ async function openTools() {
     h('p.small.muted', mainnetSite() ? 'Mainnet networks use your own wallet and real funds. The local simulation uses simulated balances on a private test chain.' : 'Local simulation uses simulated balances on a private test chain. Public testnets use your own wallet and free test funds.'),
     h('div.choice-grid', [...(mainnetSite() ? [] : [{ key: 'local', name: 'Local simulation', note: 'Demo accounts, instant test funds', env: 'sim' }]), ...networks().map(net => ({ key: net.key, name: net.name, note: net.kind === 'solana' ? 'Phantom, Solflare or Backpack' : 'Browser wallet such as MetaMask', env: 'testnet', mainnet: !!net.mainnet }))].map(item =>
       h('button.choice', { type: 'button', 'data-busy-disable': '', 'aria-pressed': String(currentChain() === item.key), on: { click: async () => { error.textContent = ''; try { if (item.key === 'local') await useLocal(); else await connect(item.key); $('#tools-dialog').close(); toast(`Switched to ${item.key === 'local' ? 'the local simulation' : item.name}.`, { kind: 'success' }); } catch (e) { fail(e); } } } },
-        h('span.choice-title', item.name, currentChain() === item.key ? h('span.chip.chip-positive', 'Current') : null), h('p', item.note), h(`span.chip.chip-${item.env}`, item.env === 'sim' ? 'Simulated funds' : item.mainnet ? 'Mainnet beta · real funds' : 'Public testnet')))));
+        h('span.choice-title', chainIcon(item.key), item.name, currentChain() === item.key ? h('span.chip.chip-positive', 'Current') : null), h('p', item.note), h(`span.chip.chip-${item.env}`, item.env === 'sim' ? 'Simulated funds' : item.mainnet ? 'Mainnet beta · real funds' : 'Public testnet')))));
   // Only the account and the wallet connection here (Malik, 6 November 2026). The faucets, test assets and the launchpad
   // status are operator tools in the operator panel (#/monkey?tab=funds, ?tab=launchpads).
   const walletSection = h('section.tools-section', h('h4', local ? 'Demo account' : 'Wallet'));

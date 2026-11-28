@@ -1,6 +1,6 @@
 import { h, icon, short, number, compact, errorText } from './ui.mjs';
 import { hexlify, toUtf8Bytes } from '/vendor/ethers.js';
-import { chainIcon } from './chain-ui.mjs';
+import { chainIcon, chainLabel } from './chain-ui.mjs';
 import { withWalletTimeout } from './wallet.mjs';
 import { injectedSolanaWallets } from './wallet-discovery.mjs';
 import { renderVisitors } from './admin-visitors.mjs';
@@ -140,7 +140,7 @@ export function renderAdmin(ctx, { connect }) {
       relayNets.length ? kv(relayNets.map(([key, r]) => [h('span.op-net', chainIcon(key), key), h('span', r.error ? pill('bad', 'error') : pill('ok', 'posting'), ` last post ${ago(r.lastPost)}`, r.balance != null ? ` · gas ${number(r.balance, 5)}` : '', r.error ? h('small.muted', ` ${r.error}`) : null)])) : null);
 
     const er = d.elysiumRelay;
-    const elysiumRelay = er && er.mode !== 'off' ? card('Elysium HYPE/USD relay', kv([
+    const elysiumRelay = er && er.mode !== 'off' ? card(chainLabel('elysium-mainnet', 'Elysium HYPE/USD relay'), kv([
       ['Mode', er.mode === 'publish' && !er.configurationIssue ? 'Publishing' : 'Monitoring'],
       ['Delivery', pill(er.state === 'current' && !er.error ? 'ok' : 'warn',
         ({ current: 'Current', awaiting_delivery: 'Awaiting delivery', stale_or_missing: 'Price expired or missing' })[er.state] ?? 'Checking')],

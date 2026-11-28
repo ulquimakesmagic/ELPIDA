@@ -320,6 +320,7 @@ dialog::backdrop { background: var(--scrim); backdrop-filter: blur(6px); }
 .sale-item:hover { background: var(--hover); }
 .sale-item .avatar { width: 22px; height: 22px; border-radius: 50%; border: 0; }
 .sale-item .avatar .initials { font-size: 8px; }
+.sale-item > .asset-icon { width: 14px; height: 14px; }
 .sale-item strong { font-weight: 650; }
 .sale-item span { color: var(--up); font-weight: 500; }
 .sale-item span[data-side="sell"] { color: var(--down); }
@@ -488,7 +489,7 @@ main { width: 100%; max-width: 1180px; margin: 0 auto; padding: 28px 24px 48px; 
 
 /* Chain menu: every logo sits in the same 28px round slot, whatever the artwork's shape. */
 .chain-option > .asset-icon, .chain-option > .icon { width: 28px; height: 28px; flex: none; box-sizing: border-box; border-radius: 50%; padding: 5px; object-fit: contain; background: var(--panel-2); border: .67px solid var(--line-soft); }
-.chain-option > .asset-icon[src*="base"], .chain-option > .asset-icon[src*="robinhood"], .chain-option > .asset-icon[src$="/hyperevm.svg"] { padding: 0; object-fit: cover; border: 0; }
+.chain-option > .asset-icon[src*="base"], .chain-option > .asset-icon[src*="robinhood"], .chain-option > .asset-icon[src$="/hyperevm.svg"], .chain-option > .asset-icon[src$="/elysium.svg"] { padding: 0; object-fit: cover; border: 0; }
 .chain-option > .icon { padding: 6px; color: var(--ink-2); }
 /* Footer watermark: a deeper green in the light theme so the whole word reads, and room for the descender. */
 .footer-watermark { line-height: .95; margin-bottom: -.18em; }
