@@ -8,9 +8,13 @@ const { stockApprovalGate } = await import('../apps/web/stock-approval.mjs');
 
 const ready = { symbol: 'NVDAc', address: '0x' + '1'.repeat(40), feed: '0x' + '2'.repeat(40), capabilities: { launchQuote: { enabled: true }, graduatedPool: { enabled: true } } };
 
-test('existing chains keep stock pairing rules while Elysium awaits the xStocks rollout', () => {
-  for (const id of [8453, '8453', 1, 56, 84532, 11155111, 97, null, undefined]) assert.equal(stockPairsBlocked(id), null);
-  assert.match(stockPairsBlocked(99901), /Elysium.*xStocks/);
+test('Elysium and Arbitrum One keep stock pairs off', () => {
+  for (const id of [8453, '8453', 1, 56, 999, 84532, 11155111, 97, null, undefined]) assert.equal(stockPairsBlocked(id), null);
+  for (const [id, name] of [[99901, 'Elysium'], [42161, 'Arbitrum One']]) {
+    const reason = `${name} supports native and USDC pairs.`;
+    assert.equal(stockPairsBlocked(id), reason);
+    assert.equal(stockApprovalGate(ready, { mainnet: true, chainId: id }), reason);
+  }
   assert.ok(Object.isFrozen(STOCK_PAIRS_OFF));
 });
 
