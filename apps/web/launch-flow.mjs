@@ -38,13 +38,18 @@ const STRATEGY_TEXT = {
 const blankDraft = () => ({ name: '', symbol: '', description: '', image: '', imageUrl: '', website: '', twitter: '', telegram: '', discord: '', chain: '', pair: 'native', quoteAsset: '', rewardMode: 'creator', recipients: [{ kind: 'wallet', target: '', percent: '100' }], threshold: '0.01', minimumHolding: '0', minimumHoldingUsd: '20', thresholdUsd: '20', vestingDays: '30', rewardToken: '', feeCurrency:'native', firstBuy: '0', buyWith: 'pair', nativeBuy: '0', taxBuy:'0', taxSell:'0' });
 
 export function renderLaunch(ctx) {
+  const simulationAllowed = ctx.config.siteMode !== 'mainnet';
+  const launchChain = () => {
+    const chain = ctx.currentChain();
+    return chain === 'local' && !simulationAllowed ? '' : chain;
+  };
   const draft = { ...blankDraft(), ...(storage.get(DRAFT_KEY) ?? {}) };
   if (!STRATEGIES[draft.rewardMode]) draft.rewardMode = 'creator'; // a saved draft from before a strategy was removed
   if (draft.quoteToken && !draft.quoteAsset) draft.quoteAsset = draft.quoteToken; // drafts saved before pair kinds
   if (draft.launchModel === 'v11') draft.launchModel = 'v10'; // Model 11 drafts, from before it was retired (9 Nov 2026)
   if (!PAIR_KINDS.includes(draft.pair)) { draft.pair = 'native'; draft.quoteAsset = ''; draft.firstBuy = '0.01'; } // drafts from the USDC era
   delete draft.quoteToken;
-  draft.chain = ctx.currentChain();
+  draft.chain = launchChain();
   let step = 0, maxStep = 0, rewardData = null, phase = 'edit', result = null, statusState = null, networkError = '', pricingRefresh=()=>{};
   // Large base64 logos exceed browser session-storage quotas. Keep the other draft fields;
   // the image remains in memory throughout the flow and must be reselected after a reload.
@@ -337,10 +342,10 @@ export function renderLaunch(ctx) {
     }
     // Network cards with each chain's icon. Choosing one switches the app's chain, exactly like the header menu.
     function networkPicker() {
-      const choices = [...(ctx.networks?.() ?? []), { key: 'local', name: 'Simulation' }];
+      const choices = [...(ctx.networks?.() ?? []), ...(simulationAllowed ? [{ key: 'local', name: 'Simulation' }] : [])];
       const label = n => n.key === 'local' ? 'Test funds' : n.mainnet ? 'Mainnet' : n.kind === 'solana' ? 'Devnet' : 'Testnet';
-      const pick = async key => { if (key === draft.chain) return; networkError = ''; try { await ctx.chooseChain(key); draft.chain = ctx.currentChain(); save(); } catch (e) { networkError = errorText(e); } draw(); };
-      const cards = choices.map(n => h('button.network-card', { type: 'button', role: 'radio', 'aria-checked': String(n.key === draft.chain), tabIndex: n.key === draft.chain ? 0 : -1, 'data-busy-disable': '', disabled: ctx.busy, on: { click: () => pick(n.key) } }, chainIcon(n.key), h('span.network-name', n.name), h('small', label(n))));
+      const pick = async key => { if (key === draft.chain) return; networkError = ''; try { await ctx.chooseChain(key); draft.chain = launchChain(); save(); } catch (e) { networkError = errorText(e); } draw(); };
+      const cards = choices.map((n, i) => h('button.network-card', { type: 'button', role: 'radio', 'aria-checked': String(n.key === draft.chain), tabIndex: n.key === draft.chain || (!draft.chain && i === 0) ? 0 : -1, 'data-busy-disable': '', disabled: ctx.busy, on: { click: () => pick(n.key) } }, chainIcon(n.key), h('span.network-name', n.name), h('small', label(n))));
       const group = h('div.network-grid', { role: 'radiogroup', 'aria-label': 'Network' }, cards);
       // Arrow keys move between cards, as in any radio group.
       group.addEventListener('keydown', e => { if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return; e.preventDefault(); const at = cards.indexOf(document.activeElement), next = cards[(at + (['ArrowRight', 'ArrowDown'].includes(e.key) ? 1 : -1) + cards.length) % cards.length]; next?.focus(); });
@@ -393,7 +398,9 @@ export function renderLaunch(ctx) {
       v2Missing() ? callout('warn', 'info', `ELPIDA V2 is not on ${net()?.name ?? 'this network'} yet, so new tokens cannot launch here. Choose another network.`) : null,
       v2Chosen() ? feeSelector() : null,
       h('div.stack', h('h3', 'Trading pair'), h('p.small.muted', (stockPairIssue ? `Choose ${nativeSymbol()} or USDC. ` : 'Choose native currency, USDC or a tokenized stock. ') + 'Buyers pay in this asset, and the graduated pool keeps the same pair. Pay the $10 launch fee separately in native currency or USDC. Network gas is always paid in the native coin.'), stockPairIssue ? null : h('p.small.muted', 'Tokenized stocks are issued by third parties such as Ondo Global Markets. Elpida is independent and not affiliated with or endorsed by Ondo or any issuer. Stock pairs are not available to US persons (Terms, “Tokenized stock pairs”).'), pairGrid, assetBox),
-      draft.chain!=='local'&&(solana()?!solanaPriced():!ctx.config.oracles?.[draft.chain]?.available)?callout('warn','info',solana()?'USD pricing is not active on this Solana cluster yet. It turns on when the team upgrades the program and runs the deploy (solana-upgrade.cmd). Existing tokens can still be browsed and traded.':'Verified launch pricing is pending configuration on this network. Use simulation to test creation.') : null,
+      draft.chain && draft.chain !== 'local' && (solana() ? !solanaPriced() : !ctx.config.oracles?.[draft.chain]?.available)
+        ? callout('warn', 'info', solana() ? 'USD pricing is not active on this Solana cluster yet. It turns on when the team upgrades the program and runs the deploy (solana-upgrade.cmd). Existing tokens can still be browsed and traded.'
+          : `Verified launch pricing is pending configuration on this network.${simulationAllowed ? ' Use simulation to test creation.' : ''}`) : null,
       error,
     ], validate: () => {
       if (!draft.chain) { error.textContent = 'Choose a network.'; return false; }
@@ -646,7 +653,7 @@ export function renderLaunch(ctx) {
         h('p', v2Chosen() && solana() ? `${draft.name} is trading on its Elpida curve on ${net()?.name}, at a ${feePercent()}% fee shared five ways (ELPIDA V2${net()?.mainnet ? ' mainnet beta' : ' test'}, not audited). When the curve completes it moves to ${draft.pair === 'xstock' ? 'Elpida\u2019s locked pool' : 'a locked DEX pool'}, and the fee continues. Share it with your community.` : v2Chosen() ? `${draft.name} is trading in its Uniswap v4 pool on ${net()?.name}, liquidity locked from the first trade, at a ${feePercent()}% fee ${v2Deployment(net())?.model === 'v2.3-hook' ? 'shared with traders, you and Elpida' : 'shared five ways'}${net()?.mainnet ? '' : ' on a test network'}. Share it with your community.` : v4Chosen() ? `${draft.name} is trading in its Uniswap v4 pool on ${net()?.name}, with its liquidity locked from the first trade (Model 11 test, not audited). Share it with your community; creator fees follow the reward settings you chose.` : `${draft.name} is trading on its bonding curve${draft.chain === 'local' ? ' in the local simulation' : ` on ${net()?.name}`}. Share it with your community; creator fees follow the reward settings you chose.`),
         result?.metadataPublished ? h('p.small',result.metadataStorage==='elpida-hosted' ? 'Token details are hosted by Elpida, with their content reference recorded on-chain. Public IPFS pinning is not configured.' : 'Token details published and linked on-chain.') : null,
         h('div.actions', result?.token ? h('a.btn.btn-primary', { href: `#/token/${result.token}` }, 'View token') : null, ctx.txLink(result?.hash) ? h('a.btn.btn-secondary', { href: ctx.txLink(result.hash).href, target: '_blank', rel: 'noopener noreferrer' }, 'View transaction', icon('external-link', 'icon-sm')) : null,
-          h('button.btn.btn-ghost', { type: 'button', on: { click: () => { Object.assign(draft, blankDraft(), { chain: ctx.currentChain() }); step = 0; maxStep = 0; phase = 'edit'; result = null; draw(); } } }, 'Create another'))));
+          h('button.btn.btn-ghost', { type: 'button', on: { click: () => { Object.assign(draft, blankDraft(), { chain: launchChain() }); step = 0; maxStep = 0; phase = 'edit'; result = null; draw(); } } }, 'Create another'))));
       panel.querySelector('h2').focus();
       return;
     }
@@ -664,5 +671,5 @@ export function renderLaunch(ctx) {
   }
   draw();
   loadRewards();
-  return { root, update: () => { if(phase==='edit'&&draft.chain!==ctx.currentChain()){draft.chain=ctx.currentChain();draft.pair='native';draft.quoteAsset='';draft.feeCurrency='native';draft.buyWith='pair';maxStep=Math.min(maxStep,1);step=Math.min(step,1);networkError='Chain changed. Review the trading pair and reward availability before continuing. Your token details and reward draft are preserved.';save();draw();return;}  if (phase === 'edit' && STEPS[step].key === 'network') draw(); else if(phase==='edit'&&STEPS[step].key==='review')draw();else { drawStepper(); drawPreview();pricingRefresh(); } loadRewards(); } };
+  return { root, update: () => { const chain = launchChain(); if(phase==='edit'&&draft.chain!==chain){draft.chain=chain;draft.pair='native';draft.quoteAsset='';draft.feeCurrency='native';draft.buyWith='pair';maxStep=Math.min(maxStep,1);step=Math.min(step,1);networkError='Chain changed. Review the trading pair and reward availability before continuing. Your token details and reward draft are preserved.';save();draw();return;}  if (phase === 'edit' && STEPS[step].key === 'network') draw(); else if(phase==='edit'&&STEPS[step].key==='review')draw();else { drawStepper(); drawPreview();pricingRefresh(); } loadRewards(); } };
 }

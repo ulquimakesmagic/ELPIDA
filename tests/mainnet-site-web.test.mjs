@@ -87,12 +87,15 @@ test('the docs page lists each mainnet launchpad contract and no token-to-token 
 });
 
 // 24 November 2026: the chain menu offered "Simulation · Test funds" on the mainnet site.
-test('the mainnet site offers no simulation in the chain menu, the first-visit chooser or a saved choice', () => {
-  const app = read('apps/web/app.mjs'), ui = read('apps/web/chain-ui.mjs');
+test('the mainnet site offers no simulation in the chain menu, launch picker, first-visit chooser or saved choice', () => {
+  const app = read('apps/web/app.mjs'), ui = read('apps/web/chain-ui.mjs'), flow = read('apps/web/launch-flow.mjs');
   assert.match(app, /simulation:\(\)=>!mainnetSite\(\)/);
   assert.match(ui, /\.\.\.\(simulation\(\)\?\[\{key:'local',name:'Simulation'\}\]:\[\]\)/);
   assert.match(app, /\.\.\.\(mainnetSite\(\) \? \[\] : \[\{ key: 'local', name: 'Local simulation'/);
   assert.match(app, /if \(mainnetSite\(\) && saved === 'local'\) saved = null;/);
+  assert.match(flow, /const simulationAllowed = ctx\.config\.siteMode !== 'mainnet'/);
+  assert.match(flow, /simulationAllowed \? \[\{ key: 'local', name: 'Simulation' \}\] : \[\]/);
+  assert.match(flow, /chain === 'local' && !simulationAllowed \? '' : chain/);
 });
 
 test('the review step and the wallet prompt show the V2.3 split and no test-launchpad label on mainnet (26 Nov 2026)', () => {
