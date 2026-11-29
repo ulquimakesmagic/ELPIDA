@@ -171,11 +171,11 @@ function trendCard(token, rank, ctx) {
  * keyboard focus. Paused while the pointer, a finger or keyboard focus is on it, while the tab is hidden, and never
  * started for people who ask for reduced motion. The arrows still move it by hand.
  */
-function loopCopies(track) {
+function loopCopies(track, enabled) {
   track.querySelectorAll(':scope > .trend-copy').forEach(n => n.remove());
   const originals = [...track.children];
   // Only when the cards overflow the strip; a short list stays still.
-  if (originals.length < 2 || track.scrollWidth <= track.clientWidth + 4) { track.classList.remove('auto-scroll'); return; }
+  if (!enabled || originals.length < 2 || track.scrollWidth <= track.clientWidth + 4) { track.classList.remove('auto-scroll'); return; }
   for (const node of originals) {
     const copy = node.cloneNode(true);
     copy.classList.add('trend-copy'); copy.classList.remove('card-enter'); copy.removeAttribute('data-key'); copy.setAttribute('aria-hidden', 'true');
@@ -184,20 +184,20 @@ function loopCopies(track) {
   }
   track.classList.add('auto-scroll');
 }
-function autoScroll(track, pxPerSecond = 28) {
-  const reduce = matchMedia('(prefers-reduced-motion: reduce)');
-  let held = 0, last = 0, carry = 0, resumeTimer = null;
+function autoScroll(track, motion, pxPerSecond = 28) {
+  let held = 0, last = 0, carry = 0, resumeTimer = null, frameId = 0;
   const hold = () => { held++; }, release = () => { held = Math.max(0, held - 1); last = 0; };
-  const pauseFor = ms => { clearTimeout(resumeTimer); hold(); resumeTimer = setTimeout(release, ms); };
+  const pauseFor = ms => { clearTimeout(resumeTimer); resumeTimer = setTimeout(() => { resumeTimer = null; last = 0; }, ms); };
   track.addEventListener('pointerenter', hold); track.addEventListener('pointerleave', release);
   track.addEventListener('focusin', hold); track.addEventListener('focusout', release);
   track.addEventListener('touchstart', () => pauseFor(4000), { passive: true });
   track.addEventListener('wheel', () => pauseFor(2500), { passive: true });
   const frame = time => {
-    if (!track.isConnected) return; // the view was replaced: stop for good
-    requestAnimationFrame(frame);
+    frameId = 0;
+    if (!track.isConnected || !motion.matches) { last = 0; return; }
+    schedule();
     const first = track.querySelector(':scope > .trend-copy');
-    if (held || reduce.matches || document.hidden || !first) { last = 0; return; }
+    if (held || resumeTimer || document.hidden || !first) { last = 0; return; }
     if (!last) { last = time; return; }
     carry += Math.min(64, time - last) * pxPerSecond / 1000; last = time;
     const step = Math.floor(carry); if (!step) return;
@@ -205,7 +205,10 @@ function autoScroll(track, pxPerSecond = 28) {
     const span = first.offsetLeft - track.firstElementChild.offsetLeft;
     if (span > 0 && track.scrollLeft >= span) track.scrollLeft -= span;
   };
-  requestAnimationFrame(frame);
+  const schedule = () => { if (motion.matches && !frameId) frameId = requestAnimationFrame(frame); };
+  motion.addEventListener('change', schedule);
+  schedule();
+  return () => { motion.removeEventListener('change', schedule); cancelAnimationFrame(frameId); clearTimeout(resumeTimer); };
 }
 
 function reconcile(container, items, cache, build, update) {
@@ -278,7 +281,8 @@ export function createExplore(source) {
       h('div.section-actions', h('button.btn.btn-secondary.btn-sm.view-all', { type: 'button', on: { click: () => { set({ tab: 'trending', page: 1 }); jumpToList(); } } }, 'View all', icon('arrow-right', 'icon-sm accent-icon')), trendPrev, trendNext)),
     h('div.scroll-fade', trendTrack));
   const syncTrend = scroller(trendTrack, trendPrev, trendNext);
-  autoScroll(trendTrack);
+  const trendMotion = matchMedia('(min-width: 601px) and (pointer: fine) and (prefers-reduced-motion: no-preference)');
+  const stopTrendMotion = autoScroll(trendTrack, trendMotion);
 
   /* Explore list */
   const launched = h('span.launched');
@@ -317,6 +321,11 @@ export function createExplore(source) {
   }
   function perPage() { return PER_PAGE_WIDE; }
 
+  function refreshTrendingScroll(left = trendTrack.scrollLeft) {
+    loopCopies(trendTrack, trendMotion.matches);
+    trendTrack.scrollLeft = left;
+    syncTrend();
+  }
   function drawTrending(tokens) {
     const list = trendingTokens(tokens, 10);
     trending.hidden = !list.length;
@@ -326,8 +335,8 @@ export function createExplore(source) {
     // so every data refresh made the row jump (live site, 15 Nov: 20 cards, then 10, then 20 again).
     const left = trendTrack.scrollLeft;
     reconcile(trendTrack, list, trendCache, (t, i) => trendCard(t, i + 1, ctx), (node, t, i) => node._update(t, i + 1));
-    if (trendTrack.isConnected) { loopCopies(trendTrack); trendTrack.scrollLeft = left; }
-    requestAnimationFrame(() => { if (!trendTrack.querySelector(':scope > .trend-copy')) loopCopies(trendTrack); syncTrend(); });
+    if (trendTrack.isConnected) refreshTrendingScroll(left);
+    else requestAnimationFrame(() => { if (trendTrack.isConnected) refreshTrendingScroll(left); });
   }
   function drawChips(counts) {
     const nets = source.networks();
@@ -399,8 +408,9 @@ export function createExplore(source) {
   }
 
   const timer = setInterval(() => { if (document.visibilityState === 'visible') tickTimes(root); }, 15000);
-  const onResize = () => { syncTrend(); syncCreators(); };
+  const onResize = () => refreshTrendingScroll();
   addEventListener('resize', onResize, { passive: true });
+  trendMotion.addEventListener('change', onResize);
   draw();
   return {
     root,
@@ -414,7 +424,7 @@ export function createExplore(source) {
     /** The hash changed (a pasted or shared link): adopt its view state. */
     readUrl() { const next = exploreStateFromHash(location.hash); const changed = ['tab', 'pair', 'chain', 'query', 'page'].some(k => next[k] !== state[k]); if (!changed) return; Object.assign(state, next); if (filter.value !== state.query) filter.value = state.query; source.onQuery?.(state.query); draw(); },
     get query() { return state.query; },
-    dispose() { clearInterval(timer); removeEventListener('resize', onResize); },
+    dispose() { clearInterval(timer); removeEventListener('resize', onResize); trendMotion.removeEventListener('change', onResize); stopTrendMotion(); },
   };
 }
 
