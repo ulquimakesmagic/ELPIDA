@@ -818,6 +818,10 @@ dialog{max-height:calc(100dvh - 32px);overflow-y:auto;overscroll-behavior:contai
 
 /* Swap page (20 Nov 2026): one card, the same boxes as the token page's swap panel. */
 .swap-page { max-width: 520px; margin: 0 auto; display: grid; gap: 16px; }
+.swap-mode { display: flex; flex-wrap: wrap; gap: 8px; }
+.swap-mode a[aria-current="page"] { color: var(--accent-text); border-color: var(--accent-line); background: var(--accent-tint); }
+.bridge-links { display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: 13px; }
+.bridge-links:empty { display: none; }
 .swap-card { display: grid; gap: 10px; padding: 16px; }
 .swap-card .pay-box, .swap-card .receive { display: grid; gap: 8px; border: .67px solid var(--line-soft); border-radius: var(--r-tile, 14px); background: var(--panel-2); padding: 12px 14px; }
 .swap-card .swap-card-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }

@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { Interface, keccak256, solidityPacked } from 'ethers';
 import { createSwap, swapTokens, KYBER_ROUTER, KYBER_CHAINS, NATIVE } from '../apps/api/swap.mjs';
 import './helpers/browser-modules.mjs';
 
@@ -18,6 +19,40 @@ test('tokens: native, USDC and the verified stocks; only Kyber chains', () => {
   const arbitrum = { ...base, key: 'arbitrum-mainnet', chainId: 42161, payoutStable: { ...base.payoutStable, address: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831' } };
   assert.equal(KYBER_CHAINS[arbitrum.key], 'arbitrum');
   assert.deepEqual(swapTokens(arbitrum).map(t => t.symbol), ['ETH', 'USDC']);
+  for (const [chain, usdc] of [['hyperevm', '0xb88339CB7199b77E23DB6E890353E22632Ba630f'], ['elysium', '0xb47c4C8F73F009CC0C0d3f92B388d13E293F0B65']]) {
+    const net = { key: `${chain}-mainnet`, nativeCurrency: { symbol: 'HYPE' }, usd: { usdc } };
+    assert.equal(KYBER_CHAINS[net.key], chain);
+    assert.deepEqual(swapTokens(net).map(t => [t.symbol, t.address]), [['HYPE', NATIVE], ['USDC', usdc]]);
+  }
+});
+
+test('HYPE bridge prepares a native deposit to the verified Inbox and reserves source gas', async () => {
+  const { quoteHypeDeposit, ELYSIUM_INBOX } = await import('../apps/web/hype-bridge.mjs');
+  const from = '0x' + '1'.repeat(40);
+  const provider = { getCode: async () => '0x', getBalance: async () => 1000n,
+    getFeeData: async () => ({ maxFeePerGas: 3n }), estimateGas: async () => 100n };
+  const quote = await quoteHypeDeposit(provider, from, 600n);
+  assert.deepEqual(quote, { transaction: { from, to: ELYSIUM_INBOX, data: '0x439370b1', chainId: 999, value: 600n }, gasFee: 300n });
+  await assert.rejects(quoteHypeDeposit(provider, from, 750n), /cover the transfer and gas/);
+  await assert.rejects(quoteHypeDeposit({ ...provider, getCode: async () => '0xef0100' }, from, 600n), /smart-account delegation/);
+});
+
+test('HYPE bridge matches a native deposit receipt to its verified Elysium transaction', async () => {
+  const { elysiumDepositHash, ELYSIUM_INBOX } = await import('../apps/web/hype-bridge.mjs');
+  const abi = new Interface([
+    'event InboxMessageDelivered(uint256 indexed messageNum, bytes data)',
+    'event MessageDelivered(uint256 indexed messageIndex, bytes32 indexed beforeInboxAcc, address inbox, uint8 kind, address sender, bytes32 messageDataHash, uint256 baseFeeL1, uint64 timestamp)',
+  ]);
+  // Deposit values from a successful canonical bridge transaction.
+  const account = '0x9c99387c63a5d893d3bde9c71cf2fe2b1191f08e', amount = 10n ** 16n, message = 2665968n;
+  const payload = solidityPacked(['address', 'uint256'], [account, amount]);
+  const inbox = { address: ELYSIUM_INBOX, ...abi.encodeEventLog('InboxMessageDelivered', [message, payload]) };
+  const bridge = { address: '0x503d572157113faaad4dbed2647bb10b949216b6',
+    ...abi.encodeEventLog('MessageDelivered', [message, '0x' + '0'.repeat(64), ELYSIUM_INBOX, 12,
+      '0xadaa387c63a5d893d3bde9c71cf2fe2b1192019f', keccak256(payload), 0, 0]) };
+  assert.equal(elysiumDepositHash({ logs: [bridge, inbox] }, account, amount), '0x734937f057806c23bc5e1d61c5be074e2371a3ef2d6eb009baeaa1b06d2a1496');
+  assert.throws(() => elysiumDepositHash({ logs: [bridge, inbox] }, account, amount + 1n), /could not be matched/);
+  assert.throws(() => elysiumDepositHash({ logs: [bridge] }, account, amount), /could not be matched/);
 });
 
 test('quote and build: offered tokens only, Kyber router only, slippage bounds', async () => {

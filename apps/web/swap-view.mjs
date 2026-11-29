@@ -5,6 +5,7 @@
 import { Contract, parseUnits, formatUnits } from '/vendor/ethers.js';
 import { h, icon, callout, number, errorText, toast } from './ui.mjs';
 import { chainLabel } from './chain-ui.mjs';
+import { renderHypeBridge } from './hype-bridge.mjs';
 import { stockPicker, loadStockCatalog } from './stock-picker.mjs';
 import { stockRegionOff } from '/pairs.mjs';
 
@@ -32,18 +33,29 @@ export function toUnits(text, decimals) {
   try { const v = parseUnits(s.replace(/\.$/, ''), decimals); return v > 0n ? v : null; } catch { return null; }
 }
 
-export function renderSwap(ctx) {
+export function renderSwap(ctx, { bridge = false } = {}) {
   const root = h('section.swap-page', { 'aria-label': 'Swap' });
   const net = ctx.wallet?.net, key = net?.key;
-  const head = h('div.page-head', h('div', h('h1', 'Swap'), h('p.muted', 'Convert between assets available on the selected network.')),
-    ctx.mode !== 'local' && net?.mainnet ? chainLabel(key, net.name) : null);
+  const hyper = ctx.networkByKey?.('hyperevm-mainnet'), elysium = ctx.networkByKey?.('elysium-mainnet');
+  const bridgeAvailable = !!(hyper?.mainnet && elysium?.mainnet);
+  const head = h('div.page-head', h('div', h('h1', bridge ? 'Bridge HYPE' : 'Swap'),
+    h('p.muted', bridge ? 'Move HYPE from HyperEVM to Elysium.' : 'Convert between assets available on the selected network.')),
+    !bridge && ctx.mode !== 'local' && net?.mainnet ? chainLabel(key, net.name) : null);
+  root.append(head);
+  if (bridgeAvailable) root.append(h('nav.swap-mode', { 'aria-label': 'Swap or bridge' },
+    h('a.btn.btn-secondary', { href: '#/swap', 'aria-current': bridge ? null : 'page' }, 'Swap'),
+    h('a.btn.btn-secondary', { href: '#/swap?tab=bridge', 'aria-current': bridge ? 'page' : null }, 'Bridge HYPE')));
+  if (bridge) {
+    root.append(bridgeAvailable ? renderHypeBridge(ctx, hyper, elysium) : callout('', 'info', 'The Elysium HYPE bridge is unavailable here.'));
+    return { root };
+  }
   if (ctx.mode === 'local' || !net?.mainnet || net.kind === 'solana') {
-    root.append(head, callout('', 'info', 'Swap works on mainnet networks. Choose one with the network menu.'));
+    root.append(callout('', 'info', 'Swap works on mainnet networks. Choose one with the network menu.'));
     return { root };
   }
   const body = h('div.swap-body', h('p.muted', 'Loading the assets on this network…'));
-  root.append(head, body);
-  let tokens = [], feeBps = 0, from = null, to = null, amount = '', slippage = 100, quote = null, quoteFor = '', busy = false, timer = null, balances = {};
+  root.append(body);
+  let tokens = [], feeBps = 0, from = null, to = null, amount = '', slippage = 100, quote = null, quoteFor = null, busy = false, timer = null, balances = {};
 
   const balanceText = t => balances[t.address] == null ? '' : `Balance: ${number(Number(formatUnits(balances[t.address], t.decimals)), 6)} ${t.symbol}`;
   // The two assets on screen first, then the native coin, USDC and launch stocks a few at a time: reading all 476 BNB Chain
@@ -66,16 +78,25 @@ export function renderSwap(ctx) {
   const blocked = () => (from?.kind === 'xstock' || to?.kind === 'xstock') ? stockRegionOff() : null;
   const picker = (sel, onPick, label) => stockPicker({ assets: tokens.map(t => ({ ...t, id: t.address })), selectedId: sel?.address, label, noun: 'asset', emptyText: 'No asset matches.', onSelect: a => onPick(tokens.find(t => same(t.address, a.address))) });
 
+  function discardQuote() {
+    clearTimeout(timer);
+    quote = null;
+    quoteFor = null;
+  }
+
   function requestQuote() {
-    clearTimeout(timer); quote = null;
+    discardQuote();
     const units = from ? toUnits(amount, from.decimals) : null;
     if (!units || !to || blocked()) { update(); return; }
-    const want = `${from.address}:${to.address}:${units}`; quoteFor = want; update();
+    const want = { tokenIn: from.address, tokenOut: to.address, units }; quoteFor = want; update();
     timer = setTimeout(async () => {
       try {
-        const r = await fetch(`/api/public/swap/quote?network=${encodeURIComponent(key)}&tokenIn=${from.address}&tokenOut=${to.address}&amountIn=${units}`);
+        const r = await fetch(`/api/public/swap/quote?network=${encodeURIComponent(key)}&tokenIn=${want.tokenIn}&tokenOut=${want.tokenOut}&amountIn=${want.units}`);
         const d = await r.json(); if (quoteFor !== want) return;
-        quote = r.ok ? { ...d, units } : { error: d.error ?? 'No route right now.' };
+        const route = d.routeSummary;
+        const matched = route && same(route.tokenIn, want.tokenIn) && same(route.tokenOut, want.tokenOut)
+          && String(route.amountIn) === String(want.units) && /^\d+$/.test(String(d.amountOut)) && BigInt(d.amountOut) > 0n;
+        quote = r.ok && matched ? { ...d, units } : { error: d.error ?? 'No route right now.' };
       } catch { if (quoteFor === want) quote = { error: 'Swap routing is unavailable right now.' }; }
       update();
     }, 450);
@@ -83,22 +104,38 @@ export function renderSwap(ctx) {
 
   async function execute(button, error) {
     if (busy || !quote?.routeSummary) return;
+    const w = ctx.wallet, address = w.address, signer = w.signer, current = quote, slippageBps = slippage;
+    const input = from, output = to, displayAmount = amount, units = current.units;
+    const ensureCurrent = () => {
+      if (!root.isConnected || ctx.wallet !== w || w.net.key !== key || w.signer !== signer || !same(w.address, address) || quote !== current || slippage !== slippageBps) {
+        throw new Error('Your swap changed. Review the new quote and try again.');
+      }
+    };
     busy = true; button.disabled = true; error.textContent = '';
     try {
-      const w = ctx.wallet; await w.checkNetwork();
-      const units = quote.units;
-      if (!same(from.address, NATIVE)) {
-        const token = new Contract(from.address, ERC20, w.signer);
-        if ((await token.allowance(w.address, KYBER_ROUTER)) < units) { button.textContent = `Approve ${from.symbol}…`; await (await token.approve(KYBER_ROUTER, units)).wait(); }
+      await w.checkNetwork();
+      ensureCurrent();
+      if (!same(input.address, NATIVE)) {
+        const token = new Contract(input.address, ERC20, signer);
+        if ((await token.allowance(address, KYBER_ROUTER)) < units) {
+          ensureCurrent();
+          button.textContent = `Approve ${input.symbol}…`;
+          await (await token.approve(KYBER_ROUTER, units)).wait();
+        }
       }
-      button.textContent = 'Confirm the swap in your wallet…';
-      const tx = await ctx.api('swap/build', { network: key, routeSummary: quote.routeSummary, sender: w.address, slippageBps: slippage });
+      ensureCurrent();
+      const tx = await ctx.api('swap/build', { network: key, routeSummary: current.routeSummary, sender: address, slippageBps });
       if (!same(tx.to, KYBER_ROUTER)) throw new Error('Unexpected swap router; nothing was sent.');
-      const sent = await w.signer.sendTransaction({ to: KYBER_ROUTER, data: tx.data, value: BigInt(tx.value ?? '0') });
+      const value = BigInt(tx.value ?? '0');
+      if (value !== (same(input.address, NATIVE) ? units : 0n)) throw new Error('The swap amount changed. Get a new quote.');
+      await w.checkNetwork();
+      ensureCurrent();
+      button.textContent = 'Confirm the swap in your wallet…';
+      const sent = await signer.sendTransaction({ to: KYBER_ROUTER, data: tx.data, value, chainId: net.chainId });
       button.textContent = 'Waiting for confirmation…';
       await sent.wait();
-      toast(`Swapped ${amount} ${from.symbol} for ${to.symbol}.`, { kind: 'success', link: w.txUrl ? { href: w.txUrl(sent.hash), label: 'View transaction' } : undefined });
-      amount = ''; quote = null; await loadBalances();
+      toast(`Swapped ${displayAmount} ${input.symbol} for ${output.symbol}.`, { kind: 'success', link: { href: `${net.explorer}/tx/${sent.hash}`, label: 'View transaction' } });
+      amount = ''; discardQuote(); await loadBalances();
     } catch (e) { error.textContent = errorText(e); }
     finally { busy = false; button.textContent = ''; draw(); }
   }
@@ -120,7 +157,7 @@ export function renderSwap(ctx) {
     if (!tokens.length) return;
     const connected = !!ctx.wallet?.address;
     const input = h('input.input.swap-amount', { inputmode: 'decimal', placeholder: '0.00', value: amount, 'aria-label': `Amount of ${from.symbol} to swap`, on: { input: e => { amount = e.target.value.replace(',', '.'); requestQuote(); } } });
-    const flip = h('button.btn.btn-ghost.btn-sm.swap-flip', { type: 'button', 'aria-label': 'Swap direction', on: { click: () => { [from, to] = [to, from]; amount = ''; quote = null; draw(); } } }, icon('arrow-down-up', 'icon-sm'));
+    const flip = h('button.btn.btn-ghost.btn-sm.swap-flip', { type: 'button', 'aria-label': 'Swap direction', on: { click: () => { [from, to] = [to, from]; amount = ''; discardQuote(); draw(); } } }, icon('arrow-down-up', 'icon-sm'));
     const setPortion = pct => {
       const bal = balances[from.address]; if (bal == null) return;
       const units = portionOf(bal, pct, { native: same(from.address, NATIVE), reserve: GAS_RESERVE[key] ?? 1_000_000_000_000_000n });
@@ -137,7 +174,7 @@ export function renderSwap(ctx) {
     const hint = h('span.hint', balanceText(from));
     els = { out: outEl, error, button, gas, gasValue, hint, portions };
     body.replaceChildren(h('div.swap-card.tk-card',
-      h('div.pay-box', h('div.swap-card-top', h('label', 'You pay'), hint), h('div.pay-input', input), portions, picker(from, t => { if (same(t.address, to.address)) to = from; from = t; amount = ''; quote = null; draw(); pickBalance(t); }, 'Pay with')),
+      h('div.pay-box', h('div.swap-card-top', h('label', 'You pay'), hint), h('div.pay-input', input), portions, picker(from, t => { if (same(t.address, to.address)) to = from; from = t; amount = ''; discardQuote(); draw(); pickBalance(t); }, 'Pay with')),
       h('div.swap-direction', flip),
       h('div.receive', h('div.swap-card-top', h('span', 'You receive'), h('span.hint', 'Estimated')), h('div.swap-receive-row', outEl), picker(to, t => { if (same(t.address, from.address)) from = to; to = t; quote = null; requestQuote(); pickBalance(t); }, 'Receive')),
       h('div.trade-meta', h('span', 'Slippage'), h('div.segmented', SLIPPAGES.map(b => h('button', { type: 'button', 'aria-pressed': String(b === slippage), on: { click: () => { slippage = b; draw(); } } }, `${b / 100}%`)))),
