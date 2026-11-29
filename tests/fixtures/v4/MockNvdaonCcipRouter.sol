@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import {NvdaonCcip, INvdaonCcipReceiver, INvdaonCcipRouter} from "../../contracts/evm/v2/ElpidaNvdaonUsdRelay.sol";
+import {NvdaonCcip, INvdaonCcipReceiver, INvdaonCcipRouter} from "../../../contracts/evm/v2/ElpidaNvdaonUsdRelay.sol";
 
 contract MockNvdaonCcipRouter is INvdaonCcipRouter {
     uint256 public constant FEE = 1e14;
