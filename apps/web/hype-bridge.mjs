@@ -1,5 +1,5 @@
 import { FetchRequest, Interface, JsonRpcProvider, concat, encodeRlp, formatEther, keccak256, parseEther, stripZerosLeft, toBeHex } from '/vendor/ethers.js';
-import { h, icon, errorText, short } from './ui.mjs';
+import { h, icon, errorText, short, storage } from './ui.mjs';
 import { chainLabel } from './chain-ui.mjs';
 
 // Elysium's canonical native-token deposit contracts on HyperEVM.
@@ -53,12 +53,36 @@ function receiptProvider(net) {
   return new JsonRpcProvider(connection, net.chainId, { staticNetwork: true, batchMaxCount: 1 });
 }
 
-let latestDeposit = null;
+const bridgeDeposits = new Map();
+const addressPattern = /^0x[0-9a-f]{40}$/i;
+const hashPattern = /^0x[0-9a-f]{64}$/i;
+const depositPhases = new Set(['submitted', 'pending', 'delivered', 'failed', 'unknown']);
+const depositKey = address => `elpida:elysium-bridge:${address.toLowerCase()}`;
+const waitingForReceipt = deposit => deposit && (deposit.phase === 'submitted' || deposit.phase === 'pending');
+const SOURCE_WAIT_MS = 65_000;
+
+export function readHypeDeposit(address, session = storage) {
+  if (!addressPattern.test(address ?? '')) return null;
+  const key = depositKey(address);
+  const record = session.get(key) ?? bridgeDeposits.get(key);
+  if (!record || !addressPattern.test(record.address) || !same(record.address, address) || !hashPattern.test(record.hash)
+    || !depositPhases.has(record.phase) || typeof record.amount !== 'string' || !/^[1-9][0-9]{0,77}$/.test(record.amount)
+    || !Number.isSafeInteger(record.submittedAt) || record.submittedAt <= 0 || (record.childHash && !hashPattern.test(record.childHash))) return null;
+  if ((record.phase === 'pending' || record.phase === 'delivered') && !hashPattern.test(record.childHash)) return null;
+  return { ...record, amount: BigInt(record.amount) };
+}
+
+export function saveHypeDeposit(deposit, session = storage) {
+  const key = depositKey(deposit.address);
+  const record = { ...deposit, amount: deposit.amount.toString() };
+  bridgeDeposits.set(key, record);
+  session.set(key, record);
+}
 
 export function renderHypeBridge(ctx, source, destination) {
   const w = ctx.wallet;
-  const connected = !!w?.signer && !!w.address && w.net.key === source.key;
-  const address = connected ? w.address : null;
+  const address = addressPattern.test(w?.address ?? '') ? w.address : null;
+  const connected = !!w?.signer && !!address && w.net.key === source.key;
   const status = h('p.small.muted', { role: 'status' });
   const links = h('div.bridge-links');
   const error = h('p.error-text', { role: 'alert' });
@@ -68,9 +92,11 @@ export function renderHypeBridge(ctx, source, destination) {
   const received = h('strong', '—');
   const gas = h('strong', '—');
   const submit = h('button.btn.btn-block.btn-lg.btn-buy', { type: 'button', disabled: true }, 'Bridge HYPE');
-  let revision = 0, amount = null, quoteReady = false, sending = false, timer, sourceRpc, destinationRpc;
+  let latestDeposit = readHypeDeposit(address);
+  let revision = 0, amount = null, quoteReady = false, sending = false, timer, trackingTimer, sourceRpc, destinationRpc;
   const activeWallet = () => root.isConnected && ctx.wallet === w && w.net.key === source.key && same(w.address, address);
-  const blocked = () => !connected || sending || !quoteReady || latestDeposit?.phase === 'submitted';
+  const waitedForSource = d => Date.now() - d.submittedAt >= SOURCE_WAIT_MS;
+  const blocked = () => !connected || sending || !quoteReady || (latestDeposit?.phase === 'submitted' && !waitedForSource(latestDeposit));
   const updateButton = () => { submit.disabled = blocked(); };
   const explorerLink = (net, hash, label) => h('a', { href: `${net.explorer}/tx/${hash}`, target: '_blank', rel: 'noopener noreferrer' }, label);
 
@@ -78,41 +104,48 @@ export function renderHypeBridge(ctx, source, destination) {
     const d = latestDeposit;
     if (!d) return;
     const text = {
-      submitted: 'Submitted on HyperEVM. Waiting for confirmation.',
+      submitted: waitedForSource(d) ? 'Still waiting for HyperEVM confirmation. Check the source transaction below.' : 'Submitted on HyperEVM. Waiting for confirmation.',
       pending: 'Confirmed on HyperEVM. Waiting for delivery on Elysium.',
       delivered: `${formatEther(d.amount)} HYPE arrived on Elysium.`,
       failed: 'The HyperEVM transaction failed.',
       unknown: 'The source transaction is available below. Check the explorer for its status.',
     };
+    if (status.textContent === text[d.phase]) { updateButton(); return; }
     status.textContent = text[d.phase];
     links.replaceChildren(explorerLink(source, d.hash, 'View on HyperEVM'),
       ...(d.childHash ? [explorerLink(destination, d.childHash, 'View on Elysium')] : []));
     updateButton();
   }
 
-  async function trackDeposit(attempt = 0) {
-    const d = latestDeposit;
-    if (!root.isConnected || !d || !['submitted', 'pending'].includes(d.phase)) return;
+  async function trackDeposit(d) {
+    if (!root.isConnected || d !== latestDeposit || !waitingForReceipt(d)) return;
+    const next = { ...d };
     try {
       if (d.phase === 'submitted') {
         sourceRpc ??= receiptProvider(source);
         const receipt = await sourceRpc.send('eth_getTransactionReceipt', [d.hash]);
-        if (receipt?.status === '0x0') d.phase = 'failed';
+        if (receipt?.status === '0x0') next.phase = 'failed';
         if (receipt?.status === '0x1') {
-          try { d.childHash = elysiumDepositHash(receipt, d.address, d.amount); d.phase = 'pending'; }
-          catch { d.phase = 'unknown'; }
+          try { next.childHash = elysiumDepositHash(receipt, d.address, d.amount); next.phase = 'pending'; }
+          catch { next.phase = 'unknown'; }
         }
       }
-      if (d.phase === 'pending') {
+      if (next.phase === 'pending') {
         destinationRpc ??= receiptProvider(destination);
-        const receipt = await destinationRpc.send('eth_getTransactionReceipt', [d.childHash]);
-        if (receipt?.status === '0x1') d.phase = 'delivered';
+        const receipt = await destinationRpc.send('eth_getTransactionReceipt', [next.childHash]);
+        if (receipt?.status === '0x1') next.phase = 'delivered';
       }
     } catch { /* A temporary RPC failure cannot establish a transfer outcome. */ }
     if (!root.isConnected || d !== latestDeposit) return;
+    if (next.phase !== d.phase) {
+      latestDeposit = next;
+      saveHypeDeposit(next);
+    }
     drawDeposit();
-    if (['submitted', 'pending'].includes(d.phase) && attempt < 12) setTimeout(() => trackDeposit(attempt + 1), 5000);
-    else if (d.phase === 'submitted') { d.phase = 'unknown'; drawDeposit(); }
+    if (waitingForReceipt(next)) {
+      const tracked = latestDeposit;
+      trackingTimer = setTimeout(() => trackDeposit(tracked), waitedForSource(tracked) ? 15_000 : 5000);
+    }
   }
 
   amountInput.addEventListener('input', () => {
@@ -153,13 +186,15 @@ export function renderHypeBridge(ctx, source, destination) {
       await w.checkNetwork();
       if (!activeWallet()) throw new Error('Reconnect the original wallet on HyperEVM and try again.');
       const sent = await w.signer.sendTransaction(transaction);
-      latestDeposit = { hash: sent.hash, amount: value, address, phase: 'submitted' };
+      latestDeposit = { hash: sent.hash, amount: value, address, phase: 'submitted', submittedAt: Date.now() };
+      saveHypeDeposit(latestDeposit);
+      clearTimeout(trackingTimer);
       amountInput.value = '';
       received.textContent = '—';
       gas.textContent = '—';
       quoteReady = false;
       drawDeposit();
-      trackDeposit();
+      trackDeposit(latestDeposit);
     } catch (e) { error.textContent = errorText(e); }
     finally { sending = false; amountInput.disabled = !connected; submit.textContent = 'Bridge HYPE'; updateButton(); }
   });
@@ -173,6 +208,6 @@ export function renderHypeBridge(ctx, source, destination) {
     connected ? submit : ctx.walletButtons(source, { onError: e => { error.textContent = errorText(e); } }),
     error, status, links);
   drawDeposit();
-  if (latestDeposit) queueMicrotask(() => trackDeposit());
+  if (waitingForReceipt(latestDeposit)) queueMicrotask(() => trackDeposit(latestDeposit));
   return root;
 }

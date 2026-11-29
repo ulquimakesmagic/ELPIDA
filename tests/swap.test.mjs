@@ -55,6 +55,29 @@ test('HYPE bridge matches a native deposit receipt to its verified Elysium trans
   assert.throws(() => elysiumDepositHash({ logs: [bridge] }, account, amount), /could not be matched/);
 });
 
+test('HYPE bridge restores the last transfer for the matching wallet after a reload', async () => {
+  const { saveHypeDeposit } = await import('../apps/web/hype-bridge.mjs');
+  const records = new Map();
+  const session = {
+    get: key => records.has(key) ? JSON.parse(records.get(key)) : null,
+    set: (key, value) => records.set(key, JSON.stringify(value)),
+  };
+  const account = '0x' + 'a'.repeat(40), different = '0x' + 'b'.repeat(40);
+  const first = { hash: '0x' + '1'.repeat(64), address: account, amount: 10n ** 16n, phase: 'submitted', submittedAt: 1000 };
+  saveHypeDeposit(first, session);
+  const { readHypeDeposit } = await import('../apps/web/hype-bridge.mjs?test-restored-session');
+  assert.deepEqual(readHypeDeposit('0x' + 'A'.repeat(40), session), first);
+  assert.equal(readHypeDeposit(different, session), null);
+  assert.equal(readHypeDeposit(null, session), null);
+
+  const pending = { ...first, phase: 'pending', childHash: '0x' + '2'.repeat(64) };
+  saveHypeDeposit(pending, session);
+  assert.deepEqual(readHypeDeposit(account, session), pending);
+  const [key] = records.keys();
+  session.set(key, { ...pending, amount: pending.amount.toString(), childHash: 'invalid' });
+  assert.equal(readHypeDeposit(account, session), null);
+});
+
 test('quote and build: offered tokens only, Kyber router only, slippage bounds', async () => {
   const calls = [];
   const fetchImpl = async (url, init) => { calls.push({ url, init });
