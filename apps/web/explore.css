@@ -35,7 +35,7 @@
 @container trend (max-width: 1000px) { .trend-track { grid-auto-columns: calc((100% - 3 * 14px) / 4); } }
 @container trend (max-width: 900px) { .trend-track { grid-auto-columns: calc((100% - 2 * 14px) / 3); } }
 @container trend (max-width: 640px) { .trend-track { grid-auto-columns: calc((100% - 14px) / 2.2); } }
-@container trend (max-width: 440px) { .trend-track { grid-auto-columns: calc((100% - 14px) / 1.4); } }
+@container trend (max-width: 440px) { .trend-track { grid-auto-columns: calc(100% - 36px); } }
 .trend-item { scroll-snap-align: start; min-width: 0; display: flex; }
 .trend-card { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--panel); border: .67px solid var(--line);
   border-radius: 20px; overflow: hidden; box-shadow: var(--shadow-card); transition: transform 220ms var(--ease), border-color 220ms var(--ease); }
@@ -327,6 +327,8 @@
 }
 @media (max-width: 600px) {
   .view-all { display: none; }
+  .trending .round-button { min-width: 44px; min-height: 44px; }
+  .trending .scroll-fade:is([data-fade-start], [data-fade-end]) > ol { -webkit-mask-image: none; mask-image: none; }
   .chip-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 }
 @media (max-width: 420px) {
