@@ -10,7 +10,26 @@ HyperSwap v3 is the verified route for the payout rehearsal below. The router an
 
 The first HyperEVM mainnet smoke test runs on the live site at Malik's direction. The [Safe wiring batch](https://hyperevmscan.io/tx/0x33ccdb9fd6f1bd2fd24fea1a7b125bbb06df9bfdd125cacd4b138bdbec52b94f) executed and all seven deployment checks passed. Configure `ELPIDA_RPC_999` and `ELPIDA_INDEX_RPC_999` on Oracle before merging the verified record.
 
-Once the public indexer catches up, launch a native HYPE pair, buy, and sell through the live site. Stock-pair approval for Ondo on HyperEVM and the USDC distribution rollout follow their own checks. See the [stock rollout scope](claude/STOCK-PAIRS-NEW-CHAINS-2026-11-26.md).
+On 29 November, SPIDERMAN completed the first native HYPE smoke test on the live site. The [launch and 0.05 HYPE first buy](https://hyperevmscan.io/tx/0x18849d80662c42aeed41d309b0eb1a697cc34df3f4ace7ce455f09d11c4c052f), [standalone 0.02 HYPE buy](https://hyperevmscan.io/tx/0x98bedd98d9e418fecd8e3bc794e216d8bc61c4afd7d49d5125aed3fff285921c), and [standalone sell](https://hyperevmscan.io/tx/0xef4d821b4066e7940c3716a4b63ebbeecc653f4dfdd3a706fc7f3e41b8707d39) all settled in the same Uniswap v4 pool and appeared in the public index. The sell returned 0.03413335754484509 HYPE before network gas. Stock pairs and USDC rewards have separate release checks.
+
+## Tokenized stock custody rehearsal
+
+An Anvil fork of HyperEVM block `52553770` (`0x9bdc8c25837d163e9ba32e626d91fba8b4e5fabd12276f22902264a621abdc8d`) exercised the deployed V2.3 factory, hook, router and PoolManager using Ondo's canonical [NVDAon](https://hyperevmscan.io/token/0xB989ad9b91886b1Aaed8DaADb26F028b29b40945). NVDAon reported a total supply of 3.911598 on HyperEVM at the fork block, and its issuer pause was off. SPYon reported a total supply of 0.000043, so the test used NVDAon. An existing NVDAon holder transferred 0.1 tokens to each test wallet through the unchanged issuer contract.
+
+The fork impersonated the treasury for quote approval and used a **synthetic $150 price** with a 900-second expiry. The factory computed a virtual quote of 166.666666666666666667 NVDAon. The completed checks cover the following operations.
+
+| Operation | Fork result | Gas |
+|---|---|---:|
+| Stock-paired launch | 0.05 NVDAon bought 370,126.924863 launched tokens | 1,365,466 |
+| Standalone buy | 0.02 NVDAon bought 147,989.396542 launched tokens | 227,799 |
+| Standalone sell | 73,994.698271 launched tokens returned 0.009752140026 NVDAon | 199,012 |
+| Fee payouts | 0.000299533443 NVDAon to the creator, 0.000499222405 to the trader vault and 0.000199688962 to the treasury | 308,893 |
+
+The router and factory held zero NVDAon after the sell, the fee ledgers cleared after payout, the V2 indexer matched all three trades, and the factory rejected the expired synthetic quote. A separate read of the public factory confirmed the live NVDAon quote remains unapproved.
+
+The fork verifies custody and settlement. A live pilot still needs a verified USD price for NVDAon, issuer eligibility checks, and a rehearsed acquisition and exit route at the intended order sizes. HyperFlow found no NVDAon route at the sampled sizes. KyberSwap, which Elpida uses for HyperEVM conversion, quoted about 0.004882 NVDAon for 0.02 HYPE and about 0.033773 HYPE for 0.01 NVDAon. Its 0.1 HYPE and 1 HYPE buy probes both returned no route. These live quotes indicate limited capacity in the sampled routes and were not executed.
+
+The live Safe approval and stock-list publication follow those checks. See the [stock rollout scope](claude/STOCK-PAIRS-NEW-CHAINS-2026-11-26.md), [KyberSwap network support](https://docs.kyberswap.com/getting-started/supported-exchanges-and-networks), and [Ondo's HyperEVM announcement](https://ondo.finance/blog/tokenized-stocks-bridged-to-hyperliquid).
 
 ## Trader airdrop in USDC
 
