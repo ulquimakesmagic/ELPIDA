@@ -56,9 +56,9 @@
 }
 
 /* Network cards on the create page: each chain with its own icon. */
-.network-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 8px; }
-.network-card { display: grid; justify-items: center; align-content: center; gap: 6px; min-height: 92px; padding: 12px 8px; border-radius: var(--r-tile, 16px); border: .67px solid var(--line-soft); background: var(--panel-2); color: var(--ink-2); font: 500 13px/1.2 var(--font-sans); text-align: center; cursor: pointer; transition: border-color .15s, background-color .15s; }
-.network-card .asset-icon, .network-card .icon { width: 30px; height: 30px; border-radius: 50%; }
+.network-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: 8px; }
+.network-card { display: grid; justify-items: center; align-content: center; gap: 5px; min-height: 78px; padding: 9px 6px; border-radius: var(--r-tile, 16px); border: .67px solid var(--line-soft); background: var(--panel-2); color: var(--ink-2); font: 500 13px/1.2 var(--font-sans); text-align: center; cursor: pointer; transition: border-color .15s, background-color .15s; }
+.network-card .asset-icon, .network-card .icon { width: 24px; height: 24px; border-radius: 50%; }
 .network-card small { color: var(--muted); font-size: 11px; }
 .network-card:hover:not(:disabled) { border-color: var(--line-strong, var(--line)); color: var(--ink); }
 .network-card[aria-checked=true] { border-color: var(--accent-line); background: var(--accent-tint); color: var(--ink); font-weight: 600; }
