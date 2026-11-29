@@ -31,6 +31,16 @@ The fork verifies custody and settlement. A live pilot still needs a verified US
 
 The live Safe approval and stock-list publication follow those checks. See the [stock rollout scope](claude/STOCK-PAIRS-NEW-CHAINS-2026-11-26.md), [KyberSwap network support](https://docs.kyberswap.com/getting-started/supported-exchanges-and-networks), and [Ondo's HyperEVM announcement](https://ondo.finance/blog/tokenized-stocks-bridged-to-hyperliquid).
 
+### NVDAon price relay preflight
+
+On 29 November 2026, the [Elpida BNB Chain adapter](../config/stocks/bnb-mainnet.json) returned `150.26229589 USD` per NVDAon at BNB block `136450679` for source round `36893488147419113416`. The source observation was about 22 hours old, within the configured four-day price window. The adapter reads the NVIDIA share price and the issuer's current shares per token, and reverts when Ondo pauses the asset. Ondo lists NVDAon as bridgeable from BNB Chain to HyperEVM. [Ondo bridge announcement](https://ondo.finance/blog/tokenized-stocks-bridged-to-hyperliquid)
+
+The BNB CCIP router at `0x34B03Cb9086d7D758AC55af71584F81A598759FE` reported support for HyperEVM selector `2442541497099098535`. At HyperEVM block `52572781`, the CCIP router at `0x13b3332b66389B1467CA6eBd6fa79775CCeF65ec` listed the v2 off-ramp `0x99bF17A320a981710F9b53C0c0b27219c1121d8d` for BNB selector `11344663589394136015`. A read-only quote for a 192-byte data message was `0.000199332384741919 BNB` before source transaction gas. [BNB CCIP directory](https://docs.chain.link/ccip/directory/mainnet/chain/bsc-mainnet) · [HyperEVM CCIP directory](https://docs.chain.link/ccip/directory/mainnet/chain/hyperliquid-mainnet)
+
+A historical data-only message from the same lane had successful receipts at both ends, with the same message ID in the BNB on-ramp and HyperEVM v2 off-ramp logs. The observed interval was 565 seconds. The receipt belongs to another application. Elpida's price delivery still needs a rehearsal. [CCIP message](https://ccip.chain.link/msg/0x71fbdb5a5c6b2818602ebf1ea9b7b27f7edae750da6e024196324d042efb0882) · [BNB receipt](https://bscscan.com/tx/0x5fb386452a3aa98b0c718c8b0cf644a4c92c6cd3ff59519f3f6a9483990f2e86) · [HyperEVM receipt](https://hyperevmscan.io/tx/0xa09d411064daac2097729a833c085511706baa2ceaec3c0ec850cc7d146f8c89)
+
+The relay rehearsal needs to check that the issuer's token units match across chains, authenticate the CCIP router, source chain and publisher, and reject late or out-of-order observations. Track the source price timestamp and the time of the issuer status check independently. A new check can report a pause or an adjusted multiplier while the underlying price round stays the same. The HyperEVM feed needs to expire when either check is too old. The acquisition and exit route checks still apply before enabling the stock pair.
+
 ## Trader airdrop in USDC
 
 On 29 November 2026, the read-only preflight passed at HyperEVM block `52548828`. The HyperSwap v3 0.3% WHYPE/USDC pool `0xe712D505572b3f84C1B4deB99E1BeAb9dd0E23c9` quoted `6.164857 USDC` for `0.1 HYPE`, `61.647098 USDC` for `1 HYPE` and `6,148.573097 USDC` for `100 HYPE`. The existing rewards distributor and its keeper both held zero HYPE at that block.
