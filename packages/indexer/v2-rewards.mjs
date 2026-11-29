@@ -29,10 +29,11 @@ const DAY = 86_400;
 /** RPC refusals that mean "ask for fewer blocks": range caps, oversized responses, too many results. */
 export const RANGE_LIMIT = /range|too large|413|too many|limit exceeded|query returned more than|block range|exceed/i;
 const rpcMessage = e => [e?.message, e?.info?.responseBody, e?.error?.message, e?.shortMessage].filter(Boolean).join(' ');
+const rewardsRateLimited = error => /\b429\b|monthly capacity|too many requests|rate.?limit|quota/i.test(rpcMessage(error));
 
 /** Rewards status and logs use fixed messages because provider errors can contain private RPC credentials. */
 export function rewardsSyncError(error) {
-  if (/\b429\b|monthly capacity|too many requests|rate.?limit/i.test(rpcMessage(error))) {
+  if (rewardsRateLimited(error)) {
     return 'Rewards RPC rate limited or out of quota; retrying.';
   }
   return 'Rewards indexing unavailable; retrying.';
@@ -96,7 +97,7 @@ export class V2RewardsIndexer {
         if (refused) {
           // Public RPCs cap eth_getLogs ranges (Base Sepolia: 200 blocks, sometimes less). Halve and retry the range.
           // The refused size becomes the ceiling for this RPC, so the batch does not keep growing back into the cap.
-          if (this.batchSize > 1 && RANGE_LIMIT.test(rpcMessage(refused))) { this.batchSize = Math.max(1, Math.floor(this.batchSize / 2)); this.maxBatch = this.batchSize; this.streak = 0; continue; }
+          if (this.batchSize > 1 && !rewardsRateLimited(refused) && RANGE_LIMIT.test(rpcMessage(refused))) { this.batchSize = Math.max(1, Math.floor(this.batchSize / 2)); this.maxBatch = this.batchSize; this.streak = 0; continue; }
           throw refused;
         }
         if (this.onProgress && batches >= 50) { batches = 0; await this.onProgress(this); }

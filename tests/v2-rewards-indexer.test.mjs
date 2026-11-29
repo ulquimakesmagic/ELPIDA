@@ -22,7 +22,11 @@ test('rewards responses and logs keep RPC credentials private when a sync fails'
     key: 'base-mainnet', name: 'Base', mainnet: true, rpcUrl: privateUrl, nativeCurrency: { symbol: 'ETH' },
     v2: { shared: { hook: '0x' + '1'.repeat(40), block: 1 } },
   };
-  const provider = { send: async () => { throw quotaError; } };
+  let logRequests = 0;
+  const provider = {
+    send: async () => '0x1000',
+    getLogs: async () => { logRequests++; throw quotaError; },
+  };
   const evm = new V2RewardsService({ networks: [net], providerFactory: () => provider, log: message => logs.push(message), oracles: {} }).start();
   t.after(() => evm.stop());
 
@@ -42,6 +46,9 @@ test('rewards responses and logs keep RPC credentials private when a sync fails'
   const evmStatus = evm.summary().chains[0].status;
   const solanaStatus = solana.summary().status;
   assert.equal(evmStatus.error, safeMessage);
+  assert.equal(logRequests, 4, 'quota errors stop the sync after its first set of requests');
+  assert.equal(evm.entries[0].index.batchSize, 100, 'quota errors do not reduce the next scan range');
+  assert.equal(evmStatus.nextBlock, 1);
   assert.equal(solanaStatus.error, safeMessage);
   assert.equal(evmStatus.lastSync, null);
   assert.ok(solanaStatus.lastSync, 'a failed refresh preserves the last successful sync');
@@ -131,14 +138,23 @@ test('vault sizes by day, rounds, countdown and flywheel burns match the chain',
   assert.deepEqual(again, first);
 });
 
-test('the public service: hidden without a pinned V2 deployment, live with one, mainnets read through the private RPC', async t => {
+test('the public service: hidden without a pinned V2 deployment, live with one, prefers mainnet index RPCs', async t => {
   assert.deepEqual(new V2RewardsService({ networks: [{ key: 'base-sepolia', v4: {} }] }).summary(), { deployed: false, chains: [] });
   const f = await v2Fixture(t, { vaults: true }), { airdrop, holder, flywheel } = f.contracts;
   const shared = { hook: f.hook.target, airdrop: airdrop.target, holder: holder.target, flywheel: flywheel.target, block: 0 };
   const net = { key: 'base-sepolia', name: 'Base Sepolia', rpcUrl: 'local', explorer: 'https://sepolia.basescan.org', nativeCurrency: { symbol: 'ETH' }, v2: { shared } };
-  // Mainnets since 22 Nov 2026 (the mainnet analytics page hid its rewards section): the server's private RPC first.
-  const rpcs = [], main = new V2RewardsService({ networks: [{ ...net, key: 'base-mainnet', chainId: 8453, mainnet: true, rpcUrl: 'https://mainnet.base.org' }], env: { ELPIDA_RPC_8453: 'https://private.example/rpc' }, providerFactory: rpc => { rpcs.push(rpc); return f.provider; }, log: () => {} });
-  assert.equal(main.deployed, true); assert.deepEqual(rpcs, ['https://private.example/rpc']); assert.deepEqual(main.entries[0].rpcs, ['https://private.example/rpc', 'https://mainnet.base.org']);
+  const rpcs = [], main = new V2RewardsService({
+    networks: [{ ...net, key: 'base-mainnet', chainId: 8453, mainnet: true, rpcUrl: 'https://mainnet.base.org' }],
+    env: {
+      ELPIDA_INDEX_RPC_8453: ' https://index.example/rpc, http://ignored.example/rpc, https://backup.example/rpc ',
+      ELPIDA_RPC_8453: 'https://private.example/rpc',
+    },
+    providerFactory: rpc => { rpcs.push(rpc); return f.provider; },
+    log: () => {},
+  });
+  assert.equal(main.deployed, true);
+  assert.deepEqual(rpcs, ['https://index.example/rpc']);
+  assert.deepEqual(main.entries[0].rpcs, ['https://index.example/rpc', 'https://backup.example/rpc', 'https://private.example/rpc', 'https://mainnet.base.org']);
   assert.equal(main.summary().chains[0].mainnet, true); assert.equal(main.summary().chains[0].testnet, false);
   const service = new V2RewardsService({ networks: [net], providerFactory: () => f.provider, log: () => {} });
   const l = await launchV2(f);

@@ -9,7 +9,7 @@ import { V2_MODEL } from '../../packages/core/v2-economics.mjs';
 import { normalizeMetadata } from '../web/metadata.mjs';
 import { isDexModel, MODEL_VERSIONS } from '../../packages/core/curve-model.mjs';
 import { testnetDexes } from '../../packages/core/uniswap.mjs';
-import { serverRpcUrls } from '../../packages/core/mainnets.mjs';
+import { configuredIndexRpcUrls, serverRpcUrls } from '../../packages/core/mainnets.mjs';
 import { RotatingRpcProvider } from './rotating-provider.mjs';
 
 // A read-only worker per configured deployment. Never accepts user RPCs or private keys.
@@ -58,7 +58,7 @@ export class PublicIndexer {
       // ELPIDA_INDEX_RPC_<chainId> (comma-separated) is for the indexer alone: its log scans need wide block ranges,
       // which free plans such as Alchemy's (10 blocks per eth_getLogs) refuse, while the keeper and prices keep
       // ELPIDA_RPC_<chainId>. Otherwise an operator override is used alone, else the network's RPC and its fallbacks.
-      const indexRpcs=String(process.env['ELPIDA_INDEX_RPC_'+net.chainId]??'').split(',').map(u=>u.trim()).filter(u=>/^https:\/\//.test(u));
+      const indexRpcs=configuredIndexRpcUrls(net,process.env);
       const override=process.env['ELPIDA_RPC_'+net.chainId],list=indexRpcs.length?indexRpcs:override?serverRpcUrls(net,process.env):[net.rpcUrl,...(net.rpcFallbacks??[])];
       this.rpcs.set(net.key,{list,index:0,failures:0});
       const provider=providerFactory(list[0],net);
