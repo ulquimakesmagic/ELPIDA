@@ -9,7 +9,7 @@ import { feeSplitOf } from '../../packages/core/v2-economics.mjs';
 import { usdOracles } from '../../packages/core/usd-oracles.mjs';
 import { payoutStable } from '../../packages/core/payout-stable.mjs';
 import { testPairReference } from '../../packages/core/pairs.mjs';
-import { serverRpcUrls } from '../../packages/core/mainnets.mjs';
+import { configuredIndexRpcUrls, serverRpcUrls } from '../../packages/core/mainnets.mjs';
 
 const hostOf = u => { try { return new URL(u).host; } catch { return 'rpc'; } };
 const TICK_MS = 60_000, FEED_MAX_AGE = 4 * 86_400, PRICE_TTL_MS = 5 * 60_000;
@@ -37,15 +37,13 @@ export class V2RewardsService {
   /** `dataDir`: where each network's index snapshot is kept, so a deploy resumes instead of re-reading from deployment. */
   constructor({ networks, providerFactory = rpc => new JsonRpcProvider(rpc, undefined, { cacheTimeout: -1, batchMaxCount: 1 }), log = console.log, oracles = usdOracles(), dataDir = null, env = {} }) {
     this.log = log; this.entries = []; this.oracles = oracles; this.dataDir = dataDir;
-    // Mainnets too (22 November 2026: the analytics page hid the rewards section on the mainnet site), read through the
-    // server's private RPC (ELPIDA_RPC_<chainId>) first, as the keeper does, then the public one.
     // One entry per launchpad (23 November 2026): the current one and any earlier one (`v2.previous`) of the network.
     // The V2.0 entry keeps the network's key (its saved snapshot resumes); a V2.3 entry is "<network>-v23".
     for (const net of networks.filter(n => n.v2?.shared?.hook)) for (const d of [net.v2.shared, ...(net.v2.previous ?? [])].filter(x => x?.hook)) {
       const entryKey = d.model === 'v2.3-hook' ? `${net.key}-v23` : net.key, older = d !== net.v2.shared;
       // Every configured RPC, in order: a node that keeps failing (pruned history after a restart re-sync, rate limits)
       // is swapped for the next one, as the trading indexer does (Malik, 11 Nov: Sepolia's vaults read $0 after a deploy).
-      const rpcs = [...new Set([...(net.mainnet ? serverRpcUrls(net, env) : []), net.rpcUrl, ...(net.rpcFallbacks ?? [])].filter(Boolean))], provider = providerFactory(rpcs[0]);
+      const rpcs = [...new Set([...configuredIndexRpcUrls(net, env), ...(net.mainnet ? serverRpcUrls(net, env) : []), net.rpcUrl, ...(net.rpcFallbacks ?? [])].filter(Boolean))], provider = providerFactory(rpcs[0]);
       this.providerFactory = providerFactory;
       this.entries.push({ net, key: entryKey, label: older ? `${net.name} · earlier launchpad` : net.name, deployment: d, provider, rpcs, rpc: 0, failures: 0, prices: new Map(), index: new V2RewardsIndexer({ provider, split: feeSplitOf(d.model), contracts: { hook: d.hook, airdrop: d.airdrop, holder: d.holder, flywheel: d.flywheel, usdcAirdrop: d.usdcAirdrop, usdcHolder: d.usdcHolder }, keeper: d.keeper, fromBlock: d.block, batchSize: 100, maxBatch: 5000, parallel: 4, onProgress: ix => this.save(entryKey, ix) }), busy: false });
       this.load(entryKey, this.entries.at(-1).index);

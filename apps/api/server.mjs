@@ -507,7 +507,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
       const keeper = v2Keeper.status?.() ?? {}, ready = networks.every(n => n.fresh);
       return send(ready ? 200 : 503, { ready, networks, keeper: { enabled: !!keeper.enabled, idle: keeper.idle ?? null, distributions: keeper.distributions ?? null } });
     }
-    if (req.method === 'GET' && req.url === '/health') return send(200, {status:'ok',mode:'simulation',build:String(process.env.RAILWAY_GIT_COMMIT_SHA??process.env.ELPIDA_BUILD??'dev').slice(0,12)});
+    if (req.method === 'GET' && req.url === '/health') return send(200, {status:'ok',mode:runtime.config.siteMode==='mainnet'?'mainnet':'simulation',build:buildId});
     try {
       const url = new URL(req.url, `http://${req.headers.host}`);
       if (req.method === 'GET') {
@@ -697,14 +697,28 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
           return send(200,{owner:owner.toLowerCase(),balances,networks});
         }
         const publicMatch=url.pathname.match(/^\/api\/public\/tokens(?:\/(0x[a-fA-F0-9]{40})(?:\/(trades|candles|holders))?)?$/);
-        if(publicMatch){const key=url.searchParams.get('network')??evmNetworks[0]?.key??'base-sepolia';if(!evmNetworks.some(n=>n.key===key))return send(400,{error:'Unknown public network.'});if(!publicMatch[1]){const activity=new Map(),burns=flywheelBurns(key);return send(200,publicIndex.listings(key,(e,t)=>{if(!activity.has(e))activity.set(e,indexedActivity(e.index.db));return {priceChange24h:indexedChange(e.index.db,t),...activityOf(activity.get(e),t.address),...burnFields(burns,t.address)};}));}let data=null,failure=null;
+        if(publicMatch){
+            const key=url.searchParams.get('network')??evmNetworks[0]?.key??'base-sepolia';
+            if(!evmNetworks.some(n=>n.key===key))return send(400,{error:'Unknown public network.'});
+            const nativeReference=priceSnapshot()[key],now=Math.floor(Date.now()/1000);
+            const withUsdReference=token=>({...token,usdReference:usdReferenceFor(token,nativeReference,now)});
+            if(!publicMatch[1]){
+                const activity=new Map(),burns=flywheelBurns(key);
+                const listings=publicIndex.listings(key,(e,t)=>{
+                    if(!activity.has(e))activity.set(e,indexedActivity(e.index.db));
+                    return {priceChange24h:indexedChange(e.index.db,t),...activityOf(activity.get(e),t.address),...burnFields(burns,t.address)};
+                });
+                return send(200,listings.map(withUsdReference));
+            }
+            let data=null,failure=null;
             try{data=publicIndex.detail(key,publicMatch[1],publicMatch[2],Number(url.searchParams.get('interval')??60),listLimit(url,100));}
             catch(error){failure=publicErrorCode(error);}
             // A missing token and a failed lookup are different problems; say which one this was.
             if(data===null){if(failure)console.error(JSON.stringify({event:'public_token_lookup_failed',requestId,network:key,kind:publicMatch[2]??'token',code:failure}));return send(failure?503:404,{error:failure?'Indexer unavailable for this token. Retry shortly.':'Token not indexed yet. Check indexer status and retry.',...(failure?{code:failure}:{})});}
             // Freshness travels with the data (audit BE-06): a reader can tell "no trades" from "the index is behind".
             const fresh=publicIndex.freshness(key,publicMatch[1]);if(fresh?.stale){res.setHeader('X-Index-Stale','1');res.setHeader('Cache-Control','no-store');}
-            return send(200,publicMatch[2]?data:{...data,...burnFields(flywheelBurns(key),data.address),...(fresh??{})});}
+            return send(200,publicMatch[2]?data:{...withUsdReference(data),...burnFields(flywheelBurns(key),data.address),...(fresh??{})});
+        }
         // Bytecode for the labelled test DEX and relay feed, fetched only when the launchpad owner deploys them.
         if (url.pathname === '/api/test-dex-artifacts') return send(200, testDexArtifacts());
         if (url.pathname === '/api/v4-artifacts') return send(200, v4Artifacts());

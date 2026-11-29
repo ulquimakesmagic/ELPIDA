@@ -150,6 +150,12 @@ export function serverRpcUrls(net, env = {}) {
   const list = [...new Set(out)];
   return list.length ? list : [net.rpcUrl];
 }
+
+/** Dedicated HTTPS endpoints for read-only indexers that scan historical logs. */
+export function configuredIndexRpcUrls(net, env = {}) {
+  return String(env[`ELPIDA_INDEX_RPC_${net.chainId}`] ?? '').split(',').map(url => url.trim()).filter(url => /^https:\/\//.test(url));
+}
+
 // The RPC each chain uses now: shared by the keeper, prices and rewards, so when one of them finds a key exhausted all
 // of them move to the next. In memory only: a restart starts again from the first URL.
 const current = new Map();
