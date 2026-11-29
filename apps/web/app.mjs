@@ -220,6 +220,7 @@ function updateChrome() {
 let currentRoute = { name: 'explore' }, pendingSearchReveal=false;
 function parseRoute() {
   const [hash,query] = (location.hash.replace(/^#/, '') || '/').split('?');
+  if (hash === '/swap' && new URLSearchParams(query).get('tab') === 'bridge') return { name: 'swap', bridge: true };
   const doc = hash.match(/^\/docs\/([a-z-]+)$/);
   if (doc) return { name: 'docs', section: doc[1] };
   const token = hash.match(/^\/token\/([A-Za-z0-9]{32,64})$/);
@@ -234,7 +235,7 @@ function parseRoute() {
   }
   return { name: { '/': 'explore', '': 'explore', '/portfolio': 'portfolio', '/rewards': 'rewards', '/launch': 'launch', '/analytics': 'analytics', '/swap': 'swap', '/docs': 'docs', '/monkey': 'admin', '/terms': 'terms' }[hash] ?? 'notfound' };
 }
-const ROUTE_TITLES = { explore: 'Explore tokens across chains | Elpida', portfolio: 'Portfolio | Elpida', rewards: 'Creator rewards | Elpida', launch: 'Create a token | Elpida', token: 'Token | Elpida', analytics: 'Analytics — Launches, volume & fees | Elpida', admin: 'Operations | Elpida', docs: 'Docs | Elpida', terms: 'Terms of Use | Elpida', notfound: 'Page not found | Elpida' };
+const ROUTE_TITLES = { explore: 'Explore tokens across chains | Elpida', portfolio: 'Portfolio | Elpida', rewards: 'Creator rewards | Elpida', launch: 'Create a token | Elpida', token: 'Token | Elpida', analytics: 'Analytics — Launches, volume & fees | Elpida', swap: 'Swap and bridge | Elpida', admin: 'Operations | Elpida', docs: 'Docs | Elpida', terms: 'Terms of Use | Elpida', notfound: 'Page not found | Elpida' };
 
 /**
  * A deep link naming another network: show that the switch is under way, retry once if another request is still
@@ -325,7 +326,7 @@ function rerender(reason) {
   // The operator panel loads its own data; a background refresh must not reset it mid-read.
   if(r.name==='admin'){view.setAttribute('aria-busy','false');if(reason==='route'||!view.querySelector('.op')||view.querySelector('.op-signin')){const m=page('admin');view.replaceChildren(m?m.renderAdmin(ctx,{connect:connectCurrent}):loadingView());}return;}
   // Swap keeps its own state (amount, quote); a background refresh must not reset it. A network change redraws it.
-  if (r.name === 'swap') { const key = mode + ':' + currentChain() + ':' + (wallet?.address ?? ''); if (reason === 'route' || !view.querySelector('.swap-page') || view.dataset.swapKey !== key) { const m = page('swap'); view.dataset.swapKey = key; view.replaceChildren(m ? m.renderSwap(ctx).root : loadingView()); } return; }
+  if (r.name === 'swap') { const key = mode + ':' + currentChain() + ':' + (wallet?.address ?? '') + ':' + Boolean(r.bridge); if (reason === 'route' || !view.querySelector('.swap-page') || view.dataset.swapKey !== key) { const m = page('swap'); view.dataset.swapKey = key; view.replaceChildren(m ? m.renderSwap(ctx, { bridge: r.bridge }).root : loadingView()); } return; }
   if (r.name === 'launch') {
     // The launch flow owns its own state; a data refresh only updates balances and connection status.
     if (!launchView || reason === 'route' && !view.contains(launchView.root)) { const m = page('launch'); if (!m) { launchView = null; view.replaceChildren(loadingView()); return; } launchView = m.renderLaunch(ctx); view.replaceChildren(launchView.root); }
