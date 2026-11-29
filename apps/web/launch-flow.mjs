@@ -25,7 +25,7 @@ const STEPS = [
   { key: 'details', title: 'Token details', lead: 'How your token appears everywhere on Elpida. Name and symbol cannot be changed after launch.' },
   { key: 'network', title: 'Trading pair', lead: 'Pick the network, then the asset buyers pay with.' },
   { key: 'rewards', title: 'Creator rewards', lead: 'Decide where the creator share of trading fees goes. Your choice is fixed at launch.' },
-  { key: 'purchase', title: 'Creator purchase (optional)', lead: 'Launch without buying, or make a creator purchase in the launch transaction.' },
+  { key: 'purchase', title: 'Creator purchase', lead: 'Enter the required first purchase. It executes in the same transaction that creates your token.' },
   { key: 'review', title: 'Review and create', lead: 'Check everything before you create your token. Items marked as fixed cannot be changed later.' },
 ];
 const STEP_ICONS = { details: 'file-pen', network: 'layers', rewards: 'coins', purchase: 'zap', review: 'shield-check' };
@@ -509,10 +509,13 @@ export function renderLaunch(ctx) {
   // The creator's first buy is required (Malik, 22 November 2026): a launch always opens with a real trade, so the token
   // page, explorers and scanners have a price, market cap and pool from the start. Local simulations are exempt.
   const buyRequired = () => draft.chain !== 'local';
+  const hasFirstBuy = () => payNative()
+    ? Number(draft.nativeBuy) > 0 || Number(converted()?.pending) > 0
+    : Number(draft.firstBuy) > 0;
 
   function purchaseStep() {
     const est = estimate();
-    const amount = input('firstBuy', { type: 'number', min: '0', step: 'any', inputmode: 'decimal', onInput: e => { draft.firstBuy = e.target.value; drawEstimate(); } });
+    const amount = input('firstBuy', { type: 'number', min: '0', step: 'any', inputmode: 'decimal', required: buyRequired(), onInput: e => { draft.firstBuy = e.target.value; drawEstimate(); } });
     const nativeAmount = input('nativeBuy', { type: 'number', min: '0', step: 'any', inputmode: 'decimal', onInput: e => { draft.nativeBuy = e.target.value; quoteConversion(); drawEstimate(); } });
     const amountField = h('div');
     const drawAmount = () => amountField.replaceChildren(payNative()
@@ -559,7 +562,7 @@ export function renderLaunch(ctx) {
     ], validate: () => {
       if (payNative()) {
         if (!(Number(draft.nativeBuy) >= 0) || !/^\d+(\.\d{0,18})?$/.test(draft.nativeBuy)) { setError(nativeAmount, 'Enter zero or a positive amount, at most 18 decimal places.'); nativeAmount.focus(); return false; }
-        if (buyRequired() && !(Number(draft.nativeBuy) > 0) && !(Number(converted()?.pending) > 0)) { setError(nativeAmount, 'A first buy is required. Enter an amount above zero.'); nativeAmount.focus(); return false; }
+        if (buyRequired() && !hasFirstBuy()) { setError(nativeAmount, 'A first buy is required. Enter an amount above zero.'); nativeAmount.focus(); return false; }
         if (Number(draft.nativeBuy) > 0 && !converted()) { setError(nativeAmount, conversion.state === 'loading' ? 'Wait for the conversion quote.' : `This amount cannot be converted to ${pairSymbol()} right now.`); return false; }
         if (estimate()?.exceeds) { setError(nativeAmount, 'This amount exceeds the curve. Reduce your first purchase.'); return false; }
         return true;
@@ -567,7 +570,7 @@ export function renderLaunch(ctx) {
       const control = amount;
       if(estimate()?.exceeds){setError(control,v2Chosen()?'A first buy can receive at most 3% of the supply. Reduce your first purchase.':'This amount exceeds the curve. Reduce your first purchase.');control.focus();return false;}
       if (!(Number(draft.firstBuy) >= 0)) { setError(control, 'Enter zero or a positive amount.'); control.focus(); return false; }
-      if (buyRequired() && !(Number(draft.firstBuy) > 0)) { setError(control, 'A first buy is required. Enter an amount above zero.'); control.focus(); return false; }
+      if (buyRequired() && !hasFirstBuy()) { setError(control, 'A first buy is required. Enter an amount above zero.'); control.focus(); return false; }
       const places = assetDecimals();
       if (!new RegExp(`^\\d+(\\.\\d{0,${places}})?$`).test(draft.firstBuy)) { setError(control, `Use at most ${places} decimal places.`); return false; }
       return true;
@@ -641,6 +644,9 @@ export function renderLaunch(ctx) {
   function go(i) {
     if (phase !== 'edit' && phase !== 'failed') return;
     if (i > step && !current?.validate()) return;
+    if (i > step && STEPS[i].key === 'review' && buyRequired() && !hasFirstBuy()) {
+      i = STEPS.findIndex(s => s.key === 'purchase');
+    }
     phase = 'edit'; statusState = null;
     step = i; maxStep = Math.max(maxStep, i); draw();
     panel.querySelector('h2')?.focus();
@@ -658,6 +664,9 @@ export function renderLaunch(ctx) {
       return;
     }
     const s = STEPS[step];
+    const lead = s.key === 'purchase' && !buyRequired()
+      ? 'You can enter zero to skip the first purchase in Simulation.'
+      : s.lead;
     pricingRefresh=()=>drawPreview();
     current = builders[step]();
     const nav = h('div.step-nav',
@@ -667,7 +676,7 @@ export function renderLaunch(ctx) {
         : h('button.btn.btn-primary.btn-lg', { type: 'button', 'data-busy-disable': '', disabled: phase === 'submitting', on: { click: () => { if (current.validate()) create(); } } }, phase === 'failed' ? 'Try again' : 'Create token'));
     const status = statusState ? h('div.panel', { class: 'stack' }, h('h3', phase === 'failed' ? 'Your token was not created' : 'Creating your token'), statusView(),statusState.message?h('p.small',statusState.message):null,
       statusState.error ? callout('error', 'circle-alert', statusState.error, ' Your draft is saved, so you can adjust it and try again.') : null) : null;
-    panel.replaceChildren(...[h('header.lk-sec-head', h('span.lk-ico', icon(STEP_ICONS[s.key] ?? 'sparkles')), h('div', h('span.step-kicker', `Step ${step + 1} of ${STEPS.length}`), h('h2', { tabindex: '-1' }, s.title), h('p', s.lead))), h('div.step-body', current.body), status, nav].filter(Boolean));
+    panel.replaceChildren(...[h('header.lk-sec-head', h('span.lk-ico', icon(STEP_ICONS[s.key] ?? 'sparkles')), h('div', h('span.step-kicker', `Step ${step + 1} of ${STEPS.length}`), h('h2', { tabindex: '-1' }, s.title), h('p', lead))), h('div.step-body', current.body), status, nav].filter(Boolean));
   }
   draw();
   loadRewards();
