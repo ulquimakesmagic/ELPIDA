@@ -49,6 +49,20 @@ The receiver authenticates the router, BNB selector and publisher. It rejects st
 
 The refreshed KyberSwap sample returned `0.005134 NVDAon` for `0.02 HYPE` and `0.031969 HYPE` for `0.01 NVDAon`. Buys of `0.05`, `0.1`, `0.25` and `1 HYPE` had no route. The USDC alternative returned `0.004042 NVDAon` for `1 USDC` and no route for `3`, `7.5`, `10` or `20 USDC`. These are quotes, with availability subject to liquidity and no execution evidence. The tested acquisition routes did not support the `0.05 NVDAon` first buy from the custody rehearsal. [KyberSwap network support](https://docs.kyberswap.com/getting-started/supported-exchanges-and-networks)
 
+### Public CCIP rehearsal
+
+Use two funded test wallets, one on BNB Testnet (97) and one on HyperEVM Testnet (998). The script checks the chain IDs and testnet routers, then uses synthetic stock data to exercise public CCIP delivery. The deployment prompts for the two test wallet keys in the local terminal with input hidden. The receipt record in `local-data/nvdaon-ccip-public-testnet.json` contains public addresses and hashes. [BNB Testnet CCIP](https://docs.chain.link/ccip/directory/testnet/chain/bsc-testnet) · [HyperEVM Testnet CCIP](https://docs.chain.link/ccip/directory/testnet/chain/hyperliquid-testnet)
+
+```text
+node scripts/nvdaon-ccip-testnet.mjs check <BNB-test-wallet> <HyperEVM-test-wallet>
+node scripts/nvdaon-ccip-testnet.mjs deploy <BNB-test-wallet> <HyperEVM-test-wallet>
+node scripts/nvdaon-ccip-testnet.mjs status
+```
+
+The deployment reserves the BNB publisher nonce to bind the HyperEVM receiver to that publisher. Keep the BNB test wallet free of other transactions during deployment. Run `deploy` with the same two wallets to resume recorded transactions. `status` looks up the CCIP message, checks the destination receipt and verifies all five source round fields at the delivery block.
+
+The command sequence passed on local forks of both testnets with simulated delivery. The source wallet used about `0.00305 tBNB` and the destination wallet used about `0.00134 test HYPE` at the sampled fork fees. Use `0.01 tBNB` and `0.005 test HYPE` as funding targets and recheck fees if needed before deploying on the public testnets.
+
 ## Trader airdrop in USDC
 
 On 29 November 2026, the read-only preflight passed at HyperEVM block `52548828`. The HyperSwap v3 0.3% WHYPE/USDC pool `0xe712D505572b3f84C1B4deB99E1BeAb9dd0E23c9` quoted `6.164857 USDC` for `0.1 HYPE`, `61.647098 USDC` for `1 HYPE` and `6,148.573097 USDC` for `100 HYPE`. The existing rewards distributor and its keeper both held zero HYPE at that block.
