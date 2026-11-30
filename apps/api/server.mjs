@@ -128,6 +128,7 @@ resources.set('/analytics', ['index.html', 'text/html']);
 resources.set('/analytics-view.mjs', ['analytics-view.mjs', 'text/javascript']);
 resources.set('/swap-view.mjs', ['swap-view.mjs', 'text/javascript']);
 resources.set('/hype-bridge.mjs', ['hype-bridge.mjs', 'text/javascript']);
+resources.set('/relay-bridge.mjs', ['relay-bridge.mjs', 'text/javascript']);
 resources.set('/v2-rewards-view.mjs', ['v2-rewards-view.mjs', 'text/javascript']);
 resources.set('/analytics-headline.mjs', ['analytics-headline.mjs', 'text/javascript']);
 resources.set('/fee-analytics-view.mjs', ['fee-analytics-view.mjs', 'text/javascript']);
