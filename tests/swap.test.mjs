@@ -235,8 +235,9 @@ const RELAY_DEPOSITORY = '0x' + 'ab'.repeat(20);
 const RELAY_REQUEST = '0x' + '12'.repeat(32);
 const relayChains = { chains: [
   { id: 1, name: 'ethereum', contracts: { relayReceiver: '0x' + 'cd'.repeat(20) } },
-  { id: 99901, name: 'elysium', disabled: false, protocol: { v2: { depository: RELAY_DEPOSITORY } },
-    erc20Currencies: [{ address: '0xb47c4C8F73F009CC0C0d3f92B388d13E293F0B65' }] },
+  { id: 99901, name: 'elysium', disabled: false, protocol: { v2: { depository: '0x' + '4c'.repeat(20) } },
+    contracts: { multicall3: '', erc20Router: RELAY_DEPOSITORY, 'v3.2': { erc20Router: RELAY_DEPOSITORY } },
+    erc20Currencies: [{ address: '0xb47c4C8F73F009CC0C0d3f92B388d13E293F0B65' }], featuredTokens: [{ address: '0x' + 'fe'.repeat(20) }] },
 ] };
 const relayQuote = (amount, overrides = {}, out = amount * 99n / 100n) => ({
   steps: [{ id: 'deposit', kind: 'transaction', requestId: RELAY_REQUEST, items: [{ status: 'incomplete',
@@ -258,9 +259,11 @@ test('Relay: only Elysium addresses from Relay\'s own config are accepted as the
   const { relayChainAddresses } = await import('../apps/web/relay-bridge.mjs');
   const set = relayChainAddresses(relayChains);
   assert.ok(set.has(RELAY_DEPOSITORY));
+  assert.ok(set.has('0x' + '4c'.repeat(20)), 'the protocol depository counts too');
   assert.ok(!set.has('0xb47c4c8f73f009cc0c0d3f92b388d13e293f0b65'), 'token addresses are not deposit targets');
+  assert.ok(!set.has('0x' + 'fe'.repeat(20)), 'featured tokens are not deposit targets');
   assert.ok(!set.has('0x' + 'cd'.repeat(20)), 'another chain\'s contracts are not accepted');
-  assert.equal(relayChainAddresses({ chains: [{ id: 99901, disabled: true, depository: RELAY_DEPOSITORY }] }).size, 0);
+  assert.equal(relayChainAddresses({ chains: [{ id: 99901, disabled: true, contracts: { erc20Router: RELAY_DEPOSITORY } }] }).size, 0);
 });
 
 test('Relay: the quote\'s transaction must match the wallet, chain, amount and a known target', async () => {
