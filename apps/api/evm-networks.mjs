@@ -23,6 +23,7 @@ export function loadEvmNetworks({ env = process.env, root = ROOT, mainnets = EVM
   if (mode !== 'mainnet') return { mode, networks: evmTestnets, skipped: [] };
   const networks = [], skipped = [];
   for (const template of mainnets) {
+    if (template.retired) { skipped.push({ key: template.key, reason: `${template.name}: retired from the site; its contracts stay on chain.` }); continue; }
     let result;
     try {
       const files = key => ({ record: readJson(join(root, 'deployments', `${key}.json`)), plan: readJson(join(root, 'deployments', 'plans', `${key}.json`)) });
