@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { Contract, FetchRequest, Interface, JsonRpcProvider, Signature, TypedDataEncoder, ZeroAddress, concat, dataLength, keccak256, recoverAddress, solidityPacked } from 'ethers';
+import { serverRpcUrls, rpcExhausted } from '../../packages/core/mainnets.mjs';
+import { Contract, FetchRequest, Interface, JsonRpcProvider, Network, Signature, TypedDataEncoder, ZeroAddress, concat, dataLength, keccak256, recoverAddress, solidityPacked } from 'ethers';
 
 const batch = JSON.parse(readFileSync(new URL('../../deployments/elysium-mainnet-v23-safe-batch.json', import.meta.url), 'utf8'));
 const chainId = 99901;
@@ -60,11 +61,44 @@ const callDescriptions = [
 
 function failure(status, message) { return Object.assign(new Error(message), { status }); }
 
-export function elysiumWiringProvider(rpcUrls) {
-  const url = (rpcUrls ?? '').split(',').map(value => value.trim()).find(value => value.startsWith('https://')) ?? 'https://elysium-rpc.publicnode.com';
-  const request = new FetchRequest(url);
-  request.timeout = 10_000;
-  return new JsonRpcProvider(request, chainId);
+// Public Elysium RPCs tried after the configured ones (Malik's panel showed "temporarily unreachable" on 30 Nov when
+// the first URL, an Alchemy key, hit its monthly cap).
+export const ELYSIUM_PUBLIC_RPCS = Object.freeze(['https://elysium-rpc.publicnode.com', 'https://rpc.elysium.kinetiq.xyz']);
+
+/** Tries each URL in turn: a timeout, refused connection, HTTP error or rate limit moves on to the next one. */
+export class FailoverRpcProvider extends JsonRpcProvider {
+  constructor(urls, { timeout = 10_000 } = {}) {
+    super(urls[0], Network.from(chainId), { staticNetwork: true, batchMaxCount: 1 });
+    this.urls = urls; this.at = 0; this.timeout = timeout;
+  }
+  _getConnection() {
+    const request = new FetchRequest(this.urls[this.at]);
+    request.timeout = this.timeout;
+    request.setThrottleParams({ maxAttempts: 1 });
+    return request;
+  }
+  async _send(payload) {
+    let last;
+    for (let tried = 0; tried < this.urls.length; tried++) {
+      try {
+        const result = await super._send(payload);
+        const used = tried < this.urls.length - 1 && Array.isArray(result) && result.some(r => r?.error && rpcExhausted(r.error));
+        if (!used) return result;
+      } catch (error) { last = error; }
+      this.at = (this.at + 1) % this.urls.length;
+    }
+    throw last ?? new Error('Every Elysium RPC refused the request.');
+  }
+}
+
+/** The configured Elysium RPCs (with any extra Alchemy keys), then the public ones. HTTPS only. */
+export function elysiumRpcUrls(env = {}) {
+  const configured = serverRpcUrls({ chainId, rpcUrl: ELYSIUM_PUBLIC_RPCS[0] }, env).filter(url => url.startsWith('https://'));
+  return [...new Set([...configured, ...ELYSIUM_PUBLIC_RPCS])];
+}
+
+export function elysiumWiringProvider(env = {}, options) {
+  return new FailoverRpcProvider(elysiumRpcUrls(env), options);
 }
 
 export function createAdminSafeWiring({ provider, adminAddresses }) {

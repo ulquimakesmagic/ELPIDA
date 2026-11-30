@@ -409,14 +409,14 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   // Operator panel (read-only): wallet sign-in against the factory treasuries plus ELPIDA_ADMIN_ADDRESSES.
   const adminAuth=new AdminAuth({host:(()=>{try{return publicUrl?new URL(publicUrl).host:'localhost';}catch{return 'elpida';}})()});
   const adminAddresses=parseAdminAddresses(process.env.ELPIDA_ADMIN_ADDRESSES);
-  const safeWiring = createAdminSafeWiring({ provider: elysiumWiringProvider(process.env.ELPIDA_RPC_99901), adminAddresses });
+  const safeWiring = createAdminSafeWiring({ provider: elysiumWiringProvider(process.env), adminAddresses });
   const safeWiringRequest = async (req, send, operation) => {
     const session = adminAuth.session(req.headers.cookie);
     if (!session) return send(401, { error: 'Sign in to view Elysium Safe wiring.' });
     try { return send(200, await operation(session.address)); }
     catch (error) { return send(error.status ?? 500, { error: error.status ? error.message : 'Elysium Safe wiring is unavailable.' }); }
   };
-  const safeTreasury = createAdminSafeTreasury({ provider: elysiumWiringProvider(process.env.ELPIDA_RPC_99901), adminAddresses });
+  const safeTreasury = createAdminSafeTreasury({ provider: elysiumWiringProvider(process.env), adminAddresses });
   const safeTreasuryRequest = async (req, send, operation) => {
     const session = adminAuth.session(req.headers.cookie);
     if (!session) return send(401, { error: 'Sign in to use the Elysium treasury Safe.' });

@@ -295,3 +295,35 @@ test('Elysium Safe panel: shows balances, proposes a withdrawal, then offers sig
   assert.match(root.textContent, /No withdrawal pending/);
   root.remove();
 });
+
+// Malik, 30 Nov 2026: the Elysium Safe panel said "temporarily unreachable" when its first RPC (Alchemy) hit the
+// monthly cap. The panels now move to the next RPC on any transport failure or rate limit.
+test('Elysium admin RPC: fails over past a dead, an erroring and a rate-limited RPC', async () => {
+  const { createServer } = await import('node:http');
+  const { FailoverRpcProvider, elysiumRpcUrls, ELYSIUM_PUBLIC_RPCS } = await import('../apps/api/admin-safe-wiring.mjs');
+  const hits = { error: 0, limited: 0, good: 0 };
+  const serve = handler => new Promise(resolve => { const s = createServer(handler).listen(0, '127.0.0.1', () => resolve(s)); });
+  const body = req => new Promise(r => { let d = ''; req.on('data', c => { d += c; }); req.on('end', () => r(JSON.parse(d))); });
+  const error = await serve((req, res) => { hits.error++; res.writeHead(503).end('down'); });
+  const limited = await serve(async (req, res) => { hits.limited++; const p = await body(req);
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: p.id, error: { code: 429, message: 'Monthly capacity limit exceeded' } })); });
+  const good = await serve(async (req, res) => { hits.good++; const p = await body(req);
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: p.id, result: p.method === 'eth_getBalance' ? '0x2a' : '0x1' })); });
+  const url = s => `http://127.0.0.1:${s.address().port}`;
+  try {
+    const dead = 'http://127.0.0.1:1';
+    const provider = new FailoverRpcProvider([dead, url(error), url(limited), url(good)], { timeout: 3000 });
+    assert.equal(await provider.getBalance('0x' + '11'.repeat(20)), 42n);
+    assert.ok(hits.error >= 1 && hits.limited >= 1 && hits.good >= 1);
+    const before = hits.error;
+    assert.equal(await provider.getBalance('0x' + '11'.repeat(20)), 42n, 'stays on the RPC that worked');
+    assert.equal(hits.error, before);
+    const allDown = new FailoverRpcProvider([dead, url(error)], { timeout: 3000 });
+    await assert.rejects(allDown.getBalance('0x' + '11'.repeat(20)));
+    allDown.destroy(); provider.destroy();
+  } finally { for (const s of [error, limited, good]) s.close(); }
+  // Configured URLs (with extra Alchemy keys) first, then the public ones; plain http is dropped.
+  const urls = elysiumRpcUrls({ ELPIDA_RPC_99901: 'https://elysium-mainnet.g.alchemy.com/v2/keyAAAAAAAA, http://insecure.example, https://rpc.elysium.kinetiq.xyz', ALCHEMY_API_KEYS: 'keyBBBBBBBB' });
+  assert.deepEqual(urls, ['https://elysium-mainnet.g.alchemy.com/v2/keyAAAAAAAA', 'https://elysium-mainnet.g.alchemy.com/v2/keyBBBBBBBB', 'https://rpc.elysium.kinetiq.xyz', ELYSIUM_PUBLIC_RPCS[0]]);
+  assert.deepEqual(elysiumRpcUrls({}), [...ELYSIUM_PUBLIC_RPCS]);
+});
