@@ -18,6 +18,8 @@ export function siteHtml(html, { mode, names = [] } = {}) {
     ['Elpida currently runs on a local simulation and public testnets only. No mainnet launch is available.', `Elpida runs on ${where} mainnet with real funds.`],
     // The mainnet footer carries no notice (Malik, 20 Nov): it is on How it works (#how-network-note).
     ['<span id="footer-note">Prototype on test networks. Test tokens have no monetary value.</span>', '<span id="footer-note" hidden></span>'],
+    // The preview image: the testnet one carries a "Live on public testnets" pill (30 November 2026).
+    ['/assets/brand/og-image.png?v=mark-20261019', '/assets/brand/og-image-mainnet.png?v=20261130'],
     // Mainnet launches are V2 only: liquidity sits in a Uniswap v4 pool from launch and graduates in that same pool.
     ['When the curve sells out, its trading reserve and the remaining tokens open a DEX pool at the final curve price: Uniswap v3 on Base Sepolia and the local DEX simulation. Other EVM testnets use a locked test pool. Existing Solana tokens use PumpSwap. That liquidity is locked permanently.',
       'Every token trades in its own Uniswap v4 pool from the first block. At five times its starting market cap it graduates in that same pool: what the sale raised becomes permanent liquidity that nobody can withdraw.'],
