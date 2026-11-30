@@ -32,9 +32,11 @@ export function relayChainAddresses(chains) {
     if (depth > 6 || v == null) return;
     if (typeof v === 'string') { if (ADDRESS.test(v) && v !== NATIVE) out.add(v.toLowerCase()); return; }
     if (Array.isArray(v)) { for (const x of v) walk(x, depth + 1); return; }
-    if (typeof v === 'object') for (const [k, x] of Object.entries(v)) if (!/currenc|token|erc20/i.test(k)) walk(x, depth + 1);
+    if (typeof v === 'object') for (const x of Object.values(v)) walk(x, depth + 1);
   };
-  walk(chain, 0);
+  // Only Relay's own contract sections; currency and token lists hold token addresses, never deposit targets.
+  // (The router is listed as contracts.erc20Router, so filtering by key name would drop it; seen live 30 Nov.)
+  for (const section of ['contracts', 'protocol', 'solverAddresses']) walk(chain[section], 0);
   return out;
 }
 
