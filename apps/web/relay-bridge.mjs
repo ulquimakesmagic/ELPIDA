@@ -11,6 +11,9 @@ const NATIVE = '0x0000000000000000000000000000000000000000';
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/, HEX = /^0x[0-9a-fA-F]*$/, REQUEST = /^0x[0-9a-fA-F]{64}$/;
 // A quote that returns less than this share of the input is refused rather than shown.
 export const RELAY_MIN_OUT_BPS = 9000n;
+// HYPE kept back on Elysium for the Relay transaction's gas (it uses ~400k gas; Malik's first try left 0.0002 HYPE,
+// too little, 30 Nov). Raised to twice the quoted gas fee once a quote is in.
+export const RELAY_GAS_RESERVE = 3_000_000_000_000_000n;
 const same = (a, b) => typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase();
 
 async function relayJson(fetchFn, path, init) {
@@ -66,9 +69,11 @@ export function checkRelayQuote(quote, { address, amount, targets }) {
   if (out <= 0n || out > amount) throw new Error('Relay\'s quote had no usable amount.');
   if (out * 10_000n < amount * RELAY_MIN_OUT_BPS) throw new Error('Relay\'s fee is unusually high for this amount. Try a larger amount or later.');
   const seconds = Number(quote?.details?.timeEstimate);
-  const gas = (() => { try { return d.gas ? BigInt(d.gas) : null; } catch { return null; } })();
+  const big = v => { try { return v != null ? BigInt(v) : null; } catch { return null; } };
+  const gas = big(d.gas), perGas = big(d.maxFeePerGas);
   const transaction = { from: address, to: d.to, data: d.data, value, chainId: RELAY_ORIGIN, ...(gas ? { gasLimit: gas } : {}) };
-  return { transaction, out, fee: amount - out, requestId, seconds: Number.isFinite(seconds) && seconds > 0 ? seconds : null };
+  return { transaction, out, fee: amount - out, requestId, seconds: Number.isFinite(seconds) && seconds > 0 ? seconds : null,
+    gasFee: gas && perGas ? gas * perGas : null };
 }
 
 export async function quoteRelayWithdraw(fetchFn, { address, amount }) {

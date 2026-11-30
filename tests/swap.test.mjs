@@ -380,7 +380,7 @@ test('Relay: error answers, saved transfers and the disconnected and refunded pa
     const hyper = { key: 'hyperevm-mainnet', name: 'HyperEVM', chainId: 999, explorer: 'https://hyperevmscan.io', rpcUrl: 'https://rpc.hyperliquid.xyz/evm' };
     const elysium = { key: 'elysium-mainnet', name: 'Elysium', chainId: 99901, explorer: 'https://elysiumexplore.com', rpcUrl: 'https://rpc.elysium.kinetiq.xyz' };
     // A pending transfer resumes tracking on render; Relay refunds it.
-    const wallet = { signer: {}, address: RELAY_USER, provider: { getBalance: async () => 10n ** 15n }, net: { key: 'elysium-mainnet' }, checkNetwork: async () => {} };
+    const wallet = { signer: {}, address: RELAY_USER, provider: { getBalance: async () => 10n ** 16n }, net: { key: 'elysium-mainnet' }, checkNetwork: async () => {} };
     const root = renderHypeBridge({ wallet, walletButtons: () => dom.createElement('div') }, hyper, elysium, { fetch: relayFetch([], { status: 'refund' }) });
     dom.body.append(root);
     await settle(); await settle(); await settle();
@@ -391,7 +391,7 @@ test('Relay: error answers, saved transfers and the disconnected and refunded pa
     assert.match(root.textContent, /Leave some HYPE on Elysium/);
     input.value = 'abc'; input.dispatchEvent(new Event('input'));
     root.querySelectorAll('button').find(b => b.textContent === 'Max').click();
-    assert.equal(input.value, '0.0008', 'Max keeps the 0.0002 HYPE gas reserve on Elysium');
+    assert.equal(input.value, '0.007', 'Max keeps the 0.003 HYPE Relay gas reserve on Elysium');
     root.remove();
     // A quote error shows in the panel.
     store.clear();
@@ -407,4 +407,32 @@ test('Relay: error answers, saved transfers and the disconnected and refunded pa
     const off = renderHypeBridge({ wallet: null, walletButtons: () => dom.createElement('div') }, hyper, elysium, { fetch: relayFetch() });
     assert.match(off.textContent, /Connect a wallet on Elysium/);
   } finally { delete globalThis.sessionStorage; resetRelayCache(); }
+});
+
+test('Relay: the quote\'s gas must fit beside the amount; Max then keeps twice that fee', async () => {
+  const { installFakeDom, settle } = await import('./helpers/fake-dom.mjs');
+  const dom = installFakeDom();
+  const { renderHypeBridge } = await import('../apps/web/hype-bridge.mjs');
+  const { checkRelayQuote, resetRelayCache } = await import('../apps/web/relay-bridge.mjs');
+  resetRelayCache();
+  const e = 10n ** 18n, gasFields = { gas: '400000', maxFeePerGas: '12500000000' }; // 0.005 HYPE
+  const amount = e / 10n;
+  assert.equal(checkRelayQuote(relayQuote(amount, gasFields), { address: RELAY_USER, amount, targets: new Set([RELAY_DEPOSITORY]) }).gasFee, 5n * 10n ** 15n);
+  assert.equal(checkRelayQuote(relayQuote(amount), { address: RELAY_USER, amount, targets: new Set([RELAY_DEPOSITORY]) }).gasFee, null);
+  const hyper = { key: 'hyperevm-mainnet', name: 'HyperEVM', chainId: 999, explorer: 'https://hyperevmscan.io', rpcUrl: 'https://rpc.hyperliquid.xyz/evm' };
+  const elysium = { key: 'elysium-mainnet', name: 'Elysium', chainId: 99901, explorer: 'https://elysiumexplore.com', rpcUrl: 'https://rpc.elysium.kinetiq.xyz' };
+  const wallet = { signer: {}, address: RELAY_USER, provider: { getBalance: async () => e / 10n }, net: { key: 'elysium-mainnet' }, checkNetwork: async () => {} };
+  const root = renderHypeBridge({ wallet, walletButtons: () => dom.createElement('div') }, hyper, elysium, { fetch: relayFetch([], { quote: a => relayQuote(a, gasFields) }) });
+  dom.body.append(root);
+  await settle(); await settle();
+  const input = root.querySelector('input');
+  input.value = '0.098'; input.dispatchEvent(new Event('input'));
+  await settle(600); await settle();
+  assert.match(root.textContent, /Leave about 0\.01 HYPE on Elysium for gas/);
+  assert.equal(root.querySelectorAll('button').find(b => b.textContent === 'Bridge HYPE').disabled, true);
+  root.querySelectorAll('button').find(b => b.textContent === 'Max').click();
+  assert.equal(input.value, '0.09', 'Max now keeps twice the quoted 0.005 HYPE gas');
+  await settle(600); await settle();
+  assert.doesNotMatch(root.textContent, /Leave about/);
+  root.remove();
 });
