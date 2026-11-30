@@ -13,7 +13,7 @@ export function adminEvmWallet() {
   return args => withWalletTimeout(wallet.provider.request(args), wallet.name);
 }
 
-async function elysiumWallet(address) {
+export async function elysiumWallet(address) {
   const ask = adminEvmWallet();
   const accounts = await ask({ method: 'eth_requestAccounts' });
   if (accounts[0]?.toLowerCase() !== address) throw new Error('Switch to the Safe owner account you signed in with.');

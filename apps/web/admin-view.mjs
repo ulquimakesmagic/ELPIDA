@@ -8,6 +8,7 @@ import { renderLaunchpads } from './admin-launchpads.mjs';
 import { renderTestFunds } from './admin-funds.mjs';
 import { renderPairs } from './admin-pairs.mjs';
 import { adminEvmWallet, renderSafeWiring } from './admin-safe-wiring.mjs';
+import { renderSafeTreasury } from './admin-safe-treasury.mjs';
 
 // Operator panel (#/monkey; deliberately not #/admin, the first path scanners try). The Operations tab is read-only:
 // health, treasury balances, activity, indexers, the price
@@ -219,10 +220,21 @@ export function renderAdmin(ctx, { connect }) {
         h('a', { href: '#/monkey', 'aria-current': tab === 'ops' ? 'page' : undefined }, 'Operations'),
         h('a', { href: '#/monkey?tab=launchpads', 'aria-current': tab === 'launchpads' ? 'page' : undefined }, 'Launchpads'),
         h('a', { href: '#/monkey?tab=pairs', 'aria-current': tab === 'pairs' ? 'page' : undefined }, 'Pairs'),
-        session.safeWiring ? h('a', { href: '#/monkey?tab=safe', 'aria-current': tab === 'safe' ? 'page' : undefined }, 'Safe wiring') : null,
+        h('a', { href: '#/monkey?tab=safe', 'aria-current': tab === 'safe' ? 'page' : undefined }, 'Elysium Safe'),
         ctx.wallet?.net?.mainnet ? null : h('a', { href: '#/monkey?tab=funds', 'aria-current': tab === 'funds' ? 'page' : undefined }, 'Test funds'),
         h('a', { href: '#/monkey?tab=visitors', 'aria-current': tab === 'visitors' ? 'page' : undefined }, 'Visitors'));
-      if (tab === 'safe') { root.replaceChildren(tabs, session.safeWiring ? renderSafeWiring(ctx, { getJson, address: session.address }) : h('p.small.muted', 'Sign in with one of the selected Elysium Safe owners to open this tab.')); return; }
+      // Malik, 30 Nov 2026: the Elysium Safe (not in Safe{Wallet}) is managed here: balances, withdrawals, and the
+      // original wiring batch. Only the two selected owner wallets can open it; others see how to get access.
+      if (tab === 'safe') {
+        const owner = session.safeTreasury || session.safeWiring;
+        root.replaceChildren(tabs, ...(owner ? [
+          session.safeTreasury ? renderSafeTreasury(ctx, { getJson, address: session.address }) : null,
+          session.safeWiring ? renderSafeWiring(ctx, { getJson, address: session.address }) : null,
+        ].filter(Boolean) : [h('section.tk-card.op-card', h('h2.tk-h', 'Elysium Safe'),
+          h('p', 'Sign in with one of the two Elysium Safe owner wallets (ending 016C5 or 6c16B) to see balances, sign and withdraw.'),
+          h('p.small.muted', 'Open elpida.fun/#/monkey?tab=safe in Zerion’s app browser on the owner’s device, connect that wallet, then sign in.'))]));
+        return;
+      }
       if (tab === 'visitors') { root.replaceChildren(tabs, renderVisitors(ctx, { getJson })); return; }
       if (tab === 'funds') { if (ctx.wallet?.net?.mainnet) { root.replaceChildren(tabs, h('p.small.muted', 'Test funds are for test networks only.')); return; } const funds = renderTestFunds(ctx, { connect }); root.replaceChildren(tabs, funds.root); ctx.refresh?.().catch(() => {}).finally(funds.update); return; }
       if (tab === 'launchpads') { const pads = renderLaunchpads(ctx, { connect }); root.replaceChildren(tabs, pads.root); ctx.refresh?.().catch(() => {}).finally(pads.update); return; }

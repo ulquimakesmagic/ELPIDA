@@ -1,6 +1,7 @@
 // Operator panel: wallet sign-in (single-use challenge, signature must match, allowlist decides), an HttpOnly session
 // cookie scoped to /api/admin, a read-only overview behind it, and treasury reads that fail per network, never guessed.
 import test from 'node:test';
+import './helpers/browser-modules.mjs';
 import assert from 'node:assert/strict';
 import { Wallet } from 'ethers';
 import { AdminAuth, parseAdminAddresses, sessionCookie, clearCookie } from '../apps/api/admin-auth.mjs';
@@ -161,4 +162,136 @@ test('a Solana admin signs in with an ed25519 signature; the address is kept as 
   await assert.rejects(auth.signIn({ nonce: c.nonce, address: other.address, signature: sig(other, c.message) }, isAllowed), e => e.status === 403);
   c = auth.challenge();
   await assert.rejects(auth.signIn({ nonce: c.nonce, address: admin.address, signature: sig(admin, 'another message') }, isAllowed), e => e.status === 401);
+});
+
+test('Elysium treasury Safe: owners only; a withdrawal needs both signatures, matches the Safe hash and is simulated before sending', async () => {
+  const { Interface, TypedDataEncoder, getAddress } = await import('ethers');
+  const { createAdminSafeTreasury, withdrawalTx, parseAmount, treasurySafe, elysiumUsdc } = await import('../apps/api/admin-safe-treasury.mjs');
+  const a = Wallet.createRandom(), b = Wallet.createRandom(), third = Wallet.createRandom();
+  const owners = [a.address.toLowerCase(), b.address.toLowerCase()];
+  const safeIf = new Interface([
+    'function getOwners() view returns (address[])', 'function getThreshold() view returns (uint256)', 'function nonce() view returns (uint256)',
+    'function getTransactionHash(address,uint256,bytes,uint8,uint256,uint256,uint256,address,address,uint256) view returns (bytes32)',
+    'function execTransaction(address,uint256,bytes,uint8,uint256,uint256,uint256,address,address,bytes) payable returns (bool)',
+  ]);
+  const tokenIf = new Interface(['function balanceOf(address) view returns (uint256)', 'function decimals() view returns (uint8)', 'function transfer(address,uint256) returns (bool)']);
+  let nonce = 7n, executed = null;
+  const hashOf = args => { const [to, value, data, , , , , , , n] = args;
+    return TypedDataEncoder.hash({ chainId: 99901, verifyingContract: treasurySafe }, { SafeTx: [
+      { name: 'to', type: 'address' }, { name: 'value', type: 'uint256' }, { name: 'data', type: 'bytes' }, { name: 'operation', type: 'uint8' },
+      { name: 'safeTxGas', type: 'uint256' }, { name: 'baseGas', type: 'uint256' }, { name: 'gasPrice', type: 'uint256' },
+      { name: 'gasToken', type: 'address' }, { name: 'refundReceiver', type: 'address' }, { name: 'nonce', type: 'uint256' }] },
+      { to, value, data, operation: 0, safeTxGas: 0, baseGas: 0, gasPrice: 0, gasToken: '0x0000000000000000000000000000000000000000', refundReceiver: '0x0000000000000000000000000000000000000000', nonce: n }); };
+  const provider = {
+    getNetwork: async () => ({ chainId: 99901n }),
+    getBalance: async () => 150_270_000_000_000_000n, // 0.15027 HYPE
+    call: async tx => {
+      const to = getAddress(tx.to), data = tx.data;
+      if (to === getAddress(elysiumUsdc)) { const f = tokenIf.parseTransaction({ data }); return tokenIf.encodeFunctionResult(f.name, [f.name === 'decimals' ? 6 : 25_000_000n]); }
+      const f = safeIf.parseTransaction({ data });
+      if (f.name === 'getOwners') return safeIf.encodeFunctionResult(f.name, [[a.address, b.address, third.address]]);
+      if (f.name === 'getThreshold') return safeIf.encodeFunctionResult(f.name, [2n]);
+      if (f.name === 'nonce') return safeIf.encodeFunctionResult(f.name, [nonce]);
+      if (f.name === 'getTransactionHash') return safeIf.encodeFunctionResult(f.name, [hashOf([...f.args])]);
+      if (f.name === 'execTransaction') { executed = f.args; return safeIf.encodeFunctionResult(f.name, [true]); }
+      throw new Error('unexpected call ' + f.name);
+    },
+  };
+  const t = createAdminSafeTreasury({ provider, adminAddresses: [...owners, third.address.toLowerCase()], owners });
+  assert.equal(t.allows(owners[0]), true);
+  assert.equal(t.allows(third.address.toLowerCase()), false, 'the third owner never uses the panel');
+  await assert.rejects(t.status(third.address.toLowerCase()), { status: 403 });
+
+  assert.equal(parseAmount('0.1', 18), 10n ** 17n);
+  assert.equal(parseAmount('1.1234567', 6), null);
+  assert.equal(parseAmount('0', 6), null);
+  assert.equal(parseAmount('-1', 6), null);
+
+  const s = await t.status(owners[0]);
+  assert.equal(s.balances.HYPE.raw, '150270000000000000');
+  assert.equal(s.balances.USDC.decimals, 6);
+  assert.equal(s.proposal, null);
+
+  const recipient = Wallet.createRandom().address;
+  await assert.rejects(t.propose(owners[0], { asset: 'HYPE', recipient: treasurySafe, amount: '0.1' }), { status: 400 });
+  await assert.rejects(t.propose(owners[0], { asset: 'HYPE', recipient, amount: '1' }), /holds less HYPE/);
+  await assert.rejects(t.propose(owners[0], { asset: 'DOGE', recipient, amount: '1' }), { status: 400 });
+
+  const usdc = await t.propose(owners[0], { asset: 'USDC', recipient, amount: '5' });
+  const expected = withdrawalTx({ asset: 'USDC', recipient: getAddress(recipient), amount: 5_000_000n, nonce: 7n });
+  assert.equal(usdc.proposal.hash, expected.hash);
+  assert.equal(expected.message.to, elysiumUsdc, 'a USDC withdrawal calls the token');
+  assert.deepEqual([...tokenIf.decodeFunctionData('transfer', expected.message.data)].map(String), [getAddress(recipient), '5000000']);
+  await t.cancel(owners[0]);
+
+  const hype = await t.propose(owners[0], { asset: 'HYPE', recipient, amount: '0.1' });
+  assert.equal(hype.proposal.asset, 'HYPE');
+  assert.ok(hype.proposal.typedData, 'an owner who has not signed gets the typed data');
+  await assert.rejects(t.prepare(owners[0]), /Both Safe owners must sign/);
+  await assert.rejects(t.sign(owners[0], third.signingKey.sign(hype.proposal.hash).serialized), { status: 400 });
+  await t.sign(owners[0], a.signingKey.sign(hype.proposal.hash).serialized);
+  await assert.rejects(t.propose(owners[1], { asset: 'HYPE', recipient, amount: '0.05' }), /signed withdrawal is waiting/);
+  assert.equal((await t.status(owners[0])).proposal.typedData, undefined, 'a signer is not asked twice');
+  await t.sign(owners[1], b.signingKey.sign(hype.proposal.hash).serialized);
+  const tx = await t.prepare(owners[1]);
+  assert.equal(getAddress(tx.to), getAddress(treasurySafe));
+  assert.equal(executed[0], getAddress(recipient));
+  assert.equal(executed[1], 10n ** 17n);
+  const sigs = executed[9].slice(2), first = sigs.slice(0, 130);
+  const lowest = owners.slice().sort()[0];
+  assert.equal(first, (lowest === owners[0] ? a : b).signingKey.sign(hype.proposal.hash).serialized.slice(2), 'signatures sorted by owner address');
+
+  nonce = 8n; // executed on chain
+  assert.equal((await t.status(owners[0])).proposal, null, 'a moved nonce clears the finished proposal');
+});
+
+test('the operator page shows the Elysium Safe tab and tells non-owners how to open it', async () => {
+  const { readFileSync } = await import('node:fs');
+  const view = readFileSync(new URL('../apps/web/admin-view.mjs', import.meta.url), 'utf8');
+  assert.match(view, /'Elysium Safe'\)/);
+  assert.match(view, /renderSafeTreasury\(ctx/);
+  assert.match(view, /ending 016C5 or 6c16B/);
+});
+
+test('Elysium Safe panel: shows balances, proposes a withdrawal, then offers signing and cancelling', async () => {
+  const { installFakeDom, settle } = await import('./helpers/fake-dom.mjs');
+  const dom = installFakeDom();
+  const { renderSafeTreasury, formatUnitsShort } = await import('../apps/web/admin-safe-treasury.mjs');
+  assert.equal(formatUnitsShort('150270000000000000', 18), '0.15027');
+  assert.equal(formatUnitsShort('25000000', 6), '25');
+  const owner = '0x1e994ec9ae8fa989598fff02a601845118b016c5';
+  const base = { safe: '0x99654F654450F0e070Bf62ee2566005b69d54428', threshold: 2, nonce: '3',
+    balances: { HYPE: { raw: '150270000000000000', decimals: 18 }, USDC: { raw: '25000000', decimals: 6 } },
+    owners: [{ address: owner, signed: false }, { address: '0x97f1b036d26dddfd60906bf54e70e39f6be6c16b', signed: false }], proposal: null };
+  const proposal = { asset: 'HYPE', recipient: '0x9D92cd8e26C0b6F3da282182B12132d2c86CB29B', amount: '100000000000000000', decimals: 18,
+    nonce: '3', hash: '0x' + 'ab'.repeat(32), proposedBy: owner, signatures: 0, typedData: { domain: {}, types: {}, message: {} } };
+  const calls = [];
+  let current = base;
+  const getJson = async (path, init) => {
+    calls.push([path, init?.body ? JSON.parse(init.body) : null]);
+    if (path === 'admin/safe-treasury/propose') { current = { ...base, proposal }; return current; }
+    if (path === 'admin/safe-treasury/cancel') { current = base; return { cancelled: true }; }
+    return current;
+  };
+  const root = renderSafeTreasury({ config: { csrf: 'token' } }, { getJson, address: owner });
+  dom.body.append(root);
+  await settle(); await settle();
+  assert.match(root.textContent, /0\.15027 HYPE/);
+  assert.match(root.textContent, /25 USDC/);
+  assert.match(root.textContent, /No withdrawal pending/);
+  const [amount, recipient] = root.querySelectorAll('input');
+  root.querySelector('select').value = 'HYPE'; // a browser select starts on its first option
+  root.querySelectorAll('button').find(b => b.textContent === 'Max').click();
+  assert.equal(amount.value, '0.15027', 'Max fills the whole Safe balance of the chosen asset');
+  amount.value = '0.1'; recipient.value = proposal.recipient;
+  root.querySelectorAll('button').find(b => b.textContent === 'Propose withdrawal').click();
+  await settle(); await settle();
+  assert.deepEqual(calls.find(c => c[0] === 'admin/safe-treasury/propose')[1], { asset: 'HYPE', recipient: proposal.recipient, amount: '0.1' });
+  assert.match(root.textContent, /Pending withdrawal/);
+  assert.match(root.textContent, /0\.1 HYPE/);
+  assert.ok(root.querySelectorAll('button').some(b => b.textContent === 'Sign withdrawal'));
+  root.querySelectorAll('button').find(b => b.textContent === 'Cancel proposal').click();
+  await settle(); await settle();
+  assert.match(root.textContent, /No withdrawal pending/);
+  root.remove();
 });
