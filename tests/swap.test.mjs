@@ -228,3 +228,180 @@ test('HYPE bridge panel renders the HyperEVM balance; 25% / 50% / Max fill the a
   assert.match(root.textContent, /HYPE/);
   root.remove();
 });
+
+// Malik, 30 Nov 2026: Elysium HYPE back to HyperEVM HYPE, through Relay (minutes) instead of the ~5.5-day withdrawal.
+const RELAY_USER = '0x9D92cd8e26C0b6F3da282182B12132d2c86CB29B';
+const RELAY_DEPOSITORY = '0x' + 'ab'.repeat(20);
+const RELAY_REQUEST = '0x' + '12'.repeat(32);
+const relayChains = { chains: [
+  { id: 1, name: 'ethereum', contracts: { relayReceiver: '0x' + 'cd'.repeat(20) } },
+  { id: 99901, name: 'elysium', disabled: false, protocol: { v2: { depository: RELAY_DEPOSITORY } },
+    erc20Currencies: [{ address: '0xb47c4C8F73F009CC0C0d3f92B388d13E293F0B65' }] },
+] };
+const relayQuote = (amount, overrides = {}, out = amount * 99n / 100n) => ({
+  steps: [{ id: 'deposit', kind: 'transaction', requestId: RELAY_REQUEST, items: [{ status: 'incomplete',
+    data: { from: RELAY_USER, to: RELAY_DEPOSITORY, data: '0x00fad611', value: amount.toString(), chainId: 99901, ...overrides } }] }],
+  details: { currencyOut: { amount: out.toString() }, timeEstimate: 20 },
+});
+function relayFetch(log = [], { quote = relayQuote, status = 'success' } = {}) {
+  return async (url, init) => {
+    log.push([url, init?.method ?? 'GET']);
+    const path = url.replace('https://api.relay.link', '');
+    const body = path === '/chains' ? relayChains
+      : path === '/quote/v2' ? quote(BigInt(JSON.parse(init.body).amount))
+      : path.startsWith('/intents/status/v3') ? { status, txHashes: ['0x' + '34'.repeat(32)] } : null;
+    return { ok: !!body, json: async () => body ?? { message: 'not found' } };
+  };
+}
+
+test('Relay: only Elysium addresses from Relay\'s own config are accepted as the deposit target', async () => {
+  const { relayChainAddresses } = await import('../apps/web/relay-bridge.mjs');
+  const set = relayChainAddresses(relayChains);
+  assert.ok(set.has(RELAY_DEPOSITORY));
+  assert.ok(!set.has('0xb47c4c8f73f009cc0c0d3f92b388d13e293f0b65'), 'token addresses are not deposit targets');
+  assert.ok(!set.has('0x' + 'cd'.repeat(20)), 'another chain\'s contracts are not accepted');
+  assert.equal(relayChainAddresses({ chains: [{ id: 99901, disabled: true, depository: RELAY_DEPOSITORY }] }).size, 0);
+});
+
+test('Relay: the quote\'s transaction must match the wallet, chain, amount and a known target', async () => {
+  const { checkRelayQuote } = await import('../apps/web/relay-bridge.mjs');
+  const amount = 10n ** 17n, targets = new Set([RELAY_DEPOSITORY]);
+  const ok = checkRelayQuote(relayQuote(amount), { address: RELAY_USER, amount, targets });
+  assert.deepEqual(ok.transaction, { from: RELAY_USER, to: RELAY_DEPOSITORY, data: '0x00fad611', value: amount, chainId: 99901 });
+  assert.equal(ok.out, amount * 99n / 100n); assert.equal(ok.fee, amount / 100n); assert.equal(ok.requestId, RELAY_REQUEST); assert.equal(ok.seconds, 20);
+  const bad = [
+    [{ to: '0x' + 'ee'.repeat(20) }, /did not match/], [{ value: (amount + 1n).toString() }, /did not match/],
+    [{ chainId: 999 }, /did not match/], [{ from: '0x' + '11'.repeat(20) }, /did not match/], [{ data: 'zz' }, /did not match/],
+  ];
+  for (const [o, re] of bad) assert.throws(() => checkRelayQuote(relayQuote(amount, o), { address: RELAY_USER, amount, targets }), re);
+  assert.throws(() => checkRelayQuote(relayQuote(amount, {}, amount / 2n), { address: RELAY_USER, amount, targets }), /fee is unusually high/);
+  assert.throws(() => checkRelayQuote(relayQuote(amount, {}, amount + 1n), { address: RELAY_USER, amount, targets }), /no usable amount/);
+  const two = relayQuote(amount); two.steps.push({ ...two.steps[0] });
+  assert.throws(() => checkRelayQuote(two, { address: RELAY_USER, amount, targets }), /does not support/);
+});
+
+test('Relay: quote and status go through the API; statuses map to the panel\'s phases', async () => {
+  const { quoteRelayWithdraw, relayStatus, relayEta, resetRelayCache } = await import('../apps/web/relay-bridge.mjs');
+  resetRelayCache();
+  const log = [], amount = 5n * 10n ** 16n;
+  const q = await quoteRelayWithdraw(relayFetch(log), { address: RELAY_USER, amount });
+  assert.equal(q.transaction.to, RELAY_DEPOSITORY);
+  assert.deepEqual(log.map(([u, m]) => [u.replace('https://api.relay.link', ''), m]), [['/chains', 'GET'], ['/quote/v2', 'POST']]);
+  assert.deepEqual(await relayStatus(relayFetch([], { status: 'success' }), RELAY_REQUEST), { phase: 'delivered', destinationHash: '0x' + '34'.repeat(32) });
+  assert.equal((await relayStatus(relayFetch([], { status: 'waiting' }), RELAY_REQUEST)).phase, 'pending');
+  assert.equal((await relayStatus(relayFetch([], { status: 'refund' }), RELAY_REQUEST)).phase, 'refunded');
+  await assert.rejects(relayStatus(relayFetch(), 'x'), /Unknown Relay request/);
+  await assert.rejects(quoteRelayWithdraw(async () => { throw new Error('offline'); }, { address: RELAY_USER, amount: 1n }), /./);
+  assert.equal(relayEta(20), 'about 20 seconds'); assert.equal(relayEta(300), 'about 5 minutes'); assert.equal(relayEta(null), 'a few minutes');
+});
+
+test('HYPE bridge flips to Elysium → HyperEVM, quotes Relay and sends the checked transaction', async () => {
+  const { installFakeDom, settle } = await import('./helpers/fake-dom.mjs');
+  const dom = installFakeDom();
+  const { renderHypeBridge, readRelayWithdraw } = await import('../apps/web/hype-bridge.mjs');
+  const { resetRelayCache } = await import('../apps/web/relay-bridge.mjs');
+  resetRelayCache();
+  const e = 10n ** 18n, sent = [];
+  const hyper = { key: 'hyperevm-mainnet', name: 'HyperEVM', chainId: 999, explorer: 'https://hyperevmscan.io', rpcUrl: 'https://rpc.hyperliquid.xyz/evm' };
+  const elysium = { key: 'elysium-mainnet', name: 'Elysium', chainId: 99901, explorer: 'https://elysiumexplore.com', rpcUrl: 'https://rpc.elysium.kinetiq.xyz' };
+  const provider = { getBalance: async () => e / 10n };
+  const signer = { sendTransaction: async tx => { sent.push(tx); return { hash: '0x' + '56'.repeat(32) }; } };
+  const ctx = { wallet: { signer, address: RELAY_USER, provider, net: { key: 'elysium-mainnet' }, checkNetwork: async () => {} }, walletButtons: () => dom.createElement('div') };
+  const store = new Map();
+  globalThis.sessionStorage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k) };
+  try {
+    const root = renderHypeBridge(ctx, hyper, elysium, { fetch: relayFetch() });
+    dom.body.append(root);
+    await settle(); await settle();
+    assert.match(root.textContent, /Relay fee/, 'a wallet on Elysium opens the reverse direction');
+    assert.match(root.textContent, /Balance: 0\.1 HYPE/);
+    root.querySelectorAll('button').find(b => b.textContent === '50%').click();
+    const input = root.querySelector('input');
+    assert.equal(input.value, '0.05');
+    await settle(600); await settle();
+    assert.match(root.textContent, /0\.0495 HYPE/);
+    assert.match(root.textContent, /about 20 seconds/);
+    const submit = root.querySelectorAll('button').find(b => b.textContent === 'Bridge HYPE');
+    assert.equal(submit.disabled, false);
+    submit.click();
+    await settle(); await settle(); await settle(); await settle();
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].to, RELAY_DEPOSITORY); assert.equal(sent[0].value, e / 20n); assert.equal(sent[0].chainId, 99901);
+    await settle(50); await settle();
+    assert.equal(readRelayWithdraw(RELAY_USER)?.phase, 'delivered');
+    assert.match(root.textContent, /arrived on HyperEVM/);
+    // The arrow flips back to the deposit direction, and the choice is remembered.
+    root.querySelectorAll('button').find(b => b.classList.contains('swap-flip')).click();
+    assert.match(root.textContent, /HyperEVM gas estimate/);
+    assert.equal(JSON.parse(store.get('elpida:hype-bridge-direction')), 'forward');
+    root.remove();
+  } finally { delete globalThis.sessionStorage; }
+});
+
+test('Relay: error answers, saved transfers and the disconnected and refunded panel states', async () => {
+  const { installFakeDom, settle } = await import('./helpers/fake-dom.mjs');
+  const dom = installFakeDom();
+  const { quoteRelayWithdraw, relayStatus, resetRelayCache, checkRelayQuote, relayChainAddresses } = await import('../apps/web/relay-bridge.mjs');
+  const { renderHypeBridge, readRelayWithdraw, saveRelayWithdraw } = await import('../apps/web/hype-bridge.mjs');
+  resetRelayCache();
+  const answer = (ok, body) => async () => ({ ok, json: async () => { if (body === undefined) throw new Error('bad'); return body; } });
+  await assert.rejects(quoteRelayWithdraw(answer(false, { message: 'Amount too low' }), { address: RELAY_USER, amount: 1n }), /Relay: Amount too low/);
+  await assert.rejects(quoteRelayWithdraw(answer(false, undefined), { address: RELAY_USER, amount: 1n }), /could not quote/);
+  await assert.rejects(quoteRelayWithdraw(answer(true, undefined), { address: RELAY_USER, amount: 1n }), /unreadable/);
+  await assert.rejects(quoteRelayWithdraw(answer(true, { chains: [] }), { address: RELAY_USER, amount: 1n }), /does not list Elysium/);
+  await assert.rejects(quoteRelayWithdraw(relayFetch(), { address: 'nope', amount: 1n }), /Connect a wallet/);
+  await assert.rejects(quoteRelayWithdraw(relayFetch(), { address: RELAY_USER, amount: 0n }), /Enter an amount/);
+  assert.equal((await relayStatus(answer(true, { status: 'failure' }), RELAY_REQUEST)).phase, 'failed');
+  assert.deepEqual(await relayStatus(answer(true, { status: 'mystery', txHashes: 'x' }), RELAY_REQUEST), { phase: 'pending', destinationHash: null });
+  assert.equal(relayChainAddresses(null).size, 0);
+  const targets = new Set([RELAY_DEPOSITORY]), amount = 10n ** 17n;
+  assert.throws(() => checkRelayQuote({}, { address: RELAY_USER, amount, targets }), /does not support/);
+  const noId = relayQuote(amount); noId.steps[0].requestId = 'x';
+  assert.throws(() => checkRelayQuote(noId, { address: RELAY_USER, amount, targets }), /no request id/);
+  const badValue = relayQuote(amount, { value: 'abc' });
+  assert.throws(() => checkRelayQuote(badValue, { address: RELAY_USER, amount, targets }), /did not match/);
+  const noOut = relayQuote(amount); noOut.details = { currencyOut: { amount: 'x' }, timeEstimate: 'soon' };
+  assert.throws(() => checkRelayQuote(noOut, { address: RELAY_USER, amount, targets }), /no usable amount/);
+  const withGas = relayQuote(amount, { gas: '21000' }); withGas.details.timeEstimate = 0;
+  const g = checkRelayQuote(withGas, { address: RELAY_USER, amount, targets });
+  assert.equal(g.transaction.gasLimit, 21000n); assert.equal(g.seconds, null);
+
+  const store = new Map();
+  globalThis.sessionStorage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k) };
+  try {
+    assert.equal(readRelayWithdraw('nope'), null);
+    store.set(`elpida:elysium-relay:${RELAY_USER.toLowerCase()}`, JSON.stringify({ address: RELAY_USER, hash: 'x' }));
+    assert.equal(readRelayWithdraw(RELAY_USER), null, 'a malformed record is ignored');
+    saveRelayWithdraw({ address: RELAY_USER, hash: '0x' + '56'.repeat(32), requestId: RELAY_REQUEST, amount: 5n, phase: 'pending', submittedAt: Date.now() });
+    assert.equal(readRelayWithdraw(RELAY_USER).amount, 5n);
+    const hyper = { key: 'hyperevm-mainnet', name: 'HyperEVM', chainId: 999, explorer: 'https://hyperevmscan.io', rpcUrl: 'https://rpc.hyperliquid.xyz/evm' };
+    const elysium = { key: 'elysium-mainnet', name: 'Elysium', chainId: 99901, explorer: 'https://elysiumexplore.com', rpcUrl: 'https://rpc.elysium.kinetiq.xyz' };
+    // A pending transfer resumes tracking on render; Relay refunds it.
+    const wallet = { signer: {}, address: RELAY_USER, provider: { getBalance: async () => 10n ** 15n }, net: { key: 'elysium-mainnet' }, checkNetwork: async () => {} };
+    const root = renderHypeBridge({ wallet, walletButtons: () => dom.createElement('div') }, hyper, elysium, { fetch: relayFetch([], { status: 'refund' }) });
+    dom.body.append(root);
+    await settle(); await settle(); await settle();
+    assert.match(root.textContent, /refunded your HYPE on Elysium/);
+    assert.match(root.textContent, /View on HyperEVM/);
+    const input = root.querySelector('input');
+    input.value = '1'; input.dispatchEvent(new Event('input'));
+    assert.match(root.textContent, /Leave some HYPE on Elysium/);
+    input.value = 'abc'; input.dispatchEvent(new Event('input'));
+    root.querySelectorAll('button').find(b => b.textContent === 'Max').click();
+    assert.equal(input.value, '0.0008', 'Max keeps the 0.0002 HYPE gas reserve on Elysium');
+    root.remove();
+    // A quote error shows in the panel.
+    store.clear();
+    const errRoot = renderHypeBridge({ wallet: { ...wallet, provider: { getBalance: async () => 10n ** 18n } }, walletButtons: () => dom.createElement('div') }, hyper, elysium, { fetch: answer(false, { message: 'No route' }) });
+    dom.body.append(errRoot);
+    await settle(); await settle();
+    const i2 = errRoot.querySelector('input'); i2.value = '0.1'; i2.dispatchEvent(new Event('input'));
+    await settle(600); await settle();
+    assert.match(errRoot.textContent, /Relay/);
+    errRoot.remove();
+    // Saved 'reverse' choice without a wallet: the panel asks to connect on Elysium.
+    store.set('elpida:hype-bridge-direction', JSON.stringify('reverse'));
+    const off = renderHypeBridge({ wallet: null, walletButtons: () => dom.createElement('div') }, hyper, elysium, { fetch: relayFetch() });
+    assert.match(off.textContent, /Connect a wallet on Elysium/);
+  } finally { delete globalThis.sessionStorage; resetRelayCache(); }
+});

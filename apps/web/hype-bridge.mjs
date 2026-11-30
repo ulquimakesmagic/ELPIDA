@@ -1,6 +1,7 @@
 import { FetchRequest, Interface, JsonRpcProvider, concat, encodeRlp, formatEther, keccak256, parseEther, stripZerosLeft, toBeHex } from '/vendor/ethers.js';
 import { h, icon, errorText, short, storage } from './ui.mjs';
 import { chainLabel } from './chain-ui.mjs';
+import { quoteRelayWithdraw, relayStatus, relayEta, hypeText } from './relay-bridge.mjs';
 
 // Elysium's canonical native-token deposit contracts on HyperEVM.
 export const ELYSIUM_INBOX = '0xce59f8b65ad41c9dae4c07a0571a39824bd92cff';
@@ -99,7 +100,7 @@ export function saveHypeDeposit(deposit, session = storage) {
   session.set(key, record);
 }
 
-export function renderHypeBridge(ctx, source, destination) {
+function renderHypeDeposit(ctx, source, destination, flip) {
   const w = ctx.wallet;
   const address = addressPattern.test(w?.address ?? '') ? w.address : null;
   const connected = !!w?.signer && !!address && w.net.key === source.key;
@@ -249,7 +250,7 @@ export function renderHypeBridge(ctx, source, destination) {
   const root = h('div.swap-card.tk-card',
     h('div.pay-box', h('div.swap-card-top', h('label', { for: amountInput.id }, 'Send HYPE'), chainLabel(source.key, source.name)), amountInput,
       h('div.swap-card-top', balanceHint), connected ? portions : null),
-    h('div.swap-direction', icon('arrow-down', 'icon-sm')),
+    flip,
     h('div.receive', h('div.swap-card-top', h('span', 'Receive HYPE'), chainLabel(destination.key, destination.name)), h('div.swap-receive-row', received)),
     h('div.trade-meta', h('span', 'HyperEVM gas estimate'), gas),
     h('p.small.muted', address ? `Receives at ${short(address)} on Elysium. Gas is paid separately on HyperEVM.` : 'Connect a wallet on HyperEVM. The same address receives HYPE on Elysium.'),
@@ -260,4 +261,164 @@ export function renderHypeBridge(ctx, source, destination) {
   if (connected) queueMicrotask(loadBalance);
   if (waitingForReceipt(latestDeposit)) queueMicrotask(() => trackDeposit(latestDeposit));
   return root;
+}
+
+// ---- Elysium -> HyperEVM through Relay (minutes, for a fee) -------------------------------------------------------
+const withdrawKey = address => `elpida:elysium-relay:${address.toLowerCase()}`;
+const withdrawPhases = new Set(['submitted', 'pending', 'delivered', 'refunded', 'failed']);
+export function readRelayWithdraw(address, session = storage) {
+  if (!addressPattern.test(address ?? '')) return null;
+  const r = session.get(withdrawKey(address));
+  if (!r || !same(r.address, address) || !hashPattern.test(r.hash) || !hashPattern.test(r.requestId) || !withdrawPhases.has(r.phase)
+    || !/^[1-9][0-9]{0,77}$/.test(r.amount ?? '') || !Number.isSafeInteger(r.submittedAt) || (r.destinationHash && !hashPattern.test(r.destinationHash))) return null;
+  return { ...r, amount: BigInt(r.amount) };
+}
+export function saveRelayWithdraw(w, session = storage) { session.set(withdrawKey(w.address), { ...w, amount: w.amount.toString() }); }
+const withdrawWaiting = w => !!w && (w.phase === 'submitted' || w.phase === 'pending');
+
+function renderRelayWithdraw(ctx, source, destination, flip, fetchFn = (...a) => fetch(...a)) {
+  const w = ctx.wallet;
+  const address = addressPattern.test(w?.address ?? '') ? w.address : null;
+  const connected = !!w?.signer && !!address && w.net.key === source.key;
+  const status = h('p.small.muted', { role: 'status' });
+  const links = h('div.bridge-links');
+  const error = h('p.error-text', { role: 'alert' });
+  const amountInput = h('input.input.swap-amount#hype-relay-amount', { inputmode: 'decimal', placeholder: '0.00', autocomplete: 'off', disabled: !connected });
+  const received = h('strong', '—'), fee = h('strong', '—'), eta = h('strong', '—');
+  const submit = h('button.btn.btn-block.btn-lg.btn-buy', { type: 'button', disabled: true }, 'Bridge HYPE');
+  const balanceHint = h('span.hint');
+  let balance = null, quote = null, amount = null, revision = 0, sending = false, timer, pollTimer;
+  let latest = readRelayWithdraw(address);
+  const activeWallet = () => root.isConnected && ctx.wallet === w && w.net.key === source.key && same(w.address, address);
+  const updateButton = () => { submit.disabled = !connected || sending || !quote || withdrawWaiting(latest); };
+  const portions = h('div.swap-portions', BRIDGE_PORTIONS.map(p => h('button.btn.btn-ghost.btn-sm', {
+    type: 'button', disabled: true, 'aria-label': p === 100 ? 'Bridge the maximum, keeping HYPE for gas' : `Bridge ${p}% of your HYPE`,
+    on: { click: () => {
+      if (balance == null || sending) return;
+      const v = bridgePortion(balance, p);
+      amountInput.value = v > 0n ? shortHype(v) : '';
+      amountInput.dispatchEvent(new Event('input'));
+      if (v <= 0n) error.textContent = 'Not enough HYPE on Elysium after keeping some for gas.';
+    } },
+  }, p === 100 ? 'Max' : `${p}%`)));
+  const drawBalance = () => {
+    balanceHint.textContent = balance == null ? '' : `Balance: ${shortHype(balance)} HYPE`;
+    for (const b of portions.children) b.disabled = !connected || sending || balance == null || bridgePortion(balance, 25) <= 0n;
+  };
+  async function loadBalance() {
+    if (!connected) return;
+    try { const b = await w.provider.getBalance(address); if (activeWallet()) balance = b; } catch { /* typing still works */ }
+    drawBalance();
+  }
+  const explorerLink = (net, hash, label) => h('a', { href: `${net.explorer}/tx/${hash}`, target: '_blank', rel: 'noopener noreferrer' }, label);
+  function drawWithdraw() {
+    if (!latest) return;
+    status.textContent = {
+      submitted: 'Sent on Elysium. Waiting for Relay.',
+      pending: 'Relay is sending your HYPE on HyperEVM.',
+      delivered: `${hypeText(latest.received ? BigInt(latest.received) : latest.amount)} HYPE arrived on HyperEVM.`,
+      refunded: 'Relay could not fill this transfer and refunded your HYPE on Elysium.',
+      failed: 'The transfer failed. Check the Elysium transaction below.',
+    }[latest.phase];
+    links.replaceChildren(explorerLink(source, latest.hash, 'View on Elysium'),
+      ...(latest.destinationHash ? [explorerLink(destination, latest.destinationHash, 'View on HyperEVM')] : []));
+    updateButton();
+  }
+  async function track(t) {
+    if (!root.isConnected || t !== latest || !withdrawWaiting(t)) return;
+    const next = { ...t };
+    try {
+      const s = await relayStatus(fetchFn, t.requestId);
+      next.phase = s.phase === 'pending' ? 'pending' : s.phase;
+      if (s.destinationHash) next.destinationHash = s.destinationHash;
+    } catch { /* Relay unreachable; keep waiting */ }
+    // Give up on live polling after an hour; the links stay so the user can check.
+    if (withdrawWaiting(next) && Date.now() - t.submittedAt > 3_600_000) next.phase = 'failed';
+    if (!root.isConnected || t !== latest) return;
+    if (next.phase !== t.phase || next.destinationHash !== t.destinationHash) { latest = next; saveRelayWithdraw(next); }
+    drawWithdraw();
+    if (withdrawWaiting(latest)) { const tracked = latest; pollTimer = setTimeout(() => track(tracked), 4000); }
+    else if (latest.phase === 'delivered') loadBalance();
+  }
+
+  amountInput.addEventListener('input', () => {
+    const id = ++revision;
+    clearTimeout(timer);
+    quote = null; received.textContent = '—'; fee.textContent = '—'; eta.textContent = '—'; error.textContent = '';
+    try { amount = parseEther(amountInput.value.trim().replace(',', '.')); } catch { amount = null; }
+    updateButton();
+    if (!amount || amount <= 0n) return;
+    if (balance != null && amount >= balance) { error.textContent = 'Leave some HYPE on Elysium for network gas.'; return; }
+    const value = amount;
+    received.textContent = 'Getting a quote…';
+    timer = setTimeout(async () => {
+      if (!activeWallet()) return;
+      try {
+        const q = await quoteRelayWithdraw(fetchFn, { address, amount: value });
+        if (id !== revision || !activeWallet()) return;
+        quote = q;
+        received.textContent = `${hypeText(q.out)} HYPE`;
+        fee.textContent = `${hypeText(q.fee)} HYPE`;
+        eta.textContent = relayEta(q.seconds);
+      } catch (e) { if (id === revision && activeWallet()) { received.textContent = '—'; error.textContent = errorText(e); } }
+      updateButton();
+    }, 450);
+  });
+
+  submit.addEventListener('click', async () => {
+    if (submit.disabled || !activeWallet()) return;
+    sending = true; amountInput.disabled = true; drawBalance(); updateButton(); error.textContent = '';
+    submit.textContent = 'Review in your wallet…';
+    try {
+      await w.checkNetwork();
+      const value = amount;
+      // A fresh quote right before signing; the one on screen may be stale.
+      const q = await quoteRelayWithdraw(fetchFn, { address, amount: value });
+      await w.checkNetwork();
+      if (!activeWallet()) throw new Error('Reconnect the original wallet on Elysium and try again.');
+      const sent = await w.signer.sendTransaction(q.transaction);
+      latest = { hash: sent.hash, requestId: q.requestId, amount: value, received: q.out.toString(), address, phase: 'submitted', submittedAt: Date.now() };
+      saveRelayWithdraw(latest);
+      clearTimeout(pollTimer);
+      amountInput.value = ''; received.textContent = '—'; fee.textContent = '—'; eta.textContent = '—'; quote = null;
+      drawWithdraw();
+      track(latest);
+    } catch (e) { error.textContent = errorText(e); }
+    finally { sending = false; amountInput.disabled = !connected; submit.textContent = 'Bridge HYPE'; updateButton(); loadBalance(); }
+  });
+
+  const root = h('div.swap-card.tk-card',
+    h('div.pay-box', h('div.swap-card-top', h('label', { for: amountInput.id }, 'Send HYPE'), chainLabel(source.key, source.name)), amountInput,
+      h('div.swap-card-top', balanceHint), connected ? portions : null),
+    flip,
+    h('div.receive', h('div.swap-card-top', h('span', 'Receive HYPE'), chainLabel(destination.key, destination.name)), h('div.swap-receive-row', received)),
+    h('div.trade-meta', h('span', 'Relay fee'), fee),
+    h('div.trade-meta', h('span', 'Arrives in'), eta),
+    h('p.small.muted', address
+      ? `Receives at ${short(address)} on HyperEVM. Filled by Relay in minutes for a fee, instead of Elysium's ~5.5-day official withdrawal.`
+      : 'Connect a wallet on Elysium. The same address receives HYPE on HyperEVM.'),
+    connected ? submit : ctx.walletButtons(source, { onError: e => { error.textContent = errorText(e); } }),
+    error, status, links);
+  drawWithdraw();
+  drawBalance();
+  if (connected) queueMicrotask(loadBalance);
+  if (withdrawWaiting(latest)) queueMicrotask(() => track(latest));
+  return root;
+}
+
+// Malik, 30 Nov: both directions in one panel; the arrow between the boxes flips it.
+const directionKey = 'elpida:hype-bridge-direction';
+export function renderHypeBridge(ctx, hyper, elysium, options = {}) {
+  const saved = storage.get(directionKey);
+  let reverse = saved === 'reverse' || (saved !== 'forward' && ctx.wallet?.net?.key === elysium.key);
+  const holder = h('div.hype-bridge');
+  const draw = () => {
+    const flip = h('button.swap-direction.swap-flip', {
+      type: 'button', title: 'Switch direction', 'aria-label': reverse ? 'Switch to HyperEVM to Elysium' : 'Switch to Elysium to HyperEVM',
+      on: { click: () => { reverse = !reverse; storage.set(directionKey, reverse ? 'reverse' : 'forward'); draw(); } },
+    }, icon('arrow-down-up', 'icon-sm'));
+    holder.replaceChildren(reverse ? renderRelayWithdraw(ctx, elysium, hyper, flip, options.fetch) : renderHypeDeposit(ctx, hyper, elysium, flip));
+  };
+  draw();
+  return holder;
 }
