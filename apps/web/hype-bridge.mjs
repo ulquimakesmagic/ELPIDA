@@ -1,7 +1,7 @@
 import { FetchRequest, Interface, JsonRpcProvider, concat, encodeRlp, formatEther, keccak256, parseEther, stripZerosLeft, toBeHex } from '/vendor/ethers.js';
 import { h, icon, errorText, short, storage } from './ui.mjs';
 import { chainLabel } from './chain-ui.mjs';
-import { quoteRelayWithdraw, relayStatus, relayEta, hypeText } from './relay-bridge.mjs';
+import { quoteRelayWithdraw, relayStatus, relayEta, hypeText, RELAY_GAS_RESERVE } from './relay-bridge.mjs';
 
 // Elysium's canonical native-token deposit contracts on HyperEVM.
 export const ELYSIUM_INBOX = '0xce59f8b65ad41c9dae4c07a0571a39824bd92cff';
@@ -287,7 +287,13 @@ function renderRelayWithdraw(ctx, source, destination, flip, fetchFn = (...a) =>
   const received = h('strong', '—'), fee = h('strong', '—'), eta = h('strong', '—');
   const submit = h('button.btn.btn-block.btn-lg.btn-buy', { type: 'button', disabled: true }, 'Bridge HYPE');
   const balanceHint = h('span.hint');
-  let balance = null, quote = null, amount = null, revision = 0, sending = false, timer, pollTimer;
+  let balance = null, quote = null, amount = null, revision = 0, sending = false, timer, pollTimer, reserve = RELAY_GAS_RESERVE;
+  // The quote's own gas need (gas limit x max fee) must fit beside the amount, or the wallet would show a failing send.
+  const gasShort = q => {
+    if (q.gasFee && q.gasFee * 2n > reserve) reserve = q.gasFee * 2n;
+    return balance != null && q.gasFee != null && amount != null && amount + q.gasFee > balance;
+  };
+  const gasMessage = q => `Leave about ${hypeText(q.gasFee * 2n)} HYPE on Elysium for gas. Use Max or a smaller amount.`;
   let latest = readRelayWithdraw(address);
   const activeWallet = () => root.isConnected && ctx.wallet === w && w.net.key === source.key && same(w.address, address);
   const updateButton = () => { submit.disabled = !connected || sending || !quote || withdrawWaiting(latest); };
@@ -295,7 +301,7 @@ function renderRelayWithdraw(ctx, source, destination, flip, fetchFn = (...a) =>
     type: 'button', disabled: true, 'aria-label': p === 100 ? 'Bridge the maximum, keeping HYPE for gas' : `Bridge ${p}% of your HYPE`,
     on: { click: () => {
       if (balance == null || sending) return;
-      const v = bridgePortion(balance, p);
+      const v = bridgePortion(balance, p, reserve);
       amountInput.value = v > 0n ? shortHype(v) : '';
       amountInput.dispatchEvent(new Event('input'));
       if (v <= 0n) error.textContent = 'Not enough HYPE on Elysium after keeping some for gas.';
@@ -303,7 +309,7 @@ function renderRelayWithdraw(ctx, source, destination, flip, fetchFn = (...a) =>
   }, p === 100 ? 'Max' : `${p}%`)));
   const drawBalance = () => {
     balanceHint.textContent = balance == null ? '' : `Balance: ${shortHype(balance)} HYPE`;
-    for (const b of portions.children) b.disabled = !connected || sending || balance == null || bridgePortion(balance, 25) <= 0n;
+    for (const b of portions.children) b.disabled = !connected || sending || balance == null || bridgePortion(balance, 25, reserve) <= 0n;
   };
   async function loadBalance() {
     if (!connected) return;
@@ -356,6 +362,7 @@ function renderRelayWithdraw(ctx, source, destination, flip, fetchFn = (...a) =>
       try {
         const q = await quoteRelayWithdraw(fetchFn, { address, amount: value });
         if (id !== revision || !activeWallet()) return;
+        if (gasShort(q)) { received.textContent = '—'; error.textContent = gasMessage(q); updateButton(); return; }
         quote = q;
         received.textContent = `${hypeText(q.out)} HYPE`;
         fee.textContent = `${hypeText(q.fee)} HYPE`;
@@ -374,6 +381,7 @@ function renderRelayWithdraw(ctx, source, destination, flip, fetchFn = (...a) =>
       const value = amount;
       // A fresh quote right before signing; the one on screen may be stale.
       const q = await quoteRelayWithdraw(fetchFn, { address, amount: value });
+      if (gasShort(q)) throw new Error(gasMessage(q));
       await w.checkNetwork();
       if (!activeWallet()) throw new Error('Reconnect the original wallet on Elysium and try again.');
       const sent = await w.signer.sendTransaction(q.transaction);
