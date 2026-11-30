@@ -52,6 +52,9 @@ export const EVM_MAINNETS = Object.freeze([
     payoutDex: Object.freeze({ name: 'Uniswap v3', router: '0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45', quoter: '0x61fFE014bA17989E743c5F6cB21bF9697530B21e', weth: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2', routerVersion: 2 }),
   }),
   Object.freeze({
+    // Retired 30 Nov 2026 (Malik: "let's totally remove arbitrum, i don't think it has much memetic potential"). The
+    // V2.3 contracts stay deployed and untouched; the site no longer lists, indexes or keeps the chain.
+    retired: true,
     key: 'arbitrum-mainnet', planKey: 'arbitrum-mainnet', name: 'Arbitrum One', short: 'ARB', kind: 'evm', mainnet: true,
     chainId: 42161, rpcUrl: 'https://arb1.arbitrum.io/rpc', explorer: 'https://arbiscan.io',
     nativeCurrency: Object.freeze({ name: 'Ether', symbol: 'ETH', decimals: 18 }), gasFaucet: null,
@@ -115,7 +118,7 @@ export function mainnetNetwork(template, record, plan, next = null) {
   const why = unusable(template, record, plan);
   if (why && !nextReady) return { net: null, reason: why };
   const main = nextReady ?? { record, plan }, previous = [];
-  const { planKey, usdMaxAge, usdSource, payoutDex, stable, ...facts } = template, p = main.plan, r = main.record;
+  const { planKey, usdMaxAge, usdSource, payoutDex, stable, retired, ...facts } = template, p = main.plan, r = main.record;
   return {
     net: {
       ...facts, enabled: true,

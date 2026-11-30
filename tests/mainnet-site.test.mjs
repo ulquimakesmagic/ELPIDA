@@ -55,10 +55,19 @@ test('the server runs the testnets unless ELPIDA_MODE=mainnet, and then only rea
   const ready = loadEvmNetworks({ env: { ELPIDA_MODE: 'mainnet' }, root });
   assert.deepEqual(ready.networks.map(n => n.key), ['base-mainnet']);
   assert.deepEqual(ready.skipped.map(s => s.key), ['bnb-mainnet', 'robinhood-mainnet', 'ethereum-mainnet', 'arbitrum-mainnet', 'hyperevm-mainnet', 'elysium-mainnet'], 'the other mainnets wait for their own records');
-  assert.ok(ready.skipped.every(s => /no mainnet deployment record yet/.test(s.reason)));
+  assert.ok(ready.skipped.filter(s => s.key !== 'arbitrum-mainnet').every(s => /no mainnet deployment record yet/.test(s.reason)));
+  assert.match(ready.skipped.find(s => s.key === 'arbitrum-mainnet').reason, /retired/, 'Arbitrum is retired (30 Nov), not waiting');
   assert.ok(ready.networks.every(n => n.mainnet), 'no testnet on the mainnet site');
   writeFileSync(join(root, 'deployments', 'base-mainnet.json'), '{ not json');
   assert.match(loadEvmNetworks({ env: { ELPIDA_MODE: 'mainnet' }, root }).skipped.find(s => s.key === 'base-mainnet').reason, /could not be read/);
+});
+
+test('Arbitrum is retired: its ready V2.3 record stays, but the mainnet site does not list it', () => {
+  const real = loadEvmNetworks({ env: { ELPIDA_MODE: 'mainnet' } });
+  assert.ok(!real.networks.some(n => n.key === 'arbitrum-mainnet'));
+  assert.match(real.skipped.find(s => s.key === 'arbitrum-mainnet').reason, /retired/);
+  assert.equal(JSON.parse(readFileSync(new URL('../deployments/arbitrum-mainnet-v23.json', import.meta.url), 'utf8')).status, 'ready');
+  assert.ok(real.networks.every(n => n.retired === undefined), 'the flag never reaches the browser');
 });
 
 test('Elysium uses the verified V2.3 record, native HYPE and the relayed launch price', () => {
