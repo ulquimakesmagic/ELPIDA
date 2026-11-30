@@ -37,6 +37,22 @@ test('HYPE bridge prepares a native deposit to the verified Inbox and reserves s
   await assert.rejects(quoteHypeDeposit({ ...provider, getCode: async () => '0xef0100' }, from, 600n), /smart-account delegation/);
 });
 
+test('HYPE bridge 25/50/Max: shares of the balance that always keep HYPE for gas', async () => {
+  const { bridgePortion, BRIDGE_MIN_RESERVE, BRIDGE_PORTIONS } = await import('../apps/web/hype-bridge.mjs');
+  const e = 10n ** 18n, bal = e / 10n; // 0.1 HYPE
+  assert.deepEqual(BRIDGE_PORTIONS, [25, 50, 100]);
+  assert.equal(bridgePortion(bal, 25), bal / 4n);
+  assert.equal(bridgePortion(bal, 50), bal / 2n);
+  assert.equal(bridgePortion(bal, 100), bal - BRIDGE_MIN_RESERVE, 'Max keeps the minimum reserve');
+  assert.equal(bridgePortion(bal, 100, 10n ** 15n), bal - 10n ** 15n, 'a larger gas estimate reserve wins');
+  assert.equal(bridgePortion(bal, 100, 1n), bal - BRIDGE_MIN_RESERVE, 'never below the minimum reserve');
+  assert.equal(bridgePortion(BRIDGE_MIN_RESERVE, 50), 0n, 'nothing to send when the balance is only the reserve');
+  assert.equal(bridgePortion(0n, 100), 0n);
+  const src = readFileSync(new URL('../apps/web/hype-bridge.mjs', import.meta.url), 'utf8');
+  assert.match(src, /Balance: \$\{shortHype\(balance\)\} HYPE/);
+  assert.match(src, /p === 100 \? 'Max' : `\$\{p\}%`/);
+});
+
 test('HYPE bridge matches a native deposit receipt to its verified Elysium transaction', async () => {
   const { elysiumDepositHash, ELYSIUM_INBOX } = await import('../apps/web/hype-bridge.mjs');
   const abi = new Interface([

@@ -28,6 +28,26 @@ export async function quoteHypeDeposit(provider, from, value) {
   return { transaction, gasFee };
 }
 
+// Malik, 30 Nov 2026: show the HyperEVM HYPE balance with 25% / 50% / Max, like Swap.
+// Max keeps a gas reserve: twice the current deposit gas estimate, and never less than 0.0002 HYPE.
+export const BRIDGE_MIN_RESERVE = 200_000_000_000_000n;
+export const BRIDGE_PORTIONS = [25, 50, 100];
+/** HYPE to send for a share of the balance; the amount always leaves `reserve` (and more than zero) for gas. */
+export function bridgePortion(balance, pct, reserve = BRIDGE_MIN_RESERVE) {
+  const b = BigInt(balance ?? 0), keep = reserve > BRIDGE_MIN_RESERVE ? reserve : BRIDGE_MIN_RESERVE;
+  if (b <= keep) return 0n;
+  const part = b * BigInt(pct) / 100n, cap = b - keep;
+  return part > cap ? cap : part;
+}
+async function gasReserve(provider, from) {
+  try {
+    const [fees, gas] = await Promise.all([provider.getFeeData(), provider.estimateGas({ from, to: ELYSIUM_INBOX, data: abi.encodeFunctionData('depositEth'), value: 1n, chainId: SOURCE_CHAIN_ID })]);
+    const perGas = fees.maxFeePerGas ?? fees.gasPrice;
+    return perGas ? gas * perGas * 2n : BRIDGE_MIN_RESERVE;
+  } catch { return BRIDGE_MIN_RESERVE; }
+}
+const shortHype = wei => { const [i, f = ''] = formatEther(wei).split('.'); const d = f.slice(0, 6).replace(/0+$/, ''); return d ? `${i}.${d}` : i; };
+
 /** Nitro gives each native deposit a deterministic transaction hash on the destination. */
 export function elysiumDepositHash(receipt, recipient, amount) {
   const fromEvent = (address, event) => {
@@ -92,6 +112,32 @@ export function renderHypeBridge(ctx, source, destination) {
   const received = h('strong', '—');
   const gas = h('strong', '—');
   const submit = h('button.btn.btn-block.btn-lg.btn-buy', { type: 'button', disabled: true }, 'Bridge HYPE');
+  let balance = null, reserve = BRIDGE_MIN_RESERVE;
+  const balanceHint = h('span.hint');
+  const portions = h('div.swap-portions', BRIDGE_PORTIONS.map(p => h('button.btn.btn-ghost.btn-sm', {
+    type: 'button', disabled: true, 'aria-label': p === 100 ? 'Bridge the maximum, keeping HYPE for gas' : `Bridge ${p}% of your HYPE`,
+    on: { click: () => setPortion(p) },
+  }, p === 100 ? 'Max' : `${p}%`)));
+  function drawBalance() {
+    balanceHint.textContent = balance == null ? '' : `Balance: ${shortHype(balance)} HYPE`;
+    for (const b of portions.children) b.disabled = !connected || sending || balance == null || bridgePortion(balance, 25, reserve) <= 0n;
+  }
+  function setPortion(pct) {
+    if (balance == null || sending) return;
+    const value = bridgePortion(balance, pct, reserve);
+    amountInput.value = value > 0n ? shortHype(value) : '';
+    amountInput.dispatchEvent(new Event('input'));
+    if (value <= 0n) error.textContent = 'Not enough HYPE on HyperEVM after keeping some for gas.';
+  }
+  async function loadBalance() {
+    if (!connected) return;
+    try {
+      const [b, r] = await Promise.all([w.provider.getBalance(address), gasReserve(w.provider, address)]);
+      if (!activeWallet()) return;
+      balance = b; reserve = r;
+    } catch { /* The balance line stays empty; typing an amount still works. */ }
+    drawBalance();
+  }
   let latestDeposit = readHypeDeposit(address);
   let revision = 0, amount = null, quoteReady = false, sending = false, timer, trackingTimer, sourceRpc, destinationRpc;
   const activeWallet = () => root.isConnected && ctx.wallet === w && w.net.key === source.key && same(w.address, address);
@@ -176,6 +222,7 @@ export function renderHypeBridge(ctx, source, destination) {
     if (blocked() || !activeWallet()) return;
     sending = true;
     amountInput.disabled = true;
+    drawBalance();
     updateButton();
     error.textContent = '';
     submit.textContent = 'Review in your wallet…';
@@ -196,11 +243,12 @@ export function renderHypeBridge(ctx, source, destination) {
       drawDeposit();
       trackDeposit(latestDeposit);
     } catch (e) { error.textContent = errorText(e); }
-    finally { sending = false; amountInput.disabled = !connected; submit.textContent = 'Bridge HYPE'; updateButton(); }
+    finally { sending = false; amountInput.disabled = !connected; submit.textContent = 'Bridge HYPE'; updateButton(); loadBalance(); }
   });
 
   const root = h('div.swap-card.tk-card',
-    h('div.pay-box', h('div.swap-card-top', h('label', { for: amountInput.id }, 'Send HYPE'), chainLabel(source.key, source.name)), amountInput),
+    h('div.pay-box', h('div.swap-card-top', h('label', { for: amountInput.id }, 'Send HYPE'), chainLabel(source.key, source.name)), amountInput,
+      h('div.swap-card-top', balanceHint), connected ? portions : null),
     h('div.swap-direction', icon('arrow-down', 'icon-sm')),
     h('div.receive', h('div.swap-card-top', h('span', 'Receive HYPE'), chainLabel(destination.key, destination.name)), h('div.swap-receive-row', received)),
     h('div.trade-meta', h('span', 'HyperEVM gas estimate'), gas),
@@ -208,6 +256,8 @@ export function renderHypeBridge(ctx, source, destination) {
     connected ? submit : ctx.walletButtons(source, { onError: e => { error.textContent = errorText(e); } }),
     error, status, links);
   drawDeposit();
+  drawBalance();
+  if (connected) queueMicrotask(loadBalance);
   if (waitingForReceipt(latestDeposit)) queueMicrotask(() => trackDeposit(latestDeposit));
   return root;
 }
