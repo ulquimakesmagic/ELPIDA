@@ -239,6 +239,10 @@
 .op-kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .op-safe-details { overflow-wrap: anywhere; }
 .op-safe-details ol, .op-safe-details ul { padding-inline-start: 24px; }
+.op-safe-treasury .op-safe-form { display: grid; gap: 10px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line, rgba(255,255,255,.08)); }
+.op-safe-treasury .op-safe-row { display: grid; grid-template-columns: minmax(90px, 120px) minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.op-safe-treasury .op-safe-proposal { margin-top: 14px; }
+@media (max-width: 420px) { .op-safe-treasury .op-safe-row { grid-template-columns: 1fr auto; } .op-safe-treasury .op-safe-row select { grid-column: 1 / -1; } }
 .op-safe-details li + li { margin-top: 8px; }
 .op-safe-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .op-jobs { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }

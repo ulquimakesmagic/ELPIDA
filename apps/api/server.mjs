@@ -4,6 +4,7 @@ import { protocolAnalytics } from './protocol-analytics.mjs';
 import { feeAnalytics } from './fee-analytics.mjs';
 import { AdminAuth, parseAdminAddresses, sessionCookie, clearCookie } from './admin-auth.mjs';
 import { createAdminSafeWiring, elysiumWiringProvider } from './admin-safe-wiring.mjs';
+import { createAdminSafeTreasury } from './admin-safe-treasury.mjs';
 import { createElysiumRelay } from './elysium-relay.mjs';
 import { readTreasuries, operatorAddresses, cachedLoader } from './admin-overview.mjs';
 import { SiteAnalytics, cleanEvent, telemetryLimiter, restrictedJurisdictions } from './site-analytics.mjs';
@@ -105,6 +106,7 @@ resources.set('/portfolio-view.mjs',['portfolio-view.mjs','text/javascript']);
 resources.set('/portfolio-model.mjs',['portfolio-model.mjs','text/javascript']);
 resources.set('/admin-view.mjs',['admin-view.mjs','text/javascript']);
 resources.set('/admin-safe-wiring.mjs',['admin-safe-wiring.mjs','text/javascript']);
+resources.set('/admin-safe-treasury.mjs',['admin-safe-treasury.mjs','text/javascript']);
 resources.set('/admin-pairs.mjs',['admin-pairs.mjs','text/javascript']);
 resources.set('/stock-approval.mjs',['stock-approval.mjs','text/javascript']);
 resources.set('/tax-policy.mjs',['tax-policy.mjs','text/javascript']);
@@ -413,6 +415,13 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
     try { return send(200, await operation(session.address)); }
     catch (error) { return send(error.status ?? 500, { error: error.status ? error.message : 'Elysium Safe wiring is unavailable.' }); }
   };
+  const safeTreasury = createAdminSafeTreasury({ provider: elysiumWiringProvider(process.env.ELPIDA_RPC_99901), adminAddresses });
+  const safeTreasuryRequest = async (req, send, operation) => {
+    const session = adminAuth.session(req.headers.cookie);
+    if (!session) return send(401, { error: 'Sign in to use the Elysium treasury Safe.' });
+    try { return send(200, await operation(session.address)); }
+    catch (error) { return send(error.status ?? 500, { error: error.status ? error.message : 'The Elysium treasury Safe is unavailable.' }); }
+  };
   const treasuryNetworks=()=>evmNetworks.filter(n=>publicIndex.entries.get(n.key)).map(n=>({key:n.key,name:n.name,explorer:n.explorer,nativeSymbol:n.nativeCurrency?.symbol,factory:n.shared?.factory??n.v2?.shared?.factory,provider:publicIndex.entries.get(n.key).provider}));
   const treasuries=cachedLoader(()=>readTreasuries(treasuryNetworks()),60000);
   const siteHost=(()=>{try{return publicUrl?new URL(publicUrl).host:'localhost';}catch{return 'elpida';}})();
@@ -562,8 +571,9 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
         }
         if(url.pathname==='/api/theses/history'){const i=thesisIdentity(url.searchParams.get('network'),url.searchParams.get('token'),url.searchParams.get('author'));indexedMarket(i.network,i.token);return send(200,theses.history(i));}
         if(url.pathname==='/api/admin/challenge')return send(200,adminAuth.challenge());
-        if(url.pathname==='/api/admin/session'){const s=adminAuth.session(req.headers.cookie);return send(200,s?{signedIn:true,address:s.address,expires:s.expires,...(safeWiring.allows(s.address)?{safeWiring:true}:{})}:{signedIn:false});}
+        if(url.pathname==='/api/admin/session'){const s=adminAuth.session(req.headers.cookie);return send(200,s?{signedIn:true,address:s.address,expires:s.expires,...(safeWiring.allows(s.address)?{safeWiring:true}:{}),...(safeTreasury.allows(s.address)?{safeTreasury:true}:{})}:{signedIn:false});}
         if (url.pathname === '/api/admin/safe-wiring') return safeWiringRequest(req, send, safeWiring.status);
+        if (url.pathname === '/api/admin/safe-treasury') return safeTreasuryRequest(req, send, safeTreasury.status);
         if(url.pathname==='/api/admin/overview'){
           const s=adminAuth.session(req.headers.cookie);if(!s)return send(401,{error:'Sign in as an operator to see this.'});
           const health=evaluateOperations(operationsInput());
@@ -805,6 +815,10 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
       }
       if (action === 'admin/safe-wiring/sign') return safeWiringRequest(req, send, address => safeWiring.sign(address, body.signature));
       if (action === 'admin/safe-wiring/prepare') return safeWiringRequest(req, send, safeWiring.prepare);
+      if (action === 'admin/safe-treasury/propose') return safeTreasuryRequest(req, send, address => safeTreasury.propose(address, body));
+      if (action === 'admin/safe-treasury/sign') return safeTreasuryRequest(req, send, address => safeTreasury.sign(address, body.signature));
+      if (action === 'admin/safe-treasury/cancel') return safeTreasuryRequest(req, send, safeTreasury.cancel);
+      if (action === 'admin/safe-treasury/prepare') return safeTreasuryRequest(req, send, safeTreasury.prepare);
       // A wallet just confirmed a trade, launch or migration: index that network now instead of at the next tick, so
       // the trade reaches every open page within a second or two. Coalesced per network and capped; nothing is signed.
       if(action==='index-now'){
