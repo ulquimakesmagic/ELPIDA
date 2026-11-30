@@ -54,7 +54,8 @@ export function feesSection({ api }) {
         h('td', usd(x.earnedUsd)), h('td', usd(x.withdrawnUsd), x.failedPayouts ? h('p.small.muted', `${number(x.failedPayouts)} failed payouts, retried by the hook`) : null), h('td', usd(x.outstandingUsd)));
     });
     const untracked = g.untracked.reduce((m, u) => m.set(u.model, (m.get(u.model) ?? 0) + u.tokens), new Map());
-    root.replaceChildren(
+    // replaceChildren prints a null argument as the text "null" (seen under By month, 30 Nov): drop empty parts.
+    root.replaceChildren(...[
       h('div.analytics-section-head', h('div', h('h2', 'Fees and revenue'), h('p.small.muted', `${number(v2)} V2 and ${number(m10)} Model 10 tokens on ${nets.length} ${test ? 'test ' : ''}network${nets.length === 1 ? '' : 's'}${tag}`)), scopes),
       status,
       h('div.analytics-metrics',
@@ -76,7 +77,7 @@ export function feesSection({ api }) {
       (t => t ? h('p.small.muted', t) : null)([['v2', 'V2'], ['model10', 'Model 10 curves']].filter(([k]) => g.byModel?.[k]).map(([k, label]) => `${label}: ${usd(g.byModel[k].feesGeneratedUsd)} from ${number(g.byModel[k].trades)} trades`).join(' · ')),
       ...(monthsTable(g, tag) ?? []),
       untracked.size ? h('p.small.muted', `Graduated Model 10 pools' LP fees are not counted yet. Not tracked here yet: ${[...untracked].map(([m, n]) => `${MODELS[m] ?? m} (${number(n)} token${n === 1 ? '' : 's'})`).join(', ')}. Their fees follow different rules and are not estimated.`) : null,
-      (t => t ? h('p.small.muted', t) : null)([revalued, valued.unpriced ? `${number(valued.unpriced)} amounts have no USD price and are left out of dollar totals` : null, data.pricesSince ? `Hourly prices recorded since ${new Date(data.pricesSince * 1000).toLocaleString()}` : null].filter(Boolean).join('. ')));
+      (t => t ? h('p.small.muted', t) : null)([revalued, valued.unpriced ? `${number(valued.unpriced)} amounts have no USD price and are left out of dollar totals` : null, data.pricesSince ? `Hourly prices recorded since ${new Date(data.pricesSince * 1000).toLocaleString()}` : null].filter(Boolean).join('. '))].filter(Boolean));
     root.hidden = false;
   }
   async function load(nextPeriod = period, nextNetwork = network) {

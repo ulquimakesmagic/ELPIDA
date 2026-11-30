@@ -21,6 +21,13 @@ export function renderRewards(ctx) {
   root.append(feesSection(ctx, mine));
   const treasuries = h('section.section', { 'aria-labelledby': 'treasury-title' });
   root.append(treasuries);
+  // Mainnet site (Malik's page check, 30 Nov 2026): the old "local-simulation treasuries" note does not apply; point to the
+  // trader airdrop, which is where V2.3 sends half of every fee.
+  if (ctx.config?.siteMode === 'mainnet') {
+    treasuries.append(h('h2#treasury-title', 'Trader airdrop'), callout('', 'info', 'Half of every trading fee goes to traders. Each month the airdrop vault is shared among qualifying traders by score and sent to their wallets in USDC; there is nothing to claim.'),
+      h('a.btn.btn-secondary.btn-sm', { href: '#/analytics' }, 'See the airdrop pool and rules', icon('arrow-right', 'icon-sm')));
+    return root;
+  }
   if (ctx.mode !== 'local') {
     treasuries.append(h('h2#treasury-title', 'Reward treasuries'), callout('', 'info', ctx.config?.v2Keeper?.active ? 'This list shows local-simulation treasuries. On test networks, ELPIDA V2 launches (EVM) can split the creator share between wallets, pay holders (fees, a reward token, or buybacks that vest) or hold shares for X accounts and websites: each token\'s page shows its creator split, creator rewards or allocations, with payout and verification buttons.' : 'Holder distributions, reward-token purchases, buybacks with vesting and X or website allocations run in the local simulation. Standard public launches use one creator wallet. Tax launches support fixed wallet allocations when a verified tax deployment is configured.'));
     return root;

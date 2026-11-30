@@ -78,3 +78,27 @@ test('fees, revenue and payouts are bucketed for the chart and by calendar month
   assert.deepEqual(out.months.map(m => [m.month, m.feesUsd, m.revenueUsd, m.withdrawnUsd, m.launchFeesUsd]), [['2026-11', 5, 11, 4, 10], ['2026-10', 10, 2, 0, 0]]);
   assert.equal(timeline([], '24h', 1000 - 86400, 1000).series.length, 25);
 });
+
+// Malik, 30 Nov 2026: Analytics showed the trader airdrop earning 30% of fees on V2.3 launchpads (50% in the contract).
+test('a V2.3 network splits fees 50% traders / 30% creator / 20% Elpida', async () => {
+  const { V23_FEE_SPLIT } = await import('../packages/core/v2-economics.mjs');
+  const a = feeAnalytics({ sources: [source('base', true, { split: V23_FEE_SPLIT })], prices: prices(3000), period: '7d', now });
+  const s = a.mainnet.shares;
+  assert.equal(Math.round(s.traderAirdrop.earnedUsd), 1500, '50% of a $3,000 fee');
+  assert.equal(Math.round(s.creator.earnedUsd), 900);
+  assert.equal(Math.round(s.treasury.earnedUsd), 600);
+  assert.equal(s.flywheel.earnedUsd, 0); assert.equal(s.holderRewards.earnedUsd, 0);
+  assert.equal(a.split.traderAirdrop, 0.5);
+  const old = feeAnalytics({ sources: [source('base', true)], prices: prices(3000), period: '7d', now });
+  assert.equal(Math.round(old.mainnet.shares.traderAirdrop.earnedUsd), 900, 'a V2.0 network keeps its 30%');
+});
+
+test('V2 creator fees for Portfolio come from the hook ledger: owed plus paid', async () => {
+  const { v2CreatorLifetime } = await import('../apps/api/v2-creator-fees.mjs');
+  const t = { model: 'v2-hook', pair: 'native', quoteDecimals: 18, indexedBlock: 26528641,
+    feeLedgers: { owed: { creator: '0.001' }, paid: { creator: '0.003592406249999998' } } };
+  assert.deepEqual(v2CreatorLifetime(t, { nativeCurrency: { symbol: 'ETH' } }), { status: 'ready', indexedBlock: 26528641, assets: [{ symbol: 'ETH', amount: '0.004592406249999998' }] });
+  assert.equal(v2CreatorLifetime({ ...t, pair: 'usdc', quoteAddress: '0x' + '1'.repeat(40), quoteSymbol: 'USDC', quoteDecimals: 6, feeLedgers: { owed: { creator: '1.5' }, paid: { creator: 'bad' } } }).assets[0].amount, '1.5');
+  assert.equal(v2CreatorLifetime({ ...t, model: 'curve-10' }), null);
+  assert.equal(v2CreatorLifetime(null), null);
+});
