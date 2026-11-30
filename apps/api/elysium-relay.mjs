@@ -15,6 +15,16 @@ export const ELYSIUM_ORACLE = Object.freeze({
 });
 const day = ELYSIUM_ORACLE.maxAge * 1000;
 const pollInterval = 5 * 60_000;
+// When a new source round is worth paying to deliver (Malik's admin page, 30 Nov 2026: "daily limit reached"). Every
+// HyperEVM HYPE/USD round was relayed, though a delivered price stays valid for a day, so the 24h budget ran out.
+// Now: deliver when the price on Elysium is missing, has under 6 hours left, or is 2% or more away from the source.
+export const RELAY_POLICY = Object.freeze({ refreshBeforeSeconds: 6 * 3600, deviationBps: 200n });
+export function relayDue({ deliveredFresh, secondsLeft, source, delivered }) {
+  if (!deliveredFresh || secondsLeft < RELAY_POLICY.refreshBeforeSeconds) return true;
+  if (!(delivered > 0n)) return true;
+  const moved = (source > delivered ? source - delivered : delivered - source) * 10_000n / delivered;
+  return moved >= RELAY_POLICY.deviationBps;
+}
 const deliveryGrace = 15 * 60_000;
 const parentPublicRpc = 'https://hyperliquid-rpc.publicnode.com';
 const feedAbi = ['function latestRoundData() view returns (uint80,int256,uint256,uint256,uint80)', 'function decimals() view returns (uint8)'];
@@ -219,16 +229,17 @@ export function createElysiumRelay({ env = {}, enabled = false, durable = false,
     const expiresAt = deliveredFresh ? Number(delivered[3]) + ELYSIUM_ORACLE.maxAge : null;
     const secondsLeft = expiresAt === null ? 0 : expiresAt - childHead.timestamp;
     const sameRound = deliveredFresh && delivered[0] === round[0];
+    const due = !sameRound && relayDue({ deliveredFresh, secondsLeft, source: round[1], delivered: delivered?.[1] });
     const observationsChanged = status.sourceRound !== roundId || status.deliveredRound !== deliveredRound;
     status = { mode, configurationIssue, checkedAt: time, wallet: wallet?.address, sourceRound: roundId, deliveredRound, expiresAt, secondsLeft,
-      state: deliveredFresh ? (sameRound ? 'current' : 'awaiting_delivery') : 'stale_or_missing',
+      state: deliveredFresh ? (sameRound || !due ? 'current' : 'awaiting_delivery') : 'stale_or_missing',
       pendingHash: pending?.hash, pendingSince: pending?.submitted,
       delaySeconds: Math.max(0, childHead.timestamp - Number(round[3])) };
     if (sameRound && !Array.from(round).every((value, i) => value === delivered[i])) throw fault('round_mismatch');
     if (deliveredFresh && delivered[0] > round[0]) throw fault('source_behind_receiver');
     if (!sourceValid) throw fault('source_round_invalid');
     if (observationsChanged) logEvent('elysium_relay_checked', { mode, sourceRound: roundId, deliveredRound, expiresAt });
-    if (pending || sameRound || !db) return;
+    if (pending || sameRound || !due || !db) return;
 
     const attempted = db.prepare('SELECT status FROM attempts WHERE round = ?').get(roundId);
     if (attempted?.status === 'reverted') throw fault('parent_transaction_reverted');
