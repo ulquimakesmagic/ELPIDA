@@ -5,12 +5,12 @@ import { rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Transaction, Wallet, keccak256, parseEther } from 'ethers';
-import { createElysiumRelay, ELYSIUM_ORACLE, relayHistoryLogs } from '../apps/api/elysium-relay.mjs';
+import { createElysiumRelay, ELYSIUM_ORACLE, relayHistoryLogs, relayDue, RELAY_POLICY } from '../apps/api/elysium-relay.mjs';
 import { evaluateOperations } from '../apps/api/operations-health.mjs';
 
 const time = 1_795_835_000_000;
 const timestamp = time / 1000;
-const oracleRound = (id, age) => [BigInt(id), parseEther('63'), BigInt(timestamp - age - 1), BigInt(timestamp - age), BigInt(id)];
+const oracleRound = (id, age, price = '63') => [BigInt(id), parseEther(price), BigInt(timestamp - age - 1), BigInt(timestamp - age), BigInt(id)];
 const snapshot = (round, delivered) => ({ head: { timestamp }, childHead: { timestamp }, round, delivered });
 
 test('the publisher can still look for queued rounds when the configured RPC limits block ranges', async () => {
@@ -54,7 +54,8 @@ test('paid relay skips already queued rounds and persists a capped attempt befor
     ELPIDA_ELYSIUM_RELAY_TX_CAP_HYPE: '0.00025', ELPIDA_ELYSIUM_RELAY_24H_CAP_HYPE: '0.0003' };
   let round = 9, ticket = '42', broadcasts = 0, quoted = 0, receipt = null, broadcastHash;
   const reader = {
-    read: async () => snapshot(oracleRound(round, 120), oracleRound(7, 3000)),
+    // The delivered price is 3% off the source, so the new round is due (RELAY_POLICY, 30 Nov 2026).
+    read: async () => snapshot(oracleRound(round, 120), oracleRound(7, 3000, '61.1')),
     queued: async () => ticket,
     receipt: async hash => { assert.equal(hash, broadcastHash); return receipt; },
     quote: async (_snapshot, address) => {
@@ -101,4 +102,30 @@ test('paid relay skips already queued rounds and persists a capped attempt befor
   await relay.tick();
   assert.equal(relay.status().error, 'daily_limit_reached');
   assert.equal(broadcasts, 1);
+});
+
+// Malik, 30 Nov 2026: the relay hit its daily limit by delivering every HyperEVM round. It now delivers only when needed.
+test('a new round is delivered only when the Elysium price is missing, nearly expired or 2% off', async () => {
+  const p = v => parseEther(v), hours = h => h * 3600;
+  assert.equal(relayDue({ deliveredFresh: true, secondsLeft: hours(20), source: p('63.5'), delivered: p('63') }), false, '0.8% move, 20h left');
+  assert.equal(relayDue({ deliveredFresh: true, secondsLeft: hours(20), source: p('64.26'), delivered: p('63') }), true, '2% move');
+  assert.equal(relayDue({ deliveredFresh: true, secondsLeft: hours(20), source: p('61.74'), delivered: p('63') }), true, '2% down');
+  assert.equal(relayDue({ deliveredFresh: true, secondsLeft: hours(5), source: p('63'), delivered: p('63') }), true, 'under 6h left');
+  assert.equal(relayDue({ deliveredFresh: false, secondsLeft: 0, source: p('63'), delivered: p('63') }), true, 'expired');
+  assert.equal(relayDue({ deliveredFresh: true, secondsLeft: hours(20), source: p('63'), delivered: 0n }), true);
+  assert.equal(RELAY_POLICY.refreshBeforeSeconds, 21600);
+
+  // A fresh delivery within 2%: the relay reports "current" and never quotes or signs.
+  let quoted = 0;
+  const reader = { read: async () => snapshot(oracleRound(9, 120, '63.2'), oracleRound(7, 3000)), queued: async () => null,
+    quote: async () => { quoted++; throw new Error('should not quote'); }, receipt: async () => null };
+  const path = join(tmpdir(), `elpida-relay-test-${randomUUID()}.sqlite`);
+  const relay = createElysiumRelay({ enabled: true, durable: true, ledgerPath: path, reader, now: () => time, log: () => {},
+    env: { ELPIDA_ELYSIUM_RELAY_MODE: 'publish', ELPIDA_ELYSIUM_RELAY_KEY: Wallet.createRandom().privateKey, ELPIDA_ELYSIUM_RELAY_TX_CAP_HYPE: '0.00025', ELPIDA_ELYSIUM_RELAY_24H_CAP_HYPE: '0.0003' } });
+  try {
+    await relay.tick();
+    assert.equal(relay.status().state, 'current');
+    assert.equal(quoted, 0);
+    assert.equal(relay.status().error, undefined);
+  } finally { await relay.close(); for (const suffix of ['', '-wal', '-shm']) rmSync(path + suffix, { force: true }); }
 });

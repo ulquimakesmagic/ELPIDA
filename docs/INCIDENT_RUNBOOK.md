@@ -135,11 +135,19 @@ Run once before mainnet, then quarterly. Use a staging service or the PC, never 
 
 | Step | Target | Measured |
 |---|---|---|
-| Find the newest snapshot (`review`) | 2 min | |
-| Restore it (`restore … [--from-mirror]`) | 10 min | |
-| Start the app on the restored folder; `/health` 200 | 5 min | |
-| Token and trade counts match production; token details resolve; indexer resumes | 10 min | |
+| Find the newest snapshot (`review`) | 2 min | 0.6 s (30 Nov 2026) |
+| Restore it (`restore … [--from-mirror]`) | 10 min | 8.6 s (30 Nov 2026) |
+| Start the app on the restored folder; `/health` 200 | 5 min | not run on the server (see below) |
+| Token and trade counts match production; token details resolve; indexer resumes | 10 min | not run on the server |
 | **Total (recovery time)** | **under 30 min** | |
+
+**30 Nov 2026, Oracle server (timed).** `review` listed 7 committed snapshots. The newest
+(`ops-1796051740343-…`, 21 objects, 3.7 MB, from the service's first verified backup on Oracle) was restored as the
+`elpida` user into a scratch folder: 20 files, 3.6 MB. The live data folder is larger (118 files, 167 MB) because chain
+indexes are left out and rebuild from the chain. The scratch folder was then removed. Starting a second app instance on
+the restored folder was not done on the production server, because it would also start a second keeper; run that step
+on a PC or a spare machine. Run as the service user (`sudo -u elpida node --env-file=/etc/elpida/elpida.env
+scripts/offsite-backup.mjs …`) so nothing in the work folder ends up owned by root.
 
 Data loss on a restore is at most one backup interval (24 hours of hosted token details). Trades are rebuilt from
 the chain. The first drill (13 Oct, Railway staging) passed untimed; record the timed run here.
