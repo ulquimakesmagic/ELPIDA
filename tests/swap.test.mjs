@@ -200,3 +200,31 @@ test('the network dollar keeps its own name in Swap (USDG on Robinhood Chain), U
   const plain = swapTokens({ ...base, payoutStable: undefined }, list).find(t => t.kind === 'usdc');
   if (plain) { assert.equal(plain.symbol, 'USDC'); assert.equal(plain.name, 'USD Coin'); }
 });
+
+test('HYPE bridge panel renders the HyperEVM balance; 25% / 50% / Max fill the amount and keep gas', async () => {
+  const { installFakeDom, settle } = await import('./helpers/fake-dom.mjs');
+  const dom = installFakeDom();
+  const { renderHypeBridge, BRIDGE_MIN_RESERVE } = await import('../apps/web/hype-bridge.mjs');
+  const e = 10n ** 18n, balance = e / 10n; // 0.1 HYPE
+  const address = '0x9D92cd8e26C0b6F3da282182B12132d2c86CB29B';
+  const provider = { getBalance: async () => balance, getCode: async () => '0x', getFeeData: async () => ({ maxFeePerGas: 1_000_000_000n }), estimateGas: async () => 50_000n };
+  const source = { key: 'hyperevm-mainnet', name: 'HyperEVM', chainId: 999, explorer: 'https://hyperevmscan.io', rpcUrl: 'https://rpc.hyperliquid.xyz/evm' };
+  const destination = { key: 'elysium-mainnet', name: 'Elysium', chainId: 99901, explorer: 'https://elysiumexplore.com', rpcUrl: 'https://rpc.elysium.kinetiq.xyz' };
+  const ctx = { wallet: { signer: {}, address, provider, net: { key: 'hyperevm-mainnet' }, checkNetwork: async () => {} }, walletButtons: () => dom.createElement('div') };
+  const root = renderHypeBridge(ctx, source, destination);
+  dom.body.append(root);
+  await settle(); await settle();
+  assert.match(root.textContent, /Balance: 0\.1 HYPE/);
+  const buttons = root.querySelectorAll('button').filter(b => ['25%', '50%', 'Max'].includes(b.textContent));
+  assert.deepEqual(buttons.map(b => b.textContent), ['25%', '50%', 'Max']);
+  assert.ok(buttons.every(b => !b.disabled), 'buttons enable once the balance is read');
+  const input = root.querySelector('input');
+  buttons[0].click(); assert.equal(input.value, '0.025');
+  buttons[1].click(); assert.equal(input.value, '0.05');
+  buttons[2].click();
+  // Reserve = max(2 × 50,000 gas × 1 gwei, minimum) = the 0.0002 HYPE minimum.
+  assert.equal(input.value, String(Number(balance - BRIDGE_MIN_RESERVE) / 1e18));
+  await settle(400);
+  assert.match(root.textContent, /HYPE/);
+  root.remove();
+});
