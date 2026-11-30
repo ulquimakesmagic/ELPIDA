@@ -19,6 +19,8 @@ import {createRobinhoodStockIcons} from './robinhood-stock-icons.mjs';
 import {createOndoStatus} from './ondo-status.mjs';
 import {createDexscreener} from './dexscreener.mjs';
 import {gmgnChart} from './gmgn.mjs';
+import {v2CreatorLifetime} from './v2-creator-fees.mjs';
+import {feeSplitOf} from '../../packages/core/v2-economics.mjs';
 import {scannerFeed,scannerToken} from './scanner-feed.mjs';
 import {createSwap,swapTokens,swapFeeFor,KYBER_CHAINS} from './swap.mjs';
 import {latestUpdate as pythLatestUpdate,PYTH_ID} from './pyth-hermes.mjs';
@@ -440,7 +442,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   const feeCache=new Map(),creatorVaultCache=new Map();
   const feeSources=()=>{
     const rows=it=>(function*(){for(const row of it)yield JSON.parse(row.data);})();
-    const sources=evmNetworks.map(net=>({key:net.key,name:net.name,mainnet:!!net.mainnet,tokens:publicIndex.listings(net.key),trades:rows(publicIndex.tradeRows(net.key)),launchFees:publicIndex.launchFees(net.key),feePayouts:publicIndex.feePayouts(net.key)}));
+    const sources=evmNetworks.map(net=>({key:net.key,name:net.name,mainnet:!!net.mainnet,split:feeSplitOf(net.v2?.shared?.model),tokens:publicIndex.listings(net.key),trades:rows(publicIndex.tradeRows(net.key)),launchFees:publicIndex.launchFees(net.key),feePayouts:publicIndex.feePayouts(net.key)}));
     if(solanaIndex)sources.push({key:solanaIndex.network.key,name:solanaIndex.network.name,mainnet:!!solanaIndex.network.mainnet,tokens:solanaIndex.listings().map(t=>({...t,model:t.model??'solana-curve'})),trades:[],launchFees:{complete:true,rows:[]},feePayouts:[]});
     return sources;
   };
@@ -526,6 +528,9 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
           const network=url.searchParams.get('network')??'local',address=url.searchParams.get('token'),{index,sol}=indexedMarket(network,address);
           // Solana V2: the creator's lifetime 30% from the pool's own ledger (owed plus paid), in the pair asset.
           if(sol){const t=index.token(address);return send(200,t?.v2&&t.creatorFeesLifetime!=null?{status:'ready',indexedBlock:'latest',assets:[{symbol:t.quoteSymbol,amount:t.creatorFeesLifetime}]}:{status:'unavailable'});}
+          // EVM V2: the hook's own ledger, owed plus paid to the creator. creatorFeeTotals only reads older curve events,
+          // so Portfolio showed "Unavailable" for every V2 token (Malik, 30 Nov 2026).
+          if(evmNetworks.some(n=>n.key===network)){const v=v2CreatorLifetime(publicIndex.detail(network,address),evmNetworks.find(n=>n.key===network));if(v)return send(200,v);}
           return send(200,creatorFeeTotals.read({index,provider:index.provider},address));
         }
         if(url.pathname==='/api/chat'){

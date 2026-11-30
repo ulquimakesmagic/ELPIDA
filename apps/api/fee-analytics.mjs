@@ -13,6 +13,9 @@
 // Fees of a graduated Model 10 pool, Model 11, Solana curves and older models are counted as tokens, not guessed.
 import { formatUnits, parseUnits } from 'ethers';
 import { V2_FEE_SPLIT, V2_MODEL } from '../../packages/core/v2-economics.mjs';
+// Each network's own V2 split (`source.split`): V2.3 launchpads pay 50% traders / 30% creator / 20% Elpida. Using the
+// fixed V2.0 split here showed the trader airdrop earning 30% of fees (Malik's Analytics page, 30 Nov 2026).
+const partsOf = split => Object.fromEntries(FEE_SHARES.map(k => [k, Number(split?.[k] ?? 0) / 10_000]));
 import { DEX_MODEL } from '../../packages/core/curve-model.mjs';
 import { usdReferenceFor } from '../../packages/core/pairs.mjs';
 
@@ -93,6 +96,7 @@ export function feeAnalytics({ sources, priceHistory = null, prices = {}, period
       group.valuation.unpriced++; return 0;
     };
     const model = name => group.byModel[name] ??= { feesGeneratedUsd: 0, trades: 0, tokens: 0 };
+    const v2Parts = partsOf(source.split ?? V2_FEE_SPLIT);
     for (const t of source.tokens ?? []) {
       const m = modelOf(t);
       if (m !== 'v2' && m !== 'model10') { untracked.set(m, (untracked.get(m) ?? 0) + 1); continue; }
@@ -105,7 +109,7 @@ export function feeAnalytics({ sources, priceHistory = null, prices = {}, period
     for (const trade of source.trades ?? []) {
       const x = tokens.get(String(trade.token).toLowerCase()); if (!x) continue;
       let fee, parts;
-      if (x.m === 'v2') { if (!trade.feeRaw) continue; fee = BigInt(trade.feeRaw); parts = Object.fromEntries(FEE_SHARES.map(k => [k, V2_FEE_SPLIT[k] / 10_000])); }
+      if (x.m === 'v2') { if (!trade.feeRaw) continue; fee = BigInt(trade.feeRaw); parts = v2Parts; }
       else {
         // Only trades on the curve itself carry the curve fee; a graduated pool's LP fees are not counted here.
         if (String(trade.market ?? '').toLowerCase() !== x.t.curve) continue;
@@ -167,7 +171,7 @@ export function feeAnalytics({ sources, priceHistory = null, prices = {}, period
     Object.assign(g, timeline(g.events, period, start, now)); delete g.events;
   }
   return { period, network, updatedAt: now, mainnet: groups.mainnet, testnet: groups.testnet, networks,
-    split: Object.fromEntries(FEE_SHARES.map(k => [k, V2_FEE_SPLIT[k] / Number(BPS)])), model10Split: { creator: 0.5, treasury: 0.5, note: 'a partner token\'s buyback burn comes out of Elpida\'s half' },
+    split: partsOf(sources.find(x => x.mainnet && x.split)?.split ?? sources.find(x => x.split)?.split ?? V2_FEE_SPLIT), model10Split: { creator: 0.5, treasury: 0.5, note: 'a partner token\'s buyback burn comes out of Elpida\'s half' },
     pricesSince: priceHistory?.since?.() ?? null,
-    basis: 'Confirmed indexed events only. Fees generated are V2 hook fees, split by the fixed V2 shares, and Model 10 curve fees (1.25% base, recomputed per trade as the curve charges it), half to the creator and half to Elpida. Anti-snipe surplus is locked liquidity, not a fee. Revenue is launch fees plus the treasury share. Withdrawn amounts are payouts from the hook to each recipient; outstanding is what the hook still owes, at today\'s price. Dollar values use the price at the hour of each event where recorded, otherwise today\'s price (revalued). Test-network amounts have no real value and are never added to mainnet. Graduated Model 10 pool fees, Model 11, Solana and older models are not tracked here yet.' };
+    basis: 'Confirmed indexed events only. Fees generated are V2 hook fees, split by each launchpad\'s own shares (V2.3: 50% traders, 30% creator, 20% Elpida), and Model 10 curve fees (1.25% base, recomputed per trade as the curve charges it), half to the creator and half to Elpida. Anti-snipe surplus is locked liquidity, not a fee. Revenue is launch fees plus the treasury share. Withdrawn amounts are payouts from the hook to each recipient; outstanding is what the hook still owes, at today\'s price. Dollar values use the price at the hour of each event where recorded, otherwise today\'s price (revalued). Test-network amounts have no real value and are never added to mainnet. Graduated Model 10 pool fees, Model 11, Solana and older models are not tracked here yet.' };
 }
