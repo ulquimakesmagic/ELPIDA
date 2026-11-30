@@ -306,7 +306,8 @@ const exploreSource = {
   networkName: t => networkByKey(t.network)?.name ?? 'the simulation',
   prices: () => {
     if (mode === 'local') { const p = config.prices?.local; return p ? [{ symbol: p.symbol ?? 'ETH', usd: freshPrice(p) ? p.usd : null, source: p.source ?? 'Simulated price', updatedAt: p.updatedAt }] : []; }
-    return ['ETH', 'BNB', 'SOL'].map(symbol => { const p = Object.values(config.prices ?? {}).find(p => p.symbol === symbol && !p.simulation && freshPrice(p)); return { symbol, usd: p?.usd ?? null, source: p?.source, updatedAt: p?.updatedAt }; });
+    // HYPE added 30 Nov (Malik: "add hype price in bottom of page"): HyperEVM and Elysium both price in HYPE.
+    return ['ETH', 'BNB', 'HYPE', 'SOL'].map(symbol => { const p = Object.values(config.prices ?? {}).find(p => p.symbol === symbol && !p.simulation && freshPrice(p)); return { symbol, usd: p?.usd ?? null, source: p?.source, updatedAt: p?.updatedAt }; });
   },
   onQuery: query => syncSearch(query),
 };

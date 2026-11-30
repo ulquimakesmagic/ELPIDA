@@ -478,3 +478,5 @@ a#tv-attr-logo svg { display: block; width: 100%; height: 100%; }
 /* DexScreener chart on mainnet token pages (20 Nov 2026), in place of Elpida's chart once the pair is listed. */
 .tk-dexscreener { display: block; width: 100%; height: 480px; border: 0; border-radius: var(--radius-md, 12px); background: #000; }
 @media (max-width: 760px) { .tk-dexscreener { height: 380px; } }
+.tk-pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 12px 20px 4px; }
+.tk-pager .btn { display: inline-flex; align-items: center; gap: 4px; }
