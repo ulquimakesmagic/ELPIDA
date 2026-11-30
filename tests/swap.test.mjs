@@ -37,6 +37,22 @@ test('HYPE bridge prepares a native deposit to the verified Inbox and reserves s
   await assert.rejects(quoteHypeDeposit({ ...provider, getCode: async () => '0xef0100' }, from, 600n), /smart-account delegation/);
 });
 
+test('HYPE bridge 25/50/Max: shares of the balance that always keep HYPE for gas', async () => {
+  const { bridgePortion, BRIDGE_MIN_RESERVE, BRIDGE_PORTIONS } = await import('../apps/web/hype-bridge.mjs');
+  const e = 10n ** 18n, bal = e / 10n; // 0.1 HYPE
+  assert.deepEqual(BRIDGE_PORTIONS, [25, 50, 100]);
+  assert.equal(bridgePortion(bal, 25), bal / 4n);
+  assert.equal(bridgePortion(bal, 50), bal / 2n);
+  assert.equal(bridgePortion(bal, 100), bal - BRIDGE_MIN_RESERVE, 'Max keeps the minimum reserve');
+  assert.equal(bridgePortion(bal, 100, 10n ** 15n), bal - 10n ** 15n, 'a larger gas estimate reserve wins');
+  assert.equal(bridgePortion(bal, 100, 1n), bal - BRIDGE_MIN_RESERVE, 'never below the minimum reserve');
+  assert.equal(bridgePortion(BRIDGE_MIN_RESERVE, 50), 0n, 'nothing to send when the balance is only the reserve');
+  assert.equal(bridgePortion(0n, 100), 0n);
+  const src = readFileSync(new URL('../apps/web/hype-bridge.mjs', import.meta.url), 'utf8');
+  assert.match(src, /Balance: \$\{shortHype\(balance\)\} HYPE/);
+  assert.match(src, /p === 100 \? 'Max' : `\$\{p\}%`/);
+});
+
 test('HYPE bridge matches a native deposit receipt to its verified Elysium transaction', async () => {
   const { elysiumDepositHash, ELYSIUM_INBOX } = await import('../apps/web/hype-bridge.mjs');
   const abi = new Interface([
@@ -183,4 +199,32 @@ test('the network dollar keeps its own name in Swap (USDG on Robinhood Chain), U
   if (usdg) { assert.equal(usdg.symbol, 'USDG'); assert.equal(usdg.name, 'Global Dollar'); }
   const plain = swapTokens({ ...base, payoutStable: undefined }, list).find(t => t.kind === 'usdc');
   if (plain) { assert.equal(plain.symbol, 'USDC'); assert.equal(plain.name, 'USD Coin'); }
+});
+
+test('HYPE bridge panel renders the HyperEVM balance; 25% / 50% / Max fill the amount and keep gas', async () => {
+  const { installFakeDom, settle } = await import('./helpers/fake-dom.mjs');
+  const dom = installFakeDom();
+  const { renderHypeBridge, BRIDGE_MIN_RESERVE } = await import('../apps/web/hype-bridge.mjs');
+  const e = 10n ** 18n, balance = e / 10n; // 0.1 HYPE
+  const address = '0x9D92cd8e26C0b6F3da282182B12132d2c86CB29B';
+  const provider = { getBalance: async () => balance, getCode: async () => '0x', getFeeData: async () => ({ maxFeePerGas: 1_000_000_000n }), estimateGas: async () => 50_000n };
+  const source = { key: 'hyperevm-mainnet', name: 'HyperEVM', chainId: 999, explorer: 'https://hyperevmscan.io', rpcUrl: 'https://rpc.hyperliquid.xyz/evm' };
+  const destination = { key: 'elysium-mainnet', name: 'Elysium', chainId: 99901, explorer: 'https://elysiumexplore.com', rpcUrl: 'https://rpc.elysium.kinetiq.xyz' };
+  const ctx = { wallet: { signer: {}, address, provider, net: { key: 'hyperevm-mainnet' }, checkNetwork: async () => {} }, walletButtons: () => dom.createElement('div') };
+  const root = renderHypeBridge(ctx, source, destination);
+  dom.body.append(root);
+  await settle(); await settle();
+  assert.match(root.textContent, /Balance: 0\.1 HYPE/);
+  const buttons = root.querySelectorAll('button').filter(b => ['25%', '50%', 'Max'].includes(b.textContent));
+  assert.deepEqual(buttons.map(b => b.textContent), ['25%', '50%', 'Max']);
+  assert.ok(buttons.every(b => !b.disabled), 'buttons enable once the balance is read');
+  const input = root.querySelector('input');
+  buttons[0].click(); assert.equal(input.value, '0.025');
+  buttons[1].click(); assert.equal(input.value, '0.05');
+  buttons[2].click();
+  // Reserve = max(2 × 50,000 gas × 1 gwei, minimum) = the 0.0002 HYPE minimum.
+  assert.equal(input.value, String(Number(balance - BRIDGE_MIN_RESERVE) / 1e18));
+  await settle(400);
+  assert.match(root.textContent, /HYPE/);
+  root.remove();
 });
