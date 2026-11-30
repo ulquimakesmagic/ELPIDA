@@ -11,6 +11,7 @@ export const ALLOCATION_REFRESH_MS = 12_000;
  * Re-runs `load` every few seconds while `card` is in the page and the tab is visible, and right away when the tab comes
  * back, so a recipient's amount follows each trade (Malik, 14 Nov). Stops by itself once the card leaves the page.
  */
+export const ALLOCATION_RETRIES = 4, ALLOCATION_RETRY_MS = 2500;
 export function keepFresh(card, load, every = ALLOCATION_REFRESH_MS) {
   let timer = null, running = false;
   const tick = async () => {
@@ -160,14 +161,20 @@ export function creatorWalletCard(ctx, token) {
   const body = h('div.stack'), error = h('p.error-text', { role: 'alert' });
   const card = h('section.tk-card.tk-split.tk-alloc', { hidden: true, 'aria-label': 'Allocations' }, h('div.tk-alloc-head', h('h2.tk-h', icon('coins', 'icon-sm'), 'Allocations')), body, error);
   const provider = () => (ctx.wallet?.net?.key === net.key && ctx.wallet?.provider ? ctx.wallet.provider : new JsonRpcProvider(net.rpcUrl, net.chainId, { staticNetwork: true }));
-  let busy = false;
+  let busy = false, fresh = false, retries = 0;
+  // A failed read is not "no allocation": right after a trade the wallet's RPC is often busy, and hiding the card then
+  // made it vanish after a sell (Malik, 30 Nov). Retry a few times; only a definite "no creator wallet" hides it.
   async function load({ quiet = false } = {}) {
     if (quiet && busy) return;
-    let state = null;
-    try { state = await creatorWalletState({ provider: provider(), net, token: token.address }); } catch { state = quiet ? undefined : null; }
-    if (state === undefined) return;
+    let state;
+    try { state = await creatorWalletState({ provider: provider(), net, token: token.address }); }
+    catch {
+      if (!quiet && !fresh && retries < ALLOCATION_RETRIES && card.isConnected !== false) { retries++; setTimeout(() => { if (card.isConnected) load(); }, ALLOCATION_RETRY_MS * retries); }
+      return;
+    }
     if (!state) { card.hidden = true; return; }
     card.hidden = false;
+    if (!fresh) { fresh = true; keepFresh(card, load); }
     const r = state.rows[0];
     body.replaceChildren(
       h('p.small.muted', "The creator's 30% share of every fee goes to this wallet. Anyone can collect it; it is only ever paid to this wallet."),
@@ -180,7 +187,7 @@ export function creatorWalletCard(ctx, token) {
           try { await ctx.run('claim-v2-creator', { token: token.address }); await load(); } catch (e) { error.textContent = errorText(e); } finally { busy = false; }
         } } }, 'Collect and pay out'))));
   }
-  load().then(() => { if (!card.hidden) keepFresh(card, load); });
+  load();
   return card;
 }
 

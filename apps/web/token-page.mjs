@@ -19,6 +19,7 @@ import {filterTrades} from './trade-filter.mjs';
 import {odometer} from './odometer.mjs';
 import {filterByWho,topTraders,safetyChecks,quickAmounts,walletHolders,ownFeeBps} from './token-insights.mjs';
 import { creatorSplitCard, creatorStrategyCard, identityAllocationCard, claimFeesTag, creatorWalletCard } from './creator-split.mjs';
+const PAGE_SIZE = 20;
 import { solanaCreatorVaultCard, solanaClaimTag } from './solana-creator-vault-view.mjs';
 export { exceedsRemaining };
 
@@ -237,10 +238,14 @@ const WHO_TITLES={all:'Every indexed trade',dev:"The creator's trades",mine:'Tra
 const TAB_LABELS={trades:'Trades',holders:'Holders',traders:'Top traders',info:'Info',chat:'Holder chat'};
 function marketActivity(ctx,token,q,{addressUrl,isCreator,me,info,onCounts,onHolders,onTrades,onLiveTrade}){
   const content=h('div',h('p.muted.small','Loading trades…')),total=h('span.meta'),tabs=h('div.tk-tabs',{role:'tablist','aria-label':'Token activity'});
-  let selected='trades',revision=0,side='all',who='all',chatView=null,shown=20,counts={trades:null,holders:null};
-  const sideFilter=h('label.trade-side-filter',h('span.visually-hidden','Side'),h('select.select',{'aria-label':'Filter trades by side',on:{change:event=>{side=event.target.value;shown=20;load();}}},...['all','buy','sell'].map(value=>h('option',{value},value==='all'?'Buys and sells':value==='buy'?'Buys':'Sells'))));
+  let selected='trades',revision=0,side='all',who='all',chatView=null,pageNo=0,counts={trades:null,holders:null};
+  // Trades and holders come in pages of 20 with Prev / Next (Malik, 30 Nov: "we need to paginate the trades section").
+  const pager=(count,label)=>{const pages=Math.ceil(count/PAGE_SIZE);if(pages<=1)return null;pageNo=Math.min(pageNo,pages-1);
+    return h('nav.tk-pager',{'aria-label':`${label} pages`},h('button.btn.btn-ghost.btn-sm',{type:'button',disabled:pageNo===0,'aria-label':`Previous ${label} page`,on:{click:()=>{pageNo--;load();}}},icon('arrow-left','icon-sm'),'Prev'),
+      h('span.small.muted',{'aria-live':'polite'},`Page ${pageNo+1} of ${pages}`),h('button.btn.btn-ghost.btn-sm',{type:'button',disabled:pageNo>=pages-1,'aria-label':`Next ${label} page`,on:{click:()=>{pageNo++;load();}}},'Next',icon('arrow-right','icon-sm')));};
+  const sideFilter=h('label.trade-side-filter',h('span.visually-hidden','Side'),h('select.select',{'aria-label':'Filter trades by side',on:{change:event=>{side=event.target.value;pageNo=0;load();}}},...['all','buy','sell'].map(value=>h('option',{value},value==='all'?'Buys and sells':value==='buy'?'Buys':'Sells'))));
   const whoGroup=h('div.tk-who',{role:'group','aria-label':'Show trades from'});
-  const drawWho=()=>whoGroup.replaceChildren(...Object.keys(WHO_LABELS).map(key=>h('button',{type:'button',title:WHO_TITLES[key],'aria-pressed':String(who===key),disabled:key==='mine'&&!me,on:{click:()=>{who=key;shown=20;load();}}},WHO_LABELS[key])));
+  const drawWho=()=>whoGroup.replaceChildren(...Object.keys(WHO_LABELS).map(key=>h('button',{type:'button',title:WHO_TITLES[key],'aria-pressed':String(who===key),disabled:key==='mine'&&!me,on:{click:()=>{who=key;pageNo=0;load();}}},WHO_LABELS[key])));
   const controls=h('div.activity-controls',whoGroup,sideFilter,total);
   const panel=h('section.tk-card.tk-records',h('div.tk-records-head',tabs,controls),content);
   // The token carries the network it was listed on. Using it beats a race: route() hands a deep link's network to
@@ -269,7 +274,7 @@ function marketActivity(ctx,token,q,{addressUrl,isCreator,me,info,onCounts,onHol
   const trader=a=>h('span.trader',h('a.tk-trader',{href:addressUrl(a)??'#',target:'_blank',rel:'noopener noreferrer'},short(a),icon('arrow-up-right','icon-xs')),isCreator(a)?h('span.badge-dev',{title:'The creator of this token'},'Dev'):null,isMe(a)?h('span.badge-you',{title:'Your connected wallet'},'You'):null);
   const role=a=>{const x=String(a??'').toLowerCase();if(isCreator(a))return 'Creator';if(token.curve&&x===token.curve.toLowerCase())return 'Curve';if(token.pool&&x===String(token.pool).toLowerCase())return 'Liquidity pool';if(/^0x0{40}$|^0x0{36}dead$/.test(x))return 'Burn';return null;};
   const kinds=['trades','holders','traders','info','chat'];
-  function drawTabs(){tabs.replaceChildren(...kinds.map(kind=>h('button',{type:'button',role:'tab','aria-selected':String(selected===kind),on:{click:()=>{selected=kind;shown=20;load();}}},TAB_LABELS[kind],counts[kind]!=null?h('span.tk-count',String(counts[kind])):null)));}
+  function drawTabs(){tabs.replaceChildren(...kinds.map(kind=>h('button',{type:'button',role:'tab','aria-selected':String(selected===kind),on:{click:()=>{selected=kind;pageNo=0;load();}}},TAB_LABELS[kind],counts[kind]!=null?h('span.tk-count',String(counts[kind])):null)));}
   const txLink=row=>row.hash&&addressUrl(row.account)?addressUrl(row.account).replace(/\/address\/[^?]+/,'/tx/'+row.hash):null;
   async function load(){const current=++revision;
     chatView?.dispose();chatView=null;drawTabs();drawWho();
@@ -281,26 +286,24 @@ function marketActivity(ctx,token,q,{addressUrl,isCreator,me,info,onCounts,onHol
       const kind=selected==='traders'?'trades':selected,count=kind==='trades'?`${fetched.length}${fetched.length>=100?'+':''}`:kind==='holders'?`${walletHolders(fetched,token).length}${fetched.length>=50?'+':''}`:null;
       if(count!==null&&counts[kind]!==count){counts={...counts,[kind]:count};onCounts({trades:counts.trades,holders:counts.holders});drawTabs();}
       if(selected==='trades'){onTrades?.(fetched);
-        const all=filterTrades(filterByWho(fetched,who,{creator:token.creator,me}),side),rows=all.slice(0,shown);
+        const all=filterTrades(filterByWho(fetched,who,{creator:token.creator,me}),side),nav=pager(all.length,'trades'),rows=all.slice(pageNo*PAGE_SIZE,(pageNo+1)*PAGE_SIZE);
         total.textContent=`${all.length} of ${fetched.length}${fetched.length>=100?'+':''} recent trades`;
         const table=h('table.market-table.tk-table',h('thead',h('tr',...['Time','Type','$'+token.symbol,'Amount','Trader','Price'].map((l,i)=>h('th',{scope:'col',class:i===0||i===1||i===4?'':'num'},l)))),h('tbody',rows.map(row=>h('tr',{class:`tk-row tk-row-${row.side==='buy'?'buy':'sell'}`},
             h('td.tk-time',txLink(row)?h('a',{href:txLink(row),target:'_blank',rel:'noopener noreferrer',title:new Date(row.timestamp*1000).toLocaleString()},ago(row.timestamp)+' ago'):ago(row.timestamp)+' ago'),
             h('td',h(`span.tk-badge.tk-${row.side==='buy'?'buy':'sell'}`,row.side==='buy'?'Buy':'Sell')),
             h('td.num',compact(row.tokenAmount)),h('td.num',amountCell(row)),h('td',trader(row.account)),h('td.num',priceCell(row))))));
         const empty=who==='mine'?'No trades from your wallet in the recent indexed trades.':who==='dev'?'The creator has no trades in the recent indexed trades.':side==='all'?'No trades yet.':`No ${side==='buy'?'buys':'sells'} in the recent indexed trades.`;
-        const more=all.length>rows.length?h('button.btn.btn-secondary.btn-sm.tk-more',{type:'button',on:{click:()=>{shown+=20;load();}}},'Show more trades'):null;
-        content.replaceChildren(...[rows.length?h('div.table-scroll',table):h('p.muted.small.tk-empty',empty),more].filter(Boolean));
+        content.replaceChildren(...[rows.length?h('div.table-scroll',table):h('p.muted.small.tk-empty',empty),nav].filter(Boolean));
       }else if(selected==='traders'){onTrades?.(fetched);
         const rows=topTraders(fetched,20);
         total.textContent=`From the ${fetched.length}${fetched.length>=100?'+':''} most recent trades`;
         const table=h('table.market-table.tk-table',h('thead',h('tr',...['#','Trader','Bought','Sold','Net','Trades'].map((l,i)=>h('th',{scope:'col',class:i>1?'num':''},l)))),h('tbody',rows.map((row,i)=>h('tr',{class:'tk-row'},h('td',String(i+1)),h('td',trader(row.account)),h('td.num',money(row.bought)),h('td.num',money(row.sold)),h('td.num',{class:row.net>0?'up':row.net<0?'down':''},money(row.net)),h('td.num',h('span.up',String(row.buys)),' / ',h('span.down',String(row.sells)))))));
         content.replaceChildren(rows.length?h('div.table-scroll',table):h('p.muted.small.tk-empty','No trades yet.'),h('p.meta','Net is what a wallet took out minus what it put in. Tokens still held are not counted.'));
       }else{onHolders?.(fetched);
-        const rows=fetched.slice(0,shown);
+        const nav=pager(fetched.length,'holders'),rows=fetched.slice(pageNo*PAGE_SIZE,(pageNo+1)*PAGE_SIZE);
         total.textContent=`${walletHolders(fetched,token).length}${fetched.length>=50?'+':''} holders`;
-        const table=h('table.market-table.tk-table',h('thead',h('tr',...['#','Holder','Balance','Share'].map((l,i)=>h('th',{scope:'col',class:i>1?'num':''},l)))),h('tbody',rows.map((row,i)=>{const share=Number(row.supplyShare)*100,r=role(row.address);return h('tr',{class:'tk-row'},h('td',String(i+1)),h('td',trader(row.address),r?h('span.tk-role',r):null),h('td.num',compact(row.balance)),h('td.num.tk-share',h('span',number(share,2)+'%'),h('span.tk-minibar',{'aria-hidden':'true'},h('i',{style:{width:`${Math.min(100,Math.max(1,Number(row.supplyShare)*400))}%`}}))));})));
-        const more=fetched.length>rows.length?h('button.btn.btn-secondary.btn-sm.tk-more',{type:'button',on:{click:()=>{shown+=20;load();}}},'Show more holders'):null;
-        content.replaceChildren(...[rows.length?h('div.table-scroll',table):h('p.muted.small.tk-empty','No holders yet.'),more,h('p.meta','Wallets only: the curve, the DEX pool and the burn address are not counted. Shares use the full 1B supply.')].filter(Boolean));
+        const table=h('table.market-table.tk-table',h('thead',h('tr',...['#','Holder','Balance','Share'].map((l,i)=>h('th',{scope:'col',class:i>1?'num':''},l)))),h('tbody',rows.map((row,i)=>{const share=Number(row.supplyShare)*100,r=role(row.address);return h('tr',{class:'tk-row'},h('td',String(pageNo*PAGE_SIZE+i+1)),h('td',trader(row.address),r?h('span.tk-role',r):null),h('td.num',compact(row.balance)),h('td.num.tk-share',h('span',number(share,2)+'%'),h('span.tk-minibar',{'aria-hidden':'true'},h('i',{style:{width:`${Math.min(100,Math.max(1,Number(row.supplyShare)*400))}%`}}))));})));
+        content.replaceChildren(...[rows.length?h('div.table-scroll',table):h('p.muted.small.tk-empty','No holders yet.'),nav,h('p.meta','Wallets only: the curve, the DEX pool and the burn address are not counted. Shares use the full 1B supply.')].filter(Boolean));
       }
     }catch(error){if(current===revision)content.replaceChildren(h('p.muted.small',`Trades are still indexing or temporarily unavailable. ${failedRequest(error)}`),h('button.btn.btn-secondary.btn-sm',{type:'button',on:{click:load}},'Retry'));}
   }
