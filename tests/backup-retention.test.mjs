@@ -12,3 +12,15 @@ test('inventory follows pagination and fails on repeated tokens rather than sile
  const client={send:async c=>{commands.push(c);assert.equal(c.constructor.name,'ListObjectsV2Command');assert.equal(c.input.Prefix,'elpida-backups/');return c.input.ContinuationToken?{Contents:[{Key:'elpida-backups/b',Size:2}],IsTruncated:repeated,NextContinuationToken:'next'}:{Contents:[{Key:'elpida-backups/a',Size:1}],IsTruncated:true,NextContinuationToken:'next'};}};
  const store=new BackupStore({endpoint:'https://s3.example.com',bucket:'elpida-backups',client});assert.equal((await store.inventory()).length,2);repeated=true;await assert.rejects(store.inventory(),/pagination/);assert.ok(commands.every(c=>c.constructor.name==='ListObjectsV2Command'));
 });
+
+// Malik, 30 Nov 2026: the admin page only ever said BACKUP_FAILED. The server log now carries the error's class,
+// code and HTTP status, never its message.
+test('backup failures log the error class, code and status but never the message', async () => {
+  const { backupDetail } = await import('../apps/api/backup-runner.mjs');
+  const s3 = Object.assign(new Error('signature mismatch for /var/lib/private path'), { name: 'SignatureDoesNotMatch', $metadata: { httpStatusCode: 403 } });
+  assert.equal(backupDetail(s3), 'SignatureDoesNotMatch · 403');
+  const disk = Object.assign(new Error('EACCES: permission denied, open /var/lib/elpida-work/x'), { code: 'EACCES', syscall: 'open' });
+  assert.equal(backupDetail(disk), 'Error · EACCES · open');
+  assert.equal(backupDetail(null), '');
+  assert.equal(backupDetail({ name: 'Bad name with spaces/and\\slashes' }), 'Badnamewithspacesandslashes');
+});

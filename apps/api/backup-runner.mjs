@@ -8,6 +8,9 @@ import {BackupStore} from './backup-store.mjs';
 import {retentionPlan} from './backup-retention.mjs';
 
 const ownName=n=>/^ops-\d{13}-[a-f0-9-]{36}$/.test(n);
+// A short description for the server log (never the status API): the error's class name, code, syscall and HTTP
+// status only, never its message, which can hold private paths. A bare BACKUP_FAILED told nobody why (Malik, 30 Nov).
+export const backupDetail=e=>[e?.name,e?.code,e?.syscall,e?.$metadata?.httpStatusCode??e?.status].filter(x=>x!==undefined&&x!==null&&x!=='').map(x=>String(x).replace(/[^A-Za-z0-9_.-]/g,'').slice(0,60)).join(' · ');
 const safeError=e=>['ENOSPC','EACCES','ENOENT','AccessDenied','NoSuchBucket','InvalidAccessKeyId','SignatureDoesNotMatch','TimeoutError','AbortError'].find(c=>c===e.code||c===e.name)??'BACKUP_FAILED';
 export class BackupRunner{
  /** `retention`: { daily, weekly, monthly } snapshots kept in each bucket (null: never delete). `chainIndexes`: include the rebuildable chain indexes. */
@@ -62,7 +65,7 @@ export class BackupRunner{
    await this.prune(this.store,id);if(this.mirror&&this.state.mirrorRemoteId===id)await this.prune(this.mirror,id);
    // Only remove our own local work folders after a newer off-site copy is verified.
    for(const name of previous){const target=resolve(this.workDir,name);if(!ownName(name)||dirname(target)!==this.workDir)throw new Error('Unsafe backup cleanup target');if(existsSync(target)){if(lstatSync(target).isSymbolicLink())throw new Error('Unsafe backup cleanup target');rmSync(target,{recursive:true,force:false});}}this.state.workIds=[id];this.save();
-  }catch(error){this.state.lastError=safeError(error);try{this.save();}catch{/* Full or inaccessible volumes still produce a visible incident. */}this.log(JSON.stringify({event:'backup_failed',code:this.state.lastError}));}
+  }catch(error){this.state.lastError=safeError(error);try{this.save();}catch{/* Full or inaccessible volumes still produce a visible incident. */}this.log(JSON.stringify({event:'backup_failed',code:this.state.lastError,detail:backupDetail(error)}));}
  }
  /** Deletes the snapshot sets the retention policy no longer keeps. Never the one just verified; a failure is reported, never fatal. */
  async prune(store,verifiedId){
