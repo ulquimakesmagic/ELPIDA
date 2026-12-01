@@ -11,6 +11,23 @@
 > `contracts, unit and full suite` and `solana program` checks on `main`; (2) create a Safe on Base for the treasury
 > and pick a guardian wallet for the launch stop; (3) a fresh, separate Base keeper key.
 
+## USDC trader airdrop on HyperEVM and Elysium, 1 December 2026
+
+Until now these two chains had no USDC distributor, so their traders' 50% built up in the airdrop contract with no
+way to pay it (the keeper logged "waiting"). Approved in chat on 1 Dec: deploy one on each, like the other chains.
+HyperEVM converts on HyperSwap v3; Elysium on Uniswap v3 (WHYPE/USDC 0.05% pool, thin: fine for small monthly sums).
+
+Per chain, in your ELPIDA folder after `git pull` (PowerShell). HyperEVM RPC: `https://rpc.hyperliquid.xyz/evm`.
+Elysium RPC: `https://elysium-rpc.publicnode.com`.
+1. Rehearse on a fork. Window 1: `& "$HOME\.foundry\bin\anvil.exe" --fork-url <chain RPC>`.
+   Window 2: `node scripts/v2-usdc-airdrop.mjs rehearse --plan deployments/plans/hyperevm-mainnet-v23.json --node http://127.0.0.1:8545`
+   (Elysium: `elysium-mainnet-v23.json`). It must end "Rehearsal passed".
+2. `$env:ELPIDA_MAINNET_RPC_URL = "<chain RPC>"; node scripts/v2-usdc-airdrop.mjs check --plan deployments/plans/<plan>.json`: all ok.
+3. `node scripts/v2-usdc-airdrop.mjs deploy --plan deployments/plans/<plan>.json`: deployer key in the hidden prompt,
+   then type DEPLOY. The deployer needs a little HYPE for gas on that chain. It adds `usdcAirdrop` to
+   `deployments/<plan>.json`: send that file (and the rehearsal file) back and it goes in a PR. After the deploy
+   reaches the server, the keeper stops "waiting" and pays these chains with the others each month.
+
 ## Alchemy keys that rotate (25 November 2026)
 
 Alchemy's free plan stops every request once the month's compute is used up (it happened on 25 Nov). The server now
