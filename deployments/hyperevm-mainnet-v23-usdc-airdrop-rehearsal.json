@@ -1,6 +1,6 @@
 {
   "network": "hyperevm-mainnet-v23",
-  "at": "2026-11-29T09:33:17.743Z",
+  "at": "2026-12-01T20:08:40.303Z",
   "scope": "LOCAL FORK ONLY: nothing was sent to the public chain",
   "ok": true,
   "checks": [
@@ -57,7 +57,7 @@
     {
       "check": "0.1 native coin quotes into USDC",
       "ok": true,
-      "detail": "6.164857 USDC on the 0.3% pool"
+      "detail": "6.857798 USDC on the 0.3% pool"
     },
     {
       "check": "no USDC airdrop distributor recorded yet",
@@ -109,11 +109,11 @@
       "ok": true
     },
     {
-      "check": "converted to 3.082432 USDC (quote 3.082432)",
+      "check": "converted to 3.428903 USDC (quote 3.428903)",
       "ok": true
     },
     {
-      "check": "a wallet was paid 3.082432 USDC",
+      "check": "a wallet was paid 3.428903 USDC",
       "ok": true
     },
     {
