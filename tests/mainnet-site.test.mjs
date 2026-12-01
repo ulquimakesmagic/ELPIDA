@@ -3,6 +3,7 @@
 // refuses a mainnet site that is not ready.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { getAddress } from 'ethers';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -81,7 +82,9 @@ test('Elysium uses the verified V2.3 record, native HYPE and the relayed launch 
   assert.equal(net.v2.shared.factory, release.contracts.factory);
   assert.deepEqual(usdOracles({}, [net])[net.key], { feed: plan.usdFeed, usdc: plan.usdc, maxAge: plan.feedMaxAge, available: true, source: 'Chainlink HYPE / USD relayed from HyperEVM' });
   assert.equal(net.v2.shared.usdcAirdrop, undefined);
-  assert.deepEqual({ ...net.payoutDex }, { name: 'Uniswap v3', router: '0x2d01411773c8C24805306E89A41F7855C3c4Fe65', quoter: '0x204FAca1764B154221e35c0d20aBb3c525710498', weth: '0xBA876237B0F021A6c6D852d6c26E107997cC5E81', routerVersion: 2 });
+  // Every payout-DEX address must carry a valid checksum: ethers refuses a mis-cased one (1 Dec 2026).
+  for (const k of ['router', 'quoter', 'weth']) assert.equal(getAddress(net.payoutDex[k].toLowerCase()), net.payoutDex[k], k);
+  assert.deepEqual({ ...net.payoutDex }, { name: 'Uniswap v3', router: '0x2d01411773c8C24805306E89A41F7855C3c4Fe65', quoter: '0x204FAca1764B154221e35c0d20aBb3c525710498', weth: '0xbA876237B0F021A6c6D852d6c26E107997cC5E81', routerVersion: 2 });
 });
 
 const evm = () => ({ mode: 'mainnet', networks: [mainnetNetwork(base, record, plan).net], skipped: [] });
