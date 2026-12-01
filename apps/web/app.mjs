@@ -15,6 +15,7 @@ import { SolanaWallet, solanaWallets, chosenSolanaWallet, ensureSolanaWeb3 } fro
 import { browserWalletCatalog, walletIcon, onWalletsChanged } from './wallet-discovery.mjs';
 import { storage, $, $$, h, icon, short, number, compact, avatar, bar, pricing, fmtPrice, fmtValue, progressOf, lifecycle, usdRate, toast, errorText, closeOnBackdrop, callout } from './ui.mjs';
 import { initShell, renderLastSale, syncSearch } from './shell.mjs';
+import { countdownBanner, lockedLaunchView } from './launch-countdown.mjs';
 import { startResilience } from './resilience.mjs';
 import { connectTradeStream, mergeTrades } from './live-trades.mjs';
 
@@ -328,6 +329,13 @@ function rerender(reason) {
   if(r.name==='admin'){view.setAttribute('aria-busy','false');if(reason==='route'||!view.querySelector('.op')||view.querySelector('.op-signin')){const m=page('admin');view.replaceChildren(m?m.renderAdmin(ctx,{connect:connectCurrent}):loadingView());}return;}
   // Swap keeps its own state (amount, quote); a background refresh must not reset it. A network change redraws it.
   if (r.name === 'swap') { const key = mode + ':' + currentChain() + ':' + (wallet?.address ?? '') + ':' + Boolean(r.bridge); if (reason === 'route' || !view.querySelector('.swap-page') || view.dataset.swapKey !== key) { const m = page('swap'); view.dataset.swapKey = key; view.replaceChildren(m ? m.renderSwap(ctx, { bridge: r.bridge }).root : loadingView()); } return; }
+  if (r.name === 'launch' && launchLocked()) {
+    launchView = null; view.setAttribute('aria-busy', 'false');
+    const key = 'locked:' + (wallet?.address ?? '');
+    if (view.dataset.lockKey !== key || !view.querySelector('.countdown-locked')) { view.dataset.lockKey = key; view.replaceChildren(lockedLaunchView(config.launchAt, { now: nowSeconds, onDone: () => { config.launchAt = null; rerender('route'); }, wallet: wallet?.address ?? null, connect: connectCurrent })); }
+    return;
+  }
+  delete view.dataset.lockKey;
   if (r.name === 'launch') {
     // The launch flow owns its own state; a data refresh only updates balances and connection status.
     if (!launchView || reason === 'route' && !view.contains(launchView.root)) { const m = page('launch'); if (!m) { launchView = null; view.replaceChildren(loadingView()); return; } launchView = m.renderLaunch(ctx); view.replaceChildren(launchView.root); }
@@ -425,6 +433,20 @@ function openWalletDialog(net = wallet.net) {
   window.dispatchEvent(new Event('eip6963:requestProvider'));
   if (!dialog.open) dialog.showModal();
 }
+/** Wallets the server has said may launch before the public launch (apps/api/prelaunch.mjs); checked once each. */
+const earlyAccess = new Map();
+/** Whether the launch form is closed to this visitor: before the launch time and not an early-access wallet. */
+function launchLocked() {
+  if (!config?.launchAt || nowSeconds() >= config.launchAt) return false;
+  const address = wallet?.address;
+  if (!address) return true;
+  const key = String(address).toLowerCase();
+  if (!earlyAccess.has(key)) {
+    earlyAccess.set(key, false);
+    api(`prelaunch?address=${encodeURIComponent(address)}`).then(r => { earlyAccess.set(key, Boolean(r.allowed)); if (r.allowed && currentRoute.name === 'launch') rerender('route'); }, () => earlyAccess.delete(key));
+  }
+  return !earlyAccess.get(key);
+}
 async function connectCurrent() { openWalletDialog(wallet.net); }
 
 /* ---------- Last sale strip ---------- */
@@ -504,6 +526,11 @@ async function init() {
   config = await api('config');
   setStockRegion(config.stockRegion);
   syncClock(config.serverTime, configSent);
+  // Pre-launch (1 Dec 2026): a countdown on the home page until ELPIDA_LAUNCH_AT; at zero the site simply opens.
+  if (config.launchAt && config.launchAt > nowSeconds()) {
+    const banner = countdownBanner(config.launchAt, { now: nowSeconds, onDone: () => { banner.remove(); config.launchAt = null; rerender('route'); } });
+    $('#main').insertBefore(banner, $('#view'));
+  }
   // Background refresh. Also on returning to the tab: timers do not run while it is hidden, and a dollar reference
   // older than 3 minutes is shown as stale (values fall back to the pair's own unit) until prices are re-read.
   const backgroundRefresh=()=>{if(!busy&&document.visibilityState==='visible'&&!(currentRoute.name==='rewards'&&(currentRoute.claim||document.activeElement?.closest('form'))))refresh({preserveInput:true}).catch(()=>{});};
