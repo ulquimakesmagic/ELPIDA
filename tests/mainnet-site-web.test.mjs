@@ -2,7 +2,7 @@
 // until it is on mainnet, and V2 launches without holder strategies or X/website allocations in the first release.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { siteHtml, seoText } from '../apps/api/site-copy.mjs';
 import { PAGES, renderPage, renderLlms } from '../packages/core/seo.mjs';
 
@@ -16,6 +16,9 @@ test('the mainnet site serves index.html without testnet wording; the testnet si
   assert.match(page, /<meta name="description" content="[^"]*Elpida is live on Base mainnet\."/);
   assert.ok((page.match(/Live on Base mainnet\./g) ?? []).length >= 2, 'Open Graph and Twitter previews');
   assert.match(page, /<span id="footer-note" hidden><\/span>/);
+  assert.equal((page.match(/\/assets\/brand\/og-image-mainnet\.png\?v=20261130"/g) ?? []).length, 2, 'Open Graph and Twitter images');
+  assert.doesNotMatch(page, /og-image\.png/);
+  assert.ok(existsSync(new URL('../apps/web/assets/brand/og-image-mainnet.png', import.meta.url)));
   assert.match(page, /graduates in that same pool/);
   assert.match(siteHtml(html, { mode: 'mainnet', names: ['Base', 'BNB Chain'] }), /Live on Base, BNB Chain mainnet\./);
 });
