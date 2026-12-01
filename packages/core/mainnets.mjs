@@ -75,7 +75,7 @@ export const EVM_MAINNETS = Object.freeze([
     usdMaxAge: 86400, usdSource: 'Chainlink HYPE / USD relayed from HyperEVM', explorerSourceVerified: false,
     // Uniswap v3 on Elysium (developers.uniswap.org, Elysium deployments; checked on-chain 1 Dec 2026: the quoter and
     // SwapRouter02 both use WHYPE 0xBA87…5E81 and factory 0x1707…7a9f; the WHYPE/USDC 0.05% pool holds liquidity).
-    payoutDex: Object.freeze({ name: 'Uniswap v3', router: '0x2d01411773c8C24805306E89A41F7855C3c4Fe65', quoter: '0x204FAca1764B154221e35c0d20aBb3c525710498', weth: '0xBA876237B0F021A6c6D852d6c26E107997cC5E81', routerVersion: 2 }),
+    payoutDex: Object.freeze({ name: 'Uniswap v3', router: '0x2d01411773c8C24805306E89A41F7855C3c4Fe65', quoter: '0x204FAca1764B154221e35c0d20aBb3c525710498', weth: '0xbA876237B0F021A6c6D852d6c26E107997cC5E81', routerVersion: 2 }),
   }),
 ]);
 
