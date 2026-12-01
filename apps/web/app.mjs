@@ -15,7 +15,7 @@ import { SolanaWallet, solanaWallets, chosenSolanaWallet, ensureSolanaWeb3 } fro
 import { browserWalletCatalog, walletIcon, onWalletsChanged } from './wallet-discovery.mjs';
 import { storage, $, $$, h, icon, short, number, compact, avatar, bar, pricing, fmtPrice, fmtValue, progressOf, lifecycle, usdRate, toast, errorText, closeOnBackdrop, callout } from './ui.mjs';
 import { initShell, renderLastSale, syncSearch } from './shell.mjs';
-import { countdownBanner, lockedLaunchView } from './launch-countdown.mjs';
+import { countdownBanner, lockedLaunchView, prelaunchHiddenView, PRELAUNCH_HIDDEN } from './launch-countdown.mjs';
 import { startResilience } from './resilience.mjs';
 import { connectTradeStream, mergeTrades } from './live-trades.mjs';
 
@@ -317,6 +317,15 @@ function rerender(reason) {
   const view = $('#view'); view.setAttribute('aria-busy', state ? 'false' : 'true');
   if (!config) return;
   const r = currentRoute;
+  // Before the launch (Malik, 1 Dec 2026): tokens, token pages, portfolios and analytics stay hidden from the public;
+  // early-access wallets see everything.
+  if (PRELAUNCH_HIDDEN.has(r.name) && launchLocked()) {
+    analyticsView?.dispose(); analyticsView = null; closeExplore(); view.setAttribute('aria-busy', 'false');
+    const key = `hidden:${r.name}:${wallet?.address ?? ''}`;
+    if (view.dataset.lockKey !== key) { view.dataset.lockKey = key; view.replaceChildren(prelaunchHiddenView(config.launchAt, { page: r.name, now: nowSeconds, onDone: () => { config.launchAt = null; rerender('route'); }, wallet: wallet?.address ?? null, connect: connectCurrent })); }
+    return;
+  }
+  if (view.dataset.lockKey?.startsWith('hidden:')) delete view.dataset.lockKey;
   if(r.name==='analytics'){
     view.setAttribute('aria-busy','false');
     if(!analyticsView||!view.contains(analyticsView.root)){const m=page('analytics');if(!m){view.replaceChildren(loadingView());return;}analyticsView=m.renderAnalytics({api,mainnetSite:mainnetSite()});view.replaceChildren(analyticsView.root);}
@@ -443,7 +452,7 @@ function launchLocked() {
   const key = String(address).toLowerCase();
   if (!earlyAccess.has(key)) {
     earlyAccess.set(key, false);
-    api(`prelaunch?address=${encodeURIComponent(address)}`).then(r => { earlyAccess.set(key, Boolean(r.allowed)); if (r.allowed && currentRoute.name === 'launch') rerender('route'); }, () => earlyAccess.delete(key));
+    api(`prelaunch?address=${encodeURIComponent(address)}`).then(r => { earlyAccess.set(key, Boolean(r.allowed)); if (r.allowed) { rerender('route'); if (mode === 'testnet') renderLastSale(recentBuys, saleLinks); } }, () => earlyAccess.delete(key));
   }
   return !earlyAccess.get(key);
 }
@@ -475,7 +484,7 @@ async function refreshLastSale() {
   try { trades = await api(local ? 'recent-trades?limit=20' : 'public/recent-trades?limit=20'); } catch { return; }
   if (mode !== asked) return;
   recentBuys = Array.isArray(trades) ? trades : [];
-  if (!local) renderLastSale(recentBuys, saleLinks);
+  if (!local) renderLastSale(launchLocked() ? [] : recentBuys, saleLinks);
   exploreView?.setTrades(recentBuys);
 }
 let liveListTimer=null;
@@ -489,7 +498,7 @@ function applyLiveTrades(trades) {
   const merged=mergeTrades(recentBuys,trades);
   if(!merged.added)return;
   recentBuys=merged.trades;
-  renderLastSale(recentBuys, saleLinks);
+  renderLastSale(launchLocked() ? [] : recentBuys, saleLinks);
   exploreView?.setTrades(recentBuys);
 }
 async function openTools() {
