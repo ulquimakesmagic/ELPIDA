@@ -134,6 +134,19 @@ test('crawler probes: HEAD works on public pages with no body, and stays refused
   } finally { await s.close(); }
 });
 
+test('uptime monitors: HEAD works on the health probes (free UptimeRobot plans only send HEAD)', async () => {
+  const s = await startServer({ port: 0, seed: false });
+  try {
+    for (const path of ['/health', '/ready', '/api/operations/status']) {
+      const r = await fetch(s.url + path, { method: 'HEAD' });
+      assert.notEqual(r.status, 405, path);
+      assert.equal((await r.text()).length, 0, `${path} HEAD has no body`);
+    }
+    assert.equal((await fetch(s.url + '/health', { method: 'HEAD' })).status, 200);
+    assert.equal((await fetch(s.url + '/health/x', { method: 'HEAD' })).status === 200, false, 'only the exact probe paths');
+  } finally { await s.close(); }
+});
+
 // Audit of 11 November 2026: WEB-05 (a failed lookup is not "Token not found"), WEB-06 (deep links that switch network
 // keep their title and never strand the previous view), WEB-07 (#view is not a live region), OPS-01 (/ready).
 test('a token whose index cannot be read gets a retry page, not "Token not found"; an unknown network says so', () => {
