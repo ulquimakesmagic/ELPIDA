@@ -1,0 +1,124 @@
+{
+  "network": "elysium-mainnet-v23",
+  "at": "2026-12-01T21:07:47.291Z",
+  "scope": "LOCAL FORK ONLY: nothing was sent to the public chain",
+  "ok": true,
+  "checks": [
+    {
+      "check": "chain id matches the plan",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "the launchpad has an airdrop distributor",
+      "ok": true,
+      "detail": "0xC3C730EFade65F72B677E877d2ACcb8C5a697960"
+    },
+    {
+      "check": "its operator is the plan keeper",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "it runs calendar months",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "its purpose is trader-airdrop",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "USDC is a contract",
+      "ok": true,
+      "detail": "0xb47c4C8F73F009CC0C0d3f92B388d13E293F0B65"
+    },
+    {
+      "check": "USDC decimals match the plan",
+      "ok": true,
+      "detail": "6"
+    },
+    {
+      "check": "Uniswap v3 router is a contract",
+      "ok": true,
+      "detail": "0x2d01411773c8C24805306E89A41F7855C3c4Fe65"
+    },
+    {
+      "check": "Uniswap v3 quoter is a contract",
+      "ok": true,
+      "detail": "0x204FAca1764B154221e35c0d20aBb3c525710498"
+    },
+    {
+      "check": "the quoter uses the same wrapped native coin",
+      "ok": true,
+      "detail": "0xbA876237B0F021A6c6D852d6c26E107997cC5E81"
+    },
+    {
+      "check": "0.1 native coin quotes into USDC",
+      "ok": true,
+      "detail": "6.856407 USDC on the 0.05% pool"
+    },
+    {
+      "check": "no USDC airdrop distributor recorded yet",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "readBack": [
+    {
+      "check": "read back: operator",
+      "ok": true
+    },
+    {
+      "check": "read back: period",
+      "ok": true
+    },
+    {
+      "check": "read back: genesis",
+      "ok": true
+    },
+    {
+      "check": "read back: purpose",
+      "ok": true
+    },
+    {
+      "check": "read back: usdc",
+      "ok": true
+    },
+    {
+      "check": "read back: swapRouter",
+      "ok": true
+    },
+    {
+      "check": "read back: wrappedNative",
+      "ok": true
+    },
+    {
+      "check": "read back: source",
+      "ok": true
+    },
+    {
+      "check": "read back: routerDeadline",
+      "ok": true
+    }
+  ],
+  "flow": [
+    {
+      "check": "moved 0.050927553815164943 native coin into the USDC distributor",
+      "ok": true
+    },
+    {
+      "check": "converted to 3.492294 USDC (quote 3.492294)",
+      "ok": true
+    },
+    {
+      "check": "a wallet was paid 3.492294 USDC",
+      "ok": true
+    },
+    {
+      "check": "nothing left reserved",
+      "ok": true
+    }
+  ]
+}
