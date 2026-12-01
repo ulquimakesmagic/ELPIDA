@@ -3,6 +3,7 @@ import { indexedChange, indexedActivity, activityOf } from '../web/discovery.mjs
 import { protocolAnalytics } from './protocol-analytics.mjs';
 import { feeAnalytics } from './fee-analytics.mjs';
 import { AdminAuth, parseAdminAddresses, sessionCookie, clearCookie } from './admin-auth.mjs';
+import { prelaunchPolicy } from './prelaunch.mjs';
 import { createAdminSafeWiring, elysiumWiringProvider } from './admin-safe-wiring.mjs';
 import { createAdminSafeTreasury } from './admin-safe-treasury.mjs';
 import { createElysiumRelay } from './elysium-relay.mjs';
@@ -131,6 +132,7 @@ resources.set('/analytics-view.mjs', ['analytics-view.mjs', 'text/javascript']);
 resources.set('/swap-view.mjs', ['swap-view.mjs', 'text/javascript']);
 resources.set('/hype-bridge.mjs', ['hype-bridge.mjs', 'text/javascript']);
 resources.set('/relay-bridge.mjs', ['relay-bridge.mjs', 'text/javascript']);
+resources.set('/launch-countdown.mjs', ['launch-countdown.mjs', 'text/javascript']);
 resources.set('/v2-rewards-view.mjs', ['v2-rewards-view.mjs', 'text/javascript']);
 resources.set('/analytics-headline.mjs', ['analytics-headline.mjs', 'text/javascript']);
 resources.set('/fee-analytics-view.mjs', ['fee-analytics-view.mjs', 'text/javascript']);
@@ -411,6 +413,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   // Operator panel (read-only): wallet sign-in against the factory treasuries plus ELPIDA_ADMIN_ADDRESSES.
   const adminAuth=new AdminAuth({host:(()=>{try{return publicUrl?new URL(publicUrl).host:'localhost';}catch{return 'elpida';}})()});
   const adminAddresses=parseAdminAddresses(process.env.ELPIDA_ADMIN_ADDRESSES);
+  const prelaunch=prelaunchPolicy(process.env);
   const safeWiring = createAdminSafeWiring({ provider: elysiumWiringProvider(process.env), adminAddresses });
   const safeWiringRequest = async (req, send, operation) => {
     const session = adminAuth.session(req.headers.cookie);
@@ -738,7 +741,8 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
         // Bytecode for the labelled test DEX and relay feed, fetched only when the launchpad owner deploys them.
         if (url.pathname === '/api/test-dex-artifacts') return send(200, testDexArtifacts());
         if (url.pathname === '/api/v4-artifacts') return send(200, v4Artifacts());
-        if (url.pathname === '/api/config') return send(200, { ...runtime.config, serverTime: Date.now()/1000, vanity: vanity.status(), circle: circle.status(), prices:priceSnapshot(), hostedSimulation:Boolean(publicUrl), metadataPublishing:metadataStore.status(), solana: solanaConfig(), relay: feedRelay.publicConfig(), v2Keeper: v2Keeper.address?{address:v2Keeper.address,active:Boolean(v2Keeper.enabled),distributions:Boolean(v2Keeper.distributions)}:null,v2Identities:{x:v2Identities.xEnabled}, consent: consentConfig, stockRegion: stockRegionStatus(req.headers['cf-ipcountry'], stockBlockedCountries), csrf });
+        if (url.pathname === '/api/prelaunch') return send(200, { launchAt: prelaunch.launchAt(), allowed: prelaunch.allowed(url.searchParams.get('address')) });
+        if (url.pathname === '/api/config') return send(200, { ...runtime.config, serverTime: Date.now()/1000, launchAt: prelaunch.launchAt(), vanity: vanity.status(), circle: circle.status(), prices:priceSnapshot(), hostedSimulation:Boolean(publicUrl), metadataPublishing:metadataStore.status(), solana: solanaConfig(), relay: feedRelay.publicConfig(), v2Keeper: v2Keeper.address?{address:v2Keeper.address,active:Boolean(v2Keeper.enabled),distributions:Boolean(v2Keeper.distributions)}:null,v2Identities:{x:v2Identities.xEnabled}, consent: consentConfig, stockRegion: stockRegionStatus(req.headers['cf-ipcountry'], stockBlockedCountries), csrf });
         if(url.pathname==='/api/metadata/resolve')return send(200,await metadataStore.resolve(url.searchParams.get('uri')));
         if(url.pathname.startsWith('/api/content/')){const cid=url.pathname.slice('/api/content/'.length),record=metadataStore.get(cid);if(!record)return send(404,{error:'Content not found.'});const width=thumbWidth(url.searchParams.get('w'));const thumb=width?await thumbnails.get(cid,record,width,url.searchParams.get('fit')):null;if(thumb){res.writeHead(200,{'Content-Type':'image/webp','Cache-Control':'public, max-age=31536000, immutable','Content-Length':thumb.length});return res.end(thumb);}res.writeHead(200,{'Content-Type':record.type,'Cache-Control':'public, max-age=31536000, immutable'});return res.end(Buffer.from(record.data,'base64'));}
         if (url.pathname === '/api/indexer/status') { if(syncLimit())return send(429,{error:'Indexer is busy. Retry shortly.'}); await runtime.indexer.sync(); return send(200,runtime.indexer.status()); }
