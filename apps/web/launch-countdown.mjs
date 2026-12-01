@@ -53,3 +53,30 @@ export function lockedLaunchView(launchAt, { now, onDone, wallet, connect }) {
     wallet ? h('p.small.muted', 'This wallet is not on the early-access list.')
       : h('p.small.muted', 'On the Elpida team? ', h('button.btn.btn-secondary.btn-sm', { type: 'button', on: { click: connect } }, 'Connect your wallet')));
 }
+
+/** Pages hidden from the public before the launch: the token lists, token pages, portfolios and analytics. */
+export const PRELAUNCH_HIDDEN = new Set(['explore', 'token', 'portfolio', 'analytics']);
+
+const HIDDEN_TITLES = { token: 'Tokens go live at launch', portfolio: 'Portfolios open at launch', analytics: 'Analytics open at launch' };
+
+/**
+ * What those pages show before the launch. The home page keeps its countdown banner above this, so it carries only
+ * what Elpida is; the other pages carry their own clock.
+ */
+export function prelaunchHiddenView(launchAt, { page, now, onDone, wallet, connect }) {
+  const team = wallet ? h('p.small.muted', 'This wallet is not on the early-access list.')
+    : h('p.small.muted', 'On the Elpida team? ', h('button.btn.btn-secondary.btn-sm', { type: 'button', on: { click: connect } }, 'Connect your wallet'));
+  if (page === 'explore') {
+    const card = (title, text) => h('div.prelaunch-card', h('h3', title), h('p.muted', text));
+    return h('div.prelaunch-home',
+      h('div.prelaunch-grid',
+        card('50% back to traders', 'Half of every trading fee is paid to traders each month in USDC. No claiming, no leaderboard cut-off.'),
+        card('Locked from the first trade', 'Every token trades in one Uniswap v4 pool, with its liquidity locked from the start. No migration, and nobody can pull the liquidity.'),
+        card('Six chains, one launchpad', 'Base, BNB Chain, Ethereum, Robinhood Chain, HyperEVM and Elysium, with the same rules everywhere.')),
+      h('p.muted', 'Read how it works in the ', h('a', { href: '#/docs' }, 'docs'), ', and follow ', h('a', { href: 'https://x.com/elpidadotfun', target: '_blank', rel: 'noopener noreferrer' }, '@elpidadotfun'), ' for launch day.'),
+      team);
+  }
+  return h('div.countdown-locked',
+    h('div.page-head', h('div', h('h1', HIDDEN_TITLES[page] ?? 'Opens at launch'), h('p', `Elpida opens ${launchDateText(launchAt)}.`))),
+    countdownClock(launchAt, { now, onDone }), team);
+}

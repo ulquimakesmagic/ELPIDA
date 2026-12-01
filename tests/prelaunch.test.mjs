@@ -61,3 +61,11 @@ test('the countdown keeps to the CSP: no inline styles or scripts', () => {
   const src = readFileSync(new URL('../apps/web/launch-countdown.mjs', import.meta.url), 'utf8');
   assert.doesNotMatch(src, /style\s*[:=]|\.style\.|innerHTML|<script/);
 });
+
+test('before the launch the public sees no tokens, trades or analytics', async () => {
+  const { PRELAUNCH_HIDDEN } = await import('../apps/web/launch-countdown.mjs');
+  assert.deepEqual([...PRELAUNCH_HIDDEN].sort(), ['analytics', 'explore', 'portfolio', 'token']);
+  const app = readFileSync(new URL('../apps/web/app.mjs', import.meta.url), 'utf8');
+  assert.match(app, /PRELAUNCH_HIDDEN\.has\(r\.name\) && launchLocked\(\)/, 'hidden pages are checked before any page renders');
+  assert.equal((app.match(/renderLastSale\(launchLocked\(\) \? \[\] : recentBuys, saleLinks\)/g) ?? []).length, 2, 'the live trade strip stays empty');
+});

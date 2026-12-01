@@ -851,3 +851,8 @@ body:not([data-route="explore"]) .countdown-banner { display: none; }
 .countdown-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
 .countdown-locked { display: grid; gap: var(--space-6); justify-items: start; }
 @media (max-width: 560px) { .countdown-cell { min-width: 54px; } .countdown-value { font-size: 24px; } }
+.prelaunch-home { display: grid; gap: var(--space-6); }
+.prelaunch-grid { display: grid; gap: var(--space-4); grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.prelaunch-card { padding: var(--space-5, 20px); border-radius: 14px; border: 1px solid color-mix(in srgb, var(--muted) 25%, transparent); }
+.prelaunch-card h3 { margin: 0 0 var(--space-2); font-size: 17px; }
+.prelaunch-card p { margin: 0; }
