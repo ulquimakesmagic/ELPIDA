@@ -28,6 +28,11 @@ const DAY = 86_400, BATCH = 80;
 /** Seconds between token-verification passes (24 November 2026: was hourly; now a minute or two after launch). */
 export const VERIFY_EVERY = 30;
 const CONFIRMATIONS = 2, MAX_ROUNDS_PER_TICK = 3, DAILY_GAS = 25n * 10n ** 16n;
+// Time limits (1 December 2026). On 1 December the keeper finished Base's airdrop at 00:03 UTC and then logged nothing on
+// any chain for over ten hours, through a restart: one step waited forever, and every later tick was skipped because
+// the first was still busy. A transaction now waits at most TX_WAIT_MS for its confirmations, and a job that runs past
+// STEP_MS is recorded as failed while that network is set aside until it finishes, so the other chains keep working.
+export const TX_WAIT_MS = 10 * 60_000, STEP_MS = 20 * 60_000;
 const HOOK = ['function ledgers(address) view returns(uint256[5] owed,uint128[5] paid)', 'function withdrawFees(address)', 'function claim(address,uint8) returns(bool)', 'function launchOf(address) view returns(address quote,address creatorVault,uint64 launchedAt,uint16 feeBps,bool graduated,int24 upperTick,int24 lowerTick,uint128 liquidityBonus,uint128 accrued)'];
 const DISTRIBUTOR = ['function currentRound() view returns(uint256)', 'function roundStart(uint256) view returns(uint256)', 'function roundEnd(uint256) view returns(uint256)', 'function available(address) view returns(uint256)',
   'function rounds(uint256,address) view returns(bytes32 root,uint128 total,uint128 claimed,uint32 recipients,uint64 postedAt,bool expired)', 'function postRoot(uint256,address,bytes32,uint256,uint32,string)',
@@ -68,10 +73,12 @@ export class V2Keeper {
    * `dailyGas`: native coin the keeper may spend per chain per rolling 24 hours. `confirmations`: blocks to wait for.
    */
   constructor({ workers, path = ':memory:', publicUrl = 'https://elpida.fun', now = () => Math.floor(Date.now() / 1000), log = () => {}, tickMs = 300_000, network = 'testnet', gasTarget = GAS_TARGET, gasShareBps = GAS_SHARE_BPS,
-    confirmations = CONFIRMATIONS, distributions = network !== 'mainnet', dailyGas = DAILY_GAS, maxRoundsPerTick = MAX_ROUNDS_PER_TICK, leaseTtl = 15 * 60, verifier = null }) {
+    confirmations = CONFIRMATIONS, distributions = network !== 'mainnet', dailyGas = DAILY_GAS, maxRoundsPerTick = MAX_ROUNDS_PER_TICK, leaseTtl = 15 * 60, verifier = null, txWaitMs = TX_WAIT_MS, stepMs = STEP_MS }) {
     this.verifier = verifier;
     this.gasTarget = gasTarget; this.gasShareBps = gasShareBps;
-    Object.assign(this, { workers, publicUrl, now, log, tickMs, network, confirmations, distributions, dailyGas: BigInt(dailyGas), maxRoundsPerTick });
+    Object.assign(this, { workers, publicUrl, now, log, tickMs, network, confirmations, distributions, dailyGas: BigInt(dailyGas), maxRoundsPerTick, txWaitMs, stepMs });
+    /** Networks with a job still running past its time limit: Map(network key → job), skipped until it settles. */
+    this.hung = new Map();
     this.db = new DatabaseSync(path);
     this.db.exec(`PRAGMA journal_mode=WAL;
       CREATE TABLE IF NOT EXISTS v2k_state(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -105,7 +112,7 @@ export class V2Keeper {
   async send(w, build) {
     this.lease.renew();
     if (this.dailyGas > 0n && this.spent(w.chain) >= this.dailyGas) throw Object.assign(new Error(`budget_reached: the keeper's 24-hour gas budget on ${w.chain} is spent`), { code: 'budget_reached' });
-    const tx = await build(), receipt = await tx.wait(Number(w.net.chainId) === 31337 ? 1 : this.confirmations);
+    const tx = await build(), receipt = await tx.wait(Number(w.net.chainId) === 31337 ? 1 : this.confirmations, this.txWaitMs);
     if (!receipt || receipt.status !== 1) throw new Error(`transaction ${tx.hash} failed`);
     const price = receipt.gasPrice ?? receipt.effectiveGasPrice ?? tx.gasPrice ?? 0n;
     this.db.prepare('INSERT INTO v2k_spend(chain,at,wei) VALUES(?,?,?)').run(w.chain, this.now(), (BigInt(receipt.gasUsed ?? 0n) * BigInt(price)).toString());
@@ -144,14 +151,38 @@ export class V2Keeper {
       if (!this.lease.acquire()) { this.idle = 'lease_held_elsewhere'; return; }
       this.idle = null;
       for (const w of this.workers) {
-        try { await this.resumePushes(w); } catch (e) { this.record(w.chain, 'push', 'failed', { error: e }); if (e.code === 'lease_lost') return; }
+        // Workers of one network share a signer and its nonces: while a job there is still running, leave it alone.
+        if (this.hung.has(this.netKey(w))) continue;
+        try { await this.step(w, 'push', () => this.resumePushes(w)); } catch (e) { this.record(w.chain, 'push', 'failed', { error: e }); if (e.code === 'lease_lost') return; if (e.code === 'step_timeout') continue; }
         for (const job of this.jobs()) {
-          try { await this[job](w); (this.checked ??= {})[`${w.chain}:${job}`] = this.now(); }
-          catch (e) { this.record(w.chain, job, 'failed', { error: e }); if (e.code === 'lease_lost') return; }
+          try { await this.step(w, job, () => this[job](w)); (this.checked ??= {})[`${w.chain}:${job}`] = this.now(); }
+          catch (e) { this.record(w.chain, job, 'failed', { error: e }); if (e.code === 'lease_lost') return; if (e.code === 'step_timeout') break; }
         }
       }
     }
     finally { this.busy = false; }
+  }
+
+  netKey(w) { return w.net?.key ?? w.chain; }
+
+  /**
+   * Runs one job with a time limit. Past `stepMs` it throws step_timeout (with the job's name, so the log says where it
+   * stuck) and marks the network as hung until the job settles; the job itself is not abandoned, since it may hold a
+   * sent transaction.
+   */
+  async step(w, job, run) {
+    const work = Promise.resolve().then(run);
+    let timer;
+    const limit = new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error(`step_timeout: ${job} on ${w.chain} ran past ${Math.round(this.stepMs / 60_000)} minutes`), { code: 'step_timeout' })), this.stepMs); timer.unref?.(); });
+    try { return await Promise.race([work, limit]); }
+    catch (e) {
+      if (e.code === 'step_timeout') {
+        const key = this.netKey(w); this.hung.set(key, job);
+        work.then(() => this.record(w.chain, job, 'late', { note: 'finished after its time limit' }), err => this.record(w.chain, job, 'failed', { error: err, note: 'failed after its time limit' })).finally(() => this.hung.delete(key));
+      }
+      throw e;
+    }
+    finally { clearTimeout(timer); }
   }
 
   /**
@@ -739,7 +770,7 @@ export class V2Keeper {
   }
 
   status({ includeDetails = true } = {}) {
-    return { enabled: true, distributions: this.distributions, idle: this.idle ?? null, chains: this.workers.map(w => ({ spent24h: this.spent(w.chain).toString(), chain: w.chain, keeper: w.signer.address ?? null, airdropNext: this.get(`${w.chain}:airdrop:next`, 0), holderNext: this.get(`${w.chain}:holder:next`, 0),
+    return { enabled: true, distributions: this.distributions, idle: this.idle ?? null, chains: this.workers.map(w => ({ spent24h: this.spent(w.chain).toString(), chain: w.chain, keeper: w.signer.address ?? null, airdropNext: this.get(`${w.chain}:airdrop:next`, 0), holderNext: this.get(`${w.chain}:holder:next`, 0), stuck: this.hung.get(this.netKey(w)) ?? null,
       runs: this.db.prepare('SELECT job,at,status FROM v2k_runs WHERE chain=? ORDER BY id DESC LIMIT 8').all(w.chain),
       jobs: latestJobs(this.db.prepare('SELECT job,at,status,detail FROM v2k_runs WHERE id IN (SELECT MAX(id) FROM v2k_runs WHERE chain=? GROUP BY job) ORDER BY job').all(w.chain), Object.fromEntries(Object.entries(this.checked ?? {}).filter(([k]) => k.startsWith(`${w.chain}:`)).map(([k, v]) => [k.slice(w.chain.length + 1), v])), { includeDetails }) })) };
   }
