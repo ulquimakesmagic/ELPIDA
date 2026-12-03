@@ -554,10 +554,10 @@ async function init() {
     const names = config.testnets.map(n => n.name).join(', ') || 'Mainnet';
     // The mainnet notice lives on How it works, not in the footer (Malik, 20 Nov).
     $('#footer-note').textContent = ''; $('#footer-note').hidden = true;
-    $('#how-network-note').textContent = `Elpida runs on ${names} mainnet with real funds. The contracts have not been independently audited; new launches have a daily cap and a launch stop. Every trade's fee goes 50% to traders (a monthly airdrop in USDC), 30% to the token's creator and 20% to Elpida.`;
+    $('#how-network-note').textContent = `Elpida runs on ${names} mainnet with real funds. New launches have a daily cap and a launch stop. Every trade's fee goes 50% to traders (a monthly airdrop in USDC), 30% to the token's creator and 20% to Elpida.`;
   } else if (config.solana?.mainnet) {
     $('#footer-note').textContent = 'Solana mainnet beta: real funds, new contracts. Other networks are test networks with no monetary value.';
-    $('#how-network-note').textContent = 'Solana runs as a mainnet beta with real funds and new, unaudited contracts; launching is invite-only while the beta gate is on. The other networks are test networks.';
+    $('#how-network-note').textContent = 'Solana runs as a mainnet beta with real funds and new contracts; launching is invite-only while the beta gate is on. The other networks are test networks.';
   }
   // Other pages' code: fetched as soon as a visitor points at or focuses a link, otherwise once the home page has settled.
   const warm = event => { if (event.isTrusted && event.target?.closest?.('a[href^="#/"]')) preloadPages(); };
