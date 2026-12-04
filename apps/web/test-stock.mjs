@@ -21,11 +21,12 @@ export const TEST_STOCK_PROVIDERS = { 'ondo-test': 'Ondo (test stand-in)' };
  */
 export function testStockStatus(stock, now = Math.floor(Date.now() / 1000), maxAgeSec = TEST_STOCK_MAX_AGE_SEC) {
   if (!stock) return null;
+  const limit = Number(stock.maxAge) > 0 ? Number(stock.maxAge) : maxAgeSec; // a real stock brings its feed's own window
   const price = Number(stock.price), updatedAt = Number(stock.updatedAt), skewed = now - updatedAt, age = skewed < 0 && skewed >= -TEST_STOCK_MAX_SKEW_SEC ? 0 : skewed;
   if (stock.paused) return { status: 'paused', usable: false, age, reason: 'The issuer has paused this stock. Every transfer of it reverts, so trading, graduation and claims in it wait until the pause is lifted.' };
   if (stock.marketStatus === 'corporate-action') return { status: 'corporate-action', usable: false, age, reason: 'A corporate action is in progress. The stock price is frozen, so graduation waits until it settles. Curve trading continues.' };
   if (!(price > 0) || !Number.isFinite(updatedAt) || age < 0) return { status: 'outage', usable: false, age: null, reason: 'No valid stock price from the feed. Graduation waits for one.' };
-  if (age > maxAgeSec) return stock.marketStatus === 'closed'
+  if (age > limit) return stock.marketStatus === 'closed'
     ? { status: 'market-closed', usable: false, age, reason: 'The market is closed and the last stock price is too old. Graduation waits for a fresh price.' }
     : { status: 'stale', usable: false, age, reason: 'The stock price is older than the feed allows. Graduation waits for a fresh price.' };
   return { status: 'fresh', usable: true, age, reason: null };
