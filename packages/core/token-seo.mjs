@@ -80,7 +80,7 @@ export function renderTokenPage({ token, network, networkName, origin, testnet =
 ${about ? `<p>${esc(about)}</p>` : ''}
 <ul class="lp-points lp-facts">${facts}</ul>
 <p class="lp-cta"><a class="lp-btn" href="${esc(app)}">Open ${esc(meta.symbol)} in Elpida</a></p>
-<p class="lp-note">Contract ${esc(address)}. Elpida contracts are not audited and nothing here is financial advice.</p>
+<p class="lp-note">Contract ${esc(address)}. Nothing here is financial advice.</p>
 </article>
 </main>
 </body>

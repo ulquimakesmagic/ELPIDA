@@ -55,7 +55,7 @@ export function termsDocument({ mainnet = false, restricted = [] } = {}) {
     ]],
     ['Test networks and the mainnet beta', [
       'Most networks on Elpida are public test networks. Test coins come from free faucets, and tokens on test networks, including test stablecoins and test tokenized stocks such as “tNVDAon”, have no monetary value, cannot be exchanged for money and are not real shares or securities. Test assets are not issued, endorsed or backed by any company whose name or ticker they resemble.',
-      mainnet ? 'Networks marked “mainnet” use real funds. Their contracts are new and have not had an independent security audit, and some features (for example the trader airdrop) may stay switched off at first. Use only amounts you can afford to lose completely.' : 'No network on Elpida currently uses real funds. If a mainnet opens, these Terms will be updated and you will be asked to accept them again.',
+      mainnet ? 'Networks marked “mainnet” use real funds. Their contracts are new, and some features (for example the trader airdrop) may stay switched off at first. Use only amounts you can afford to lose completely.' : 'No network on Elpida currently uses real funds. If a mainnet opens, these Terms will be updated and you will be asked to accept them again.',
     ]],
     ['Tokens and what you submit', [
       'Anyone can launch a token on Elpida. We do not review, approve, endorse or guarantee any token, creator, name, image, link or claim, and a token appearing on the Services is not a recommendation. Token names and images may imitate other projects, brands or people; that does not mean those parties are involved.',
@@ -92,7 +92,7 @@ export function termsDocument({ mainnet = false, restricted = [] } = {}) {
       'Using Elpida carries serious risks, including these:',
       { items: [
         'Token prices are extremely volatile. Most tokens lose most or all of their value, and liquidity can disappear.',
-        'Smart contracts can contain bugs or be exploited, and ours have not had an independent audit.',
+        'Smart contracts, including Elpida’s, can contain bugs or be exploited.',
         'Other people can trade ahead of you or around your transaction (front-running, sandwiching and other forms of MEV), and prices can move between the moment you see a quote and the moment your transaction confirms.',
         'A curve may complete without graduating straight away, and graduation can be delayed or blocked by other traders or by network conditions.',
         'Price feeds, RPC providers, indexers, wallets, bridges and exchanges can fail, lag or show wrong data. The blockchain is the record; what the Services display may be out of date or incorrect.',
@@ -155,7 +155,7 @@ export function termsDocument({ mainnet = false, restricted = [] } = {}) {
     ]],
   ];
   const notice = [
-    `Elpida is experimental software. Its smart contracts have not had an independent security audit. ${mainnet ? 'Networks marked mainnet use real funds; every other network is a test network whose tokens have no monetary value.' : 'Elpida runs on public test networks and a local simulation, where tokens have no monetary value.'}${mainnet ? ' You can lose everything you put in.' : ''} Please read sections ${n('Test networks and the mainnet beta')} and ${n('Risks you accept')} carefully.`,
+    `Elpida is experimental software. ${mainnet ? 'Networks marked mainnet use real funds; every other network is a test network whose tokens have no monetary value.' : 'Elpida runs on public test networks and a local simulation, where tokens have no monetary value.'}${mainnet ? ' You can lose everything you put in.' : ''} Please read sections ${n('Test networks and the mainnet beta')} and ${n('Risks you accept')} carefully.`,
     `Elpida is not registered, licensed or approved by any financial regulator. Nothing on the website is an offer to sell or a solicitation to buy any security, derivative or other financial product, and nothing on it is investment, financial, legal or tax advice. Please read section ${n('Not advice, not an offer')} carefully.`,
     `Tokenized stock pairs are not available to US Persons, and Elpida is not affiliated with Ondo or any other issuer. Please read section ${n('Tokenized stock pairs')} before using them.`,
     `These Terms limit Elpida’s liability and require disputes to be raised individually, not as a class or group. Please read sections ${n('No warranties')} to ${n('Disputes')} carefully.`,
