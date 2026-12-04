@@ -102,7 +102,7 @@ export const TOP_TEN_WARN = 30;
 export function stockCheck(token, now) {
   if (!token?.stock) return null;
   const s = testStockStatus(token.stock, now), who = TEST_STOCK_PROVIDERS[token.stock.provider] ?? 'its issuer', q = token.quoteSymbol ?? 'the stock';
-  const base = `Paired with ${q}, a test stand-in for an Ondo stock (${who}): the issuer can pause it or block wallets.`;
+  const base = token.stock.real === true ? `Paired with ${q}, a tokenized stock: its issuer can pause it or block wallets.` : `Paired with ${q}, a test stand-in for an Ondo stock (${who}): the issuer can pause it or block wallets.`;
   return s.usable ? { ok: true, text: `${base} Stock price $${Number(token.stock.price).toLocaleString()}, fresh.` } : { ok: false, text: `${base} ${s.reason}` };
 }
 const isV2 = t => t?.deploymentModel === 'v2-hook' || t?.model === 'v2-hook';

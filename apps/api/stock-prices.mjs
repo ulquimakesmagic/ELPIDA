@@ -43,6 +43,6 @@ export class StockPrices {
   decorate(key, t) {
     if (!t || t.pair === 'native' || t.pair === 'usdc' || !this.isStock(key, t.quoteAddress)) return t;
     const ref = this.reference(key, t.quoteAddress), s = this.stocksOf(key).get(String(t.quoteAddress).toLowerCase());
-    return { ...t, pair: 'xstock', stock: { ...(t.stock ?? {}), provider: s.provider ?? null, symbol: s.symbol, feed: s.feed }, ...(ref ? { usdReference: ref } : {}) };
+    return { ...t, pair: 'xstock', stock: { ...(t.stock ?? {}), provider: s.provider ?? null, symbol: s.symbol, feed: s.feed, real: true, ...(ref ? { price: ref.usd, updatedAt: ref.updatedAt, maxAge: ref.maxAge } : {}) }, ...(ref ? { usdReference: ref } : {}) };
   }
 }
