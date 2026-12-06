@@ -1,5 +1,6 @@
 import {CreatorFeeTotals} from './creator-fees.mjs';
 import { indexedChange, indexedActivity, activityOf } from '../web/discovery.mjs';
+import { marketActivity } from './market-activity.mjs';
 import { protocolAnalytics } from './protocol-analytics.mjs';
 import { feeAnalytics } from './fee-analytics.mjs';
 import { AdminAuth, parseAdminAddresses, sessionCookie, clearCookie } from './admin-auth.mjs';
@@ -94,8 +95,10 @@ const assetRoot = fileURLToPath(new URL('../web/assets/', import.meta.url));
 resources.set('/branding-editor.mjs',['branding-editor.mjs','text/javascript']);
 resources.set('/branding-spec.mjs',['branding-spec.mjs','text/javascript']);
 resources.set('/terminal-chart.mjs',['terminal-chart.mjs','text/javascript']);
+resources.set('/token-workspace-chart.mjs',['token-workspace-chart.mjs','text/javascript']);
 resources.set('/vendor-loader.mjs',['vendor-loader.mjs','text/javascript']);
 resources.set('/holder-terminal.mjs',['holder-terminal.mjs','text/javascript']);
+resources.set('/token-market.mjs',['token-market.mjs','text/javascript']);
 resources.set('/chat-signature.mjs',['chat-signature.mjs','text/javascript']);
 resources.set('/holder-chat.mjs',['holder-chat.mjs','text/javascript']);
 resources.set('/trade-filter.mjs',['trade-filter.mjs','text/javascript']);
@@ -579,8 +582,8 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
             position=positionSummary({trades,balance,price:token.spotPrice??'0',supply:token.supply??'1000000000',untrackedTransfers});balances.set(i.author,balance);
           }
           const feed=theses.list(network,i.token).map(r=>({...r,balance:balances.get(r.author)??(sol?null:'0')})).filter(r=>r.balance===null||Number(r.balance)>0).sort((a,b)=>Number(b.balance??-1)-Number(a.balance??-1)||a.author.localeCompare(b.author)).slice(0,100);
-          let volume=0;const volumeRows=sol?index.db.prepare('SELECT data FROM trades WHERE mint=? AND timestamp>=?').iterate(i.token,Math.floor(Date.now()/1000)-86400):index.db.prepare('SELECT data FROM trades WHERE address=? AND timestamp>=?').iterate(i.token,Math.floor(Date.now()/1000)-86400);for(const r of volumeRows)volume+=Number(JSON.parse(r.data).quoteAmount);
-          return send(200,{position,theses:feed,volume24hQuote:String(volume),holderCoverage:sol?'Solana ranking covers the largest indexed token accounts; other authors are unranked.':'Ranked by current confirmed indexed wallet balances.',indexedBlock:sol?index.status().cursorSlot:index.tip()?.height,own:author?theses.latest(i):null});
+          const market=marketActivity(index.db,i.token,{solana:sol}),day=market['24h'];
+          return send(200,{position,theses:feed,market,volume24hQuote:String(day.buyVolume+day.sellVolume),holderCoverage:sol?'Solana ranking covers the largest indexed token accounts; other authors are unranked.':'Ranked by current confirmed indexed wallet balances.',indexedBlock:sol?index.status().cursorSlot:index.tip()?.height,own:author?theses.latest(i):null});
         }
         if(url.pathname==='/api/theses/history'){const i=thesisIdentity(url.searchParams.get('network'),url.searchParams.get('token'),url.searchParams.get('author'));indexedMarket(i.network,i.token);return send(200,theses.history(i));}
         if(url.pathname==='/api/admin/challenge')return send(200,adminAuth.challenge());

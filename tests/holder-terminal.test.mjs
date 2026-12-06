@@ -6,8 +6,29 @@ import {PublicKey} from '@solana/web3.js';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
 import {positionSummary} from '../packages/core/position.mjs';
 import {HolderTheses} from '../apps/api/holder-theses.mjs';
+import {marketActivity} from '../apps/api/market-activity.mjs';
+
+test('market periods use execution prices at their boundaries and deduplicate indexed accounts', t => {
+ const db = new DatabaseSync(':memory:'), now = 200000;
+ t.after(() => db.close());
+ db.exec('CREATE TABLE trades (address TEXT, height INTEGER, idx INTEGER, timestamp INTEGER, data TEXT)');
+ const add = db.prepare('INSERT INTO trades VALUES (?, ?, ?, ?, ?)');
+ const trades = [
+  [90000, 'buy', '0xA0', 1], [21601, 'buy', '0xA0', 2], [900, 'sell', '0xB0', 4],
+  [300, 'buy', '0xC0', 4], [10, 'sell', '0xA0', 6], [10, 'buy', '0xa0', 8], [9, 'sell', null, 8]
+ ];
+ for (const [idx, [age, side, account, priceQuote]] of trades.entries()) {
+  add.run('token', idx, 0, now - age, JSON.stringify({ side, account, priceQuote, quoteAmount: '2' }));
+ }
+ const market = marketActivity(db, 'token', { now });
+ assert.deepEqual(market['5m'], { change: 100, buys: 1, sells: 2, buyVolume: 2, sellVolume: 4, buyers: 1, sellers: 1, traders: 1 });
+ assert.deepEqual(Object.values(market).map(window => [window.buys + window.sells, window.traders, window.change]),
+  [[3, 1, 100], [5, 3, 300], [5, 3, 300], [6, 3, 700]]);
+ assert.equal(marketActivity(db, 'missing', { now })['24h'].change, null);
+});
 test('weighted average cost keeps remaining basis and realized P&L across partial sells',()=>{
  const p=positionSummary({trades:[{side:'buy',tokenAmount:'100',quoteAmount:'10'},{side:'buy',tokenAmount:'100',quoteAmount:'30'},{side:'sell',tokenAmount:'50',quoteAmount:'15'}],balance:'150',price:'0.3',supply:'1000000000'});
  assert.equal(p.basisKnown,true);assert.equal(p.costQuote,'30.0');assert.equal(p.entryMarketCapQuote,'200000000.0');assert.equal(p.realizedQuote,'5.0');assert.equal(p.unrealizedQuote,'15.0');assert.equal(p.unrealizedPercent,'50.0');

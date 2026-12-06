@@ -3,8 +3,8 @@
 class FakeNode {
   constructor(tag) {
     this.tagName = String(tag).toUpperCase(); this.children = []; this.parent = null; this.attributes = {};
-    this.listeners = {}; this._text = ''; this.value = ''; this.disabled = false; this.hidden = false; this.id = '';
-    this.className = ''; this.style = { cssText: '' };
+    this.listeners = {}; this._text = ''; this.value = ''; this.disabled = false; this.hidden = false; this.id = ''; this.dataset = {};
+    this.className = ''; this.style = { cssText: '', removeProperty(name) { delete this[name]; } };
     const classes = new Set();
     this.classList = { add: c => classes.add(c), remove: c => classes.delete(c), contains: c => classes.has(c), toggle: (c, on) => (on ?? !classes.has(c)) ? classes.add(c) : classes.delete(c) };
   }
@@ -41,6 +41,7 @@ const fakeDocument = {
   createElementNS: (_, tag) => new FakeNode(tag),
   createTextNode: text => new FakeText(text),
   body: new FakeNode('body'),
+  documentElement: new FakeNode('html'),
   addEventListener() {}, removeEventListener() {},
 };
 

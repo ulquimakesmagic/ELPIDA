@@ -77,6 +77,7 @@ export class EvmIndexer {
     }
     this.db.exec(`
       CREATE INDEX IF NOT EXISTS trades_address ON trades(address,height DESC,idx DESC);
+      CREATE INDEX IF NOT EXISTS trades_address_time ON trades(address,timestamp,height,idx);
       CREATE INDEX IF NOT EXISTS trades_recent ON trades(timestamp DESC,height DESC,idx DESC);
       CREATE INDEX IF NOT EXISTS trades_height ON trades(height,idx);
       CREATE INDEX IF NOT EXISTS events_address ON events(address,height,idx);
