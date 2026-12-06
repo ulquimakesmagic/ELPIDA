@@ -2,7 +2,7 @@
 // chips, pagination and URL state (the Live feed column was removed on 5 November 2026: the top bar's Last sale strip covers it). One persistent controller per visit: refreshes
 // update cards in place (keyed by network and address), so rolling numbers and flashes show real changes.
 // Every figure comes from the indexers; a module with nothing to show is hidden, never filled in.
-import { h, icon, short, number, avatar, pricing, fmtMarketCap, fmtValue, progressOf, toast } from './ui.mjs';
+import { h, icon, short, number, avatar, tokenBanner, pricing, fmtMarketCap, fmtValue, progressOf, toast } from './ui.mjs';
 import { odometer, setOdometer, changeDirection } from './odometer.mjs';
 import { assetIcon, chainIcon } from './chain-ui.mjs';
 import { nowSeconds } from './clock.mjs';
@@ -103,7 +103,7 @@ function scroller(track, prev, next) {
 /* ---------- Cards ---------- */
 // Values roll only between two figures in the same unit (dollars, or the same pair asset).
 const sameUnit = (a, b) => a.startsWith('$') === b.startsWith('$');
-function staticSignature(t) { return JSON.stringify([isKothContender(t), t._king === true, t.name, t.symbol, t.metadata?.image ?? t.image ?? '', t.network, t.pair, t.quoteSymbol, !!t.graduated, !!t.complete, t.devBoughtPct, t.devHoldingPct, t.created, t.creator, t.flywheelBurned]); }
+function staticSignature(t) { return JSON.stringify([isKothContender(t), t._king === true, t.name, t.symbol, t.metadata?.image ?? t.image ?? '', t.metadata?.banner, t.metadata?.brandingVersion, t.network, t.pair, t.quoteSymbol, !!t.graduated, !!t.complete, t.devBoughtPct, t.devHoldingPct, t.created, t.creator, t.flywheelBurned]); }
 
 function listCard(token, ctx) {
   const f = figures(token), href = ctx.tokenHref(token), name = token.metadata?.name ?? token.name, symbol = token.metadata?.symbol ?? token.symbol;
@@ -139,11 +139,16 @@ function trendCard(token, rank, ctx) {
   const f = figures(token), href = ctx.tokenHref(token), name = token.metadata?.name ?? token.name, symbol = token.metadata?.symbol ?? token.symbol;
   const cap = odometer(f.capText, 'tc-value'), volume = odometer(f.volumeText, 'tc-value');
   const rankChip = h('span.rank-chip', `#${rank}`), pill = h('span.tc-pill', changePill(token));
+  const priority = rank <= 2;
+  const artwork = h('div.tc-media');
+  const fallback = () => artwork.replaceChildren(avatar(token, 'tc-image', { priority }));
+  const banner = tokenBanner(token, { priority, compact: true, onMissing: fallback });
+  if (banner) artwork.append(banner); else fallback();
   const card = h('li.trend-item', { 'data-key': keyOf(token) }, h('article.trend-card',
     // The whole card opens the token; the name link is the one keyboard and screen reader users get.
     h('a.card-cover', { href, tabIndex: -1, 'aria-hidden': 'true' }),
     // The first trending logos are the home page's largest image on most screens: fetch them first, not lazily.
-    h('div.tc-media', avatar(token, 'tc-image', { priority: rank <= 2 })),
+    artwork,
     h('div.tc-band',
       h('div.tc-heading', rankChip, h('h3.tc-name', h('a.tc-link', { href }, name)), pill),
       h('span.tc-ticker', `$${symbol}`, pairStack(token, ctx.nativeSymbol(token), ctx.networkName(token)), kothBadge(token, ctx.king?.())),

@@ -64,7 +64,7 @@ export function renderLastSale(trades, { href, networkName = () => null }) {
   const item = t => {
     const network = networkName(t.network);
     return h('a.sale-item', { href: href(t), title: `${t.name ?? t.symbol}${network ? ` on ${network}` : ''} · bought ${ago(now - t.timestamp)}` },
-      avatar({ symbol: t.symbol, name: t.name, metadata: { image: t.image ?? '' } }), h('strong', t.symbol ?? t.name ?? 'Token'),
+      avatar({ symbol: t.symbol, name: t.name, metadata: { image: t.image ?? '', brandingVersion: t.brandingVersion } }, '', { size: 32 }), h('strong', t.symbol ?? t.name ?? 'Token'),
       network ? chainIcon(t.network, { label: network }) : null, h('span', { 'data-side': t.side }, `Bought ${ago(now - t.timestamp)}`));
   };
   const signature = JSON.stringify(list.map(t => [t.network, t.address, t.timestamp]));

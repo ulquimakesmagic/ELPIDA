@@ -782,16 +782,6 @@ export class SolanaWallet {
         if (pending !== null && await this.quoteBalance(this.publicKey, config) < pending) { localStorage.removeItem(ckey); throw new Error(`The ${formatAmount(pending, d)} ${config.symbol} converted earlier is no longer in this wallet. Press again to convert anew. Nothing was submitted.`); }
         if (!payNative && await this.quoteBalance(this.publicKey, config) < q.gross) throw new Error(`You need ${formatAmount(q.gross, d)} ${config.symbol} for the first buy.${config.test ? ' It is a test asset with no value; pay in SOL instead from the currency menu where offered.' : ''}`);
       }
-      if (payNative && pending === null) {
-        const before = await this.quoteBalance(this.publicKey, config);
-        await this.sendInstructions([this.client.testConversionSwap({ user: this.publicKey, quoteMint: config.quoteMint, quoteTokenProgram: config.quoteTokenProgram, amountIn: nativeLamports, minOut: firstBuy, solIn: true })], [],
-          `Convert ${body.nativeBuy} SOL into ${config.symbol} for your first purchase: confirm the conversion in your wallet…`);
-        firstBuy = await this.quoteBalance(this.publicKey, config) - before;
-        if (firstBuy <= 0n) throw new Error(`The conversion confirmed but no ${config.symbol} arrived. Nothing else was submitted.`);
-        try { localStorage.setItem(ckey, JSON.stringify({ amount: String(firstBuy), at: Date.now() })); } catch {}
-        q = quoteBuy(fresh, firstBuy, launchFee, launchFee);
-        this.onProgress?.(`Converted into ${formatAmount(firstBuy, d)} ${config.symbol}. It is your first purchase; continue with the launch…`);
-      } else if (pending !== null) this.onProgress?.(`Using the ${formatAmount(pending, d)} ${config.symbol} you converted earlier. No new conversion is needed…`);
       // Token details are published first: the program writes this IPFS URI into immutable Metaplex
       // metadata in the launch transaction (D11), so wallets and explorers show the name and image.
       // A program not yet upgraded to metadata support keeps the earlier launch (details in this browser).
@@ -807,6 +797,16 @@ export class SolanaWallet {
         if (!staged.ok) throw new Error(published.error ?? 'Publishing token details failed. No launch was submitted.');
         if (!/^ipfs:\/\//.test(published.uri ?? '') || !['public-ipfs', 'elpida-hosted'].includes(published.storage)) throw new Error('Token details were not staged safely. No launch was submitted.');
       }
+      if (payNative && pending === null) {
+        const before = await this.quoteBalance(this.publicKey, config);
+        await this.sendInstructions([this.client.testConversionSwap({ user: this.publicKey, quoteMint: config.quoteMint, quoteTokenProgram: config.quoteTokenProgram, amountIn: nativeLamports, minOut: firstBuy, solIn: true })], [],
+          `Convert ${body.nativeBuy} SOL into ${config.symbol} for your first purchase: confirm the conversion in your wallet…`);
+        firstBuy = await this.quoteBalance(this.publicKey, config) - before;
+        if (firstBuy <= 0n) throw new Error(`The conversion confirmed but no ${config.symbol} arrived. Nothing else was submitted.`);
+        try { localStorage.setItem(ckey, JSON.stringify({ amount: String(firstBuy), at: Date.now() })); } catch {}
+        q = quoteBuy(fresh, firstBuy, launchFee, launchFee);
+        this.onProgress?.(`Converted into ${formatAmount(firstBuy, d)} ${config.symbol}. It is your first purchase; continue with the launch…`);
+      } else if (pending !== null) this.onProgress?.(`Using the ${formatAmount(pending, d)} ${config.symbol} you converted earlier. No new conversion is needed…`);
       // D9: a pre-ground mint address ending in "hope" when the server has one ready, else a random mint.
       const { mint, remote, vanityNote } = await this.mintFor();
       if (vaultPlan) reward = this.client.creatorVaultFor(mint.publicKey);

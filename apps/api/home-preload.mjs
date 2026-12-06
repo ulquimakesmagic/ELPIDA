@@ -4,7 +4,7 @@
 // and names the first logos in the page head as preloads, so the download starts with the HTML. A logo that no longer
 // leads by the time the page ranks costs one small thumbnail and nothing else.
 import { trendingTokens, pairTokenReferences } from '../web/discovery.mjs';
-import { safeImage, avatarThumbnailUrl } from '../web/ui.mjs';
+import { safeImage, avatarThumbnailUrl, artworkVariantUrl } from '../web/ui.mjs';
 import { usdReferenceFor } from '../../packages/core/pairs.mjs';
 
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -25,8 +25,11 @@ export function trendingCards({ sources, prices = {}, now = Math.floor(Date.now(
   const tokens = pairTokenReferences(sources.flatMap(({ network, tokens, solana }) => (tokens ?? []).map(t => ({ ...t, network,
     usdReference: usdReferenceFor(solana ? { ...t, network, usdReference: t.pair === 'xstock' ? t.usdReference ?? null : null } : { ...t, network }, prices?.[network] ?? null, now) }))));
   return trendingTokens(tokens, limit, now).map(t => {
-    const src = avatarThumbnailUrl(safeImage(t.metadata?.image || t.image || imageOf(t) || ''), 'tc-image');
-    return { src: /^\/api\/content\/[A-Za-z0-9]+\?w=\d+&fit=inside$/.test(src) ? src : null, name: String(t.metadata?.name || t.name || '').slice(0, 40), symbol: String(t.metadata?.symbol || t.symbol || '').slice(0, 12) };
+    const banner = /^\/api\/content\/[A-Za-z0-9]+$/.test(safeImage(t.metadata?.banner ?? ''));
+    const logo = safeImage(t.metadata?.image || t.image || imageOf(t) || '');
+    const src = banner ? artworkVariantUrl(t.metadata.banner, 600, 'banner')
+      : t.metadata?.brandingVersion === 'v1' ? artworkVariantUrl(logo, 64) : avatarThumbnailUrl(logo, 'tc-image');
+    return { src: /^\/api\/content\/[A-Za-z0-9]+\?/.test(src) ? src : null, ...(banner ? { banner } : {}), name: String(t.metadata?.name || t.name || '').slice(0, 40), symbol: String(t.metadata?.symbol || t.symbol || '').slice(0, 12) };
   });
 }
 
@@ -50,7 +53,7 @@ export function homeFirstScreen(items) {
   const card = i => {
     const item = typeof items[i] === 'string' ? { src: items[i] } : items[i] ?? {}, src = esc(item.src);
     const media = src
-      ? `<div class="tc-media"><div class="avatar tc-image"><img alt="" src="${src}" decoding="async"${i < 2 ? ' fetchpriority="high"' : ''}></div></div>`
+      ? `<div class="tc-media">${item.banner ? '<img class="token-banner"' : '<div class="avatar tc-image"><img'} alt="" src="${src}" decoding="async"${i < 2 ? ' fetchpriority="high"' : ''}>${item.banner ? '' : '</div>'}</div>`
       : '<div class="tc-media skeleton"></div>';
     const details = src && item.name ? `<div class="tc-heading"><span class="rank-chip">#${i + 1}</span><h3 class="tc-name">${esc(item.name)}</h3></div>${item.symbol ? `<span class="tc-ticker">$${esc(item.symbol)}</span>` : ''}` : '';
     return `<li class="trend-card trend-skeleton">${media}<div class="tc-band">${details}</div><div class="skeleton trend-skeleton-line"></div></li>`;

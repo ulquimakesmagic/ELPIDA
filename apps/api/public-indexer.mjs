@@ -191,7 +191,7 @@ const errorCode=error=>String(error?.code??error?.name??'INDEX_ERROR').replace(/
 /** The RPC host in use, without path or query, so keys in operator-supplied URLs never leak. */
 const rpcHost=r=>{try{return new URL(r.list[r.index]).host;}catch{return null;}};
 /** A trade for public display: no amounts or accounts, only what the "Last sale" strip shows. */
-export const recentTrade=(network,token,trade)=>({network,address:token.address,name:token.metadata?.name??token.name,symbol:token.metadata?.symbol??token.symbol,image:token.metadata?.image??null,side:trade.side,timestamp:Number(trade.timestamp),tx:trade.hash??trade.tx??null,height:Number(trade.blockNumber??trade.slot??trade.height??0)||null,index:Number(trade.index??trade.idx??0)});
+export const recentTrade=(network,token,trade)=>({network,address:token.address,name:token.metadata?.name??token.name,symbol:token.metadata?.symbol??token.symbol,image:token.metadata?.image??null,...(token.metadata?.brandingVersion ? {brandingVersion:token.metadata.brandingVersion} : {}),side:trade.side,timestamp:Number(trade.timestamp),tx:trade.hash??trade.tx??null,height:Number(trade.blockNumber??trade.slot??trade.height??0)||null,index:Number(trade.index??trade.idx??0)});
 /**
  * A trade row from either index (EVM: hash, index, blockNumber; Solana: hash, idx, slot) in the live feed's shape:
  * what the strip, the Explore feed and the token page's trades table render. Rows of unknown tokens are dropped.

@@ -9,6 +9,7 @@ import { v4Fixture, v4Art, mined, TEST_URI } from './helpers/v4-fixture.mjs';
 import { v4Artifacts } from '../apps/api/v4-artifacts.mjs';
 import { V2Indexer } from '../packages/indexer/v2-indexer.mjs';
 import { V2_MODEL, splitFee } from '../packages/core/v2-economics.mjs';
+import { DEFAULT_CROP } from '../apps/web/branding-spec.mjs';
 
 const { deployV2, launchV2, v2LaunchTerms, splitPreview, feeBpsFrom, v2StockPairs, approveV2Stock, claimCreatorSplit, creatorSplitState, creatorStrategyState, identityAllocationState, claimIdentityRow, allocationKind, creatorWalletState, claimV2CreatorFees, creatorEarnings } = await import('../apps/web/v2-launchpad.mjs');
 const { v2Deployment, v4Quote, v4Trade, isV4Token, isV2Token, v4WithdrawFees } = await import('../apps/web/v4-launchpad.mjs');
@@ -21,7 +22,11 @@ function browser(t) {
     const u = String(url);
     if (u === '/api/v4-artifacts') return reply(JSON.parse(JSON.stringify(v4Artifacts())));
     if (u.startsWith('/api/metadata/challenge')) return reply({ id: 'a'.repeat(48), digest: new URL(u, 'http://x').searchParams.get('digest'), difficulty: 1, expires: Date.now() + 60000 });
-    if (u === '/api/metadata/stage') return reply({ uri: TEST_URI, storage: 'elpida-hosted', metadata: {} });
+    if (u === '/api/metadata/stage') {
+      store.set('staged', JSON.parse(init.body));
+      if (store.has('reject-artwork')) return reply({ error: 'Artwork could not be processed' }, 400);
+      return reply({ uri: TEST_URI, storage: 'elpida-hosted', metadata: {} });
+    }
     throw new Error('unexpected fetch ' + u);
   };
   t.after(() => { globalThis.localStorage = oldStorage; globalThis.fetch = oldFetch; });
@@ -75,7 +80,16 @@ test('operator deploys V2 with its reward contracts from the browser; a creator 
   await assert.rejects(launchV2(cw, { name: 'Hope', symbol: 'HOPE', feeBps: 250, firstBuyPayment: 'native', nativeBuy: '0.01' }), /already uses the native coin/);
   await assert.rejects(launchV2(cw, { name: 'Hope', symbol: 'HOPE', feeBps: 250, pair: 'usdc', firstBuyPayment: 'native', nativeBuy: '0.01' }), /no ETH conversion route/);
   assert.equal(await f.provider.getTransactionCount(cw.address), sentBefore, 'nothing was sent');
-  const launched = await launchV2(cw, { name: 'Hope', symbol: 'hope', feeBps: 250, firstBuy: terms.maxFirstBuy, description: 'test', image: '' });
+  const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+  const brandingCrop = { image: DEFAULT_CROP, banner: DEFAULT_CROP };
+  const artwork = { image, banner: image, brandingCrop };
+  store.set('reject-artwork', true);
+  await assert.rejects(launchV2(cw, { name: 'Rejected', symbol: 'FAIL', feeBps: 250, pair: 'usdc', firstBuy: '0.01', ...artwork }), /Artwork could not be processed/);
+  assert.equal(await f.provider.getTransactionCount(cw.address), sentBefore, 'failed artwork staging never submits a transaction');
+  store.delete('reject-artwork');
+  const launched = await launchV2(cw, { name: 'Hope', symbol: 'hope', feeBps: 250, firstBuy: terms.maxFirstBuy, description: 'test', ...artwork });
+  assert.deepEqual(store.get('staged').brandingCrop, brandingCrop);
+  assert.equal(store.get('staged').banner, image);
   assert.equal(launched.feeBps, 250);
   const token = new Contract(launched.token, v4Art('ElpidaV2Token').abi, f.provider);
   assert.equal(await token.symbol(), 'hope', 'tickers are kept as typed');

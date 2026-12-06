@@ -3,8 +3,10 @@ import { nowSeconds } from './clock.mjs';
 import { assetIcon, chainIcon } from './chain-ui.mjs';
 // Guided token creation: details → network and trading pair → creator rewards → first purchase →
 // review. The draft survives step changes, failed requests and page reloads (session storage).
-import { h, icon, short, number, compact, avatar, metadataLinks, callout, field, setError, errorText, storage, safeImage, toast } from './ui.mjs';
-import { normalizeMetadata, MAX_IMAGE_BYTES, IMAGE_TYPES, IMAGE_FORMATS } from './metadata.mjs';
+import { h, icon, short, number, compact, metadataLinks, callout, field, setError, errorText, storage, toast } from './ui.mjs';
+import { normalizeMetadata } from './metadata.mjs';
+import { artworkEditor, cropPreview } from './branding-editor.mjs';
+import { DEFAULT_CROP } from './branding-spec.mjs';
 import { normalizeRewardPolicy, recipientBps } from './reward-policy.mjs';
 import { launchProfile } from './launch-capabilities.mjs';
 import { STRATEGIES } from './rewards-view.mjs';
@@ -35,7 +37,7 @@ const STRATEGY_TEXT = {
   paired: 'At the threshold, creator fees buy a reward asset you choose and distribute it to eligible holders of your token.',
   exclusive: 'Fees are allocated by percentage to wallets, X accounts, websites or GitHub accounts and repositories. X, website and GitHub shares stay held until ownership is verified.',
 };
-const blankDraft = () => ({ name: '', symbol: '', description: '', image: '', imageUrl: '', website: '', twitter: '', telegram: '', discord: '', chain: '', pair: 'native', quoteAsset: '', rewardMode: 'creator', recipients: [{ kind: 'wallet', target: '', percent: '100' }], threshold: '0.01', minimumHolding: '0', minimumHoldingUsd: '20', thresholdUsd: '20', vestingDays: '30', rewardToken: '', feeCurrency:'native', firstBuy: '0', buyWith: 'pair', nativeBuy: '0', taxBuy:'0', taxSell:'0' });
+const blankDraft = () => ({ name: '', symbol: '', description: '', image: '', banner: '', brandingCrop: {}, website: '', twitter: '', telegram: '', discord: '', chain: '', pair: 'native', quoteAsset: '', rewardMode: 'creator', recipients: [{ kind: 'wallet', target: '', percent: '100' }], threshold: '0.01', minimumHolding: '0', minimumHoldingUsd: '20', thresholdUsd: '20', vestingDays: '30', rewardToken: '', feeCurrency:'native', firstBuy: '0', buyWith: 'pair', nativeBuy: '0', taxBuy:'0', taxSell:'0' });
 
 export function renderLaunch(ctx) {
   const simulationAllowed = ctx.config.siteMode !== 'mainnet';
@@ -53,7 +55,8 @@ export function renderLaunch(ctx) {
   let step = 0, maxStep = 0, rewardData = null, phase = 'edit', result = null, statusState = null, networkError = '', pricingRefresh=()=>{};
   // Large base64 logos exceed browser session-storage quotas. Keep the other draft fields;
   // the image remains in memory throughout the flow and must be reselected after a reload.
-  const save = () => storage.set(DRAFT_KEY, {...draft,image:draft.image.startsWith('data:') && draft.image.length > 349528 ? '' : draft.image});
+  const save = () => storage.set(DRAFT_KEY, { ...draft, image: draft.image.length > 349528 ? '' : draft.image, banner: draft.banner.length > 349528 ? '' : draft.banner });
+  const artwork = kind => cropPreview(draft[kind], kind, draft.brandingCrop[kind] ?? DEFAULT_CROP).stage;
   const stepper = h('ol.stepper', { 'aria-label': 'Create token steps' });
   const panel = h('section.step-panel', { 'aria-live': 'polite' });
   const preview = h('aside.preview', { 'aria-label': 'Live preview' });
@@ -200,7 +203,8 @@ export function renderLaunch(ctx) {
     const est = estimate();
     preview.replaceChildren(
       h('div.preview-card', h('span.lk-label', h('i'), 'Token preview'),
-        h('div.lk-well', draft.image ? avatar({ symbol: draft.symbol || 'NEW', metadata: { image: draft.image } }, 'avatar-xl', { fit: 'inside' }) : h('span.lk-spark', icon('sparkles'))),
+        draft.banner ? artwork('banner') : null,
+        draft.image ? h('div.lk-icon-preview', artwork('image')) : h('div.lk-well', h('span.lk-spark', icon('sparkles'))),
         h('div.lk-name', h('h3', draft.name || 'Your token name'), h('span.sym.muted.small', `$${(draft.symbol || 'SYMBOL').toUpperCase()}`), h('span.lk-paired', 'Paired with ', h('strong', pairSymbol()))),
         h('dl.lk-facts', h('dt', 'Network'), h('dd', draft.chain ? (draft.chain === 'local' ? 'Local simulation' : net()?.name ?? draft.chain) : 'Not chosen'), h('dt', 'Status'), h('dd', phase === 'done' ? 'Live' : phase === 'submitting' ? 'Launching…' : 'Pre-launch'), ...(startCap() ? [h('dt', 'Starts at'), h('dd', startCap())] : [])),
         h('p.desc', draft.description || 'Your description appears here.'), links,
@@ -260,28 +264,20 @@ export function renderLaunch(ctx) {
     const counter = h('span.hint');
     const description = input('description', { multiline: true, maxLength: 1000, rows: 4, placeholder: 'What is your token about, and who is it for?', onInput: e => { counter.textContent = `${e.target.value.length} / 1,000`; } });
     counter.textContent = `${draft.description.length} / 1,000`;
-    const file = h('input#logo-file', { type: 'file', accept: IMAGE_TYPES.join(','), 'aria-describedby': 'logo-hint logo-error' });
-    const url = input('imageUrl', { type: 'url', placeholder: 'https://example.com/logo.png', onInput: e => { draft.image = e.target.value.trim(); save(); logoPreview(); drawPreview(); } });
-    const logoBox = h('div');
-    const logoError = h('p.error-text#logo-error', { role: 'alert' });
-    const logoPreview = () => logoBox.replaceChildren(avatar({ symbol: draft.symbol || 'NEW', metadata: { image: draft.image } }, '', { fit: 'inside' }));
-    logoPreview();
-    file.addEventListener('change', async () => {
-      logoError.textContent = ''; const f = file.files[0]; if (!f) return;
-      try {
-        if (!IMAGE_TYPES.includes(f.type)) throw new Error(`Use a ${IMAGE_FORMATS} image.`);
-        if (f.size > MAX_IMAGE_BYTES) throw new Error(`This image is ${(f.size / 1024 / 1024).toFixed(2)} MB. Use one up to 5 MB.`);
-        const data = await new Promise((done, fail) => { const r = new FileReader(); r.onload = () => done(r.result); r.onerror = () => fail(new Error('The image could not be read.')); r.readAsDataURL(f); });
-        normalizeMetadata({ image: data });
-        draft.image = data; draft.imageUrl = ''; url.value = ''; save(); logoPreview(); drawPreview();
-      } catch (e) { file.value = ''; logoError.textContent = errorText(e); }
+    const edit = kind => artworkEditor(kind, draft[kind], draft.brandingCrop[kind], (source, crop) => {
+      draft[kind] = source;
+      draft.brandingCrop[kind] = crop;
+      save();
+      drawPreview();
     });
-    const remove = h('button.link-button', { type: 'button', on: { click: () => { draft.image = ''; draft.imageUrl = ''; url.value = ''; file.value = ''; save(); logoPreview(); drawPreview(); } } }, 'Remove logo');
+    const iconEditor = edit('image');
+    const logoError = iconEditor.querySelector('#branding-image-error');
+    const file = iconEditor.querySelector('#logo-file');
     return { body: [
       h('div.row-2', field({ label: 'Token name', control: name, hint: `Up to ${profile().maxNameBytes} characters.` }), field({ label: 'Symbol', control: symbol, hint: '1–10 letters or numbers, shown in capitals.' })),
       h('div.field', h('label', { for: description.id = 'f-description' }, 'Description', counter), description, h('p.error-text#f-description-error', { role: 'alert' })),
-      h('div.field', h('span.field-label', 'Logo'), h('div.logo-drop', logoBox, h('div.stack', h('label.field-label', { for: 'logo-file' }, 'Upload an image'), file, h('p.hint#logo-hint', `Square ${IMAGE_FORMATS}, up to 5 MB on every network. Keep logos simple. Reselect large uploads if you reload the page.`), draft.image ? remove : null)), logoError),
-      field({ label: 'Or use a hosted logo URL', optional: true, control: url, hint: 'A public HTTPS image address. Uploading is more reliable.' }),
+      iconEditor, edit('banner'),
+      h('p.hint', 'Keep this tab open to retain large uploads.'),
       h('fieldset', { class: 'stack' }, h('legend.field-label', 'Community links ', h('span.opt', 'Optional')),
         h('div.row-2', field({ label: 'Website', control: input('website', { type: 'url', placeholder: 'https://yourproject.com' }) }), field({ label: 'X', control: input('twitter', { type: 'url', placeholder: 'https://x.com/yourproject' }) })),
         h('div.row-2', field({ label: 'Telegram', control: input('telegram', { type: 'url', placeholder: 'https://t.me/yourproject' }) }), field({ label: 'Discord', control: input('discord', { type: 'url', placeholder: 'https://discord.gg/invite' }) }))),
@@ -292,7 +288,8 @@ export function renderLaunch(ctx) {
       else if (new TextEncoder().encode(draft.name.trim()).length > profile().maxNameBytes) fail(name, `Use at most ${profile().maxNameBytes} characters.`);
       if (!/^[A-Za-z0-9]{1,10}$/.test(draft.symbol.trim())) fail(symbol, 'Use 1–10 letters or numbers, with no spaces.');
       if (!draft.description.trim()) fail(description, 'Add a short description so people know what this token is for.');
-      if (!draft.image) { logoError.textContent = 'Add a logo: upload an image or paste a hosted image URL.'; if (ok) file.focus(); ok = false; }
+      if (!draft.image) { logoError.textContent = 'Upload a token icon.'; if (ok) file.focus(); return false; }
+      draft.brandingCrop.image ??= { ...DEFAULT_CROP };
       try { normalizeMetadata(draft); } catch (e) { logoError.textContent = errorText(e); ok = false; }
       return ok;
     } };
@@ -585,7 +582,7 @@ export function renderLaunch(ctx) {
     const recipients = policy?.recipients?.length ? policy.recipients.map(r => `${r.bps / 100}% · ${r.kind === 'x' ? '@' + r.target : r.kind === 'domain' ? r.target : r.kind === 'github' ? 'GitHub ' + r.target : r.target ? short(r.target) : 'your connected wallet'}`).join(', ') : '—';
     return { body: [
       h('div.review',
-        block('Token', 0, row('Name', draft.name), row('Symbol', `$${draft.symbol.toUpperCase()}`), row('Description', draft.description), row('Logo', draft.image ? (draft.image.startsWith('data:') ? 'Uploaded image' : draft.image) : '—'), row('Links', ['website', 'twitter', 'telegram', 'discord'].filter(k => draft[k]).map(k => ({ website: 'Website', twitter: 'X', telegram: 'Telegram', discord: 'Discord' })[k]).join(', ') || 'None')),
+        block('Token', 0, row('Name', draft.name), row('Symbol', `$${draft.symbol.toUpperCase()}`), row('Description', draft.description), row('Token icon', 'Uploaded image'), row('Banner', draft.banner ? 'Uploaded image' : 'None'), row('Links', ['website', 'twitter', 'telegram', 'discord'].filter(k => draft[k]).map(k => ({ website: 'Website', twitter: 'X', telegram: 'Telegram', discord: 'Discord' })[k]).join(', ') || 'None')),
         block('Network and trading pair', 1, ...(modelsOffered() ? [row('Launch model', modelName())] : []), ...(v2Chosen() ? [row('Trading fee', `${feePercent()}% on every trade, fixed for good`), row('Fee split', v2Deployment(net())?.model === 'v2.3-hook' ? '50% traders · 30% you · 20% Elpida' : '30% you · 30% traders · 10% flywheel · 10% holders · 20% Elpida')] : []), row('Network', draft.chain === 'local' ? 'Local simulation' : net()?.name ?? '—'), row('Wallet', draft.chain === 'local' ? `Demo ${ctx.config.accounts[Number(ctx.account)].name.toLowerCase()}` : short(ctx.wallet.address)), row('Trading pair', `${PAIR_INFO[draft.pair]?.title ?? ''} · ${pairSymbol()}`), v4Chosen() || (v2Chosen() && !solana()) ? row('Liquidity', 'Locked from launch in the same Uniswap v4 pool') : row('Graduates into', `A locked ${dexName()} pool`)),
         block('Creator rewards', 2, row('Strategy', STRATEGIES[draft.rewardMode].name), ...(['holders', 'paired'].includes(draft.rewardMode) ? [row('Distribution threshold', draft.chain === 'local' ? `${draft.threshold} ${pairSymbol()}` : `$${number(draft.thresholdUsd, 2)} (in ${pairSymbol()} at the launch price)`), row('Minimum token holding', `${number(draft.minimumHolding, 0)} ${draft.symbol.toUpperCase()}`), ...(Number(draft.minimumHoldingUsd) > 0 ? [row('Minimum holding value', `$${number(draft.minimumHoldingUsd, 2)}`)] : [])] : [row('Recipients', recipients)]), draft.rewardMode === 'paired' ? row('Reward asset', rewardData?.assets.find(a => a.address === draft.rewardToken)?.symbol ?? '—') : null, draft.rewardMode === 'buyback' ? row('Vesting', `${draft.vestingDays} days`) : null),
         block('Creator purchase and costs', 3, row('Launch fee · $10', feeAmount()===null?'Quote unavailable':`${number(feeAmount(), 6)} ${feeSymbol()}${connected()?'':' (estimate)'}`), row('First purchase', buyText()), payNative() ? row('Paid with', `${nativeSymbol()}, converted to ${pairSymbol()} in a separate confirmation first`) : null, row('Buy / sell token tax', `${draft.taxBuy||0}% / ${draft.taxSell||0}% · additional to trading fees`), row('Estimated tokens', estimate() ? compact(estimate().tokens) : 'Shown after launch'), row('Conversion',priceNote()),row('Network gas', 'Estimated before signing; paid separately'))),
@@ -654,8 +651,7 @@ export function renderLaunch(ctx) {
   function draw() {
     drawStepper(); drawPreview();
     if (phase === 'done') {
-      const token = { symbol: draft.symbol, metadata: { image: draft.image } };
-      panel.replaceChildren(h('div.success.panel', avatar(token, 'avatar-lg', { fit: 'inside' }), h('h2', { tabindex: '-1' }, `${draft.symbol.toUpperCase()} is live`),
+      panel.replaceChildren(h('div.success.panel', h('div.lk-icon-preview', artwork('image')), h('h2', { tabindex: '-1' }, `${draft.symbol.toUpperCase()} is live`),
         h('p', v2Chosen() && solana() ? `${draft.name} is trading on its Elpida curve on ${net()?.name}, at a ${feePercent()}% fee shared five ways (ELPIDA V2${net()?.mainnet ? ' mainnet beta' : ' test, not audited'}). When the curve completes it moves to ${draft.pair === 'xstock' ? 'Elpida\u2019s locked pool' : 'a locked DEX pool'}, and the fee continues. Share it with your community.` : v2Chosen() ? `${draft.name} is trading in its Uniswap v4 pool on ${net()?.name}, liquidity locked from the first trade, at a ${feePercent()}% fee ${v2Deployment(net())?.model === 'v2.3-hook' ? 'shared with traders, you and Elpida' : 'shared five ways'}${net()?.mainnet ? '' : ' on a test network'}. Share it with your community.` : v4Chosen() ? `${draft.name} is trading in its Uniswap v4 pool on ${net()?.name}, with its liquidity locked from the first trade (Model 11 test, not audited). Share it with your community; creator fees follow the reward settings you chose.` : `${draft.name} is trading on its bonding curve${draft.chain === 'local' ? ' in the local simulation' : ` on ${net()?.name}`}. Share it with your community; creator fees follow the reward settings you chose.`),
         result?.metadataPublished ? h('p.small',result.metadataStorage==='elpida-hosted' ? 'Token details are hosted by Elpida, with their content reference recorded on-chain. Public IPFS pinning is not configured.' : 'Token details published and linked on-chain.') : null,
         h('div.actions', result?.token ? h('a.btn.btn-primary', { href: `#/token/${result.token}` }, 'View token') : null, ctx.txLink(result?.hash) ? h('a.btn.btn-secondary', { href: ctx.txLink(result.hash).href, target: '_blank', rel: 'noopener noreferrer' }, 'View transaction', icon('external-link', 'icon-sm')) : null,
