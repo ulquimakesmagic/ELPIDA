@@ -140,6 +140,14 @@ test('localhost API exercises launch, trading, fee payout and request protection
   await t.test('terminal returns indexed position and validates wallet-signed holder publishing', async () => {
     const owner=await state(),url=`${base}/api/terminal?network=local&token=${address}&author=${owner.wallet}`;
     const response=await fetch(url);assert.equal(response.status,200);const terminal=await response.json();assert.ok(terminal.position.basisKnown);assert.ok(Number(terminal.position.balance)>0);assert.ok(Number(terminal.volume24hQuote)>0);
+    assert.deepEqual(Object.keys(terminal.market), ['5m', '1h', '6h', '24h']);
+    for (const period of Object.values(terminal.market)) {
+      assert.equal(period.buys, 1);
+      assert.equal(period.sells, 0);
+      assert.equal(period.traders, 1);
+      assert.equal(period.buyVolume, Number(terminal.volume24hQuote));
+    }
+    assert.equal((await fetch(`${base}/token-market.mjs`)).status,200);
     assert.equal((await fetch(`${base}/terminal-chart.mjs`)).status,200);assert.equal((await fetch(`${base}/vendor/lightweight-charts.js`)).status,200);
     // The vendor loader is served, the page no longer ships the chart or Solana libraries, and the app's code is compressed
     // at the origin (PageSpeed, 14 Nov).

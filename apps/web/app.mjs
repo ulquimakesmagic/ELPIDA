@@ -368,7 +368,9 @@ function rerender(reason) {
       slippage: view.querySelector('#trade-slippage')?.value,
       focused: document.activeElement?.id,
     } : null;
-    view.replaceChildren(mod.renderToken(ctx, r.address));
+    const previousPage = view.firstElementChild;
+    const nextPage = mod.renderToken(ctx, r.address, { previousPage });
+    if (nextPage !== previousPage) view.replaceChildren(nextPage);
     if (previous) {
       restoreTradeDraft(previous,{input:view.querySelector('#trade-amount'),slippage:view.querySelector('#trade-slippage'),panel:view.querySelector('.tk-trade')});
       if (previous.focused) document.getElementById(previous.focused)?.focus({ preventScroll: true });

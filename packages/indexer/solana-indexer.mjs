@@ -138,6 +138,7 @@ export class SolanaIndexer {
       CREATE TABLE IF NOT EXISTS tokens (mint TEXT PRIMARY KEY, created INTEGER NOT NULL, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS trades (signature TEXT NOT NULL, idx INTEGER NOT NULL, mint TEXT NOT NULL, slot INTEGER NOT NULL, timestamp INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(signature, idx));
       CREATE INDEX IF NOT EXISTS trades_mint ON trades(mint, slot);
+      CREATE INDEX IF NOT EXISTS trades_mint_time ON trades(mint,timestamp,slot,idx);
       CREATE TABLE IF NOT EXISTS pump_cursor (pool TEXT PRIMARY KEY, signature TEXT NOT NULL, slot INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS token_meta (mint TEXT PRIMARY KEY, uri TEXT NOT NULL, data TEXT);`);
     const identity = json({ cluster: network.cluster, programId: deployment.programId });

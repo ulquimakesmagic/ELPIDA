@@ -1,6 +1,8 @@
 # Token trading terminal
 
-The token page uses an 80-pixel desktop ribbon: compact token identity, market cap, spot price, actual liquidity, trailing 24-hour volume, supply and creator fees sit above an interactive TradingView Lightweight Charts chart. Holder/trade counts, chain context and price provenance are disclosed in the status dropdown. Mobile uses two compact rows with horizontally scrollable metrics. TradingView attribution and the Apache 2.0 license are retained. This is Lightweight Charts 5.2.1 using Elpida indexer candles, not TradingView Advanced Charts or an external TradingView listing. Advanced indicators, drawing tools and a licensed Advanced Charts integration are not included.
+The desktop token page places creator artwork, market data and allocations to the left of the chart and activity tabs. Trading and wallet position sit on the right. The phone layout opens with the token profile and chart, then trading and market data. Supported networks can show a GMGN chart. The Elpida chart uses indexed candles with TradingView Lightweight Charts 5.2.1 and retains its attribution and Apache 2.0 license.
+
+The market panel uses indexed executions for price change, trade counts, quote volume and distinct indexed accounts over 5 minutes, 1 hour, 6 hours and 24 hours. Price change compares the latest execution with the last price at or before the window, or the first execution available within it. Pool recipient addresses can represent routers. The liquidity figure displays actual quote reserves. USD figures use the current reference.
 
 ## Wallet position
 

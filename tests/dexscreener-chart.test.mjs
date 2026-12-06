@@ -55,6 +55,8 @@ test('the server serves GMGN\'s chart widget for mainnet tokens and lets pages f
   assert.equal((await fetch(`${app.url}/api/public/dex-chart?network=base-mainnet&token=nope`)).status, 400);
   const page = readFileSync(new URL('../apps/web/token-page.mjs', import.meta.url), 'utf8');
   assert.match(page, /\/api\/public\/dex-chart\?network=/);
-  assert.match(page, /chart\.replaceWith\(frame\)/);
+  assert.match(page, /stage\.replaceChildren\(frame\)/);
+  assert.match(page, /frame\.addEventListener\('error', showElpida/);
+  assert.match(page, /toggle\.textContent = 'Elpida chart'/);
   assert.match(page, /\^https:\\\/\\\/www\\\.gmgn\\\.cc\\\/kline\\\//);
 });

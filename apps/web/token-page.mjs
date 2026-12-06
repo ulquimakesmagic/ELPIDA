@@ -5,7 +5,7 @@ import { snipeLabel } from '/curve-model.mjs';
 import { assetIcon, chainIcon } from './chain-ui.mjs';
 // Token detail page: market figures with plain definitions, bonding-curve progress, trade panel,
 // graduation actions, creator-fee summary and technical details.
-import { h, icon, short, number, compact, avatar, tokenBanner, pricing, fmtMarketCap, fmtPrice, fmtValue, progressOf, lifecycle, copyButton, errorText, toast, usdRate, formatPrice, bar } from './ui.mjs';
+import { h, icon, short, number, compact, avatar, tokenBanner, fmtValue, progressOf, lifecycle, copyButton, errorText, toast, usdRate, formatPrice, bar } from './ui.mjs';
 import { withWalletTimeout, walletErrorText } from './wallet.mjs';
 import { compactTradeAmount, exceedsRemaining } from './amounts.mjs';
 import {terminalChart} from './terminal-chart.mjs';
@@ -16,7 +16,7 @@ import {holderTerminal} from './holder-terminal.mjs';
 import {tokenWalletImage,watchEvmToken} from './wallet-token.mjs';
 import {holderChat} from './holder-chat.mjs';
 import {filterTrades} from './trade-filter.mjs';
-import {odometer} from './odometer.mjs';
+import { tokenMarket } from './token-market.mjs';
 import {filterByWho,topTraders,safetyChecks,quickAmounts,walletHolders,ownFeeBps} from './token-insights.mjs';
 import { creatorSplitCard, creatorStrategyCard, identityAllocationCard, claimFeesTag, creatorWalletCard } from './creator-split.mjs';
 const PAGE_SIZE = 20;
@@ -24,6 +24,7 @@ import { solanaCreatorVaultCard, solanaClaimTag } from './solana-creator-vault-v
 export { exceedsRemaining };
 
 const metadataRequests = new Map();
+const localChartPreference = new Set();
 
 
 function dexName(ctx, token) {
@@ -43,9 +44,8 @@ export function ago(seconds) {
 }
 const toSeconds = value => { const n = Number(value); return !Number.isFinite(n) || n <= 0 ? null : n > 1e12 ? Math.floor(n / 1000) : n; };
 
-// Post-launch page, structured like the Pons token page: identity and headline market cap, chart,
-// curve progress, a stats row, contract addresses, about, trades/holders and a sticky trade panel.
-export function renderToken(ctx, address) {
+// Token trading workspace: token information, chart and activity, and wallet trading.
+export function renderToken(ctx, address, { previousPage } = {}) {
   const state = ctx.state;
   const token = state.tokens.find(t => t.address.toLowerCase() === address.toLowerCase());
   if (!token) {
@@ -58,24 +58,22 @@ export function renderToken(ctx, address) {
       h('div.empty', h('h3', n <= 6 && !state.disconnected ? 'Looking for this token…' : 'Token not found on this network'), h('p', state.disconnected ? 'Connect your wallet to load this network.' : n <= 6 ? `If it was just launched, it appears here within a minute. Checking ${ctx.envLabel()} again…` : `This token is not listed on ${ctx.envLabel()}. It may belong to another network or to a local session that has restarted.`),
         h('a.btn.btn-primary', { href: '#/' }, 'Back to launches')));
   }
-  const p = pricing(token), pct = progressOf(token), life = lifecycle(token), q = token.quoteSymbol ?? ctx.state?.nativeSymbol ?? 'ETH', dex = dexName(ctx, token);
-  const solana = ctx.mode === 'testnet' && ctx.wallet === ctx.solWallet;
+  const pct = progressOf(token), life = lifecycle(token), q = token.quoteSymbol ?? ctx.state?.nativeSymbol ?? 'ETH', dex = dexName(ctx, token);
+  const chainKey = token.network ?? ctx.wallet?.net?.key ?? ctx.currentChain();
+  const solana = String(chainKey).startsWith('solana') || ctx.mode === 'testnet' && ctx.wallet === ctx.solWallet;
   const explorer = token.url ? token.url.replace(/\/(token|address)\/.*$/, '') : ctx.mode === 'testnet' ? ctx.wallet?.net?.explorer : null;
   const addressUrl = a => explorer ? `${explorer}/address/${a}${solana && ctx.wallet.net.cluster !== 'mainnet' ? `?cluster=${ctx.wallet.net.cluster}` : ''}` : null;
   const launchHash = token.launchHash ?? token.hash ?? null;
   const txUrl = hash => explorer && hash ? `${explorer}/tx/${hash}${solana && ctx.wallet.net.cluster !== 'mainnet' ? `?cluster=${ctx.wallet.net.cluster}` : ''}` : null;
   const created = toSeconds(token.created);
   const isCreator = a => a && token.creator && a.toLowerCase() === token.creator.toLowerCase();
-  const external = (href, label) => href ? h('a.icon-link', { href, target: '_blank', rel: 'noopener noreferrer', 'aria-label': label, title: label }, icon('external-link', 'icon-sm')) : null;
   const social = token.metadata ?? {};
 
   const priceSource=usdRate(token)===null?`No dollar price reference for ${q} yet.`:`USD estimate · ${token.usdReference.source??'Price reference'} · updated ${new Date(token.usdReference.updatedAt*1000).toLocaleString()}`;
   const pill=(href,label,glyph)=>h('a.tk-pill',{href,target:'_blank',rel:'noopener noreferrer',title:label},icon(glyph,'icon-sm'),label);
   const linkPills=[['website','Website','globe'],['twitter','X','at-sign'],['telegram','Telegram','send'],['discord','Discord','message-circle']].filter(([k])=>social[k]).map(([k,label,glyph])=>pill(social[k],label,glyph));
   const explorerHref=token.url??addressUrl(token.address);
-  const description=social.description||'';
-  const descText=h('p.tk-desc',{id:'tk-desc','data-clamped':description.length>110?'true':'false'},description||'The creator has not added a description.');
-  const descMore=description.length>110?h('button.link-button',{type:'button','aria-controls':'tk-desc','aria-expanded':'false',on:{click:e=>{const open=descText.dataset.clamped==='true';descText.dataset.clamped=open?'false':'true';e.currentTarget.setAttribute('aria-expanded',String(open));e.currentTarget.textContent=open?'less':'more';}}},'more'):null;
+  const description = social.description;
   // Curve progress: real reserve raised toward the reserve that completes the curve (net of the fee).
   // Model 10 shows the cost at the 1.25% base fee: during the first minute the anti-snipe fee would inflate it.
   const remainingDisplay = token.remainingBase ?? token.remainingBuy;
@@ -87,35 +85,17 @@ export function renderToken(ctx, address) {
     bar(raisedPct, token.complete || token.graduated, 'Bonding curve progress'),
     !token.graduated ? h('p.small.muted', token.complete ? `Anyone can graduate it: the ${fmtValue(reserve, token)} reserve and the remaining tokens open a ${dex} pool with permanently locked liquidity.` : `Virtual bonding curve: purchases build the reserve. About ${fmtValue(Number(remainingDisplay || 0), token)} more completes it, then the liquidity moves into a locked ${dex} pool.`) : null);
 
-  const holdersValue = h('strong', '—'),volumeValue=h('strong',token.volume24h!=null?fmtValue(token.volume24h,token):'—');
   const creatorFeesTotal=h('strong','Loading…');
   // V2 EVM tokens show the creator's 30% in the Allocations card (one wallet, a split, or X/website rows), read live from
   // the hook, so the separate lifetime "Creator fees" panel is not shown for them (Malik, 14 Nov).
   // Solana V2 tokens (16 Nov): the same, from the creator vault or the creator wallet (solana-creator-vault-view.mjs).
   const v2Allocations=(token?.deploymentModel==='v2-hook'&&!String(token.network??'').startsWith('solana'))||!!token?.solanaV2;
   const creatorFeesStat=h('section.tk-card.tk-fees',{'aria-label':'Creator fees',title:'Lifetime creator fees, including claimed amounts. LP fees include collected and currently collectible fees. Assets are shown separately.'},h('h2.tk-h','Creator fees'),creatorFeesTotal,h('p.hint','Lifetime total, including amounts already claimed.'),h('a.btn.btn-secondary.btn-sm',{href:'#/rewards'},'Claim fees',icon('arrow-right','icon-sm')));
-  const tile=(label,value,title)=>h('div.tk-tile',{title:title??null},h('span',label),h('strong',value));
-  // Real liquidity (20 Nov, first Base mainnet token): the pair asset actually in the pool. Scanners such as DexScreener
-  // also count the token side, so they show about the market cap as liquidity for a new token.
-  const liquidityNote=isV2Token(token)?`The ${q} actually in the locked pool, paid in by buyers. A new token's pool starts with its tokens and no ${q}; some scanners count the token side too and show about the market cap as liquidity.`:'Actual quote assets in the curve or pool; virtual reserves are excluded.';
-  const details = h('section.tk-card.tk-details', { 'aria-label': 'Token details' }, h('h2.tk-h', 'Token details'), h('div.tk-tiles',
-    tile('Liquidity',fmtValue(Number(token.reserve??0),token),liquidityNote),
-    tile('Supply', compact(token.supply || 1e9)),
-    tile('Trading pair', q),
-    tile('Venue', token.graduated ? (dex === 'test' ? 'Locked test pool' : dex) : 'Bonding curve')));
+  const liquidityNote=isV2Token(token)?`The ${q} actually in the locked pool, paid in by buyers. A new token's pool starts with its tokens and no ${q}; some scanners count the token side too and show about the market cap as liquidity.`:'Actual quote assets in the curve or pool. Virtual reserves are excluded.';
 
-  const change = token.priceChange24h, hasChange = change && Number.isFinite(change.percent), up = hasChange && change.percent >= 0;
-  const buys = token.buys24h, sells = token.sells24h;
-  const tile2 = (label, value, cls = '', title = null) => h(`div.tk-strip-tile${cls}`, { title }, h('span', label), value);
-  const changePill = hasChange ? h(`span.pct-pill.${up ? 'pct-up' : 'pct-down'}`, { title: change.basis ?? '24h change' }, `${up ? '+' : ''}${number(change.percent, 2)}%`) : null;
-  const txValue = h('strong', buys != null && sells != null ? [String(number(Number(buys) + Number(sells), 0)), ' ', h('small', h('span.up', `${number(buys, 0)} ${Number(buys) === 1 ? 'buy' : 'buys'}`), ' · ', h('span.down', `${number(sells, 0)} ${Number(sells) === 1 ? 'sell' : 'sells'}`))] : (token.trades24h != null ? number(token.trades24h, 0) : '—'));
-  const strip = h('section.tk-strip', { 'aria-label': 'Market numbers' },
-    tile2('Price', h('div.tk-strip-price', odometer(fmtPrice(token), 'tk-price-value'), changePill)),
-    tile2('Market cap', h('strong.tk-accent', fmtMarketCap(token)), '.tk-strip-cap', 'Price × total supply (1B)'),
-    tile2('Liquidity', h('strong', fmtValue(Number(token.reserve ?? 0), token)), '', liquidityNote),
-    tile2('24h volume', volumeValue),
-    tile2('Holders', holdersValue),
-    tile2('24h trades', txValue, '', 'Indexed trades in the last 24 hours'));
+  const chartIdentity = `${chainKey}:${token.address}`;
+  const sameToken = previousPage?.dataset.chartIdentity === chartIdentity;
+  const market = tokenMarket(token, q, { priceSource, liquidityNote, previous: sameToken ? previousPage.querySelector('.tk-market') : null });
   // The desktop top bar is hidden on token pages (token.css) so the chart fits on first view; its wallet button is
   // mirrored here. The mirror only forwards clicks, so connect and account settings behave exactly as in the bar.
   const accountButton = document.getElementById('account-button'), accountLabel = document.getElementById('account-label');
@@ -126,36 +106,38 @@ export function renderToken(ctx, address) {
     follow.observe(accountLabel, { childList: true, characterData: true, subtree: true });
   }
   const head = h('header.tk-head',
-    h('nav.tk-crumb', { 'aria-label': 'Breadcrumb' }, h('a', { href: '#/' }, icon('arrow-left', 'icon-sm'), 'Explore'), h('span', { 'aria-hidden': 'true' }, '/'), h('span.tk-crumb-now', token.symbol),
-      h('span.tk-crumb-end', h('span.tk-chain', { title: ctx.envLabel() }, chainIcon(token.network ?? ctx.wallet.net.key), h('span', ctx.envLabel())), walletMirror)),
-    h('div.tk-id', h('span.tk-avatar', avatar(token, 'avatar-lg'), h('span.tk-avatar-chain', { title: ctx.envLabel() }, chainIcon(token.network ?? ctx.wallet.net.key))),
-      h('div.tk-id-copy',
-        h('div.tk-title', h('h1', { title: token.name }, token.name),
-          h('div.tk-tags',
-          h('span.tk-tag.tk-tag-strong', '$' + token.symbol),
-          h('span.tk-tag', { title: `Trading pair: ${q}` }, assetIcon(q), q),
-          created ? h('span.tk-tag', { title: new Date(created * 1000).toLocaleString() }, `Launched ${ago(created)} ago`) : null,
-          token.creator ? h('a.tk-tag.tk-creator', { href: addressUrl(token.creator) ?? '#', target: '_blank', rel: 'noopener noreferrer', title: `Creator: ${token.creator}` }, 'by ', h('span.mono', short(token.creator)), h('span.badge-dev', 'Dev')) : null,
-          h('span.tk-tag.tk-addr', { title: token.address }, short(token.address), copyButton(token.address, '')),
-          h('span.tk-tag', { title: 'Copy a link that shows a preview card on X, Telegram and Discord' }, 'Share', copyButton(`${location.origin}/token/${encodeURIComponent(token.network ?? ctx.wallet.net.key)}/${token.address}`, '')),
-          claimFeesTag(ctx, token), solanaClaimTag(ctx, token),
-          isV2Token(token) ? h('span.tk-tag.tk-tag-test', { title: `ELPIDA: ${(ownFeeBps(token) / 100).toFixed(2)}% fee for good, shared 50% traders (monthly airdrop) / 30% creator / 20% Elpida; liquidity locked from launch in one Uniswap v4 pool.${ctx.wallet?.net?.mainnet ? '' : ' Test network; not audited.'}` }, icon(ctx.wallet?.net?.mainnet ? 'lock' : 'flask-conical', 'icon-xs'), token.antiSnipeActive && Number(token.feeBps) > ownFeeBps(token) ? `${ctx.wallet?.net?.mainnet ? 'ELPIDA' : 'V2 test'} · launch protection, ${(ownFeeBps(token) / 100).toFixed(2)}% within a minute` : `${ctx.wallet?.net?.mainnet ? 'ELPIDA' : 'V2 test'} · ${(ownFeeBps(token) / 100).toFixed(2)}% fee`) : isV4Token(token) ? h('span.tk-tag.tk-tag-test', { title: 'Model 11: the curve runs inside one Uniswap v4 pool, liquidity locked from launch. Not audited; test networks only.' }, icon('flask-conical', 'icon-xs'), token.graduated ? 'Model 11 test · past the milestone' : 'Model 11 test · Uniswap v4') : token.graduated ? h('span.tk-tag.tk-tag-live', dex === 'test' ? 'Graduated' : `On ${dex}`) : null,
-          (stock => stock ? h('span.tk-tag.tk-tag-stock', { 'data-ok': String(stock.usable), title: stock.reason ?? 'Stock price is fresh; the curve can graduate.' }, icon('chart-candlestick', 'icon-xs'), `${q} · ${STOCK_LABELS[stock.status] ?? stock.status}`) : null)(testStockStatus(token.stock)),
-          kothTag(ctx, token))),
-        h('div.tk-sub', h('div.tk-about', descText, descMore),
-          h('div.tk-links', ...linkPills, explorerHref ? h('a.tk-pill.tk-pill-end', { href: explorerHref, target: '_blank', rel: 'noopener noreferrer', title: 'Open in explorer' }, 'Explorer', icon('arrow-up-right', 'icon-sm')) : null, txUrl(launchHash) ? h('a.tk-pill', { href: txUrl(launchHash), target: '_blank', rel: 'noopener noreferrer', title: 'The transaction that created this token' }, 'Launch transaction', icon('arrow-up-right', 'icon-sm')) : null)))));
-  const chart = terminalChart(ctx, token, q);
-  const priceCard = h('section.tk-card.tk-pricecard', { 'aria-label': 'Chart' }, chart, h('p.tk-foot', priceSource));
-  // Mainnet: GMGN's chart replaces Elpida's own (Malik, 22 Nov; DexScreener before). The server names the widget
-  // (/api/public/dex-chart); if that fails, Elpida's chart stays.
-  const chainKey = token.network ?? ctx.wallet?.net?.key;
-  if (ctx.mode !== 'local' && ctx.wallet?.net?.mainnet && /^[a-z0-9-]+-mainnet$/.test(String(chainKey ?? '')))
-    fetch(`/api/public/dex-chart?network=${encodeURIComponent(chainKey)}&token=${encodeURIComponent(token.address)}`).then(r => r.ok ? r.json() : null).then(d => {
-      if (!d?.embed || !/^https:\/\/www\.gmgn\.cc\/kline\//.test(d.embed) || !priceCard.isConnected) return;
-      const frame = h('iframe.tk-dexscreener', { src: d.embed, title: `${token.symbol ?? 'Token'} chart on GMGN`, loading: 'lazy', referrerpolicy: 'no-referrer', sandbox: 'allow-scripts allow-same-origin allow-popups' });
-      chart.replaceWith(frame);
-      priceCard.querySelector('.tk-foot')?.replaceChildren('Chart by ', h('a', { href: d.page, target: '_blank', rel: 'noopener noreferrer' }, 'GMGN'), '.');
-    }).catch(() => {});
+    h('nav.tk-crumb', { 'aria-label': 'Breadcrumb' },
+      h('a', { href: '#/' }, icon('arrow-left', 'icon-sm'), 'Explore'),
+      h('span', { 'aria-hidden': 'true' }, '/'), h('span.tk-crumb-now', token.symbol),
+      h('span.tk-crumb-end', walletMirror)));
+  const brand = h('section.tk-card.tk-profile', { 'aria-labelledby': 'tk-token-name' },
+    tokenBanner(token, { priority: true }),
+    h('div.tk-profile-body',
+      h('div.tk-id', h('span.tk-avatar', avatar(token, 'avatar-lg', { priority: true })),
+        h('div.tk-id-copy', h('h1#tk-token-name', { title: token.name }, token.name),
+          h('div.tk-pair-line', h('span', `$${token.symbol}`), h('span', { 'aria-hidden': 'true' }, '/'), assetIcon(q), h('span', q)))),
+      h('div.tk-tags',
+        h('span.tk-tag', chainIcon(chainKey), ctx.envLabel()),
+        h('span.tk-tag', dex === 'test' ? life.label : dex),
+        isV2Token(token) ? h('span.tk-tag', { title: 'Base trading fee' },
+          `${ctx.wallet?.net?.mainnet ? 'ELPIDA' : 'V2 test'} · ${(ownFeeBps(token) / 100).toFixed(2)}% fee`)
+          : isV4Token(token) ? h('span.tk-tag', 'Model 11 test') : null,
+        created ? h('span.tk-tag', { title: new Date(created * 1000).toLocaleString() }, `${ago(created)} ago`) : null,
+        kothTag(ctx, token)),
+      h('div.tk-links', ...linkPills,
+        explorerHref ? pill(explorerHref, 'Explorer', 'arrow-up-right') : null),
+      h('div.tk-profile-links', h('span.tk-tag.tk-addr', { title: token.address }, short(token.address), copyButton(token.address, '')),
+        h('span.tk-tag', 'Share', copyButton(`${location.origin}/token/${encodeURIComponent(chainKey)}/${token.address}`, '')),
+        claimFeesTag(ctx, token), solanaClaimTag(ctx, token)),
+      (token.antiSnipeActive && isV2Token(token) && Number(token.feeBps) > ownFeeBps(token)) ?
+        h('p.hint', `Launch protection active. The fee returns to ${(ownFeeBps(token) / 100).toFixed(2)}% within a minute.`) : null,
+      (stock => stock ? h('span.tk-tag.tk-tag-stock', { 'data-ok': String(stock.usable), title: stock.reason ?? 'Stock price is fresh.' },
+        icon('chart-candlestick', 'icon-xs'), `${q} · ${STOCK_LABELS[stock.status] ?? stock.status}`) : null)(testStockStatus(token.stock))));
+  // Keep the embedded chart in place while indexed trades update the surrounding panels.
+  const oldChart = sameToken && previousPage.querySelector('.tk-gmgn')
+    ? previousPage.querySelector('.tk-pricecard') : null;
+  const chart = oldChart ?? workspaceChart(ctx, token, q, chainKey, priceSource);
+  oldChart?.updateMarket(token, priceSource);
 
   const addresses = h('section.address-row', { 'aria-label': 'Contract addresses and dates' },
     h('div', h('span', 'Token'), h('a', { href: addressUrl(token.address) ?? '#', target: '_blank', rel: 'noopener noreferrer' }, short(token.address))),
@@ -203,16 +185,17 @@ export function renderToken(ctx, address) {
   drawSafety(null);
   const safety = h('section.tk-card.tk-safety', { 'aria-label': 'Safety' }, h('h2.tk-h', 'Safety'), safetyList, h('p.hint', 'Checks come from the contracts and indexed holders. A warning is worth a look, not a verdict.'));
   const me = ctx.mode === 'testnet' ? ctx.wallet?.address : ctx.state.wallet;
-  const info = h('div.tk-info.stack', details, addresses, about, tech);
+  if (txUrl(launchHash)) about.append(pill(txUrl(launchHash), 'Launch transaction', 'arrow-up-right'));
+  const info = h('div.tk-info.stack', addresses, about, tech);
   // Price, market cap and liquidity follow every trade (Malik, 23 November 2026: they waited for the app's minute-long
   // background refresh). The server indexes each block within a few seconds; a trade of this token re-reads the listing,
   // at most once every 3 seconds.
   let statsAt = 0, statsTimer = null;
   const liveStats = () => { if (statsTimer) return; const wait = Math.max(0, statsAt + 3000 - Date.now()); statsTimer = setTimeout(() => { statsTimer = null; statsAt = Date.now(); if (location.hash.toLowerCase().includes(String(token.address).toLowerCase())) ctx.refresh?.({ preserveInput: true }).catch?.(() => {}); }, wait); };
   const activity = marketActivity(ctx, token, q, { addressUrl, isCreator, me, info,
-    onCounts: ({ holders }) => { holdersValue.textContent = holders ?? '—'; },
+    onCounts: ({ holders }) => market.setHolders(holders),
     onHolders: rows => drawSafety(rows), onLiveTrade: () => { chart.refresh?.(); document.dispatchEvent(new CustomEvent('elpida:trade', { detail: { token: token.address } })); liveStats(); } });
-  const desk=holderTerminal(ctx,token,{onVolume:v=>volumeValue.textContent=fmtValue(v,token)});
+  const desk=holderTerminal(ctx, token, { onMarket: market.setActivity });
   const trade = tradePanel(ctx, token, { dex, solana });
   const sideButton = s => h(`button.btn.btn-lg.${s === 'buy' ? 'btn-buy' : 'btn-sell'}`, { type: 'button', on: { click: () => { trade.selectSide?.(s); trade.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' }); } } }, s === 'buy' ? `Buy ${token.symbol}` : 'Sell');
   const mobileBar = trade.selectSide ? h('div.tk-mobilebar', { role: 'group', 'aria-label': 'Quick trade' }, sideButton('buy'), sideButton('sell')) : null;
@@ -221,16 +204,92 @@ export function renderToken(ctx, address) {
     const seen = new IntersectionObserver(([entry]) => { if (!mobileBar.isConnected && !trade.isConnected) { seen.disconnect(); return; } mobileBar.dataset.hidden = String(entry.isIntersecting); }, { threshold: 0.15 });
     seen.observe(trade);
   }
-  const page=h('div.tk-page', head, tokenBanner(token), strip,
-    h('div.tk-layout',
-      h('div.tk-top', priceCard),
-      // Allocations and splits sit right under the trade panel so recipients see them (Malik, 11 Nov); they stay hidden
-      // for tokens whose creator share has no other recipients.
-      h('aside.tk-rail.stack', trade, identityAllocationCard(ctx, token), solanaCreatorVaultCard(ctx, token), creatorSplitCard(ctx, token), creatorWalletCard(ctx, token), desk.position, curve, safety, v2Allocations ? null : creatorFeesStat, creatorStrategyCard(ctx, token)),
-      h('div.tk-rest.stack', activity)), mobileBar);
-  async function loadCreatorFees(){if(!page.isConnected||v2Allocations)return;try{const result=await ctx.api(`creator-fees?network=${encodeURIComponent(token.network??ctx.currentChain())}&token=${encodeURIComponent(token.address)}`);if(!page.isConnected)return;if(result.status==='ready'){creatorFeesTotal.textContent=result.assets.filter(a=>Number(a.amount)>0).map(a=>`${number(a.amount,6)} ${a.symbol}`).join(' + ')||`0 ${q}`;creatorFeesStat.title=`Lifetime creator fees through indexed block ${result.indexedBlock}, including claimed amounts. Token and quote assets are shown separately.`;}else{creatorFeesTotal.textContent=result.status==='loading'?'Loading…':'Unavailable';}}catch{creatorFeesTotal.textContent='Unavailable';}if(page.isConnected)setTimeout(loadCreatorFees,15000);}
+  const allocations = h('div.tk-project.stack',
+    description ? h('section.tk-card.tk-description', h('h2.tk-h', 'Token description'), h('p', description)) : null,
+    identityAllocationCard(ctx, token), solanaCreatorVaultCard(ctx, token), creatorSplitCard(ctx, token),
+    creatorWalletCard(ctx, token), creatorStrategyCard(ctx, token), v2Allocations ? null : creatorFeesStat, curve, safety);
+  const overview = h('aside.tk-overview', { 'aria-label': 'Token overview' }, brand, market.panel, allocations);
+  const rail = h('aside.tk-rail', { 'aria-label': 'Trading and position' }, trade, desk.position);
+  let page = previousPage;
+  if (oldChart) {
+    page.querySelector('.tk-head').replaceWith(head);
+    page.querySelector('.tk-overview').replaceWith(overview);
+    page.querySelector('.tk-rail').replaceWith(rail);
+    page.querySelector('.tk-records').replaceWith(activity);
+    page.querySelector('.tk-mobilebar')?.remove();
+    if (mobileBar) page.append(mobileBar);
+  } else {
+    page = h('div.tk-page', { 'data-chart-identity': chartIdentity }, head,
+      h('div.tk-workspace', h('div.tk-layout', overview, h('div.tk-center', chart, activity), rail)), mobileBar);
+  }
+  async function loadCreatorFees(){if(!creatorFeesStat.isConnected)return;try{const result=await ctx.api(`creator-fees?network=${encodeURIComponent(token.network??ctx.currentChain())}&token=${encodeURIComponent(token.address)}`);if(!creatorFeesStat.isConnected)return;if(result.status==='ready'){creatorFeesTotal.textContent=result.assets.filter(a=>Number(a.amount)>0).map(a=>`${number(a.amount,6)} ${a.symbol}`).join(' + ')||`0 ${q}`;creatorFeesStat.title=`Lifetime creator fees through indexed block ${result.indexedBlock}, including claimed amounts. Token and quote assets are shown separately.`;}else{creatorFeesTotal.textContent=result.status==='loading'?'Loading…':'Unavailable';}}catch{creatorFeesTotal.textContent='Unavailable';}if(creatorFeesStat.isConnected)setTimeout(loadCreatorFees,15000);}
   queueMicrotask(loadCreatorFees);
   return page;
+}
+
+function workspaceChart(ctx, token, quote, network, priceSource) {
+  const stage = h('div.tk-chart-stage');
+  const caption = h('p.tk-foot', { role: 'status' });
+  const sourceLink = h('a.tk-pill', { target: '_blank', rel: 'noopener noreferrer', hidden: true }, 'Open on GMGN', icon('arrow-up-right', 'icon-sm'));
+  const toggle = h('button.tk-pill', { type: 'button', hidden: true });
+  const card = h('section.tk-card.tk-pricecard', { 'aria-labelledby': 'tk-chart-title' },
+    h('div.tk-chart-header',
+      h('div', h('h2#tk-chart-title', 'Price chart'), h('span.small.muted', `${token.symbol} / ${quote}`)),
+      h('div.tk-chart-actions', toggle, sourceLink)), stage, caption);
+  const key = `${network}:${token.address}`;
+  let localChart, chartSource;
+
+  function showElpida() {
+    localChart = terminalChart(ctx, token, quote);
+    stage.replaceChildren(localChart);
+    caption.textContent = priceSource;
+    toggle.textContent = 'GMGN chart';
+  }
+
+  function showGmgn() {
+    localChart = null;
+    const url = new URL(chartSource.embed);
+    url.searchParams.set('theme', document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
+    const frame = h('iframe.tk-gmgn', { src: url.href, title: `${token.symbol} / ${quote} chart on GMGN`,
+      referrerPolicy: 'no-referrer', sandbox: 'allow-scripts allow-same-origin allow-popups' });
+    frame.addEventListener('error', showElpida, { once: true });
+    stage.replaceChildren(frame);
+    caption.textContent = 'Chart data from GMGN';
+    toggle.textContent = 'Elpida chart';
+  }
+
+  toggle.addEventListener('click', () => {
+    if (localChart) {
+      localChartPreference.delete(key);
+      showGmgn();
+    } else {
+      if (localChartPreference.size >= 100) localChartPreference.delete(localChartPreference.values().next().value);
+      localChartPreference.add(key);
+      showElpida();
+    }
+  });
+  card.refresh = () => localChart?.refresh?.();
+  card.updateMarket = (nextToken, nextSource) => { token = nextToken; priceSource = nextSource; };
+  if (!/^[a-z0-9-]+-mainnet$/.test(network) || ctx.mode === 'local') {
+    showElpida();
+  } else {
+    stage.append(h('p.tk-chart-loading', { role: 'status' }, 'Loading chart…'));
+    fetch(`/api/public/dex-chart?network=${encodeURIComponent(network)}&token=${encodeURIComponent(token.address)}`, { signal: AbortSignal.timeout(5000) })
+      .then(response => response.ok ? response.json() : null)
+      .then(source => {
+        if (!card.isConnected) return;
+        if (!source?.embed || !/^https:\/\/www\.gmgn\.cc\/kline\//.test(source.embed)) { showElpida(); return; }
+        chartSource = source;
+        toggle.hidden = false;
+        if (/^https:\/\/gmgn\.ai\/[a-z]+\/token\//.test(source.page)) {
+          sourceLink.href = source.page;
+          sourceLink.hidden = false;
+        }
+        if (localChartPreference.has(key)) showElpida(); else showGmgn();
+      })
+      .catch(() => { if (card.isConnected) showElpida(); });
+  }
+  return card;
 }
 
 const WHO_LABELS={all:'All',dev:'Dev',mine:'Mine',large:'Large'};

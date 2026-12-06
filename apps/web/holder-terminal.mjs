@@ -1,8 +1,8 @@
 import {h,number,compact,fmtValue,fmtMarketCap,usdRate} from './ui.mjs';
-export function holderTerminal(ctx,token,{onVolume}={}){
+export function holderTerminal(ctx,token,{onMarket}={}){
  const network=ctx.currentChain(),author=ctx.mode==='testnet'?ctx.wallet.address:ctx.state.wallet;
  const positionBody=h('div',h('p.small.muted','Loading your position…')),position=h('section.panel.position-panel',{'aria-labelledby':'position-title'},h('h2#position-title','Your position'),positionBody);
- async function load(){try{const data=await ctx.api(`terminal?network=${encodeURIComponent(network)}&token=${token.address}${author?`&author=${encodeURIComponent(author)}`:''}`);if(!position.isConnected)return;onVolume?.(data.volume24hQuote);
+ async function load(){try{const data=await ctx.api(`terminal?network=${encodeURIComponent(network)}&token=${token.address}${author?`&author=${encodeURIComponent(author)}`:''}`);if(!position.isConnected)return;if(data.market)onMarket?.(data.market);
    // The position comes from the server's index, so it needs only the wallet address. A wallet whose own chain read
    // failed (state.walletReadError, e.g. a busy RPC) still has an address: show its position, not 'Connect a wallet'
    // (Malik's Ethereum Sepolia test, 15 Nov).
