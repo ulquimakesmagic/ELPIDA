@@ -28,14 +28,25 @@
 .lk-saved { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
 
 .lk .preview { position: sticky; top: 80px; }
-.lk .preview-card { --preview-padding: 16px; border-radius: var(--r-card); padding: var(--preview-padding); gap: 12px; }
+.lk .preview-card { border-radius: var(--r-card); padding: 16px; gap: 12px; }
 .lk-label { display: inline-flex; align-items: center; gap: 8px; font: 600 11px/1 var(--font-sans); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 .lk-label i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 .lk-well { aspect-ratio: 1; max-height: 220px; border-radius: 18px; display: grid; place-items: center; background: radial-gradient(circle at 50% 30%, var(--accent-glow), transparent 70%), var(--bg); border: .67px solid var(--line-soft); overflow: hidden; }
-.lk-well:has(img) { display: block; aspect-ratio: auto; max-height: none; margin-inline: calc(-1 * var(--preview-padding)); border: 0; border-radius: 0; background: none; }
-.lk-well .avatar { width: 100%; height: 100%; border: 0; border-radius: 0; }
-.lk :is(.lk-well, .logo-drop, .success) .avatar:has(img) { height: auto; border: 0; background: none; }
-.lk :is(.lk-well, .logo-drop, .success) .avatar img { display: block; height: auto; aspect-ratio: auto 1; }
+.branding-drop { display: grid; gap: 8px; padding: 14px; border: 1px dashed var(--line-strong); border-radius: var(--r-card); }
+.branding-drop input { min-width: 0; max-width: 100%; }
+.branding-edit { display: grid; gap: 10px; min-width: 0; }
+.branding-stage { position: relative; width: 100%; overflow: hidden; border-radius: 12px; }
+.branding-image { max-width: 240px; aspect-ratio: 1; }
+.branding-banner { aspect-ratio: 3 / 1; }
+.branding-stage[data-editable] { touch-action: none; cursor: grab; }
+.branding-stage[data-editable]:active { cursor: grabbing; }
+.branding-stage[data-editable].branding-banner::after { position: absolute; inset: 13% 10%; content: ''; border: 1px dashed white; border-radius: 4px; box-shadow: 0 0 0 1px #111; pointer-events: none; }
+.branding-stage img { position: absolute; display: block; max-width: none; pointer-events: none; }
+.branding-stage img[hidden] { display: none; }
+.branding-controls { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+.branding-slider { display: grid; gap: 3px; font-size: var(--text-sm); color: var(--ink-2); }
+.branding-slider input { margin: 0; width: 100%; accent-color: var(--accent); }
+.lk-icon-preview { width: 84px; }
 .lk-spark { width: 88px; height: 88px; border-radius: 22px; display: grid; place-items: center; border: 1px solid var(--accent-line); background: var(--accent-tint); color: var(--accent-text); }
 .lk-spark .icon { width: 36px; height: 36px; }
 .lk-name { display: grid; gap: 4px; min-width: 0; }

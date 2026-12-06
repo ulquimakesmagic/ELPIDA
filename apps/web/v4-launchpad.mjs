@@ -318,12 +318,12 @@ export async function launchV4(w, body) {
   const minOut = firstBuyOut(vq, firstBuy) * (10000n - slippageBps(body.slippage)) / 10000n;
   const fee = await factory.launchFee(), value = (fee * 101n + 99n) / 100n + (quote ? 0n : firstBuy);
   if (await w.provider.getBalance(w.address) < value) throw new Error(`You need ${formatUnits(value, 18)} ${w.net.nativeCurrency.symbol} for the $10 launch fee${quote ? '' : ' and your first buy'}, plus gas.`);
+  const published = await stageMetadata(w, name, symbol, body);
   if (quote && firstBuy > 0n) {
     const sym = await quote.symbol();
     if (await quote.balanceOf(w.address) < firstBuy) throw new Error(`You need ${formatUnits(firstBuy, decimals)} ${sym} for the first buy.`);
     if (await quote.allowance(w.address, d.factory) < firstBuy) await step(w, quote.approve(d.factory, firstBuy), `Approve exactly the first buy in ${sym}…`);
   }
-  const published = await stageMetadata(w, name, symbol, body);
   await w.checkNetwork();
   const result = await w.wait(factory.launchWithPayment(name, symbol, asset, firstBuy, minOut, reward, published.uri, false, { value }), `Confirm the Model 11 launch (${LABEL})…`);
   const event = result.receipt.logs.map(l => { try { return factory.interface.parseLog(l); } catch { return null; } }).find(e => e?.name === 'Launched');

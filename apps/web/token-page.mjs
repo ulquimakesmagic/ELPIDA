@@ -5,7 +5,7 @@ import { snipeLabel } from '/curve-model.mjs';
 import { assetIcon, chainIcon } from './chain-ui.mjs';
 // Token detail page: market figures with plain definitions, bonding-curve progress, trade panel,
 // graduation actions, creator-fee summary and technical details.
-import { h, icon, short, number, compact, avatar, pricing, fmtMarketCap, fmtPrice, fmtValue, progressOf, lifecycle, copyButton, errorText, toast, usdRate, formatPrice, bar } from './ui.mjs';
+import { h, icon, short, number, compact, avatar, tokenBanner, pricing, fmtMarketCap, fmtPrice, fmtValue, progressOf, lifecycle, copyButton, errorText, toast, usdRate, formatPrice, bar } from './ui.mjs';
 import { withWalletTimeout, walletErrorText } from './wallet.mjs';
 import { compactTradeAmount, exceedsRemaining } from './amounts.mjs';
 import {terminalChart} from './terminal-chart.mjs';
@@ -221,7 +221,7 @@ export function renderToken(ctx, address) {
     const seen = new IntersectionObserver(([entry]) => { if (!mobileBar.isConnected && !trade.isConnected) { seen.disconnect(); return; } mobileBar.dataset.hidden = String(entry.isIntersecting); }, { threshold: 0.15 });
     seen.observe(trade);
   }
-  const page=h('div.tk-page', head, strip,
+  const page=h('div.tk-page', head, tokenBanner(token), strip,
     h('div.tk-layout',
       h('div.tk-top', priceCard),
       // Allocations and splits sit right under the trade panel so recipients see them (Malik, 11 Nov); they stay hidden
@@ -373,7 +373,7 @@ export function tradePanel(ctx, token, { dex, solana }) {
   let side = 'buy', revision = 0, timer, quoteReady = false, submitting = false;
   const amount = h('input.input#trade-amount', { type: 'number', min: '0', step: 'any', inputmode: 'decimal', placeholder: '0.00', required: true, 'aria-describedby': 'trade-balance' });
   const unit=h('div.swap-asset-slot'),receiveUnit=h('div.swap-asset-slot'),routeLabel=h('p.swap-route');
-  const chip=(symbol,isToken=false)=>h('span.swap-asset',isToken?avatar(token):assetIcon(symbol),h('span',symbol));
+  const chip=(symbol,isToken=false)=>h('span.swap-asset',isToken?avatar(token,'',{size:128}):assetIcon(symbol),h('span',symbol));
   function picker(){
     if(token.pair==='native')return chip(q);
     const menu=h('div.swap-asset-menu',{hidden:true});

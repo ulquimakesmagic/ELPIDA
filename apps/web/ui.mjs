@@ -110,16 +110,52 @@ export function thumbnailUrl(src, cssPixels = 64, fit = 'cover') {
 export function avatarThumbnailUrl(src, cls = '', fit = cls === 'tc-image' ? 'inside' : 'cover') {
   return thumbnailUrl(src, AVATAR_SIZES[cls] ?? 64, fit);
 }
-export function avatar(token, cls = '', { priority = false, fit } = {}) {
+export function artworkVariantUrl(src, width, kind = 'image', format = 'webp') {
+  src = ownImagePath(src);
+  return /^\/api\/content\/[A-Za-z0-9]+$/.test(String(src)) ? `${src}?asset=${kind}&w=${width}&format=${format}` : src;
+}
+
+function fallbackAsset(img, source, onMissing) {
+  img.removeAttribute('srcset');
+  if (img.getAttribute('src') !== source && !img.dataset.original) {
+    img.dataset.original = 'true'; img.src = source; return;
+  }
+  const cid = source.match(/\/ipfs\/([a-zA-Z0-9]+)$/)?.[1];
+  if (cid && !img.dataset.gateway) {
+    img.dataset.gateway = 'true';
+    img.src = `https://dweb.link/ipfs/${cid}`;
+    return;
+  }
+  onMissing();
+}
+
+export function tokenBanner(token, { priority = false, compact = false, onMissing } = {}) {
+  let source;
+  try { source = normalizeMetadata({ banner: token?.metadata?.banner }).banner; } catch { return null; }
+  if (!source) return null;
+  const animate = !compact && token.metadata.animatedBanner && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const img = h('img.token-banner', { alt: '', src: animate ? source : artworkVariantUrl(source, compact ? 600 : 900, 'banner'), decoding: 'async', loading: priority ? 'eager' : 'lazy', referrerPolicy: 'no-referrer' });
+  if (!compact && !animate && artworkVariantUrl(source, 600, 'banner') !== source) {
+    img.srcset = [600, 900, 1500].map(width => `${artworkVariantUrl(source, width, 'banner')} ${width}w`).join(', ');
+    img.sizes = '(max-width: 680px) calc(100vw - 32px), 900px';
+  }
+  if (priority) img.fetchPriority = 'high';
+  img.addEventListener('error', () => fallbackAsset(img, source, () => onMissing ? onMissing() : img.remove()));
+  return img;
+}
+export function avatar(token, cls = '', { priority = false, fit, size } = {}) {
   const box = h(`div.avatar${cls ? '.' + cls : ''}`);
   const image = safeImage(token?.metadata?.image ?? token?.image ?? '');
   const initials = h('span.initials', { text: (token?.symbol || token?.name || '?').slice(0, 2).toUpperCase() });
   if (image) {
-    const thumb = avatarThumbnailUrl(image, cls, fit);
+    const sizes = { 'avatar-xl': 512, 'avatar-lg': 512, 'tc-image': 64, 'koth-avatar': 128, 'lc-avatar': 64, 'analytics-avatar': 32 };
+    const standard = token?.metadata?.brandingVersion === 'v1';
+    const animate = cls === 'avatar-lg' && token?.metadata?.animatedImage && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const thumb = animate ? image : standard ? artworkVariantUrl(image, size ?? sizes[cls] ?? 64) : avatarThumbnailUrl(image, cls, fit);
     const img = h('img', { alt: '', src: thumb, referrerPolicy: 'no-referrer', loading: priority ? 'eager' : 'lazy', decoding: 'async' });
     if (priority) img.setAttribute('fetchpriority', 'high');
     // A thumbnail that fails falls back to the original once; an original that fails shows the initials.
-    img.addEventListener('error', () => { if (img.getAttribute('src') !== image) img.src = image; else img.replaceWith(initials); });
+    img.addEventListener('error', () => fallbackAsset(img, image, () => img.replaceWith(initials)));
     box.append(img);
   } else box.append(initials);
   return box;

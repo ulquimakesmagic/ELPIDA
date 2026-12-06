@@ -40,14 +40,15 @@ import { createCircleFunding } from './circle-test-wallets.mjs';
 import { VanityMintPool, vanityKey, clientAddress } from './vanity-mints.mjs';
 import { publicApiV1 } from './public-api-v1.mjs';
 import { createServer } from 'node:http';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { brotliCompressSync, gzipSync, constants as zlibConstants } from 'node:zlib';
 import { readFile } from 'node:fs/promises';
 import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { createRuntime } from './curve-runtime.mjs';
-import {MetadataStore} from './metadata-store.mjs';
+import {MetadataStore, validCid} from './metadata-store.mjs';
+import { BRANDING } from '../web/branding-spec.mjs';
 import {UploadAdmission} from './upload-admission.mjs';
 import {configuredBackup} from './backup-runner.mjs';
 import {OperationsMonitor,evaluateOperations} from './operations-health.mjs';
@@ -90,6 +91,8 @@ const ethersFile = fileURLToPath(new URL('../../node_modules/ethers/dist/ethers.
 const resources = new Map([['/', ['index.html', 'text/html']], ['/launch', ['index.html', 'text/html']], ['/reward-policy.mjs', ['reward-policy.mjs', 'text/javascript']], ['/reward-ui.mjs', ['reward-ui.mjs', 'text/javascript']], ['/metadata.mjs', ['metadata.mjs', 'text/javascript']], ['/launch-capabilities.mjs', ['launch-capabilities.mjs', 'text/javascript']], ['/styles.css', ['styles.css', 'text/css']], ['/app.mjs', ['app.mjs', 'text/javascript']], ['/live-trades.mjs', ['live-trades.mjs', 'text/javascript']], ['/chart-format.mjs', ['chart-format.mjs', 'text/javascript']], ['/wallet.mjs', ['wallet.mjs', 'text/javascript']], ['/solana-wallet.mjs', ['solana-wallet.mjs', 'text/javascript']], ['/ui.mjs', ['ui.mjs', 'text/javascript']], ['/launch-flow.mjs', ['launch-flow.mjs', 'text/javascript']], ['/token-page.mjs', ['token-page.mjs', 'text/javascript']], ['/amounts.mjs', ['amounts.mjs', 'text/javascript']], ['/rewards-view.mjs', ['rewards-view.mjs', 'text/javascript']]]);
 // Static design assets (brand, fonts, icon sprite): only these extensions, only inside apps/web/assets.
 const assetRoot = fileURLToPath(new URL('../web/assets/', import.meta.url));
+resources.set('/branding-editor.mjs',['branding-editor.mjs','text/javascript']);
+resources.set('/branding-spec.mjs',['branding-spec.mjs','text/javascript']);
 resources.set('/terminal-chart.mjs',['terminal-chart.mjs','text/javascript']);
 resources.set('/vendor-loader.mjs',['vendor-loader.mjs','text/javascript']);
 resources.set('/holder-terminal.mjs',['holder-terminal.mjs','text/javascript']);
@@ -288,7 +291,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   const dataFile=name=>resolve(dataDir,dataPrefix+name);
   const circle = circleFunding ?? createCircleFunding({ path: port === 0 ? null : dataFile('circle-test-wallets.json') });
   const thumbnails=new Thumbnails({dir:port===0?null:dataFile('thumbnails')});
-  const metadataStore=new MetadataStore({path:port===0?null:dataFile('ipfs-content'),chainBound:Boolean(publicUrl),...(process.env.ELPIDA_METADATA_MAX_BYTES?{maxBytes:Number(process.env.ELPIDA_METADATA_MAX_BYTES)}:{}),...(process.env.ELPIDA_METADATA_MAX_PENDING_BYTES?{maxPendingBytes:Number(process.env.ELPIDA_METADATA_MAX_PENDING_BYTES)}:{})});
+  const metadataStore=new MetadataStore({path:port===0?null:dataFile('ipfs-content'),publicOrigin:publicUrl,chainBound:Boolean(publicUrl),...(process.env.ELPIDA_METADATA_MAX_BYTES?{maxBytes:Number(process.env.ELPIDA_METADATA_MAX_BYTES)}:{}),...(process.env.ELPIDA_METADATA_MAX_PENDING_BYTES?{maxPendingBytes:Number(process.env.ELPIDA_METADATA_MAX_PENDING_BYTES)}:{})});
   const walletTokenLists=new WalletTokenLists({path:port===0?null:dataFile('wallet-tokenlists.json')});
   const bootStarted=Date.now(),buildId=String(process.env.RAILWAY_GIT_COMMIT_SHA??process.env.ELPIDA_BUILD??'dev').slice(0,12);
   const bootPhase=phase=>console.log(JSON.stringify({event:'boot_phase',phase,build:buildId,ms:Date.now()-bootStarted}));
@@ -510,7 +513,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
     // Crawlers and link checkers probe public pages with HEAD. Node drops the body of a HEAD response itself, so a public
     // non-API path is handled exactly like GET; the API keeps its strict method rules.
     // Uptime monitors on free plans can only send HEAD (UptimeRobot, 1 Dec 2026), so the health probes answer it too.
-    if (req.method === 'HEAD' && (!/^\/(api\/|health)/.test(String(req.url)) || /^\/(health|ready|api\/operations\/status)$/.test(String(req.url).split('?')[0]))) req.method = 'GET';
+    if (req.method === 'HEAD' && (!/^\/(api\/|health)/.test(String(req.url)) || /^\/(health|ready|api\/operations\/status)$/.test(String(req.url).split('?')[0]) || String(req.url).startsWith('/api/content/'))) req.method = 'GET';
     // Public read-only wallet assets allow cross-origin consumers; mutations retain origin checks.
     const walletRead=req.method==='GET'&&(String(req.url).split('?')[0]==='/api/wallet-tokenlist.json'||/^\/api\/wallet-logo\/[a-z0-9-]+\/0x[0-9a-fA-F]{40}$/.test(req.url)||/^\/api\/content\/(b[a-z2-7]{30,100}|Qm[1-9A-HJ-NP-Za-km-z]{44})$/.test(req.url));
     if (!acceptsRequest({host:req.headers.host,origin:walletRead?undefined:req.headers.origin,method:req.method,path:req.url,port:actualPort,publicUrl})) return send(403, { error: 'Host or origin not allowed.' });
@@ -745,7 +748,33 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
         if (url.pathname === '/api/prelaunch') return send(200, { launchAt: prelaunch.launchAt(), allowed: prelaunch.allowed(url.searchParams.get('address')) });
         if (url.pathname === '/api/config') return send(200, { ...runtime.config, serverTime: Date.now()/1000, launchAt: prelaunch.launchAt(), vanity: vanity.status(), circle: circle.status(), prices:priceSnapshot(), hostedSimulation:Boolean(publicUrl), metadataPublishing:metadataStore.status(), solana: solanaConfig(), relay: feedRelay.publicConfig(), v2Keeper: v2Keeper.address?{address:v2Keeper.address,active:Boolean(v2Keeper.enabled),distributions:Boolean(v2Keeper.distributions)}:null,v2Identities:{x:v2Identities.xEnabled}, consent: consentConfig, stockRegion: stockRegionStatus(req.headers['cf-ipcountry'], stockBlockedCountries), csrf });
         if(url.pathname==='/api/metadata/resolve')return send(200,await metadataStore.resolve(url.searchParams.get('uri')));
-        if(url.pathname.startsWith('/api/content/')){const cid=url.pathname.slice('/api/content/'.length),record=metadataStore.get(cid);if(!record)return send(404,{error:'Content not found.'});const width=thumbWidth(url.searchParams.get('w'));const thumb=width?await thumbnails.get(cid,record,width,url.searchParams.get('fit')):null;if(thumb){res.writeHead(200,{'Content-Type':'image/webp','Cache-Control':'public, max-age=31536000, immutable','Content-Length':thumb.length});return res.end(thumb);}res.writeHead(200,{'Content-Type':record.type,'Cache-Control':'public, max-age=31536000, immutable'});return res.end(Buffer.from(record.data,'base64'));}
+        if (url.pathname.startsWith('/api/content/')) {
+          const cid = url.pathname.slice('/api/content/'.length);
+          const record = validCid(cid) ? metadataStore.getPublic(cid) : null;
+          if (!record) return send(404, { error: 'Content not found.' });
+          const kind = url.searchParams.get('asset'), requestWidth = url.searchParams.get('w');
+          let variant, width = thumbWidth(requestWidth);
+          if (kind !== null) {
+            const spec = kind === 'image' ? BRANDING.image : kind === 'banner' ? BRANDING.banner : null;
+            const format = url.searchParams.get('format') ?? 'webp';
+            width = Number(requestWidth);
+            if (!spec || !['webp', 'png'].includes(format) || !(spec.widths.includes(width) || kind === 'image' && format === 'png' && width === 200)) {
+              return send(400, { error: 'Choose a supported artwork size and format.' });
+            }
+            variant = { kind, format, height: width * spec.height / spec.width };
+          }
+          const thumb = width ? await thumbnails.get(cid, record, width, url.searchParams.get('fit'), variant) : null;
+          if (variant && !thumb) return send(503, { error: 'This artwork variant is temporarily unavailable.' });
+          const bytes = thumb ?? Buffer.from(record.data, 'base64');
+          const etag = `"${createHash('sha256').update(bytes).digest('base64url')}"`;
+          const cache = { 'Cache-Control': width && !thumb ? 'public, max-age=300' : IMMUTABLE, ETag: etag, 'X-Content-Type-Options': 'nosniff' };
+          if (req.headers['if-none-match']?.split(',').map(tag => tag.trim().replace(/^W\//, '')).some(tag => tag === etag || tag === '*')) {
+            res.writeHead(304, cache);
+            return res.end();
+          }
+          res.writeHead(200, { ...cache, 'Content-Type': thumb ? `image/${variant?.format ?? 'webp'}` : record.type, 'Content-Length': bytes.length });
+          return res.end(bytes);
+        }
         if (url.pathname === '/api/indexer/status') { if(syncLimit())return send(429,{error:'Indexer is busy. Retry shortly.'}); await runtime.indexer.sync(); return send(200,runtime.indexer.status()); }
         if (url.pathname === '/api/tokens') { if(syncLimit())return send(429,{error:'Indexer is busy. Retry shortly.'}); await runtime.indexer.sync(); return send(200,runtime.listings()); }
         const indexed = url.pathname.match(/^\/api\/tokens\/(0x[a-fA-F0-9]{40})(?:\/(trades|candles|holders))?$/);
@@ -872,6 +901,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
         // Mainnet tokens must point at publicly pinned IPFS content, never Elpida-hosted storage alone.
         if(((solana&&solanaNet.mainnet)||(!solana&&net.mainnet))&&!pinned)return send(503,{error:'Mainnet token details need public IPFS pinning. Configure PINATA_JWT on the server first; no launch was submitted.'});
         if(!pinned&&!durableStorage())return send(503,{error:'Configure public IPFS pinning or a persistent testnet data volume before launching with metadata.'});
+        if (!body.brandingCrop) return send(400, { error: 'Upload and frame your token icon in the launch form before submitting. Refresh the page if needed.' });
         return send(200,{...(await metadataStore.publish(body,pinned,{provisional:true})),storage:pinned?'public-ipfs':'elpida-hosted',retention:'pending-chain-verification'});
       }
       if(action==='solana/vanity-mint')return send(200,vanity.reserve({wallet:String(body.wallet??''),address:clientAddress(req)}));

@@ -440,6 +440,13 @@ export async function launchV2(w, body) {
   let minOut = v2FirstBuyTokens(vQ, firstBuy, feeBps) * (10000n - slippage) / 10000n;
   const fee = await factory.launchFee(), value = (fee * 101n + 99n) / 100n + (quote ? 0n : firstBuy);
   if (await w.provider.getBalance(w.address) < value + nativeIn) throw new Error(`You need ${formatUnits(value + nativeIn, 18)} ${coin} for the $10 launch fee${quote && !nativeIn ? '' : ' and your first buy'}, plus gas.`);
+  w.onProgress('Preparing public token details for the launch transaction…');
+  const payload = JSON.stringify({ network: w.net.key, name, symbol, ...normalizeMetadata(body) }), proof = await prepareUploadProof(payload);
+  const response = await fetch('/api/metadata/stage', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Elpida-Token': w.config.csrf, ...proof }, body: payload });
+  const published = await response.json();
+  if (!response.ok) throw new Error(published.error ?? 'Metadata publishing failed.');
+  if (!/^ipfs:\/\//.test(published.uri) || !['public-ipfs', 'elpida-hosted'].includes(published.storage)) throw new Error('Token details were not staged safely. No launch was submitted.');
+  await w.checkNetwork();
   if (kyber) {
     // What actually arrived (at least 99% of the quote) is the first buy, capped at 3% of the supply; any extra stays.
     const sym = await quote.symbol();
@@ -462,12 +469,6 @@ export async function launchV2(w, body) {
   if (split) reward = await creatorSplit(w, split);
   if (strategy) reward = await creatorStrategyVault(w, d, { ...strategy, feeAsset: asset, feeDecimals: decimals });
   if (identities) reward = await identityAllocation(w, identities);
-  w.onProgress('Preparing public token details for the launch transaction…');
-  const payload = JSON.stringify({ network: w.net.key, name, symbol, ...normalizeMetadata(body) }), proof = await prepareUploadProof(payload);
-  const response = await fetch('/api/metadata/stage', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Elpida-Token': w.config.csrf, ...proof }, body: payload });
-  const published = await response.json();
-  if (!response.ok) throw new Error(published.error ?? 'Metadata publishing failed.');
-  if (!/^ipfs:\/\//.test(published.uri) || !['public-ipfs', 'elpida-hosted'].includes(published.storage)) throw new Error('Token details were not staged safely. No launch was submitted.');
   await w.checkNetwork();
   const result = await w.wait(factory.launch(name, symbol, asset, feeBps, firstBuy, minOut, reward, published.uri, false, { value }), w.net.mainnet ? `Confirm the launch on ${w.net.name} at a ${(feeBps / 100).toFixed(2)}% fee…` : `Confirm the V2 launch at a ${(feeBps / 100).toFixed(2)}% fee (${LABEL})…`);
   const event = result.receipt.logs.map(l => { try { return factory.interface.parseLog(l); } catch { return null; } }).find(e => e?.name === 'Launched');

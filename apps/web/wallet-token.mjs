@@ -20,7 +20,9 @@ export function walletImageURL(image,origin){
 /** Signed legacy metadata may contain a raster data URI. Serve that public image
  * by chain and token, rather than passing browser-only bytes to a wallet. */
 export function tokenWalletImage(token,origin){
- const direct=walletImageURL(token.metadata?.image,origin);if(direct)return direct;
+ const direct=walletImageURL(token.metadata?.image,origin);
+ if(direct) return token.metadata?.brandingVersion === 'v1' && token.metadata.image.startsWith('/api/content/')
+  ? direct+'?asset=image&w=256&format=png' : direct;
  if(!['creator-signed','published'].includes(token.metadataStatus)||!/^data:image\/(png|jpeg|webp|gif|avif|bmp);base64,/.test(token.metadata?.image??'')||!/^[a-z0-9-]+$/.test(token.network??'')||!/^0x[0-9a-fA-F]{40}$/.test(token.address))return null;
  try {const base=new URL(origin);return base.protocol==='https:'?base.origin+'/api/wallet-logo/'+token.network+'/'+token.address.toLowerCase():null;}catch{return null;}
 }

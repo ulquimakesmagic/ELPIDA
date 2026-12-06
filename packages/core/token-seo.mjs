@@ -2,7 +2,7 @@
 // Telegram, Discord and search. The SPA is hash-routed, so these pages live at real paths: /token/<network>/<address>.
 // Rules: every value from a token is user content and is escaped; testnet and simulation tokens are NOT indexable
 // (noindex) because they carry no value and anyone can create one; images only come from the existing safe resolver.
-import { tokenWalletImage } from '../../apps/web/wallet-token.mjs';
+import { tokenWalletImage, walletImageURL } from '../../apps/web/wallet-token.mjs';
 import { OG_IMAGE_PATH, SITE_NAME } from './seo.mjs';
 
 export const TOKEN_PATH = /^\/token\/([a-z0-9-]{3,40})\/(0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$/;
@@ -38,7 +38,9 @@ export function renderTokenPage({ token, network, networkName, origin, testnet =
   const address = token.address, here = `${origin}/token/${network}/${address}`;
   const meta = tokenMeta(token, networkName, testnet);
   const own = tokenWalletImage({ ...token, network }, origin);
-  const image = own ?? `${origin}${OG_IMAGE_PATH}`, imageAlt = own ? `${meta.name} logo` : 'Elpida logo';
+  const banner = walletImageURL(token.metadata?.banner, origin);
+  const image = banner ?? own ?? `${origin}${OG_IMAGE_PATH}`;
+  const imageAlt = banner ? `${meta.name} banner` : own ? `${meta.name} logo` : 'Elpida logo';
   const app = `/#/token/${address}?network=${encodeURIComponent(network)}`;
   const robots = testnet ? 'noindex, follow' : 'index, follow, max-image-preview:large';
   const facts = tokenFacts(token).map(f => `<li>${esc(f)}</li>`).join('');
@@ -60,7 +62,7 @@ export function renderTokenPage({ token, network, networkName, origin, testnet =
 <meta property="og:url" content="${esc(here)}">
 <meta property="og:image" content="${esc(image)}">
 <meta property="og:image:alt" content="${esc(imageAlt)}">
-<meta name="twitter:card" content="${own ? 'summary' : 'summary_large_image'}">
+<meta name="twitter:card" content="${own && !banner ? 'summary' : 'summary_large_image'}">
 <meta name="twitter:title" content="${esc(meta.title)}">
 <meta name="twitter:description" content="${esc(meta.description)}">
 <meta name="twitter:image" content="${esc(image)}">

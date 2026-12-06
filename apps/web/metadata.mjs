@@ -1,10 +1,11 @@
 // Shared by the form, local API and browser-wallet flow. Metadata is off-chain.
-export const metadataFields = ['description', 'image', 'website', 'twitter', 'telegram', 'discord'];
+import { BRANDING_FORMATS, normalizeCrop } from './branding-spec.mjs';
+export const metadataFields = ['description', 'image', 'banner', 'website', 'twitter', 'telegram', 'discord'];
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif', 'image/bmp'];
 export const IMAGE_FORMATS = 'PNG, JPG, WebP, GIF, AVIF or BMP';
 // JSON carries base64 (4/3 of the original bytes), plus token/reward metadata.
-export const MAX_METADATA_REQUEST_BYTES = Math.ceil(MAX_IMAGE_BYTES / 3) * 4 + 64 * 1024;
+export const MAX_METADATA_REQUEST_BYTES = 2 * Math.ceil(MAX_IMAGE_BYTES / 3) * 4 + 64 * 1024;
 export function normalizeMetadata(body = {}) {
   const result = {};
   for (const field of metadataFields) {
@@ -14,11 +15,12 @@ export function normalizeMetadata(body = {}) {
       if (value.length > 1000) throw new Error('Description must be 1,000 characters or fewer.');
       result[field] = value; continue;
     }
-    if (!value) { result[field] = ''; continue; }
-    if (field === 'image' && /^\/api\/content\/(b[a-z2-7]{30,100}|Qm[1-9A-HJ-NP-Za-km-z]{44})$/.test(value)) { result[field]=value; continue; }
+    if (!value) { if (field !== 'banner') result[field] = ''; continue; }
+    const artwork = field === 'image' || field === 'banner';
+    if (artwork && /^\/api\/content\/(b[a-z2-7]{30,100}|Qm[1-9A-HJ-NP-Za-km-z]{44})$/.test(value)) { result[field]=value; continue; }
     // The server's own logo route for EVM tokens whose details were signed by the creator (no IPFS document).
     if (field === 'image' && /^\/api\/wallet-logo\/[a-z0-9-]+\/0x[0-9a-fA-F]{40}$/.test(value)) { result[field]=value; continue; }
-    if (field === 'image' && value.startsWith('data:')) {
+    if (artwork && value.startsWith('data:')) {
       const match = value.match(/^data:image\/(png|jpeg|webp|gif|avif|bmp);base64,([A-Za-z0-9+/]+={0,2})$/);
       const padding = match ? (match[2].endsWith('==') ? 2 : match[2].endsWith('=') ? 1 : 0) : 0;
       if (!match || match[2].length % 4 || match[2].length / 4 * 3 - padding > MAX_IMAGE_BYTES) throw new Error(`Use a ${IMAGE_FORMATS} logo up to 5 MB.`);
@@ -44,6 +46,20 @@ export function normalizeMetadata(body = {}) {
     const allowed = {twitter:['x.com','twitter.com','www.x.com','www.twitter.com'],telegram:['t.me','telegram.me'],discord:['discord.gg','discord.com']};
     if (allowed[field] && !allowed[field].includes(host)) throw new Error(`Use an official ${field === 'twitter' ? 'X / Twitter' : field} link.`);
     result[field] = url.href;
+  }
+  if (body.brandingCrop !== undefined) {
+    result.brandingCrop = {};
+    for (const kind of ['image', 'banner']) {
+      if (kind === 'banner' && !result.banner) continue;
+      const type = result[kind]?.match(/^data:([^;]+);base64,/)?.[1];
+      if (!BRANDING_FORMATS.includes(type)) throw new Error('Upload artwork as PNG, JPEG, WebP or GIF.');
+      result.brandingCrop[kind] = normalizeCrop(body.brandingCrop?.[kind]);
+    }
+  }
+  if (body.brandingVersion === 'v1') {
+    result.brandingVersion = 'v1';
+    if (body.animatedImage === true) result.animatedImage = true;
+    if (result.banner && body.animatedBanner === true) result.animatedBanner = true;
   }
   return result;
 }

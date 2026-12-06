@@ -176,9 +176,9 @@ export async function createRuntime({seed = true, dex = false, metadataStore = n
       if (!isAddress(reward) || reward === ZeroAddress) throw new Error('Enter a valid reward wallet.');
       const v = paired?pairVirtual:await factory.nativeVirtualQuote();
       const net = buy - buy*125n/10000n, uncapped = await factory.VIRTUAL_TOKEN()*net/(v+net), out = dex && uncapped > SALE_CAP ? SALE_CAP : uncapped;
-      const published=dex&&metadataStore&&Object.values(details).some(Boolean)?await metadataStore.publish({name,symbol,...details}):null;
+      const published=metadataStore&&(details.brandingCrop||dex&&Object.values(details).some(Boolean))?await metadataStore.publish({name,symbol,...details}):null;
       if(paired&&!(pair==='usdc'&&inUsdc))await mined(new Contract(pairAsset,config.contracts.quote.abi,s).approve(factory.target,buy));
-      const tx = await factory.connect(s).launchWithPayment(name,symbol,pairAsset,buy,out*9950n/10000n,reward,published?.uri??'',inUsdc,{value:(inUsdc?0n:fee)+(paired?0n:buy)});
+      const tx = await factory.connect(s).launchWithPayment(name,symbol,pairAsset,buy,out*9950n/10000n,reward,dex?published?.uri??'':'',inUsdc,{value:(inUsdc?0n:fee)+(paired?0n:buy)});
       const receipt = await tx.wait();
       const event = receipt.logs.map(l => { try { return factory.interface.parseLog(l); } catch { return null; } }).find(l => l?.name === 'Launched');
       const r = {address:event.args.token.toLowerCase(),curve:event.args.curve,creator:owner,reward,name,symbol,pair,quoteAddress:pair==='native'?ZeroAddress:pairAsset,quoteSymbol:pair === 'native'?'ETH':pairSymbol,quoteDecimals:pair === 'native'?18:pairDecimals,created:Date.now(),hash:tx.hash};
