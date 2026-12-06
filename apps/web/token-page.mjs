@@ -8,7 +8,7 @@ import { assetIcon, chainIcon } from './chain-ui.mjs';
 import { h, icon, short, number, compact, avatar, tokenBanner, fmtValue, progressOf, lifecycle, copyButton, errorText, toast, usdRate, formatPrice, bar } from './ui.mjs';
 import { withWalletTimeout, walletErrorText } from './wallet.mjs';
 import { compactTradeAmount, exceedsRemaining } from './amounts.mjs';
-import {terminalChart} from './terminal-chart.mjs';
+import { workspaceChart } from './token-workspace-chart.mjs';
 import { testStockStatus } from './test-stock.mjs';
 import { stockRegionOff } from '/pairs.mjs';
 const STOCK_LABELS = { fresh: 'Price fresh', 'market-closed': 'Market closed', stale: 'Price stale', 'corporate-action': 'Corporate action', paused: 'Issuer paused', outage: 'No price' };
@@ -24,7 +24,6 @@ import { solanaCreatorVaultCard, solanaClaimTag } from './solana-creator-vault-v
 export { exceedsRemaining };
 
 const metadataRequests = new Map();
-const localChartPreference = new Set();
 
 
 function dexName(ctx, token) {
@@ -225,71 +224,6 @@ export function renderToken(ctx, address, { previousPage } = {}) {
   async function loadCreatorFees(){if(!creatorFeesStat.isConnected)return;try{const result=await ctx.api(`creator-fees?network=${encodeURIComponent(token.network??ctx.currentChain())}&token=${encodeURIComponent(token.address)}`);if(!creatorFeesStat.isConnected)return;if(result.status==='ready'){creatorFeesTotal.textContent=result.assets.filter(a=>Number(a.amount)>0).map(a=>`${number(a.amount,6)} ${a.symbol}`).join(' + ')||`0 ${q}`;creatorFeesStat.title=`Lifetime creator fees through indexed block ${result.indexedBlock}, including claimed amounts. Token and quote assets are shown separately.`;}else{creatorFeesTotal.textContent=result.status==='loading'?'Loading…':'Unavailable';}}catch{creatorFeesTotal.textContent='Unavailable';}if(creatorFeesStat.isConnected)setTimeout(loadCreatorFees,15000);}
   queueMicrotask(loadCreatorFees);
   return page;
-}
-
-function workspaceChart(ctx, token, quote, network, priceSource) {
-  const stage = h('div.tk-chart-stage');
-  const caption = h('p.tk-foot', { role: 'status' });
-  const sourceLink = h('a.tk-pill', { target: '_blank', rel: 'noopener noreferrer', hidden: true }, 'Open on GMGN', icon('arrow-up-right', 'icon-sm'));
-  const toggle = h('button.tk-pill', { type: 'button', hidden: true });
-  const card = h('section.tk-card.tk-pricecard', { 'aria-labelledby': 'tk-chart-title' },
-    h('div.tk-chart-header',
-      h('div', h('h2#tk-chart-title', 'Price chart'), h('span.small.muted', `${token.symbol} / ${quote}`)),
-      h('div.tk-chart-actions', toggle, sourceLink)), stage, caption);
-  const key = `${network}:${token.address}`;
-  let localChart, chartSource;
-
-  function showElpida() {
-    localChart = terminalChart(ctx, token, quote);
-    stage.replaceChildren(localChart);
-    caption.textContent = priceSource;
-    toggle.textContent = 'GMGN chart';
-  }
-
-  function showGmgn() {
-    localChart = null;
-    const url = new URL(chartSource.embed);
-    url.searchParams.set('theme', document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
-    const frame = h('iframe.tk-gmgn', { src: url.href, title: `${token.symbol} / ${quote} chart on GMGN`,
-      referrerPolicy: 'no-referrer', sandbox: 'allow-scripts allow-same-origin allow-popups' });
-    frame.addEventListener('error', showElpida, { once: true });
-    stage.replaceChildren(frame);
-    caption.textContent = 'Chart data from GMGN';
-    toggle.textContent = 'Elpida chart';
-  }
-
-  toggle.addEventListener('click', () => {
-    if (localChart) {
-      localChartPreference.delete(key);
-      showGmgn();
-    } else {
-      if (localChartPreference.size >= 100) localChartPreference.delete(localChartPreference.values().next().value);
-      localChartPreference.add(key);
-      showElpida();
-    }
-  });
-  card.refresh = () => localChart?.refresh?.();
-  card.updateMarket = (nextToken, nextSource) => { token = nextToken; priceSource = nextSource; };
-  if (!/^[a-z0-9-]+-mainnet$/.test(network) || ctx.mode === 'local') {
-    showElpida();
-  } else {
-    stage.append(h('p.tk-chart-loading', { role: 'status' }, 'Loading chart…'));
-    fetch(`/api/public/dex-chart?network=${encodeURIComponent(network)}&token=${encodeURIComponent(token.address)}`, { signal: AbortSignal.timeout(5000) })
-      .then(response => response.ok ? response.json() : null)
-      .then(source => {
-        if (!card.isConnected) return;
-        if (!source?.embed || !/^https:\/\/www\.gmgn\.cc\/kline\//.test(source.embed)) { showElpida(); return; }
-        chartSource = source;
-        toggle.hidden = false;
-        if (/^https:\/\/gmgn\.ai\/[a-z]+\/token\//.test(source.page)) {
-          sourceLink.href = source.page;
-          sourceLink.hidden = false;
-        }
-        if (localChartPreference.has(key)) showElpida(); else showGmgn();
-      })
-      .catch(() => { if (card.isConnected) showElpida(); });
-  }
-  return card;
 }
 
 const WHO_LABELS={all:'All',dev:'Dev',mine:'Mine',large:'Large'};

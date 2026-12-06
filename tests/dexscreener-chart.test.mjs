@@ -53,7 +53,8 @@ test('the server serves GMGN\'s chart widget for mainnet tokens and lets pages f
   const r = await fetch(`${app.url}/api/public/dex-chart?network=base-mainnet&token=${EBD}`);
   assert.equal(r.status, 200); assert.equal((await r.json()).embed, `https://www.gmgn.cc/kline/base/${EBD}?theme=dark&interval=15`);
   assert.equal((await fetch(`${app.url}/api/public/dex-chart?network=base-mainnet&token=nope`)).status, 400);
-  const page = readFileSync(new URL('../apps/web/token-page.mjs', import.meta.url), 'utf8');
+  assert.equal((await fetch(`${app.url}/token-workspace-chart.mjs`)).status, 200);
+  const page = readFileSync(new URL('../apps/web/token-workspace-chart.mjs', import.meta.url), 'utf8');
   assert.match(page, /\/api\/public\/dex-chart\?network=/);
   assert.match(page, /stage\.replaceChildren\(frame\)/);
   assert.match(page, /frame\.addEventListener\('error', showElpida/);

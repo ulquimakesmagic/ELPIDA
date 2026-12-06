@@ -95,6 +95,7 @@ const assetRoot = fileURLToPath(new URL('../web/assets/', import.meta.url));
 resources.set('/branding-editor.mjs',['branding-editor.mjs','text/javascript']);
 resources.set('/branding-spec.mjs',['branding-spec.mjs','text/javascript']);
 resources.set('/terminal-chart.mjs',['terminal-chart.mjs','text/javascript']);
+resources.set('/token-workspace-chart.mjs',['token-workspace-chart.mjs','text/javascript']);
 resources.set('/vendor-loader.mjs',['vendor-loader.mjs','text/javascript']);
 resources.set('/holder-terminal.mjs',['holder-terminal.mjs','text/javascript']);
 resources.set('/token-market.mjs',['token-market.mjs','text/javascript']);
