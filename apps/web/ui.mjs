@@ -86,7 +86,7 @@ export function bar(percent, done = false, label = 'Bonding curve progress') {
 }
 export function safeImage(src) { try { return normalizeMetadata({ image: src }).image; } catch { return ''; } }
 /** Displayed size of each avatar style, in CSS pixels; the server sends a thumbnail at least twice that wide. */
-const AVATAR_SIZES = { 'tc-image': 256, 'koth-avatar': 96, 'lc-avatar': 82 };
+const AVATAR_SIZES = { 'tc-image': 256, 'avatar-xl': 256, 'koth-avatar': 96, 'lc-avatar': 82 };
 /**
  * A logo stored on this server (`/api/content/<cid>`) as a small WebP thumbnail instead of the uploaded original, which
  * can be megabytes (PageSpeed, 14 Nov). Other image URLs are returned unchanged.
@@ -107,15 +107,15 @@ export function thumbnailUrl(src, cssPixels = 64, fit = 'cover') {
   if (!/^\/api\/content\/[A-Za-z0-9]+$/.test(String(src))) return src;
   return `${src}?w=${Math.min(512, Math.ceil(cssPixels * 2))}${fit === 'inside' ? '&fit=inside' : ''}`;
 }
-export function avatarThumbnailUrl(src, cls = '') {
-  return thumbnailUrl(src, AVATAR_SIZES[cls] ?? 64, cls === 'tc-image' ? 'inside' : 'cover');
+export function avatarThumbnailUrl(src, cls = '', fit = cls === 'tc-image' ? 'inside' : 'cover') {
+  return thumbnailUrl(src, AVATAR_SIZES[cls] ?? 64, fit);
 }
-export function avatar(token, cls = '', { priority = false } = {}) {
+export function avatar(token, cls = '', { priority = false, fit } = {}) {
   const box = h(`div.avatar${cls ? '.' + cls : ''}`);
   const image = safeImage(token?.metadata?.image ?? token?.image ?? '');
   const initials = h('span.initials', { text: (token?.symbol || token?.name || '?').slice(0, 2).toUpperCase() });
   if (image) {
-    const thumb = avatarThumbnailUrl(image, cls);
+    const thumb = avatarThumbnailUrl(image, cls, fit);
     const img = h('img', { alt: '', src: thumb, referrerPolicy: 'no-referrer', loading: priority ? 'eager' : 'lazy', decoding: 'async' });
     if (priority) img.setAttribute('fetchpriority', 'high');
     // A thumbnail that fails falls back to the original once; an original that fails shows the initials.

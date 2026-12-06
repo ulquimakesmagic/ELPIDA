@@ -44,7 +44,7 @@
 .tc-media { position: relative; flex: none; aspect-ratio: 16 / 9; margin: 8px 8px 0; border-radius: 14px; overflow: hidden; }
 .avatar.tc-image { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; border-radius: 0;
   background: radial-gradient(circle at 50% 32%, var(--accent-tint), transparent 62%), linear-gradient(160deg, var(--panel-3), var(--panel-2)); }
-.avatar.tc-image img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
+.avatar.tc-image img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; }
 .avatar.tc-image .initials { display: grid; place-items: center; width: 100%; height: 100%;
   font: 700 clamp(40px, 8cqi, 64px)/1 var(--font-sans); letter-spacing: -.05em; color: var(--accent-text); }
 .rank-chip { flex: none; padding: 4px 8px; border-radius: var(--r-pill); background: var(--panel-2);
