@@ -72,6 +72,7 @@ export function renderToken(ctx, address, { previousPage } = {}) {
   const pill=(href,label,glyph)=>h('a.tk-pill',{href,target:'_blank',rel:'noopener noreferrer',title:label},icon(glyph,'icon-sm'),label);
   const linkPills=[['website','Website','globe'],['twitter','X','at-sign'],['telegram','Telegram','send'],['discord','Discord','message-circle']].filter(([k])=>social[k]).map(([k,label,glyph])=>pill(social[k],label,glyph));
   const explorerHref=token.url??addressUrl(token.address);
+  if (explorerHref) linkPills.push(pill(explorerHref, 'Explorer', 'arrow-up-right'));
   const description = social.description;
   // Curve progress: real reserve raised toward the reserve that completes the curve (net of the fee).
   // Model 10 shows the cost at the 1.25% base fee: during the first minute the anti-snipe fee would inflate it.
@@ -109,29 +110,33 @@ export function renderToken(ctx, address, { previousPage } = {}) {
       h('a', { href: '#/' }, icon('arrow-left', 'icon-sm'), 'Explore'),
       h('span', { 'aria-hidden': 'true' }, '/'), h('span.tk-crumb-now', token.symbol),
       h('span.tk-crumb-end', walletMirror)));
-  const brand = h('section.tk-card.tk-profile', { 'aria-labelledby': 'tk-token-name' },
+  const brand = h('header.tk-profile',
+    h('div.tk-id', h('span.tk-avatar', avatar(token, 'avatar-lg', { priority: true })),
+      h('div.tk-id-copy', h('h1#tk-token-name', { title: token.name }, token.name),
+        h('div.tk-pair-line', h('span.tk-pair-symbol', { title: `${token.symbol} / ${q}` }, token.symbol),
+          h('span', { 'aria-hidden': 'true' }, '/'), assetIcon(q), h('span.tk-pair-quote', { title: q }, q),
+          created ? h('time', { dateTime: new Date(created * 1000).toISOString(), title: new Date(created * 1000).toLocaleString() }, ago(created)) : null)),
+      copyButton(token.address, '')),
+    h('div.tk-market-context',
+      h('span', chainIcon(chainKey), ctx.envLabel()),
+      h('span', dex === 'test' ? life.label : dex)),
+    (stock => stock ? h('span.tk-stock-status', { 'data-ok': String(stock.usable), title: stock.reason ?? 'Stock price is fresh.' },
+      icon('chart-candlestick', 'icon-xs'), `${q} · ${STOCK_LABELS[stock.status] ?? stock.status}`) : null)(testStockStatus(token.stock)),
+    (token.antiSnipeActive && isV2Token(token) && Number(token.feeBps) > ownFeeBps(token)) ?
+      h('p.hint.tk-launch-protection', `Launch protection active. The fee returns to ${(ownFeeBps(token) / 100).toFixed(2)}% within a minute.`) : null);
+  const summary = h('section.tk-card.tk-summary', { 'aria-labelledby': 'tk-token-name' },
+    brand,
     tokenBanner(token, { priority: true }),
-    h('div.tk-profile-body',
-      h('div.tk-id', h('span.tk-avatar', avatar(token, 'avatar-lg', { priority: true })),
-        h('div.tk-id-copy', h('h1#tk-token-name', { title: token.name }, token.name),
-          h('div.tk-pair-line', h('span', `$${token.symbol}`), h('span', { 'aria-hidden': 'true' }, '/'), assetIcon(q), h('span', q)))),
-      h('div.tk-tags',
-        h('span.tk-tag', chainIcon(chainKey), ctx.envLabel()),
-        h('span.tk-tag', dex === 'test' ? life.label : dex),
+    linkPills.length ? h('nav.tk-token-links', { 'aria-label': 'Token links' }, linkPills) : null,
+    market.panel,
+    h('details.tk-market-details', { open: sameToken && previousPage.querySelector('.tk-market-details')?.open },
+      h('summary', 'Fees and sharing', icon('chevron-down', 'icon-sm')),
+      h('div.tk-market-detail-body',
         isV2Token(token) ? h('span.tk-tag', { title: 'Base trading fee' },
           `${ctx.wallet?.net?.mainnet ? 'ELPIDA' : 'V2 test'} · ${(ownFeeBps(token) / 100).toFixed(2)}% fee`)
           : isV4Token(token) ? h('span.tk-tag', 'Model 11 test') : null,
-        created ? h('span.tk-tag', { title: new Date(created * 1000).toLocaleString() }, `${ago(created)} ago`) : null,
-        kothTag(ctx, token)),
-      h('div.tk-links', ...linkPills,
-        explorerHref ? pill(explorerHref, 'Explorer', 'arrow-up-right') : null),
-      h('div.tk-profile-links', h('span.tk-tag.tk-addr', { title: token.address }, short(token.address), copyButton(token.address, '')),
-        h('span.tk-tag', 'Share', copyButton(`${location.origin}/token/${encodeURIComponent(chainKey)}/${token.address}`, '')),
-        claimFeesTag(ctx, token), solanaClaimTag(ctx, token)),
-      (token.antiSnipeActive && isV2Token(token) && Number(token.feeBps) > ownFeeBps(token)) ?
-        h('p.hint', `Launch protection active. The fee returns to ${(ownFeeBps(token) / 100).toFixed(2)}% within a minute.`) : null,
-      (stock => stock ? h('span.tk-tag.tk-tag-stock', { 'data-ok': String(stock.usable), title: stock.reason ?? 'Stock price is fresh.' },
-        icon('chart-candlestick', 'icon-xs'), `${q} · ${STOCK_LABELS[stock.status] ?? stock.status}`) : null)(testStockStatus(token.stock))));
+        kothTag(ctx, token), claimFeesTag(ctx, token), solanaClaimTag(ctx, token),
+        copyButton(`${location.origin}/token/${encodeURIComponent(chainKey)}/${token.address}`, 'Share token'))));
   // Keep the embedded chart in place while indexed trades update the surrounding panels.
   const oldChart = sameToken && previousPage.querySelector('.tk-gmgn')
     ? previousPage.querySelector('.tk-pricecard') : null;
@@ -207,7 +212,7 @@ export function renderToken(ctx, address, { previousPage } = {}) {
     description ? h('section.tk-card.tk-description', h('h2.tk-h', 'Token description'), h('p', description)) : null,
     identityAllocationCard(ctx, token), solanaCreatorVaultCard(ctx, token), creatorSplitCard(ctx, token),
     creatorWalletCard(ctx, token), creatorStrategyCard(ctx, token), v2Allocations ? null : creatorFeesStat, curve, safety);
-  const overview = h('aside.tk-overview', { 'aria-label': 'Token overview' }, brand, market.panel, allocations);
+  const overview = h('aside.tk-overview', { 'aria-label': 'Token overview' }, summary, allocations);
   const rail = h('aside.tk-rail', { 'aria-label': 'Trading and position' }, trade, desk.position);
   let page = previousPage;
   if (oldChart) {

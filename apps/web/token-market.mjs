@@ -12,8 +12,7 @@ export function tokenMarket(token, quote, { priceSource, liquidityNote, previous
   const buttons = new Map();
   let selected = previous?.dataset.period ?? '24h';
   const periods = h('div.tk-market-periods', { role: 'group', 'aria-label': 'Market activity period' });
-  const panel = h('section.tk-card.tk-market', { 'aria-labelledby': 'tk-market-heading' },
-    h('h2#tk-market-heading.tk-h', 'Market data'),
+  const panel = h('section.tk-market', { 'aria-label': 'Market data' },
     h('div.tk-market-prices',
       metric('Price USD', odometer(fmtPrice(token), 'tk-price-value'), priceSource),
       metric(`Price ${quote}`, h('strong.tk-price-value', formatPrice(price.price, '')), 'Spot price in the trading pair')),
@@ -37,12 +36,13 @@ export function tokenMarket(token, quote, { priceSource, liquidityNote, previous
   const volume = value => value == null ? '—' : fmtValue(value, token);
   const cell = (label, text) => h('div.tk-market-cell', h('span', label), h('strong', text));
   function breakdown(totalLabel, total, leftLabel, left, rightLabel, right, leftShare, rightShare, title) {
-    const hasSplit = leftShare >= 0 && rightShare >= 0 && leftShare + rightShare > 0;
+    const sum = leftShare + rightShare;
+    const hasSplit = leftShare >= 0 && rightShare >= 0 && sum > 0;
     return h('div.tk-market-breakdown', { title },
       cell(totalLabel, total),
       h('div.tk-market-split', h('div.tk-market-sides', cell(leftLabel, left), cell(rightLabel, right)),
         hasSplit ? h('div.tk-market-meter', { 'aria-hidden': 'true' },
-          h('span', { style: { flexGrow: leftShare } }), h('span', { style: { flexGrow: rightShare } })) : null));
+          h('span', { style: { flexGrow: leftShare / sum } }), h('span', { style: { flexGrow: rightShare / sum } })) : null));
   }
   function draw() {
     panel.dataset.period = selected;

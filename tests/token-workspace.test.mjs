@@ -14,7 +14,7 @@ const token = {
   volume24h: 7, trades24h: 4, buys24h: 3, sells24h: 1, priceChange24h: { interval: '24h', percent: 11 }
 };
 const day = { buys: 5, sells: 3, buyVolume: 9, sellVolume: 6, buyers: 4, sellers: 2, traders: 5, change: 25 };
-const fiveMinutes = { buys: 1, sells: 2, buyVolume: 1, sellVolume: 2, buyers: 1, sellers: 2, traders: 3, change: -6 };
+const fiveMinutes = { buys: 1, sells: 2, buyVolume: 0.25, sellVolume: 0.5, buyers: 1, sellers: 2, traders: 3, change: -6 };
 const market = { '5m': fiveMinutes, '1h': { ...day, change: 0 }, '6h': { ...day, change: null }, '24h': day };
 const button = (panel, name) => panel.querySelectorAll('button').find(node => node.textContent.startsWith(name));
 const value = (panel, label) => panel.querySelectorAll('.tk-market-cell')
@@ -51,9 +51,10 @@ test('market window data uses indexed totals and retains the selected window thr
   assert.equal(five.getAttribute('aria-label'), '5 minutes, -6%');
   assert.equal(button(panel, '24h').getAttribute('aria-pressed'), 'false');
   assert.equal(value(panel, 'Trades'), '3');
-  assert.equal(value(panel, 'Sell volume'), '$4K');
+  assert.equal(value(panel, 'Sell volume'), '$1K');
   assert.equal(value(panel, 'Sellers'), '2');
-  assert.deepEqual(panel.querySelector('.tk-market-meter').children.map(child => child.style.flexGrow), [1, 2]);
+  const [tradeMeter, volumeMeter] = panel.querySelectorAll('.tk-market-meter');
+  for (const meter of [tradeMeter, volumeMeter]) assert.deepEqual(meter.children.map(child => child.style.flexGrow), [1 / 3, 2 / 3]);
   setHolders('50+');
   assert.equal(panel.querySelector('.tk-market-holders').querySelector('strong').textContent, '50+');
 
