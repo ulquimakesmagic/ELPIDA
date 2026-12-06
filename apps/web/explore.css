@@ -41,11 +41,12 @@
   border-radius: 20px; overflow: hidden; box-shadow: var(--shadow-card); transition: transform 220ms var(--ease), border-color 220ms var(--ease); }
 .trend-card:hover, .trend-card:focus-within { transform: translateY(-2px); border-color: var(--line-strong); }
 .card-cover { position: absolute; inset: 0; z-index: 1; border-radius: inherit; }
-.tc-media { position: relative; flex: none; aspect-ratio: 16 / 9; margin: 8px 8px 0; border-radius: 14px; overflow: hidden; }
-.avatar.tc-image { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; border-radius: 0;
-  background: radial-gradient(circle at 50% 32%, var(--accent-tint), transparent 62%), linear-gradient(160deg, var(--panel-3), var(--panel-2)); }
-.avatar.tc-image img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; }
-.avatar.tc-image .initials { display: grid; place-items: center; width: 100%; height: 100%;
+.tc-media { flex: none; }
+.tc-media.skeleton { aspect-ratio: 16 / 9; border-radius: 0; }
+.avatar.tc-image { width: 100%; height: auto; border: 0; border-radius: 0; background: none; }
+.avatar.tc-image img { display: block; width: 100%; height: auto; aspect-ratio: auto 16 / 9; }
+.avatar.tc-image .initials { display: grid; place-items: center; width: 100%; aspect-ratio: 16 / 9;
+  background: radial-gradient(circle at 50% 32%, var(--accent-tint), transparent 62%), linear-gradient(160deg, var(--panel-3), var(--panel-2));
   font: 700 clamp(40px, 8cqi, 64px)/1 var(--font-sans); letter-spacing: -.05em; color: var(--accent-text); }
 .rank-chip { flex: none; padding: 4px 8px; border-radius: var(--r-pill); background: var(--panel-2);
   border: .67px solid var(--line); color: var(--ink); font: 650 10px/1.2 var(--font-sans); }
@@ -312,7 +313,7 @@
 [data-theme="light"] .pct-up { background: #e8f6ed; }
 [data-theme="light"] .pct-down { background: #fbecea; }
 [data-theme="light"] .curve-track { background: var(--panel-3); }
-[data-theme="light"] .avatar.tc-image { background: radial-gradient(circle at 50% 32%, var(--accent-tint), transparent 62%), linear-gradient(160deg, var(--panel-2), var(--panel-3)); }
+[data-theme="light"] .avatar.tc-image .initials { background: radial-gradient(circle at 50% 32%, var(--accent-tint), transparent 62%), linear-gradient(160deg, var(--panel-2), var(--panel-3)); }
 [data-theme="light"] .avatar.lc-avatar { background: radial-gradient(circle at 50% 30%, var(--accent-tint), transparent 70%), var(--panel-2); }
 
 /* ---------- Small screens ---------- */
@@ -396,7 +397,6 @@
 /* Loading shape (PageSpeed, 14 Nov): the skeleton keeps the Trending row and the list controls at their real heights so
    the loaded page replaces it without pushing the list down. */
 .trend-skeleton { border-color: transparent; background: none; box-shadow: none; pointer-events: none; }
-.trend-skeleton .tc-media { min-height: 0; margin: 8px 8px 0; }
 .trend-skeleton .tc-band { min-height: 70px; }
 .trend-skeleton-line { min-height: 0; height: 104px; margin: 12px 10px 12px; border-radius: 12px; }
 .explore-controls-skeleton { height: 94px; border-radius: 20px; margin-bottom: 16px; }
