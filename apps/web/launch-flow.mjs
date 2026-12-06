@@ -200,7 +200,7 @@ export function renderLaunch(ctx) {
     const est = estimate();
     preview.replaceChildren(
       h('div.preview-card', h('span.lk-label', h('i'), 'Token preview'),
-        h('div.lk-well', draft.image ? avatar({ symbol: draft.symbol || 'NEW', metadata: { image: draft.image } }, 'avatar-xl') : h('span.lk-spark', icon('sparkles'))),
+        h('div.lk-well', draft.image ? avatar({ symbol: draft.symbol || 'NEW', metadata: { image: draft.image } }, 'avatar-xl', { fit: 'inside' }) : h('span.lk-spark', icon('sparkles'))),
         h('div.lk-name', h('h3', draft.name || 'Your token name'), h('span.sym.muted.small', `$${(draft.symbol || 'SYMBOL').toUpperCase()}`), h('span.lk-paired', 'Paired with ', h('strong', pairSymbol()))),
         h('dl.lk-facts', h('dt', 'Network'), h('dd', draft.chain ? (draft.chain === 'local' ? 'Local simulation' : net()?.name ?? draft.chain) : 'Not chosen'), h('dt', 'Status'), h('dd', phase === 'done' ? 'Live' : phase === 'submitting' ? 'Launching…' : 'Pre-launch'), ...(startCap() ? [h('dt', 'Starts at'), h('dd', startCap())] : [])),
         h('p.desc', draft.description || 'Your description appears here.'), links,
@@ -264,7 +264,7 @@ export function renderLaunch(ctx) {
     const url = input('imageUrl', { type: 'url', placeholder: 'https://example.com/logo.png', onInput: e => { draft.image = e.target.value.trim(); save(); logoPreview(); drawPreview(); } });
     const logoBox = h('div');
     const logoError = h('p.error-text#logo-error', { role: 'alert' });
-    const logoPreview = () => logoBox.replaceChildren(avatar({ symbol: draft.symbol || 'NEW', metadata: { image: draft.image } }));
+    const logoPreview = () => logoBox.replaceChildren(avatar({ symbol: draft.symbol || 'NEW', metadata: { image: draft.image } }, '', { fit: 'inside' }));
     logoPreview();
     file.addEventListener('change', async () => {
       logoError.textContent = ''; const f = file.files[0]; if (!f) return;
@@ -655,7 +655,7 @@ export function renderLaunch(ctx) {
     drawStepper(); drawPreview();
     if (phase === 'done') {
       const token = { symbol: draft.symbol, metadata: { image: draft.image } };
-      panel.replaceChildren(h('div.success.panel', avatar(token, 'avatar-lg'), h('h2', { tabindex: '-1' }, `${draft.symbol.toUpperCase()} is live`),
+      panel.replaceChildren(h('div.success.panel', avatar(token, 'avatar-lg', { fit: 'inside' }), h('h2', { tabindex: '-1' }, `${draft.symbol.toUpperCase()} is live`),
         h('p', v2Chosen() && solana() ? `${draft.name} is trading on its Elpida curve on ${net()?.name}, at a ${feePercent()}% fee shared five ways (ELPIDA V2${net()?.mainnet ? ' mainnet beta' : ' test, not audited'}). When the curve completes it moves to ${draft.pair === 'xstock' ? 'Elpida\u2019s locked pool' : 'a locked DEX pool'}, and the fee continues. Share it with your community.` : v2Chosen() ? `${draft.name} is trading in its Uniswap v4 pool on ${net()?.name}, liquidity locked from the first trade, at a ${feePercent()}% fee ${v2Deployment(net())?.model === 'v2.3-hook' ? 'shared with traders, you and Elpida' : 'shared five ways'}${net()?.mainnet ? '' : ' on a test network'}. Share it with your community.` : v4Chosen() ? `${draft.name} is trading in its Uniswap v4 pool on ${net()?.name}, with its liquidity locked from the first trade (Model 11 test, not audited). Share it with your community; creator fees follow the reward settings you chose.` : `${draft.name} is trading on its bonding curve${draft.chain === 'local' ? ' in the local simulation' : ` on ${net()?.name}`}. Share it with your community; creator fees follow the reward settings you chose.`),
         result?.metadataPublished ? h('p.small',result.metadataStorage==='elpida-hosted' ? 'Token details are hosted by Elpida, with their content reference recorded on-chain. Public IPFS pinning is not configured.' : 'Token details published and linked on-chain.') : null,
         h('div.actions', result?.token ? h('a.btn.btn-primary', { href: `#/token/${result.token}` }, 'View token') : null, ctx.txLink(result?.hash) ? h('a.btn.btn-secondary', { href: ctx.txLink(result.hash).href, target: '_blank', rel: 'noopener noreferrer' }, 'View transaction', icon('external-link', 'icon-sm')) : null,
