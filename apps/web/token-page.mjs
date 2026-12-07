@@ -5,7 +5,7 @@ import { snipeLabel } from '/curve-model.mjs';
 import { assetIcon, chainIcon, pairAssetIcon } from './chain-ui.mjs';
 // Token detail page: market figures with plain definitions, bonding-curve progress, trade panel,
 // graduation actions, creator-fee summary and technical details.
-import { h, icon, short, number, compact, avatar, tokenBanner, fmtValue, progressOf, lifecycle, copyButton, errorText, toast, usdRate, formatPrice, bar } from './ui.mjs';
+import { h, icon, short, number, compact, avatar, tokenBanner, fmtValue, progressOf, lifecycle, copyButton, errorText, toast, usdRate, formatPrice, bar, pricing } from './ui.mjs';
 import { withWalletTimeout, walletErrorText } from './wallet.mjs';
 import { compactTradeAmount, exceedsRemaining } from './amounts.mjs';
 import { workspaceChart } from './token-workspace-chart.mjs';
@@ -17,6 +17,7 @@ import {tokenWalletImage,watchEvmToken} from './wallet-token.mjs';
 import {holderChat} from './holder-chat.mjs';
 import {filterTrades} from './trade-filter.mjs';
 import { tokenMarket } from './token-market.mjs';
+import { v2LaunchTiers } from '/v2-economics.mjs';
 import {filterByWho,topTraders,safetyChecks,quickAmounts,walletHolders,ownFeeBps} from './token-insights.mjs';
 import { creatorSplitCard, creatorStrategyCard, identityAllocationCard, claimFeesTag, creatorWalletCard } from './creator-split.mjs';
 const PAGE_SIZE = 20;
@@ -198,7 +199,7 @@ export function renderToken(ctx, address, { previousPage } = {}) {
   let statsAt = 0, statsTimer = null;
   const liveStats = () => { if (statsTimer) return; const wait = Math.max(0, statsAt + 3000 - Date.now()); statsTimer = setTimeout(() => { statsTimer = null; statsAt = Date.now(); if (location.hash.toLowerCase().includes(String(token.address).toLowerCase())) ctx.refresh?.({ preserveInput: true }).catch?.(() => {}); }, wait); };
   const activity = marketActivity(ctx, token, q, { addressUrl, isCreator, me, info,
-    onCounts: ({ holders }) => market.setHolders(holders),
+    onCounts: ({ holders, trades }) => { market.setHolders(holders, trades); chart.setTradeCount?.(trades); },
     onHolders: rows => drawSafety(rows), onLiveTrade: () => { chart.refresh?.(); document.dispatchEvent(new CustomEvent('elpida:trade', { detail: { token: token.address } })); liveStats(); } });
   const desk=holderTerminal(ctx, token, { onMarket: market.setActivity });
   const trade = tradePanel(ctx, token, { dex, solana });
@@ -335,6 +336,17 @@ function ondoNotice(token, q) {
   fetch(`/api/public/stock-status?symbol=${encodeURIComponent(q)}`).then(r => r.ok ? r.json() : null).then(s => { const text = ondoStockNotice(s, q); if (text) { note.textContent = text; note.hidden = false; } }).catch(() => {});
   return note;
 }
+/**
+ * Where a V2 token graduates, as a market cap, from its own launchpad's terms ($3K → $30K, $20K → $100K); null when the
+ * launchpad is not known here (Solana, older models, a network without the terms).
+ */
+export function graduationCap(ctx, token) {
+  if (!isV2Token(token) || token.solanaV2 || token.graduated || token.complete) return null;
+  let tiers = []; try { tiers = v2LaunchTiers(ctx.networkByKey?.(token.network)); } catch { return null; }
+  const f = String(token.factory ?? '').toLowerCase(), hk = String(token.hook ?? '').toLowerCase();
+  const t = tiers.find(x => (f && x.deployment?.factory?.toLowerCase() === f) || (hk && x.deployment?.hook?.toLowerCase() === hk));
+  return t ? { usd: t.graduationUsd, label: t.graduationLabel } : null;
+}
 export function tradePanel(ctx, token, { dex, solana }) {
   const q = token.quoteSymbol ?? ctx.state?.nativeSymbol ?? 'ETH';
 
@@ -399,6 +411,9 @@ export function tradePanel(ctx, token, { dex, solana }) {
   const remainingDisplay = token.remainingBase ?? token.remainingBuy;
   const remaining = !token.complete && !token.graduated && Number(token.remainingBuy) > 0;
   const remainingHint = h('p.hint.swap-remaining', {title:remaining?`${remainingDisplay} ${q} more buys every token left before graduation`:''}, remaining ? `Left until graduation: ${compactTradeAmount(remainingDisplay)} ${q}` : '');
+  // One line on how far the token is from graduating, by market cap (Malik, 7 December 2026).
+  const grad = graduationCap(ctx, token), capUsd = usdRate(token) === null ? null : pricing(token).marketCap * usdRate(token);
+  const graduationLine = grad && capUsd !== null ? h('p.hint.swap-graduation', `Market cap $${compact(capUsd)} · graduates at ${grad.label}`) : null;
   const useRemaining = h('button.btn.btn-secondary.btn-sm.curve-limit-action', {type:'button',hidden:true,on:{click:()=>{amount.value=token.remainingBuy;quote();}}}, 'Use remaining amount');
 
   const tabs = h('div.segmented', { role: 'tablist', 'aria-label': 'Trade side' }, ['buy', 'sell'].map(s => h('button', { type: 'button', role: 'tab', 'data-side': s, 'aria-selected': String(s === side), on: { click: () => setSide(s) } }, s === 'buy' ? 'Buy' : 'Sell')));
@@ -497,7 +512,7 @@ export function tradePanel(ctx, token, { dex, solana }) {
   } } },
     tabs,
     h('div.pay-box',h('div.swap-card-top',h('label',{for:'trade-amount'},'You pay'),balance),h('div.pay-input',amount,unit),shortcuts),
-    h('div.swap-direction',icon('chevron-down','icon-sm')),h('div.receive',h('div.swap-card-top',h('span','You receive'),h('span','Estimated')),h('div.swap-receive-row',out,receiveUnit)),routeLabel,remainingHint,useRemaining,
+    h('div.swap-direction',icon('chevron-down','icon-sm')),h('div.receive',h('div.swap-card-top',h('span','You receive'),h('span','Estimated')),h('div.swap-receive-row',out,receiveUnit)),routeLabel,graduationLine,remainingHint,useRemaining,
     h('div.trade-meta', h('span', 'Trading fee'), fee),
     h('div.trade-meta', h('span', 'Minimum received'), minOut),
     h('details.trade-settings', h('summary', icon('sliders-horizontal', 'icon-sm'), 'Slippage settings'), h('div.trade-meta', h('label', { for: 'trade-slippage' }, 'Slippage tolerance'), slippage)),
