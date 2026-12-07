@@ -69,19 +69,8 @@ export function terminalChart(ctx,token,q){
       h('button.chart-seg-btn',{type:'button','data-value':String(v),'aria-pressed':String(String(v)===String(value)),on:{click:pick}},text)));
   }
   function draw(){
-    function pickInterval(value) {
-      pref.interval = Number(value);
-      pref.chosen = true;
-      lastSignature = '';
-      interval.value = String(value);
-      for (const button of sizes.children) button.setAttribute('aria-pressed', String(button.dataset.value === String(value)));
-      load({ fit: true });
-    }
-    const sizes = segment('Candle size', INTERVALS, pref.interval ?? 60, pickInterval);
-    const interval = h('select.input.chart-interval-select', {
-      'aria-label': 'Candle size', on: { change: event => pickInterval(event.target.value) },
-    }, INTERVALS.map(([value, label]) => h('option', { value, selected: value === (pref.interval ?? 60) }, label)));
-    toolbar.replaceChildren(sizes, interval,
+    toolbar.replaceChildren(
+      segment('Candle size',INTERVALS,pref.interval??60,v=>{pref.interval=Number(v);pref.chosen=true;lastSignature='';load({fit:true});}),
       segment('Chart value',[['price','Price'],['cap','MCap']],pref.basis,v=>{pref.basis=v;lastSignature='';load({fit:false});}));
   }
 
@@ -256,7 +245,6 @@ export function terminalChart(ctx,token,q){
   /* ---------- hooks: live updates, tests and capture ---------- */
   // A streamed trade of this token: reload quietly (coalesced), keeping the reader's zoom and scroll.
   panel.refresh=()=>{clearTimeout(live);live=setTimeout(()=>{if(panel.isConnected)load({quiet:true,fit:false});},250);};
-  panel.updateToken=next=>{token=next;};
   panel.screenshot=()=>chart?.takeScreenshot?.()??null;
   panel.debug=()=>({basis:pref.basis,interval:pref.interval,magnitude,bars:current.bars.length,series:chart?2:0,crosshair:lastCrosshair,tip:!tip.hidden});
 

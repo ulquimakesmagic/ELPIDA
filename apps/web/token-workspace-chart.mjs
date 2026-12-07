@@ -1,7 +1,7 @@
 import { h, icon } from './ui.mjs';
 import { terminalChart } from './terminal-chart.mjs';
 
-const chartPreferences = new Map();
+const localChartPreference = new Set();
 
 export function workspaceChart(ctx, token, quote, network, priceSource) {
   const stage = h('div.tk-chart-stage');
@@ -13,8 +13,6 @@ export function workspaceChart(ctx, token, quote, network, priceSource) {
       h('div', h('h2#tk-chart-title', 'Price chart'), h('span.small.muted', `${token.symbol} / ${quote}`)),
       h('div.tk-chart-actions', toggle, sourceLink)), stage, caption);
   const key = `${network}:${token.address}`;
-  const preferElpida = chartPreferences.get(key) !== 'gmgn'
-    && (chartPreferences.has(key) || globalThis.matchMedia?.('(pointer: coarse), (max-width: 900px)').matches);
   let localChart, chartSource;
 
   function showElpida() {
@@ -37,36 +35,35 @@ export function workspaceChart(ctx, token, quote, network, priceSource) {
   }
 
   toggle.addEventListener('click', () => {
-    if (!chartPreferences.has(key) && chartPreferences.size >= 100) chartPreferences.delete(chartPreferences.keys().next().value);
-    chartPreferences.set(key, localChart ? 'gmgn' : 'elpida');
-    if (localChart) showGmgn(); else showElpida();
+    if (localChart) {
+      localChartPreference.delete(key);
+      showGmgn();
+    } else {
+      if (localChartPreference.size >= 100) localChartPreference.delete(localChartPreference.values().next().value);
+      localChartPreference.add(key);
+      showElpida();
+    }
   });
   card.refresh = () => localChart?.refresh?.();
-  card.updateMarket = (nextToken, nextSource) => {
-    token = nextToken;
-    if (priceSource !== nextSource && localChart) caption.textContent = nextSource;
-    priceSource = nextSource;
-    localChart?.updateToken(nextToken);
-  };
+  card.updateMarket = (nextToken, nextSource) => { token = nextToken; priceSource = nextSource; };
   if (!/^[a-z0-9-]+-mainnet$/.test(network) || ctx.mode === 'local') {
     showElpida();
   } else {
-    if (preferElpida) showElpida();
-    else stage.append(h('p.tk-chart-loading', { role: 'status' }, 'Loading chart…'));
+    stage.append(h('p.tk-chart-loading', { role: 'status' }, 'Loading chart…'));
     fetch(`/api/public/dex-chart?network=${encodeURIComponent(network)}&token=${encodeURIComponent(token.address)}`, { signal: AbortSignal.timeout(5000) })
       .then(response => response.ok ? response.json() : null)
       .then(source => {
         if (!card.isConnected) return;
-        if (!source?.embed || !/^https:\/\/www\.gmgn\.cc\/kline\//.test(source.embed)) { if (!localChart) showElpida(); return; }
+        if (!source?.embed || !/^https:\/\/www\.gmgn\.cc\/kline\//.test(source.embed)) { showElpida(); return; }
         chartSource = source;
         toggle.hidden = false;
         if (/^https:\/\/gmgn\.ai\/[a-z]+\/token\//.test(source.page)) {
           sourceLink.href = source.page;
           sourceLink.hidden = false;
         }
-        if (!localChart) showGmgn();
+        if (localChartPreference.has(key)) showElpida(); else showGmgn();
       })
-      .catch(() => { if (card.isConnected && !localChart) showElpida(); });
+      .catch(() => { if (card.isConnected) showElpida(); });
   }
   return card;
 }

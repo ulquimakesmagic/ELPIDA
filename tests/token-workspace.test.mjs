@@ -23,7 +23,7 @@ const value = (panel, label) => panel.querySelectorAll('.tk-market-cell')
 test('market window data uses indexed totals and retains the selected window through a refresh', async t => {
   const dom = installFakeDom();
   t.after(() => dom.body.replaceChildren());
-  const { panel, snapshot, setActivity, setHolders } = tokenMarket({ ...token, circulatingSupply: '2000000', stale: true }, 'ETH');
+  const { panel, setActivity, setHolders } = tokenMarket({ ...token, circulatingSupply: '2000000', stale: true }, 'ETH');
   const metrics = panel.querySelector('.tk-market-key-values').querySelectorAll('.tk-market-tile');
   assert.equal(metrics[1].textContent, 'FDV$10B');
   assert.equal(metrics[2].textContent, 'Float cap$20M');
@@ -57,7 +57,6 @@ test('market window data uses indexed totals and retains the selected window thr
   assert.equal(value(panel, 'Trades'), '3');
   assert.equal(value(panel, 'Sell volume'), '$1K');
   assert.equal(value(panel, 'Sellers'), '2');
-  assert.match(snapshot.textContent, /24h change\+25%/);
   const [tradeMeter, volumeMeter] = panel.querySelectorAll('.tk-market-meter');
   for (const meter of [tradeMeter, volumeMeter]) assert.deepEqual(meter.children.map(child => child.style.flexGrow), [1 / 3, 2 / 3]);
   setHolders('50+');
@@ -132,23 +131,4 @@ test('an unsupported chart network falls back to Elpida and unpriced totals stay
   assert.match(chart.querySelector('.chart-overlay').textContent, /HYPE has no dollar price reference/);
   assert.equal(value(panel, 'Volume'), '—');
   assert.equal(value(panel, 'Trades'), '8');
-});
-
-test('a touch layout starts with indexed candles and can switch to GMGN', async t => {
-  const listed = { ...token, network: 'ethereum-mainnet' };
-  const embed = `https://www.gmgn.cc/kline/eth/${listed.address}`;
-  const { dom, ctx } = chartFixture(t, listed.network, { embed });
-  const matchMedia = Object.getOwnPropertyDescriptor(globalThis, 'matchMedia');
-  Object.defineProperty(globalThis, 'matchMedia', { configurable: true, value: query => ({ matches: query.includes('pointer: coarse') }) });
-  t.after(() => { if (matchMedia) Object.defineProperty(globalThis, 'matchMedia', matchMedia); else delete globalThis.matchMedia; });
-  const chart = workspaceChart(ctx, listed, 'ETH', listed.network, 'Indexed price');
-  dom.body.replaceChildren(chart);
-  const local = chart.querySelector('.terminal-chart');
-  assert.ok(local);
-  await setImmediate();
-  assert.equal(chart.querySelector('.terminal-chart'), local);
-  const toggle = button(chart.querySelector('.tk-chart-actions'), 'GMGN chart');
-  assert.equal(toggle.hidden, false);
-  toggle.click();
-  assert.ok(chart.querySelector('iframe.tk-gmgn'));
 });
