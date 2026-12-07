@@ -35,7 +35,7 @@
 .tk-lock { margin: 0; display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
 
 .tk-workspace { container: token-workspace / inline-size; min-width: 0; }
-.tk-layout { display: grid; grid-template-columns: minmax(265px, 21%) minmax(0, 1fr) minmax(272px, 22%); gap: 12px; align-items: start; }
+.tk-layout { display: grid; grid-template-columns: minmax(288px, 26%) minmax(0, 1fr) minmax(272px, 22%); gap: 12px; align-items: start; }
 .tk-overview, .tk-center, .tk-rail { display: grid; gap: 12px; min-width: 0; }
 .tk-rail { position: sticky; top: 14px; }
 .tk-project { min-width: 0; }
@@ -164,7 +164,7 @@
 .tk-rail .curve-strip { background: linear-gradient(180deg, var(--panel-hi), var(--panel-lo)); border: .67px solid var(--line-soft); border-radius: var(--r-card); padding: 16px; }
 
 /* ---------- Phase 7: chart ---------- */
-.chart-stage { position: relative; height: 420px; margin-top: 6px; border-radius: 14px; overflow: hidden; background: linear-gradient(var(--panel-2), transparent 70%); border: .67px solid var(--line-soft); }
+.chart-stage { position: relative; height: var(--tk-chart-height); margin-top: 6px; border-radius: 14px; overflow: hidden; background: linear-gradient(var(--panel-2), transparent 70%); border: .67px solid var(--line-soft); }
 /* The plot always fills the stage; the stage carries the height (older rules sized the plot itself). */
 .price-history .chart-stage > .terminal-chart { position: absolute; inset: 0; height: auto; }
 .chart-overlay { position: absolute; inset: 0; display: grid; place-items: center; z-index: 3; pointer-events: none; }
@@ -196,7 +196,6 @@
 .chart-credit { margin: 6px 2px 0; font-size: 11px; color: var(--muted); opacity: .8; }
 .chart-credit a { color: inherit; }
 @media (max-width: 780px) {
-  .chart-stage { height: 320px; }
   .price-history .chart-toolbar { gap: 6px; }
   /* Phone: the toolbar is two rows at most — basis, markers and style, then the ranges. */
   .chart-menu-label { display: none; }
@@ -351,7 +350,7 @@ a#tv-attr-logo svg { display: block; width: 100%; height: 100%; }
   .price-history .chart-controls { width: auto; flex: 1 1 0; min-width: 0; }
   .price-history .terminal-chart { height: clamp(300px, calc(100vh - 360px), 420px); }
 }
-.tk-pricecard { padding: 16px 18px; }
+.tk-pricecard { --tk-chart-height: clamp(320px, calc(100svh - 320px), 500px); padding: 16px 18px; }
 @media (min-width: 641px) { .price-history .chart-top .tk-live { align-self: flex-start; margin-top: 7px; } }
 .tk-trade-note { margin: 12px 0 0; }
 @media (max-width: 640px) {
@@ -462,7 +461,7 @@ a#tv-attr-logo svg { display: block; width: 100%; height: 100%; }
 .tk-tag-amount { font-variant-numeric: tabular-nums; font-weight: 600; }
 .split-list .btn { justify-self: end; }
 
-/* "Claim fees" beside Share, and the claim page in Rewards (wallet, X and website allocations). */
+/* Claim links in the token Info tab and the claim page in Rewards. */
 .tk-tag-claim { color: var(--accent-text); border-color: var(--accent-line); text-decoration: none; gap: 4px; }
 .tk-tag-claim:hover, .tk-tag-claim:focus-visible { background: var(--accent-tint); }
 .claim-view { max-width: 760px; margin: 0 auto; }
@@ -470,8 +469,9 @@ a#tv-attr-logo svg { display: block; width: 100%; height: 100%; }
 .claim-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
 .claim-steps li { display: flex; gap: 12px; align-items: flex-start; }
 .claim-steps p { margin: 2px 0 0; }
-/* The allocations card under the trade panel: an accent outline so recipients spot it. */
+/* Recipient information follows the market data inside the token panel. */
 .tk-alloc { border-color: var(--accent-line); }
+.tk-summary > .tk-alloc { padding: 13px 14px; border: 0; border-top: 1px solid var(--line); border-radius: 0; box-shadow: none; background: var(--panel-lo); }
 .tk-alloc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .tk-alloc-head .tk-h { display: inline-flex; align-items: center; gap: 6px; }
 /* Blue tick on a verified allocation (X blue, readable on both themes). */
@@ -541,25 +541,17 @@ a#tv-attr-logo svg { display: block; width: 100%; height: 100%; }
 .tk-market-meter { display: flex; gap: 2px; height: 3px; overflow: hidden; border-radius: 4px; }
 .tk-market-meter span { min-width: 0; flex: 0 1 0; background: var(--up); }
 .tk-market-meter span + span { background: var(--down); }
-.tk-market-details { border-top: 1px solid var(--line-soft); }
-.tk-market-details summary { display: flex; min-height: 40px; align-items: center; justify-content: space-between; gap: 8px; padding-inline: 14px; color: var(--ink-2); font: 550 12px/1.2 var(--font-sans); list-style: none; cursor: pointer; }
-.tk-market-details summary::-webkit-details-marker { display: none; }
-.tk-market-details summary:hover { color: var(--accent-text); }
-.tk-market-details summary:focus-visible { outline-offset: -4px; }
-.tk-market-details[open] summary .icon { transform: rotate(180deg); }
-.tk-market-detail-body { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 12px 10px; }
 .tk-chart-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 12px; }
 .tk-chart-header h2 { margin: 0 0 2px; font: 600 15px/1.2 var(--font-sans); }
 .tk-chart-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .tk-chart-actions .tk-pill { cursor: pointer; min-height: 32px; }
 .tk-chart-actions [hidden] { display: none; }
-.tk-gmgn, .tk-chart-loading { display: block; width: 100%; height: clamp(370px, calc(100svh - 260px), 620px); border: 0; border-radius: 10px; background: var(--panel-2); }
+.tk-gmgn, .tk-chart-loading { display: block; width: 100%; height: var(--tk-chart-height); border: 0; border-radius: 10px; background: var(--panel-2); }
 .tk-chart-loading { display: grid; place-items: center; margin: 0; color: var(--muted); font-size: 13px; }
 .tk-chart-stage { min-width: 0; }
 .tk-pricecard .tk-foot { margin: 9px 0 0; }
 @container token-workspace (max-width: 735px) {
-  .tk-pricecard { padding: 12px; }
-  .tk-gmgn, .tk-chart-loading { height: 340px; }
+  .tk-pricecard { --tk-chart-height: 320px; padding: 12px; }
   .tk-chart-actions .tk-pill { min-height: 40px; }
 }
 .tk-pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 12px 20px 4px; }
