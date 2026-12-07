@@ -1,0 +1,44 @@
+{
+  "version": "1.0",
+  "chainId": "8453",
+  "createdAt": 1796631181718,
+  "meta": {
+    "name": "ELPIDA low-cap Base wiring",
+    "description": "Plan d2e352396811a449: connect the hook ($3000 to $30000), set USD pricing, approve USDC, set the guardian. Treasury only (no daily launch cap).",
+    "checksum": "0x08a2d571923bc47df9d20edc75932f9f852cd3ac81561138b636e618b9d9f3b4"
+  },
+  "transactions": [
+    {
+      "to": "0x694631dE465d25A8e7934A030529Dd66f90E5B60",
+      "value": "0",
+      "data": "0x3dfd38730000000000000000000000009b8302870aa075f8fd1196784859adc12f1e68cc",
+      "contractMethod": null,
+      "contractInputsValues": null,
+      "description": "setHook(0x9b8302870aa075f8Fd1196784859ADc12F1E68Cc)"
+    },
+    {
+      "to": "0x694631dE465d25A8e7934A030529Dd66f90E5B60",
+      "value": "0",
+      "data": "0x4d6e402e00000000000000000000000071041dddad3595f9ced3dccfbe3d1f4b0a16bb700000000000000000000000000000000000000000000000000000000000015180000000000000000000000000833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+      "contractMethod": null,
+      "contractInputsValues": null,
+      "description": "configureUsdPricing(0x71041dddad3595F9CEd3DcCFBe3D1F4b0a16Bb70, 86400, 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913)"
+    },
+    {
+      "to": "0x694631dE465d25A8e7934A030529Dd66f90E5B60",
+      "value": "0",
+      "data": "0x56fafe72000000000000000000000000833589fcd6edb6e08f4c7c32d4f71b54bda0291300000000000000000000000000000000000000000000000000000000c6aea156",
+      "contractMethod": null,
+      "contractInputsValues": null,
+      "description": "approveQuote(0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913, 3333333334)"
+    },
+    {
+      "to": "0x694631dE465d25A8e7934A030529Dd66f90E5B60",
+      "value": "0",
+      "data": "0x8a0dac4a000000000000000000000000fc08505efef934c3ff19d82d189f60f28a0255eb",
+      "contractMethod": null,
+      "contractInputsValues": null,
+      "description": "setGuardian(0xfC08505EfEf934c3fF19d82D189f60f28a0255eB)"
+    }
+  ]
+}
