@@ -201,13 +201,6 @@ export function renderToken(ctx, address, { previousPage } = {}) {
     onHolders: rows => drawSafety(rows), onLiveTrade: () => { chart.refresh?.(); document.dispatchEvent(new CustomEvent('elpida:trade', { detail: { token: token.address } })); liveStats(); } });
   const desk=holderTerminal(ctx, token, { onMarket: market.setActivity });
   const trade = tradePanel(ctx, token, { dex, solana });
-  const sideButton = s => h(`button.btn.btn-lg.${s === 'buy' ? 'btn-buy' : 'btn-sell'}`, { type: 'button', on: { click: () => { trade.selectSide?.(s); trade.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' }); } } }, s === 'buy' ? `Buy ${token.symbol}` : 'Sell');
-  const mobileBar = trade.selectSide ? h('div.tk-mobilebar', { role: 'group', 'aria-label': 'Quick trade' }, sideButton('buy'), sideButton('sell')) : null;
-  // Hidden while the trade panel itself is on screen, so the bar never covers the panel's own button.
-  if (mobileBar && typeof IntersectionObserver === 'function') {
-    const seen = new IntersectionObserver(([entry]) => { if (!mobileBar.isConnected && !trade.isConnected) { seen.disconnect(); return; } mobileBar.dataset.hidden = String(entry.isIntersecting); }, { threshold: 0.15 });
-    seen.observe(trade);
-  }
   const project = h('div.tk-project.stack',
     description ? h('section.tk-card.tk-description', h('h2.tk-h', 'Token description'), h('p', description)) : null,
     creatorStrategyCard(ctx, token), v2Allocations ? null : creatorFeesStat, curve, safety);
@@ -219,11 +212,9 @@ export function renderToken(ctx, address, { previousPage } = {}) {
     page.querySelector('.tk-overview').replaceWith(overview);
     page.querySelector('.tk-rail').replaceWith(rail);
     page.querySelector('.tk-records').replaceWith(activity);
-    page.querySelector('.tk-mobilebar')?.remove();
-    if (mobileBar) page.append(mobileBar);
   } else {
     page = h('div.tk-page', { 'data-chart-identity': chartIdentity }, head,
-      h('div.tk-workspace', h('div.tk-layout', overview, h('div.tk-center', chart, activity), rail)), mobileBar);
+      h('div.tk-workspace', h('div.tk-layout', overview, h('div.tk-center', chart, activity), rail)));
   }
   async function loadCreatorFees(){if(!creatorFeesStat.isConnected)return;try{const result=await ctx.api(`creator-fees?network=${encodeURIComponent(token.network??ctx.currentChain())}&token=${encodeURIComponent(token.address)}`);if(!creatorFeesStat.isConnected)return;if(result.status==='ready'){creatorFeesTotal.textContent=result.assets.filter(a=>Number(a.amount)>0).map(a=>`${number(a.amount,6)} ${a.symbol}`).join(' + ')||`0 ${q}`;creatorFeesStat.title=`Lifetime creator fees through indexed block ${result.indexedBlock}, including claimed amounts. Token and quote assets are shown separately.`;}else{creatorFeesTotal.textContent=result.status==='loading'?'Loading…':'Unavailable';}}catch{creatorFeesTotal.textContent='Unavailable';}if(creatorFeesStat.isConnected)setTimeout(loadCreatorFees,15000);}
   queueMicrotask(loadCreatorFees);
@@ -524,7 +515,7 @@ export function tradePanel(ctx, token, { dex, solana }) {
     form,!connected?h('p.hint','Connect your wallet using the button above.'):null,ondoNotice(token, q),
     // EVM V2 tokens show no fee note under the swap (Malik, 20 Nov): the fee and its split are in the header tag and Info.
     isV2Token(token) && !token.solanaV2 ? null : h('p.small.muted.tk-trade-note', token.solanaV2 ? `ELPIDA V2 test on Solana (not audited). Every trade pays this token's ${((token.v2FeeBps ?? token.feeBps ?? 125) / 100).toFixed(2)}% fee, on the curve and ${token.lockedPool ? 'in Elpida\u2019s locked pool' : 'after graduation'} (higher in the first minute, which locks extra liquidity). Each fee is shared: 30% creator, 30% traders' monthly airdrop, 10% flywheel buy-and-burn, 10% holder rewards, 20% treasury.` : isV2Token(token) ? `ELPIDA V2 ${ctx.wallet?.net?.mainnet ? 'mainnet beta' : 'test'} (Uniswap v4, not audited). Every trade pays this token's ${(ownFeeBps(token) / 100).toFixed(2)}% fee, before and after graduation (higher in the first minute, which locks extra liquidity). Each fee is shared: ${v2DeploymentOf(ctx.wallet?.net, token)?.model === 'v2.3-hook' ? "50% traders' monthly airdrop, 30% creator, 20% Elpida" : "30% creator, 30% traders' monthly airdrop, 10% flywheel buy-and-burn, 10% holder rewards, 20% treasury"}. Liquidity is locked from launch.` : isV4Token(token) ? (token.graduated ? 'Model 11 test (Uniswap v4, not audited). Past the milestone: a 1% fee in the pair asset on every trade, split as before. The liquidity has been locked since launch.' : 'Model 11 test (Uniswap v4, not audited). The curve runs inside its v4 pool and the liquidity is locked from launch: there is no graduation step. 1.25% fee (higher in the first minute, which locks extra liquidity), split 50/50.') : token.tax ? `Buy tax ${token.tax.buyBps/100}% / sell tax ${token.tax.sellBps/100}%, fixed at launch. Tax revenue: 30% Elpida / 70% creator allocations. ${token.graduated?'The V2 pool fee is additional; the curve fee has stopped. LP fees compound in locked liquidity. Creator tax claims are paid in this token.':'The 1.25% curve fee remains additional, split 50/50. First-minute protection adds locked liquidity.'}` : token.graduated ? `Trading on ${dex === 'test' ? 'the locked test pool' : dex}. Liquidity is locked permanently. The curve fee has stopped; the DEX pool fee applies.${token.venue === 'PumpSwap' ? ' Pool trading fees pay the creator share and any buyback when they are harvested.' : ''}` : 'Trades on the bonding curve. Each trade pays 1.25%, plus a higher launch-protection fee during the first minute.'));
-  // Lets the phone buy bar open the panel on the right side.
+  // Preserve the selected trade side and currency during background refreshes.
   section.selectCurrency = value => {if(!['native','pair'].includes(value)||submitting)return;settlement=value;setSide(side);};
   section.selectSide = (next,{focus=true}={}) => { if (next !== side) setSide(next); if(focus)amount.focus({ preventScroll: true }); };
   return section;

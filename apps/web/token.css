@@ -4,7 +4,7 @@
 .tk-crumb { display: flex; align-items: center; gap: 8px; font: 500 13px/1 var(--font-sans); color: var(--muted); min-width: 0; }
 .tk-crumb a { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); text-decoration: none; }
 .tk-crumb a:hover { color: var(--ink); }
-.tk-crumb-now { color: var(--ink); font-weight: 600; }
+.tk-crumb-now { color: var(--ink); font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tk-chain { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; }
 .tk-chain span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tk-id { display: flex; gap: 16px; align-items: center; min-width: 0; }
@@ -40,18 +40,24 @@
 .tk-rail { position: sticky; top: 14px; }
 .tk-project { min-width: 0; }
 
-@container token-workspace (max-width: 1099px) {
-  .tk-layout { grid-template-columns: minmax(0, 1fr) minmax(260px, 34%); grid-template-areas: "summary rail" "chart rail" "activity rail" "project rail"; }
-  .tk-overview, .tk-center { display: contents; }
-  .tk-summary { grid-area: summary; }
-  .tk-project { grid-area: project; }
+/* Keep the desktop columns where the chart and order form still have usable widths. */
+@container token-workspace (838px <= width < 1100px) {
+  .tk-layout { grid-template-columns: minmax(216px, 25%) minmax(0, 1fr) minmax(252px, 28%); }
+}
+@container token-workspace (width < 838px) {
+  .tk-layout { grid-template-columns: minmax(220px, 31%) minmax(0, 1fr);
+    grid-template-areas: "overview chart" "overview rail" "overview activity"; }
+  .tk-overview { grid-area: overview; }
+  .tk-center { display: contents; }
   .tk-pricecard { grid-area: chart; }
   .tk-records { grid-area: activity; }
-  .tk-rail { grid-area: rail; }
+  .tk-rail { grid-area: rail; position: static; }
 }
-@container token-workspace (max-width: 735px) {
+@container token-workspace (width < 610px) {
   .tk-layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: "summary" "chart" "rail" "activity" "project"; }
-  .tk-rail { position: static; }
+  .tk-overview { display: contents; }
+  .tk-summary { grid-area: summary; }
+  .tk-project { grid-area: project; }
 }
 
 .tk-card { background: linear-gradient(180deg, var(--panel-hi), var(--panel-lo)); border: .67px solid var(--line-soft); border-radius: var(--r-card); box-shadow: var(--shadow-card); padding: 20px; min-width: 0; }
@@ -263,18 +269,8 @@
 .marker-dev { background: var(--accent); }
 .marker-mine { background: linear-gradient(90deg, var(--up) 50%, var(--down) 50%); }
 
-/* Phone buy bar: sits above the tab bar, only where the trade panel scrolls out of view. */
-.tk-mobilebar { display: none; }
 @media (max-width: 1000px) {
   .tk-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-}
-@media (max-width: 780px) {
-  .tk-page { padding-bottom: 76px; }
-  .tk-mobilebar { display: grid; grid-template-columns: 2fr 1fr; gap: 8px; position: fixed; z-index: 39; left: 50%; transform: translateX(-50%);
-    bottom: calc(104px + env(safe-area-inset-bottom)); width: min(480px, calc(100% - 24px)); padding: 8px; border-radius: 20px;
-    background: var(--topbar-bg); border: .67px solid var(--line); box-shadow: var(--shadow-pop); }
-  .tk-mobilebar .btn { min-height: 46px; }
-  .tk-mobilebar .btn-buy { background: linear-gradient(180deg, var(--accent-hi), var(--accent)); color: var(--accent-ink); border-color: transparent; }
 }
 @media (max-width: 640px) {
   .tk-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
@@ -297,10 +293,6 @@ a#tv-attr-logo { --fill: #D1D4DC; --stroke: #131722; position: absolute; left: 1
 a#tv-attr-logo[data-dark] { --fill: #D1D4DC; --stroke: #131722; }
 [data-theme="light"] a#tv-attr-logo { --fill: #131722; --stroke: #fff; }
 a#tv-attr-logo svg { display: block; width: 100%; height: 100%; }
-.tk-mobilebar[data-hidden="true"] { opacity: 0; pointer-events: none; transform: translate(-50%, 12px); }
-@media (max-width: 780px) { .tk-mobilebar { transition: opacity .18s, transform .18s; } }
-@media (prefers-reduced-motion: reduce) { .tk-mobilebar { transition: none; } }
-
 /* ---------- Compact header: chart and trade panel on first view ---------- */
 /* Desktop token pages drop the shared top bar; the wallet button is mirrored into the breadcrumb row. Phones keep
    the bar, which holds the chain and wallet buttons there. */
@@ -550,9 +542,35 @@ a#tv-attr-logo svg { display: block; width: 100%; height: 100%; }
 .tk-chart-loading { display: grid; place-items: center; margin: 0; color: var(--muted); font-size: 13px; }
 .tk-chart-stage { min-width: 0; }
 .tk-pricecard .tk-foot { margin: 9px 0 0; }
-@container token-workspace (max-width: 735px) {
-  .tk-pricecard { --tk-chart-height: 320px; padding: 12px; }
-  .tk-chart-actions .tk-pill { min-height: 40px; }
+@container token-workspace (width < 1100px) {
+  .tk-pricecard { padding: 12px; }
+  .tk-records-head { padding-inline: 12px; }
+  .tk-tabs { flex-wrap: wrap; gap: 0 14px; }
+  .tk-chart-actions .tk-pill { min-height: 44px; }
+  .tk-rail .swap-heading button { min-width: 44px; min-height: 44px; }
+  .tk-rail .tk-trade :is(.segmented button, .btn-lg) { min-height: 44px; }
+  .tk-rail .tk-trade .trade-meta { white-space: normal; }
+}
+@container token-workspace (width < 838px) {
+  .tk-pricecard { --tk-chart-height: clamp(250px, 45svh, 430px); }
+  .tk-pricecard .chart-seg { flex-wrap: wrap; max-width: 100%; }
+  .tk-pricecard .chart-seg-btn { min-height: 32px; padding-inline: 7px; }
+}
+@container token-workspace (width < 610px) {
+  .tk-market { gap: 6px; padding-inline: 9px; }
+  .tk-market-breakdown { padding-block: 6px; }
+  .tk-profile .copy { min-width: 44px; min-height: 44px; }
+}
+@container token-summary (width < 255px) {
+  .tk-profile { padding-inline: 10px; }
+  .tk-profile .tk-id { gap: 7px; }
+  .tk-profile .tk-id-copy { grid-template-columns: minmax(0, 1fr); }
+  .tk-pair-line { flex-wrap: wrap; gap: 4px; }
+  .tk-market { padding-inline: 8px; }
+  .tk-market-tile { padding-inline: 4px; }
+  .tk-market-tile > span:first-child { white-space: normal; }
+  .tk-market-periods { gap: 2px; padding: 2px; }
+  .tk-market-periods strong { font-size: 11px; }
 }
 .tk-pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 12px 20px 4px; }
 .tk-pager .btn { display: inline-flex; align-items: center; gap: 4px; }
