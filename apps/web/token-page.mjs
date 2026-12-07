@@ -91,7 +91,7 @@ export function renderToken(ctx, address, { previousPage } = {}) {
   // Solana V2 tokens (16 Nov): the same, from the creator vault or the creator wallet (solana-creator-vault-view.mjs).
   const v2Allocations=(token?.deploymentModel==='v2-hook'&&!String(token.network??'').startsWith('solana'))||!!token?.solanaV2;
   const creatorFeesStat=h('section.tk-card.tk-fees',{'aria-label':'Creator fees',title:'Lifetime creator fees, including claimed amounts. LP fees include collected and currently collectible fees. Assets are shown separately.'},h('h2.tk-h','Creator fees'),creatorFeesTotal,h('p.hint','Lifetime total, including amounts already claimed.'),h('a.btn.btn-secondary.btn-sm',{href:'#/rewards'},'Claim fees',icon('arrow-right','icon-sm')));
-  const liquidityNote=isV2Token(token)?`The ${q} actually in the locked pool, paid in by buyers. A new token's pool starts with its tokens and no ${q}; some scanners count the token side too and show about the market cap as liquidity.`:'Actual quote assets in the curve or pool. Virtual reserves are excluded.';
+  const liquidityNote=isV2Token(token)?`Everything locked in the pool at today's price: the ${q} buyers have paid in plus the tokens not yet bought. "Paid in" is the ${q} side alone. A new token's pool starts with its tokens and no ${q}, so at first this is close to the market cap.`:'Actual quote assets in the curve or pool. Virtual reserves are excluded.';
 
   const chartIdentity = `${chainKey}:${token.address}`;
   const sameToken = previousPage?.dataset.chartIdentity === chartIdentity;
@@ -393,10 +393,12 @@ export function tradePanel(ctx, token, { dex, solana }) {
   const slippage = h('select.select#trade-slippage', [['0.1', '0.1%'], ['0.5', '0.5%'], ['1', '1%'], ['3', '3%'], ['5', '5%']].map(([v, l]) => h('option', { value: v, selected: v === '1' }, l)));
   const submit = h('button.btn.btn-block.btn-lg', { type: 'submit', disabled:true });
   const connected=ctx.mode!=='testnet'||!!ctx.wallet?.address;
-  const updateSubmit = () => { submit.disabled = !quoteReady || submitting || !connected; };
+  // Not connected (Malik, 7 December 2026): the swap button connects the wallet instead of a disabled Buy.
+  const updateSubmit = () => { submit.disabled = connected ? (!quoteReady || submitting) : false; };
+  if (!connected) submit.addEventListener('click', event => { event.preventDefault(); document.getElementById('account-button')?.click(); });
   const remainingDisplay = token.remainingBase ?? token.remainingBuy;
   const remaining = !token.complete && !token.graduated && Number(token.remainingBuy) > 0;
-  const remainingHint = h('p.hint.swap-remaining', {title:remaining?`${remainingDisplay} ${q} remains to complete the curve`:''}, remaining ? `Curve remaining: ${compactTradeAmount(remainingDisplay)} ${q}` : '');
+  const remainingHint = h('p.hint.swap-remaining', {title:remaining?`${remainingDisplay} ${q} more buys every token left before graduation`:''}, remaining ? `Left until graduation: ${compactTradeAmount(remainingDisplay)} ${q}` : '');
   const useRemaining = h('button.btn.btn-secondary.btn-sm.curve-limit-action', {type:'button',hidden:true,on:{click:()=>{amount.value=token.remainingBuy;quote();}}}, 'Use remaining amount');
 
   const tabs = h('div.segmented', { role: 'tablist', 'aria-label': 'Trade side' }, ['buy', 'sell'].map(s => h('button', { type: 'button', role: 'tab', 'data-side': s, 'aria-selected': String(s === side), on: { click: () => setSide(s) } }, s === 'buy' ? 'Buy' : 'Sell')));
@@ -414,8 +416,9 @@ export function tradePanel(ctx, token, { dex, solana }) {
     tabs.querySelectorAll('button').forEach(b => { b.setAttribute('aria-selected', String(b.dataset.side === side)); b.tabIndex = b.dataset.side === side ? 0 : -1; });
     form?.querySelector('label[for=trade-amount]')?.replaceChildren('You pay');
     unit.replaceChildren(side==='buy'?picker():chip('$'+token.symbol,true));receiveUnit.replaceChildren(side==='buy'?chip('$'+token.symbol,true):picker());routeLabel.textContent=side==='buy'?`${currency()} → $${token.symbol}`:`$${token.symbol} → ${currency()}`;
-    submit.textContent = `${side === 'buy' ? 'Buy' : 'Sell'} $${token.symbol}`;
-    submit.className = `btn btn-block btn-lg ${side === 'buy' ? 'btn-buy' : 'btn-sell'}`;
+    submit.textContent = connected ? `${side === 'buy' ? 'Buy' : 'Sell'} $${token.symbol}` : 'Connect wallet';
+    submit.type = connected ? 'submit' : 'button';
+    submit.className = `btn btn-block btn-lg ${!connected ? 'btn-accent' : side === 'buy' ? 'btn-buy' : 'btn-sell'}`;
     amount.value = ''; out.textContent = '0.00'; fee.textContent = '—'; minOut.textContent = '—'; feeNote.textContent = ''; error.textContent = '';
     const qb=routed()?`${number(ctx.state.nativeBalance??0,6)} ${native}`:quoteBalance();
     balance.textContent = side === 'buy' ? (qb ? `Available: ${qb}` : '') : `Available: ${number(token.balance, 4)} $${token.symbol}`;
@@ -442,7 +445,7 @@ export function tradePanel(ctx, token, { dex, solana }) {
         if (!routed() && side === 'buy' && remaining && exceedsRemaining(amount.value, token.remainingBuy)) amount.value = token.remainingBuy;
       }
       quote();
-    } } }, value === 'curve' ? 'Complete curve' : String(value).startsWith('quick:') ? String(value).slice(6) : value === 100 ? 'Max' : `${value}%`)));
+    } } }, value === 'curve' ? 'Buy all remaining' : String(value).startsWith('quick:') ? String(value).slice(6) : value === 100 ? 'Max' : `${value}%`)));
   }
   function quote() {
     nativeQuote=null; const value = amount.value, rev = ++revision; clearTimeout(timer); error.textContent = '';
@@ -513,7 +516,7 @@ export function tradePanel(ctx, token, { dex, solana }) {
   setSide('buy');
   tickFeeWindow();
   const section = h('section.panel.trade-panel.tk-trade', { 'aria-labelledby': 'trade-title' }, h('div.swap-heading',h('h2#trade-title','Swap'),h('button.icon-btn',{type:'button','aria-label':'Toggle slippage settings',on:{click:()=>{const d=form.querySelector('.trade-settings');d.open=!d.open;}}},icon('sliders-horizontal','icon-sm'))),
-    form,!connected?h('p.hint','Connect your wallet using the button above.'):null,ondoNotice(token, q),
+    form,ondoNotice(token, q),
     // EVM V2 tokens show no fee note under the swap (Malik, 20 Nov): the fee and its split are in the header tag and Info.
     isV2Token(token) && !token.solanaV2 ? null : h('p.small.muted.tk-trade-note', token.solanaV2 ? `ELPIDA V2 test on Solana (not audited). Every trade pays this token's ${((token.v2FeeBps ?? token.feeBps ?? 125) / 100).toFixed(2)}% fee, on the curve and ${token.lockedPool ? 'in Elpida\u2019s locked pool' : 'after graduation'} (higher in the first minute, which locks extra liquidity). Each fee is shared: 30% creator, 30% traders' monthly airdrop, 10% flywheel buy-and-burn, 10% holder rewards, 20% treasury.` : isV2Token(token) ? `ELPIDA V2 ${ctx.wallet?.net?.mainnet ? 'mainnet beta' : 'test'} (Uniswap v4, not audited). Every trade pays this token's ${(ownFeeBps(token) / 100).toFixed(2)}% fee, before and after graduation (higher in the first minute, which locks extra liquidity). Each fee is shared: ${v2DeploymentOf(ctx.wallet?.net, token)?.model === 'v2.3-hook' ? "50% traders' monthly airdrop, 30% creator, 20% Elpida" : "30% creator, 30% traders' monthly airdrop, 10% flywheel buy-and-burn, 10% holder rewards, 20% treasury"}. Liquidity is locked from launch.` : isV4Token(token) ? (token.graduated ? 'Model 11 test (Uniswap v4, not audited). Past the milestone: a 1% fee in the pair asset on every trade, split as before. The liquidity has been locked since launch.' : 'Model 11 test (Uniswap v4, not audited). The curve runs inside its v4 pool and the liquidity is locked from launch: there is no graduation step. 1.25% fee (higher in the first minute, which locks extra liquidity), split 50/50.') : token.tax ? `Buy tax ${token.tax.buyBps/100}% / sell tax ${token.tax.sellBps/100}%, fixed at launch. Tax revenue: 30% Elpida / 70% creator allocations. ${token.graduated?'The V2 pool fee is additional; the curve fee has stopped. LP fees compound in locked liquidity. Creator tax claims are paid in this token.':'The 1.25% curve fee remains additional, split 50/50. First-minute protection adds locked liquidity.'}` : token.graduated ? `Trading on ${dex === 'test' ? 'the locked test pool' : dex}. Liquidity is locked permanently. The curve fee has stopped; the DEX pool fee applies.${token.venue === 'PumpSwap' ? ' Pool trading fees pay the creator share and any buyback when they are harvested.' : ''}` : 'Trades on the bonding curve. Each trade pays 1.25%, plus a higher launch-protection fee during the first minute.'));
   // Preserve the selected trade side and currency during background refreshes.

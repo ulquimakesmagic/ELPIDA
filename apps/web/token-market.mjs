@@ -6,6 +6,9 @@ const WALLET_COUNT_SOURCE = 'Distinct accounts recorded by the indexer. Pool rec
 
 export function tokenMarket(token, quote, { priceSource, liquidityNote, previous } = {}) {
   const price = pricing(token), floatCap = price.price * price.circulating;
+  // A V2 pool holds the pair asset buyers paid in plus the token supply not yet bought; both are locked for good.
+  const poolTokens = Number(token.poolTokens ?? 0) > 0 && Number.isFinite(price.price) ? Number(token.poolTokens) : 0;
+  const poolValue = token.reserve == null ? null : Number(token.reserve) + poolTokens * price.price;
   const metric = (label, value, title) => h('div.tk-market-tile', { title }, h('span', label), value);
   const holders = h('strong', '—');
   const summary = h('div.tk-market-activity', { 'aria-live': 'polite' });
@@ -18,8 +21,10 @@ export function tokenMarket(token, quote, { priceSource, liquidityNote, previous
       metric('Price USD', odometer(fmtPrice(token), 'tk-price-value'), priceSource),
       metric(`Price ${quote}`, h('strong.tk-price-value', formatPrice(price.price, '')), 'Spot price in the trading pair')),
     h('div.tk-market-key-values',
-      metric('Liquidity', h('strong.tk-market-liquidity', token.reserve == null ? '—' : fmtValue(token.reserve, token),
-        token.liquidityLocked === true ? h('span', { role: 'img', 'aria-label': 'Liquidity locked', title: 'Liquidity locked' }, icon('lock', 'icon-xs')) : null), liquidityNote),
+      metric('Liquidity', h('strong.tk-market-liquidity', poolValue === null ? '—' : fmtValue(poolValue, token),
+        token.liquidityLocked === true ? h('span', { role: 'img', 'aria-label': 'Liquidity locked', title: 'Liquidity locked' }, icon('lock', 'icon-xs')) : null,
+        // The whole locked pool at today's price (Malik, 7 December 2026), and under it what buyers have actually paid in.
+        poolTokens > 0 && token.reserve != null ? h('small.tk-market-paid', `${fmtValue(token.reserve, token)} paid in`) : null), liquidityNote),
       metric('FDV', h('strong', Number.isFinite(price.fdv) ? fmtValue(price.fdv, token) : '—'), 'Price × total supply'),
       metric('Float cap', h('strong', Number.isFinite(floatCap) ? fmtValue(floatCap, token) : '—'),
         'Price × indexed circulating supply, excluding curve or pool inventory and known dead balances')),

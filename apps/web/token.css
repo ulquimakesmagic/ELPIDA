@@ -514,6 +514,8 @@ a#tv-attr-logo svg { display: block; width: 100%; height: 100%; }
 .tk-market-prices .tk-market-tile:first-child .tk-price-value { color: var(--accent-text); }
 .tk-market-liquidity { display: flex; align-items: center; gap: 3px; }
 .tk-market-liquidity .icon { color: var(--accent-text); }
+.tk-market-liquidity { flex-wrap: wrap; }
+.tk-market-paid { flex-basis: 100%; font-size: 11px; font-weight: 500; color: var(--muted); }
 .tk-market-periods { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; padding: 3px; border-radius: 10px; background: var(--panel-lo); }
 .tk-market-periods button { display: grid; gap: 3px; align-content: center; min-width: 0; min-height: 44px; padding: 3px 2px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--ink); cursor: pointer; font: 600 11px/1.2 var(--font-sans); text-align: center; }
 .tk-market-periods button > span { color: var(--muted); }
