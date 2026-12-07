@@ -138,8 +138,8 @@ test('the swap button connects the wallet when none is connected, and the curve 
   assert.match(src, /submit\.textContent = connected \? `\$\{side === 'buy' \? 'Buy' : 'Sell'\} \$\$\{token\.symbol\}` : 'Connect wallet';/);
   assert.match(src, /if \(!connected\) submit\.addEventListener\('click', event => \{ event\.preventDefault\(\); document\.getElementById\('account-button'\)\?\.click\(\); \}\);/);
   assert.doesNotMatch(src, /Connect your wallet using the button above/);
-  assert.match(src, /Left until graduation: /); assert.match(src, /'Complete curve'/);
-  assert.doesNotMatch(src, /Curve remaining: |'Buy all remaining'/);
+  assert.match(src, /Curve remaining: /); assert.match(src, /'Complete curve'/);
+  assert.doesNotMatch(src, /Left until graduation|'Buy all remaining'/);
 });
 
 test('Float cap hides without a circulating figure', t => {
@@ -149,7 +149,7 @@ test('Float cap hides without a circulating figure', t => {
   assert.equal(panel.querySelector('.tk-market-key-values').querySelectorAll('.tk-market-tile').length, 2);
 });
 
-test('the swap shows where a V2 token graduates, from its own launchpad terms (7 December 2026)', async () => {
+test('the market panel shows where a V2 token graduates, from its own launchpad terms (7 December 2026)', async () => {
   await import('./helpers/browser-modules.mjs');
   const { graduationCap } = await import('../apps/web/token-page.mjs');
   const low = { factory: '0x84B5af2d2fa874833838Ad0BF7bAEaDA075A129A', hook: '0x00000000000000000000000000000000000000aa', model: 'lowcap-hook',
@@ -162,7 +162,8 @@ test('the swap shows where a V2 token graduates, from its own launchpad terms (7
   assert.equal(graduationCap(ctx, { ...v2, graduated: true }), null);
   assert.equal(graduationCap(ctx, { ...v2, factory: '0x0000000000000000000000000000000000000001' }), null);
   const src = (await import('node:fs')).readFileSync(new URL('../apps/web/token-page.mjs', import.meta.url), 'utf8');
-  assert.match(src, /`Market cap \$\$\{compact\(capUsd\)\} · graduates at \$\{grad\.label\}`/);
+  assert.doesNotMatch(src, /graduates at \$\{grad\.label\}|swap-graduation/, 'not in the swap');
+  assert.match(src, /graduation: graduationCap\(ctx, token\)\?\.label \?\? null/);
 });
 
 test('Liquidity is the pair asset in the pool, and the Uniswap v4 pool counts as a holder (7 December 2026)', async t => {
@@ -175,4 +176,12 @@ test('Liquidity is the pair asset in the pool, and the Uniswap v4 pool counts as
   assert.match(src, /const holderCount=rows=>walletHolders\(rows,token\)\.length\+\(poolRow\(\)\?1:0\);/);
   assert.match(src, /const listed=withPool\(fetched\),nav=pager\(listed\.length,'holders'\)/);
   assert.doesNotMatch(src, /walletHolders\(fetched,token\)\.length/);
+});
+
+test('the market panel has a Graduates at row only when the launchpad is known', t => {
+  const dom = installFakeDom();
+  t.after(() => dom.body.replaceChildren());
+  const row = tokenMarket(token, 'ETH', { graduation: '$100K' }).panel.querySelector('.tk-market-graduation');
+  assert.equal(row.textContent, 'Graduates at$100K market cap');
+  assert.equal(tokenMarket(token, 'ETH').panel.querySelector('.tk-market-graduation'), null);
 });

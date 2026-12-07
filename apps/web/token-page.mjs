@@ -5,7 +5,7 @@ import { snipeLabel } from '/curve-model.mjs';
 import { assetIcon, chainIcon, pairAssetIcon } from './chain-ui.mjs';
 // Token detail page: market figures with plain definitions, bonding-curve progress, trade panel,
 // graduation actions, creator-fee summary and technical details.
-import { h, icon, short, number, compact, avatar, tokenBanner, fmtValue, progressOf, lifecycle, copyButton, errorText, toast, usdRate, formatPrice, bar, pricing } from './ui.mjs';
+import { h, icon, short, number, compact, avatar, tokenBanner, fmtValue, progressOf, lifecycle, copyButton, errorText, toast, usdRate, formatPrice, bar } from './ui.mjs';
 import { withWalletTimeout, walletErrorText } from './wallet.mjs';
 import { compactTradeAmount, exceedsRemaining } from './amounts.mjs';
 import { workspaceChart } from './token-workspace-chart.mjs';
@@ -96,7 +96,7 @@ export function renderToken(ctx, address, { previousPage } = {}) {
 
   const chartIdentity = `${chainKey}:${token.address}`;
   const sameToken = previousPage?.dataset.chartIdentity === chartIdentity;
-  const market = tokenMarket(token, q, { priceSource, liquidityNote, previous: sameToken ? previousPage.querySelector('.tk-market') : null });
+  const market = tokenMarket(token, q, { priceSource, liquidityNote, graduation: graduationCap(ctx, token)?.label ?? null, previous: sameToken ? previousPage.querySelector('.tk-market') : null });
   // The desktop top bar is hidden on token pages (token.css) so the chart fits on first view; its wallet button is
   // mirrored here. The mirror only forwards clicks, so connect and account settings behave exactly as in the bar.
   const accountButton = document.getElementById('account-button'), accountLabel = document.getElementById('account-label');
@@ -415,10 +415,7 @@ export function tradePanel(ctx, token, { dex, solana }) {
   if (!connected) submit.addEventListener('click', event => { event.preventDefault(); document.getElementById('account-button')?.click(); });
   const remainingDisplay = token.remainingBase ?? token.remainingBuy;
   const remaining = !token.complete && !token.graduated && Number(token.remainingBuy) > 0;
-  const remainingHint = h('p.hint.swap-remaining', {title:remaining?`${remainingDisplay} ${q} more buys every token left before graduation`:''}, remaining ? `Left until graduation: ${compactTradeAmount(remainingDisplay)} ${q}` : '');
-  // One line on how far the token is from graduating, by market cap (Malik, 7 December 2026).
-  const grad = graduationCap(ctx, token), capUsd = usdRate(token) === null ? null : pricing(token).marketCap * usdRate(token);
-  const graduationLine = grad && capUsd !== null ? h('p.hint.swap-graduation', `Market cap $${compact(capUsd)} · graduates at ${grad.label}`) : null;
+  const remainingHint = h('p.hint.swap-remaining', {title:remaining?`${remainingDisplay} ${q} remains to complete the curve`:''}, remaining ? `Curve remaining: ${compactTradeAmount(remainingDisplay)} ${q}` : '');
   const useRemaining = h('button.btn.btn-secondary.btn-sm.curve-limit-action', {type:'button',hidden:true,on:{click:()=>{amount.value=token.remainingBuy;quote();}}}, 'Use remaining amount');
 
   const tabs = h('div.segmented', { role: 'tablist', 'aria-label': 'Trade side' }, ['buy', 'sell'].map(s => h('button', { type: 'button', role: 'tab', 'data-side': s, 'aria-selected': String(s === side), on: { click: () => setSide(s) } }, s === 'buy' ? 'Buy' : 'Sell')));
@@ -517,7 +514,7 @@ export function tradePanel(ctx, token, { dex, solana }) {
   } } },
     tabs,
     h('div.pay-box',h('div.swap-card-top',h('label',{for:'trade-amount'},'You pay'),balance),h('div.pay-input',amount,unit),shortcuts),
-    h('div.swap-direction',icon('chevron-down','icon-sm')),h('div.receive',h('div.swap-card-top',h('span','You receive'),h('span','Estimated')),h('div.swap-receive-row',out,receiveUnit)),routeLabel,graduationLine,remainingHint,useRemaining,
+    h('div.swap-direction',icon('chevron-down','icon-sm')),h('div.receive',h('div.swap-card-top',h('span','You receive'),h('span','Estimated')),h('div.swap-receive-row',out,receiveUnit)),routeLabel,remainingHint,useRemaining,
     h('div.trade-meta', h('span', 'Trading fee'), fee),
     h('div.trade-meta', h('span', 'Minimum received'), minOut),
     h('details.trade-settings', h('summary', icon('sliders-horizontal', 'icon-sm'), 'Slippage settings'), h('div.trade-meta', h('label', { for: 'trade-slippage' }, 'Slippage tolerance'), slippage)),

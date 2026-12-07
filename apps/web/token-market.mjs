@@ -4,7 +4,7 @@ import { odometer } from './odometer.mjs';
 const WINDOWS = [['5m', '5 minutes'], ['1h', '1 hour'], ['6h', '6 hours'], ['24h', '24 hours']];
 const WALLET_COUNT_SOURCE = 'Distinct accounts recorded by the indexer. Pool recipients can be routers.';
 
-export function tokenMarket(token, quote, { priceSource, liquidityNote, previous } = {}) {
+export function tokenMarket(token, quote, { priceSource, liquidityNote, graduation = null, previous } = {}) {
   const price = pricing(token), floatCap = price.price * price.circulating;
   const metric = (label, value, title) => h('div.tk-market-tile', { title }, h('span', label), value);
   const holders = h('strong', '—');
@@ -26,7 +26,9 @@ export function tokenMarket(token, quote, { priceSource, liquidityNote, previous
       Number.isFinite(floatCap) && floatCap > 0 ? metric('Float cap', h('strong', fmtValue(floatCap, token)),
         'Price × indexed circulating supply, excluding curve or pool inventory and known dead balances') : null),
     periods, summary,
-    h('div.tk-market-holders', h('span', 'Holders'), holders));
+    h('div.tk-market-holders', h('span', 'Holders'), holders),
+    // Where the token graduates, by market cap, from its launchpad's terms (moved here from the swap, 7 December 2026).
+    graduation ? h('div.tk-market-holders.tk-market-graduation', { title: 'Market cap at which the curve completes and the token graduates' }, h('span', 'Graduates at'), h('strong', `${graduation} market cap`)) : null);
 
   for (const [key, label] of WINDOWS) {
     const change = h('strong');
