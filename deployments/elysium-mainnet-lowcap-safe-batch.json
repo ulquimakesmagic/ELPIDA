@@ -1,0 +1,44 @@
+{
+  "version": "1.0",
+  "chainId": "99901",
+  "createdAt": 1796642958562,
+  "meta": {
+    "name": "ELPIDA low-cap Elysium wiring",
+    "description": "Plan 84b07c8a2578fd77: connect the hook ($3000 to $30000), set USD pricing, approve USDC, set the guardian. Treasury only (no daily launch cap).",
+    "checksum": "0x0436818052222db715305d4d98b3cfde5de608ec6ed17c0ea933a3302385eb88"
+  },
+  "transactions": [
+    {
+      "to": "0x942b76041a3D603c14Dae1799834B42222Bd0b8E",
+      "value": "0",
+      "data": "0x3dfd3873000000000000000000000000c8f68119f2ad91947ab8f2ca15c9559c7804a8cc",
+      "contractMethod": null,
+      "contractInputsValues": null,
+      "description": "setHook(0xc8F68119F2ad91947AB8f2cA15c9559c7804A8cc)"
+    },
+    {
+      "to": "0x942b76041a3D603c14Dae1799834B42222Bd0b8E",
+      "value": "0",
+      "data": "0x4d6e402e00000000000000000000000029f0d2a8f2dd5b2df872222f10be35d6b27afd710000000000000000000000000000000000000000000000000000000000015180000000000000000000000000b47c4c8f73f009cc0c0d3f92b388d13e293f0b65",
+      "contractMethod": null,
+      "contractInputsValues": null,
+      "description": "configureUsdPricing(0x29f0D2A8F2DD5B2dF872222f10bE35D6B27aFD71, 86400, 0xb47c4C8F73F009CC0C0d3f92B388d13E293F0B65)"
+    },
+    {
+      "to": "0x942b76041a3D603c14Dae1799834B42222Bd0b8E",
+      "value": "0",
+      "data": "0x56fafe72000000000000000000000000b47c4c8f73f009cc0c0d3f92b388d13e293f0b6500000000000000000000000000000000000000000000000000000000c6aea156",
+      "contractMethod": null,
+      "contractInputsValues": null,
+      "description": "approveQuote(0xb47c4C8F73F009CC0C0d3f92B388d13E293F0B65, 3333333334)"
+    },
+    {
+      "to": "0x942b76041a3D603c14Dae1799834B42222Bd0b8E",
+      "value": "0",
+      "data": "0x8a0dac4a000000000000000000000000ab2d14a5860f8a1f87981edc0d79b7ff5d586eab",
+      "contractMethod": null,
+      "contractInputsValues": null,
+      "description": "setGuardian(0xAb2D14A5860F8A1f87981Edc0D79B7ff5D586eAB)"
+    }
+  ]
+}
