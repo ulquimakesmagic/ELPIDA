@@ -20,7 +20,7 @@ test('Model 10 is gone from the launch page: V2 is the only model, and its first
   assert.match(flow, /if \(v2Missing\(\)\) \{ error\.textContent = `ELPIDA V2 is not on/, 'a network without V2 cannot launch');
   assert.doesNotMatch(flow, /draft\.launchModel === 'v20' && v2Offered\(\)\) &&/, 'native first buy is offered for V2');
   assert.match(flow, /firstBuyConversionQuote\(\{ quoteAsset: selectedAsset\(\)\.address \?\? selectedAsset\(\)\.id, nativeAmount: draft\.nativeBuy, v2: v2Chosen\(\) \}\)/);
-  assert.match(flow, /if \(v2Chosen\(\)\) \{ body\.model = V2_MODEL; body\.feeBps = draft\.feeBps \?\? V2\.defaultFeeBps; delete body\.tax; \}/, 'the native first buy is sent with a V2 launch');
+  assert.match(flow, /if \(v2Chosen\(\)\) \{ body\.model = V2_MODEL; body\.feeBps = draft\.feeBps \?\? V2\.defaultFeeBps; delete body\.tax; if \(!solana\(\)\) \{ body\.tier = tierId\(\);/, 'the native first buy is sent with a V2 launch, with its starting market cap');
 });
 
 test('the success screen describes a Model 11 launch as a Uniswap v4 pool, not a bonding curve', () => {

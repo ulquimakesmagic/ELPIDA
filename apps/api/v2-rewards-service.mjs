@@ -5,7 +5,7 @@ import { JsonRpcProvider, ZeroAddress, Contract } from 'ethers';
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { V2RewardsIndexer, rewardsSyncError, toJson } from '../../packages/indexer/v2-rewards.mjs';
-import { feeSplitOf } from '../../packages/core/v2-economics.mjs';
+import { feeSplitOf, v2Launchpads, v2LaunchpadKey } from '../../packages/core/v2-economics.mjs';
 import { usdOracles } from '../../packages/core/usd-oracles.mjs';
 import { payoutStable } from '../../packages/core/payout-stable.mjs';
 import { testPairReference } from '../../packages/core/pairs.mjs';
@@ -39,8 +39,8 @@ export class V2RewardsService {
     this.log = log; this.entries = []; this.oracles = oracles; this.dataDir = dataDir;
     // One entry per launchpad (23 November 2026): the current one and any earlier one (`v2.previous`) of the network.
     // The V2.0 entry keeps the network's key (its saved snapshot resumes); a V2.3 entry is "<network>-v23".
-    for (const net of networks.filter(n => n.v2?.shared?.hook)) for (const d of [net.v2.shared, ...(net.v2.previous ?? [])].filter(x => x?.hook)) {
-      const entryKey = d.model === 'v2.3-hook' ? `${net.key}-v23` : net.key, older = d !== net.v2.shared;
+    for (const net of networks.filter(n => n.v2?.shared?.hook)) for (const d of v2Launchpads(net).filter(x => x?.hook)) {
+      const entryKey = v2LaunchpadKey(net, d), older = d !== net.v2.shared && d !== net.v2.lowcap;
       // Every configured RPC, in order: a node that keeps failing (pruned history after a restart re-sync, rate limits)
       // is swapped for the next one, as the trading indexer does (Malik, 11 Nov: Sepolia's vaults read $0 after a deploy).
       const rpcs = [...new Set([...configuredIndexRpcUrls(net, env), ...(net.mainnet ? serverRpcUrls(net, env) : []), net.rpcUrl, ...(net.rpcFallbacks ?? [])].filter(Boolean))], provider = providerFactory(rpcs[0]);

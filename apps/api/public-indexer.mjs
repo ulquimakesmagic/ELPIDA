@@ -62,7 +62,9 @@ export class PublicIndexer {
       const override=process.env['ELPIDA_RPC_'+net.chainId],list=indexRpcs.length?indexRpcs:override?serverRpcUrls(net,process.env):[net.rpcUrl,...(net.rpcFallbacks??[])];
       this.rpcs.set(net.key,{list,index:0,failures:0});
       const provider=providerFactory(list[0],net);
-      if(!net.shared?.factory){this.entries.set(net.key,openV2Entry({net,provider,dataDir}));this.legacy.set(net.key,(net.v2.previous??[]).filter(d=>d?.factory).map(deployment=>openV2Entry({net,provider,dataDir,deployment,legacy:true})));continue;}
+      if(!net.shared?.factory){this.entries.set(net.key,openV2Entry({net,provider,dataDir}));
+        // The low-cap launchpad (7 Dec 2026) is a second, current launchpad of the network: its own index and database, listed beside V2.3's, not legacy.
+        this.legacy.set(net.key,[...(net.v2.lowcap?.factory?[openV2Entry({net,provider,dataDir,deployment:net.v2.lowcap})]:[]),...(net.v2.previous??[]).filter(d=>d?.factory).map(deployment=>openV2Entry({net,provider,dataDir,deployment,legacy:true}))]);continue;}
       this.entries.set(net.key,openEntry({net,deployment:net.shared,provider,contracts,dataDir}));
       // Earlier team factories on the same network stay indexed, so their tokens remain listed and tradable.
       // ELPIDA_INDEX_LEGACY=false (Malik, 19 Nov: trim the testnet) skips these retired factories: their databases are
@@ -230,7 +232,7 @@ function openV4Entry({net,provider,dataDir}){
 // 2026: the V2.0 launchpad once V2.3 takes new launches). `launchpad` keeps its own model ('v2-hook' or 'v2.3-hook').
 function openV2Entry({net,provider,dataDir,deployment:d=net.v2.shared,legacy=false}){
   const deployment={...d,model:V2_MODEL,launchpad:d.model??'v2-hook'},factory=deployment.factory.toLowerCase();
-  const index=new V2Indexer({provider,factory:deployment.factory,hook:deployment.hook,poolManager:net.v4.poolManager,router:deployment.router??null,path:join(dataDir,`public-v2-${net.chainId}-${factory}.sqlite`),chainId:net.chainId,fromBlock:deployment.block,confirmations:EVM_CONFIRMATIONS,nativeSymbol:net.nativeCurrency.symbol,batchSize:net.key==='elysium-mainnet'?2000:100,fullRefreshMs:60000});
+  const index=new V2Indexer({provider,launchpad:deployment.launchpad,factory:deployment.factory,hook:deployment.hook,poolManager:net.v4.poolManager,router:deployment.router??null,path:join(dataDir,`public-v2-${net.chainId}-${factory}.sqlite`),chainId:net.chainId,fromBlock:deployment.block,confirmations:EVM_CONFIRMATIONS,nativeSymbol:net.nativeCurrency.symbol,batchSize:net.key==='elysium-mainnet'?2000:100,fullRefreshMs:60000});
   const metadataPath=join(dataDir,`public-metadata-${net.chainId}-${factory}.json`);
   const metadata=new Map(existsSync(metadataPath)?Object.entries(JSON.parse(readFileSync(metadataPath,'utf8'))):[]);
   return {net,deployment,legacy,v4:true,v2:true,index,provider,metadata,metadataPath,validated:false,error:null,lastSuccess:null};

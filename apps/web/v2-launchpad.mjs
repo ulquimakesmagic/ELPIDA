@@ -5,8 +5,8 @@
 import { Contract, ContractFactory, AbiCoder, Interface, concat, getAddress, parseUnits, formatUnits, isAddress, ZeroAddress, id as keccakText } from '/vendor/ethers.js';
 import { swapCalldata } from '/dex-router.mjs';
 import { quoteNativePairConversion } from './usdc-conversion.mjs';
-import { V2, V2_MODEL, V2_FEE_SPLIT, feeSplitOf, V2_PROPOSED_MIN_FEE_BPS, V2_TESTNET_START_FDV_USD_E6, maxFirstBuyGross, firstBuyCapTokens, virtualToken, splitFee, feeOn } from '/v2-economics.mjs';
-import { v4Available, v4PoolManager, v2Deployment, v2DeploymentFor, saveV2Deployment, mineHookSalt, hasCode, walletCaughtUp, V4_ROUTER_ABI } from './v4-launchpad.mjs';
+import { V2, V2_MODEL, V2_FEE_SPLIT, feeSplitOf, V2_PROPOSED_MIN_FEE_BPS, V2_TESTNET_START_FDV_USD_E6, maxFirstBuyGross, firstBuyCapTokens, virtualToken, splitFee, feeOn, modelVersionOf } from '/v2-economics.mjs';
+import { v4Available, v4PoolManager, v2Deployment, v2LaunchDeployment, v2DeploymentFor, saveV2Deployment, mineHookSalt, hasCode, walletCaughtUp, V4_ROUTER_ABI } from './v4-launchpad.mjs';
 import { normalizeMetadata } from './metadata.mjs';
 import { checkStockList, stockApprovalGroups } from '/stock-list.mjs';
 import { safeBatch } from './safe-batch.mjs';
@@ -296,7 +296,25 @@ export async function loadV2Pairs(w) {
   try { w.v2NativeVq = Number(formatUnits(await factory.nativeVirtualQuote(), 18)); } catch { w.v2NativeVq = null; }
   await Promise.all(out.map(async a => { try { a.v2Vq = Number(formatUnits(await v2VirtualQuote(factory, a.address), a.decimals)); } catch { a.v2Vq = null; } }));
   w.approvedQuotes = out;
+  w.lowcapPairs = await loadLowCapPairs(w);
   return out;
+}
+
+/**
+ * The low-cap launchpad's pairs (7 December 2026): the native coin and, when its factory approves it, USDC. Stock pairs
+ * launch from the $20K start for now. Null when the network has no low-cap launchpad or its factory cannot be read.
+ */
+export async function loadLowCapPairs(w) {
+  const d = v2LaunchDeployment(w.net, 'lowcap'); if (!d) return null;
+  try {
+    const factory = new Contract(d.factory, V2_FACTORY_ABI, w.provider), usdc = w.net.usd?.usdc ?? w.oracle?.usdc, quotes = [];
+    if (usdc && usdc !== ZeroAddress && isAddress(usdc) && (await factory.approvedQuotes(usdc)) > 0n) {
+      const decimals = Number(w.net.payoutStable?.decimals ?? 6);
+      quotes.push({ id: usdc, address: usdc, kind: 'usdc', symbol: w.net.payoutStable?.symbol ?? 'USDC', name: 'USD Coin', decimals, v2Vq: Number(formatUnits(await v2VirtualQuote(factory, usdc), decimals)) });
+    }
+    const [vq, fee] = await Promise.all([factory.nativeVirtualQuote(), factory.launchFee()]);
+    return { quotes, nativeVq: Number(formatUnits(vq, 18)), launchFee: formatUnits(fee, 18).replace(/\.0$/, '') };
+  } catch { return null; }
 }
 
 /** The network's test stocks (approved on its Model 10 launchpad) and whether each is a V2 pair yet. */
@@ -379,9 +397,15 @@ export function splitPreview(amount, feeBps, decimals = 18, split = V2_FEE_SPLIT
   return { fee: formatUnits(fee, decimals), parts: Object.keys(split).map(k => ({ key: k, bps: split[k], amount: formatUnits(fee * BigInt(split[k]) / 10_000n, decimals) })) };
 }
 
+/** A launchpad's curve for the launch maths: its virtual token and launch fee in dollars. Low-cap launchpads carry theirs in `terms`; V2.3's are the constants. */
+export function launchCurve(d) {
+  return d?.terms ? { vT: BigInt(d.terms.virtualToken), feeUsd: Number(d.terms.launchFeeUsd) } : { vT: virtualToken(), feeUsd: Number(V2.launchFeeUsdE6 / 1_000_000n) };
+}
+
 /** The launch form's numbers: the minimum fee, the largest first buy within 3% of supply, and the launch fee. */
-export async function v2LaunchTerms(w, { pair = 'native', feeBps = V2.defaultFeeBps, quoteAsset } = {}) {
-  const d = v2Deployment(w.net); if (!d) throw new Error('No V2 launchpad on this network.');
+export async function v2LaunchTerms(w, { pair = 'native', feeBps = V2.defaultFeeBps, quoteAsset, tier = 'standard' } = {}) {
+  const d = v2LaunchDeployment(w.net, tier); if (!d) throw new Error('No V2 launchpad on this network.');
+  const vT = launchCurve(d).vT;
   const factory = new Contract(d.factory, V2_FACTORY_ABI, w.provider), hook = new Contract(d.hook, HOOK_ABI, w.provider);
   const asset = pair === 'usdc' ? await factory.feeUsdc() : pair === 'xstock' ? launchStock(w, quoteAsset)?.address : ZeroAddress;
   if (!asset) throw new Error('Choose a stock approved for V2.');
@@ -389,22 +413,24 @@ export async function v2LaunchTerms(w, { pair = 'native', feeBps = V2.defaultFee
   const [vQ, minFee, launchFee] = await Promise.all([v2VirtualQuote(factory, asset), hook.minFeeBps(), factory.launchFee()]);
   if (vQ === 0n) throw new Error('This pair is not approved for V2.');
   return { minFeeBps: Number(minFee), maxFeeBps: V2.maxFeeBps, defaultFeeBps: V2.defaultFeeBps, decimals,
-    maxFirstBuy: formatUnits(maxFirstBuyGross({ feeBps, vQ }), decimals), firstBuyCapTokens: formatUnits(firstBuyCapTokens(), 18), launchFee: formatUnits(launchFee, 18) };
+    maxFirstBuy: formatUnits(maxFirstBuyGross({ feeBps, vQ, vT }), decimals), firstBuyCapTokens: formatUnits(firstBuyCapTokens(), 18), launchFee: formatUnits(launchFee, 18) };
 }
 
 /** Tokens a first buy would get at launch (the curve's own maths; the hook enforces the 3% cap on what it delivers). */
-export function v2FirstBuyTokens(vQ, gross, feeBps) {
+export function v2FirstBuyTokens(vQ, gross, feeBps, vT = virtualToken()) {
   if (gross <= 0n) return 0n;
-  const net = gross - feeOn(gross, feeBps), vT = virtualToken();
+  const net = gross - feeOn(gross, feeBps);
   return vT * net / (vQ + net);
 }
 
 /** Launches on V2: the token, its v4 pool and locked positions, the creator's chosen fee, details on-chain. */
 export async function launchV2(w, body) {
   await w.checkNetwork();
-  const d = v2Deployment(w.net); if (!d) throw new Error(`There is no V2 launchpad on ${w.net.name} yet. Nothing was submitted.`);
+  const tier = body.tier === 'lowcap' ? 'lowcap' : 'standard', d = v2LaunchDeployment(w.net, tier);
+  if (!d) throw new Error(tier === 'lowcap' ? `There is no $3K launchpad on ${w.net.name} yet. Nothing was submitted.` : `There is no V2 launchpad on ${w.net.name} yet. Nothing was submitted.`);
+  const { vT, feeUsd } = launchCurve(d);
   const factory = new Contract(d.factory, V2_FACTORY_ABI, w.signer), hook = new Contract(d.hook, HOOK_ABI, w.provider);
-  if (Number(await factory.MODEL_VERSION()) !== 20 || (await factory.hook()).toLowerCase() !== d.hook.toLowerCase()) throw new Error('The V2 launchpad does not match its record. Nothing was submitted.');
+  if (Number(await factory.MODEL_VERSION()) !== modelVersionOf(d.model) || (await factory.hook()).toLowerCase() !== d.hook.toLowerCase()) throw new Error('The V2 launchpad does not match its record. Nothing was submitted.');
   const name = String(body.name ?? '').trim(), symbol = String(body.symbol ?? '').trim();
   if (!name || new TextEncoder().encode(name).length > 64) throw new Error('Enter a token name of up to 64 characters.');
   if (!V2.tickerPattern.test(symbol)) throw new Error('The ticker must be 1 to 10 letters or digits.');
@@ -434,12 +460,12 @@ export async function launchV2(w, body) {
   const nativeIn = payNative && Number(body.nativeBuy) > 0 ? parseUnits(w.nativeAmount(body.nativeBuy), 18) : 0n;
   const kyber = viaKyber && nativeIn > 0n ? await kyberFirstBuyQuote(w.net.key, asset, nativeIn) : null;
   const conversion = !viaKyber && nativeIn > 0n ? await quoteNativePairConversion({ Contract, provider: w.provider, dex: w.dex, asset, amountIn: nativeIn }) : null;
-  let firstBuy = payNative ? (kyber ? kyber.amountOut * 99n / 100n : conversion?.minimum ?? 0n) : parseUnits(String(body.firstBuy || '0'), decimals), cap = maxFirstBuyGross({ feeBps, vQ });
+  let firstBuy = payNative ? (kyber ? kyber.amountOut * 99n / 100n : conversion?.minimum ?? 0n) : parseUnits(String(body.firstBuy || '0'), decimals), cap = maxFirstBuyGross({ feeBps, vQ, vT });
   if (firstBuy > cap) throw new Error(`The first buy can take at most 3% of the supply: up to ${formatUnits(cap, decimals)} ${quote ? await quote.symbol() : w.net.nativeCurrency.symbol} at a ${(feeBps / 100).toFixed(2)}% fee. Nothing was submitted.`);
   const slippage = BigInt(Math.round(Math.min(5, Math.max(0.1, Number(body.slippage ?? 1))) * 100));
-  let minOut = v2FirstBuyTokens(vQ, firstBuy, feeBps) * (10000n - slippage) / 10000n;
+  let minOut = v2FirstBuyTokens(vQ, firstBuy, feeBps, vT) * (10000n - slippage) / 10000n;
   const fee = await factory.launchFee(), value = (fee * 101n + 99n) / 100n + (quote ? 0n : firstBuy);
-  if (await w.provider.getBalance(w.address) < value + nativeIn) throw new Error(`You need ${formatUnits(value + nativeIn, 18)} ${coin} for the $10 launch fee${quote && !nativeIn ? '' : ' and your first buy'}, plus gas.`);
+  if (await w.provider.getBalance(w.address) < value + nativeIn) throw new Error(`You need ${formatUnits(value + nativeIn, 18)} ${coin} for ${feeUsd ? `the $${feeUsd} launch fee${quote && !nativeIn ? '' : ' and your first buy'}` : 'your first buy'}, plus gas.`);
   w.onProgress('Preparing public token details for the launch transaction…');
   const payload = JSON.stringify({ network: w.net.key, name, symbol, ...normalizeMetadata(body) }), proof = await prepareUploadProof(payload);
   const response = await fetch('/api/metadata/stage', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Elpida-Token': w.config.csrf, ...proof }, body: payload });
@@ -453,7 +479,7 @@ export async function launchV2(w, body) {
     const got = await kyberFirstBuySwap(w, asset, nativeIn, `Convert ${formatUnits(nativeIn, 18)} ${coin} to ${sym} for your first buy (KyberSwap). This is a separate swap: if the launch then stops, the ${sym} stays in your wallet…`);
     if (got <= 0n) throw new Error(`The conversion delivered no ${sym}. Nothing else was submitted.`);
     firstBuy = got > cap ? cap : got;
-    minOut = v2FirstBuyTokens(vQ, firstBuy, feeBps) * (10000n - slippage) / 10000n;
+    minOut = v2FirstBuyTokens(vQ, firstBuy, feeBps, vT) * (10000n - slippage) / 10000n;
   }
   if (conversion) {
     const deadline = BigInt((await w.provider.getBlock('latest')).timestamp + 300);

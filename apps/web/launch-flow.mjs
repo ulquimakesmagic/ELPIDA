@@ -16,7 +16,7 @@ import { stockPicker, loadStockCatalog, stockCatalog } from './stock-picker.mjs'
 import { curveShape, DEX_MODEL, BETA_MODEL, BASE_FEE_BPS, LOCAL_START_FDV_USD } from '/curve-model.mjs';
 import { v2Deployment } from './v4-launchpad.mjs';
 import { splitPreview } from './v2-launchpad.mjs';
-import { V2, V2_MODEL, feeSplitOf } from '/v2-economics.mjs';
+import { V2, V2_MODEL, feeSplitOf, v2LaunchTiers, v2TierOf } from '/v2-economics.mjs';
 import { V4_MODEL } from '/v4-model.mjs';
 // Token-to-token launches were removed from the launch flow (20 November 2026): a new token pairs with the native
 // coin, USDC or a tokenized stock. Existing token-paired tokens keep trading.
@@ -83,7 +83,7 @@ export function renderLaunch(ctx) {
     if (!draft.chain) return null;
     if (draft.chain === 'local') return localPairs();
     if (!connected()) return null;
-    try { return ctx.wallet.pairOptions?.() ?? null; } catch { return null; }
+    try { return ctx.wallet.pairOptions?.(tierId()) ?? null; } catch { return null; }
   };
   function localPairs() {
     // Simulation uses the same fee enforcement with an explicitly labelled mock oracle.
@@ -106,7 +106,7 @@ export function renderLaunch(ctx) {
   const selectedAsset = () => { const group = pairOptions()?.[draft.pair]; return group?.assets.find(a => a.id === draft.quoteAsset) ?? group?.assets[0] ?? null; };
   const pairSymbol = () => selectedAsset()?.symbol ?? (draft.pair === 'native' ? nativeSymbol() : PAIR_INFO[draft.pair]?.title ?? nativeSymbol());
   // Native payment uses the execution-time oracle; USDC payment is independent of the pool asset.
-  const feeAmount = () => draft.feeCurrency==='usdc'?10:selectedAsset()?.feeAmount!=null?Number(selectedAsset().feeAmount):freshPrice(launchPrice())?10/launchPrice().usd:null;
+  const feeAmount = () => draft.feeCurrency==='usdc'?tierFeeUsd():selectedAsset()?.feeAmount!=null?Number(selectedAsset().feeAmount):freshPrice(launchPrice())?tierFeeUsd()/launchPrice().usd:null;
   const feeSymbol = () => draft.feeCurrency==='usdc'?'USDC':selectedAsset()?.feeSymbol ?? nativeSymbol();
   const launchPrice = () => draft.chain==='local'?ctx.config.local.price:connected()?ctx.wallet.price??ctx.config.prices?.[draft.chain]:ctx.config.prices?.[draft.chain];
   const priceNote = () => {const p=launchPrice();return freshPrice(p)?`1 ${nativeSymbol()} ≈ USD ${number(p.usd,2)} · ${p.source} · Updated ${new Date(p.updatedAt*1000).toLocaleTimeString()}`:'Price feed unavailable or stale. Refresh before launching.';};
@@ -156,6 +156,16 @@ export function renderLaunch(ctx) {
   // Model 10 is retired from the launch page (Malik, 9 November 2026): ELPIDA V2 is the only model wherever its
   // launchpad exists. Model 10 tokens keep trading. The local simulation keeps its own test curve.
   const v2Chosen = () => v2Offered();
+  // The starting market cap a creator picks (7 December 2026): the $3K launchpad or V2.3's $20K, each with its own
+  // graduation, launch fee and virtual token. A network without the $3K launchpad offers V2.3 alone and shows no toggle.
+  const tiers = () => (solana() || !v2Offered() ? [] : v2LaunchTiers(net()));
+  const tier = () => (solana() || !v2Offered() ? null : v2TierOf(net(), draft.tier));
+  const tierId = () => tier()?.id ?? 'standard';
+  const launchDeployment = () => (solana() ? null : tier()?.deployment ?? v2Deployment(net()));
+  const threeWay = () => ['v2.3-hook', 'lowcap-hook'].includes(launchDeployment()?.model);
+  const tierFeeUsd = () => (tier() ? tier().launchFeeUsd : 10);
+  const tierFeeLabel = () => (tierFeeUsd() > 0 ? `$${tierFeeUsd()}` : 'none');
+  const tierVirtualTokens = () => (tier() ? Number(tier().virtualToken / 10n ** 18n) : 1.25e9);
   // V2 creator splits on public EVM networks: up to 8 wallets through an ownerless split contract (v2-launchpad.mjs).
   // Solana: creator vaults (16 November 2026) once the deploy records the upgraded program (`v2.creatorVaults`).
   const solanaCreatorVaults = () => solana() && !!solanaV2()?.creatorVaults;
@@ -184,7 +194,7 @@ export function renderLaunch(ctx) {
   // network's conversion DEX.
   const swapDex = () => v2Chosen() ? (net()?.mainnet ? 'KyberSwap' : ctx.config.publicDexes?.[draft.chain]?.name ?? 'the conversion pool') : dexName();
   const feePercent = () => (Number(draft.feeBps ?? V2.defaultFeeBps) / 100).toFixed(2);
-  const modelName = () => v2Chosen() ? `ELPIDA V2${net()?.mainnet ? '' : ' test'} · ${feePercent()}% fee` : v4Chosen() ? 'Model 11 test · Uniswap v4' : 'Bonding curve (local simulation)';
+  const modelName = () => v2Chosen() ? `ELPIDA V2${net()?.mainnet ? '' : ' test'}${tiers().length > 1 ? ` · ${tier().label} start` : ''} · ${feePercent()}% fee` : v4Chosen() ? 'Model 11 test · Uniswap v4' : 'Bonding curve (local simulation)';
   const dexName = () => v2Chosen() && solana() ? 'Raydium' : v4Chosen() || v2Chosen() ? 'Uniswap v4' : !draft.chain ? 'DEX' : solana() ? 'Raydium' : draft.chain === 'local' ? (ctx.config.dex ? 'Uniswap v3' : 'test') : draft.chain === 'base-sepolia' ? 'Uniswap v3' : ctx.config.publicDexes?.[draft.chain]?.name ?? 'test';
 
   async function loadRewards() {
@@ -211,7 +221,7 @@ export function renderLaunch(ctx) {
         h('div.chips', { class: 'links' }, h('span.chip',chainIcon(draft.chain), draft.chain ? (draft.chain === 'local' ? 'Local simulation' : net()?.name ?? draft.chain) : 'Network not chosen'), h('span.chip',assetIcon(pairSymbol()), `Pair: ${pairSymbol()}`))),
       h('div.summary-card', h('h4', 'Launch summary'), h('dl.kv',
         ...(modelsOffered() ? [h('dt', 'Launch model'), h('dd', modelName())] : []),
-        h('dt', 'Launch fee · $10'), h('dd', feeAmount()===null?'Quote unavailable':`${number(feeAmount(), 6)} ${feeSymbol()}${connected()?'':' (estimate)'}`),
+        h('dt', `Launch fee · ${tierFeeLabel()}`), h('dd', tierFeeUsd() === 0 ? 'None' : feeAmount()===null?'Quote unavailable':`${number(feeAmount(), 6)} ${feeSymbol()}${connected()?'':' (estimate)'}`),
         h('dt', 'First purchase'), h('dd', buyText()),
         h('dt', 'Estimated tokens'), h('dd', est ? `${compact(est.tokens)}` : '—'),
         h('dt', 'Creator rewards'), h('dd', strategy),
@@ -243,9 +253,9 @@ export function renderLaunch(ctx) {
     const tax=solana()||v2Chosen()||v4Chosen()?0:Number(draft.taxBuy??0);
     if(!Number.isFinite(tax)||tax<0||tax>10)return null;
     if (v2Chosen()) {
-      // V2: virtual token 1.25 B and virtual quote = start × 5/4 (Model 10's is start × 10/9 at the same test start), the
+      // V2: virtual token (1.25 B at the $20K start, 1.11 B at the $3K start) and virtual quote = start × 5/4 (Model 10's is start × 10/9 at the same test start), the
       // creator's own fee, no token tax; the hook refuses a first buy above 3% of supply.
-      const net = buy * (1 - Number(draft.feeBps ?? V2.defaultFeeBps) / 10000), vq = curve.v2vq ?? curve.vq * 1.125, tokens = 1.25e9 * net / (vq + net), cap = 3e7;
+      const net = buy * (1 - Number(draft.feeBps ?? V2.defaultFeeBps) / 10000), vq = curve.v2vq ?? curve.vq * 1.125, tokens = tierVirtualTokens() * net / (vq + net), cap = 3e7;
       return { tokens: Math.min(tokens, cap), exceeds: tokens > cap, completes: false, share: Math.min(tokens, cap) / 1e9 * 100 };
     }
     const net = buy * (1 - ((curve.feeBps ?? 125)+tax*100) / 10000), tokens = curve.vt * net / (curve.vq + net);
@@ -305,13 +315,30 @@ export function renderLaunch(ctx) {
     if (native) { draft.quoteAsset = native.id; draft.firstBuy = defaultBuy('native', native); }
   }
   /** V2: the creator's trading fee, from the launchpad's minimum to 4%, and what it means on a $1,000 trade. */
-  const minFeeBps = () => Number((solana() ? solanaV2()?.minFeeBps : v2Deployment(net())?.minFeeBps) ?? 100);
+  const minFeeBps = () => Number((solana() ? solanaV2()?.minFeeBps : launchDeployment()?.minFeeBps) ?? 100);
+  /** Switching the starting market cap changes the launchpad, so its pairs and first-buy maths are chosen again. */
+  function setTier(id) {
+    if (tierId() === id) return;
+    draft.tier = id; draft.pair = 'native'; draft.feeCurrency = 'native';
+    const native = pairOptions()?.native?.assets?.[0];
+    draft.quoteAsset = native?.id ?? '';
+    if (native) draft.firstBuy = defaultBuy('native', native);
+    save(); draw();
+  }
+  /** "Starting market cap": $3K or $20K, with what each means for graduation and the launch fee. */
+  function tierPicker() {
+    if (tiers().length < 2) return null;
+    const t = tier();
+    return h('div.stack.tier-picker', h('h3', 'Starting market cap'),
+      h('div.fee-presets', { role: 'group', 'aria-label': 'Starting market cap' }, ...tiers().map(x => h('button.btn.btn-secondary.btn-sm', { type: 'button', 'aria-pressed': String(x.id === t.id), on: { click: () => setTier(x.id) } }, x.label))),
+      h('p.small.muted', `Your token opens at a ${t.label} market cap and graduates at ${t.graduationLabel}. Launch fee: ${tierFeeLabel()}. The pool stays the same one all the way. You cannot change this after launch.`));
+  }
   function feeSelector() {
     const bps = draft.feeBps ?? V2.defaultFeeBps, set = value => { draft.feeBps = value; save(); draw(); };
     const presets = [...new Set([minFeeBps(), 125, 200, 300, 400])].filter(b => b >= minFeeBps() && b <= V2.maxFeeBps).sort((a, b) => a - b);
     const input = h('input.input', { type: 'number', min: (minFeeBps() / 100).toFixed(2), max: '4.00', step: '0.01', value: (bps / 100).toFixed(2), inputmode: 'decimal', 'aria-label': 'Trading fee, percent',
       on: { change: e => { const v = Math.round(Number(e.target.value) * 100); set(Number.isFinite(v) ? Math.min(V2.maxFeeBps, Math.max(minFeeBps(), v)) : V2.defaultFeeBps); } } });
-    const preview = splitPreview('1000', bps, 6, feeSplitOf(solana() ? null : v2Deployment(net())?.model)), labels = { creator: 'You (creator)', traderAirdrop: 'Traders · monthly airdrop in USDC', flywheel: 'Flywheel · buy and burn', holderRewards: 'Holders', treasury: 'Elpida treasury' };
+    const preview = splitPreview('1000', bps, 6, feeSplitOf(solana() ? null : launchDeployment()?.model)), labels = { creator: 'You (creator)', traderAirdrop: 'Traders · monthly airdrop in USDC', flywheel: 'Flywheel · buy and burn', holderRewards: 'Holders', treasury: 'Elpida treasury' };
     return h('div.stack.fee-picker', h('h3', 'Trading fee'), h('p.small.muted', `Charged on every buy and sell, before and after graduation. You choose it once: it can never be changed. ${(minFeeBps() / 100).toFixed(2)}% to 4.00%; 1.25% is the default. A higher fee earns more per trade but may slow trading.`),
       h('div.fee-row', h('div.fee-presets', { role: 'group', 'aria-label': 'Common fees' }, ...presets.map(b => h('button.btn.btn-secondary.btn-sm', { type: 'button', 'aria-pressed': String(b === bps), on: { click: () => set(b) } }, `${(b / 100).toFixed(2)}%${b === 125 ? ' · default' : ''}`))),
         h('label.fee-input', input, h('span', '%'))),
@@ -391,10 +418,11 @@ export function renderLaunch(ctx) {
     return { body: [
       networkPicker(), connection,
       v2Offered() ? h('div.stack', h('h3', 'Launch model'), h('div.choice', h('span.choice-title', icon('sparkles'), `ELPIDA V2${net()?.mainnet ? '' : ' test'} · your fee`),
-        h('p', (solana() ? 'A bonding curve that graduates at ×5 into a Raydium pool whose liquidity is locked for good; the pool\'s fees are shared the same way. You choose' : 'Liquidity locked from the first trade in one Uniswap v4 pool. You choose')+' the trading fee (up to 4%), fixed for good. '+(!solana() && v2Deployment(net())?.model === 'v2.3-hook' ? traderPayoutCopy : 'Every fee is shared: 30% to you, 30% to traders as a monthly airdrop, 10% buys and burns top tokens, 10% to holders, 20% to Elpida. ')+'First buy capped at 3% of supply. '+(solana() ? 'SOL pair. ' : net()?.mainnet ? mainnetPairCopy : 'Native, USDC or test-stock pairs (stocks once the operator approves them for V2). ')+explorerCopy), h('span.chip', net()?.mainnet ? 'Mainnet' : 'Test'))) : null,
+        h('p', (solana() ? 'A bonding curve that graduates at ×5 into a Raydium pool whose liquidity is locked for good; the pool\'s fees are shared the same way. You choose' : 'Liquidity locked from the first trade in one Uniswap v4 pool. You choose')+' the trading fee (up to 4%), fixed for good. '+(!solana() && threeWay() ? traderPayoutCopy : 'Every fee is shared: 30% to you, 30% to traders as a monthly airdrop, 10% buys and burns top tokens, 10% to holders, 20% to Elpida. ')+'First buy capped at 3% of supply. '+(solana() ? 'SOL pair. ' : net()?.mainnet ? mainnetPairCopy : 'Native, USDC or test-stock pairs (stocks once the operator approves them for V2). ')+explorerCopy), h('span.chip', net()?.mainnet ? 'Mainnet' : 'Test'))) : null,
       v2Missing() ? callout('warn', 'info', `ELPIDA V2 is not on ${net()?.name ?? 'this network'} yet, so new tokens cannot launch here. Choose another network.`) : null,
+      v2Chosen() ? tierPicker() : null,
       v2Chosen() ? feeSelector() : null,
-      h('div.stack', h('h3', 'Trading pair'), h('p.small.muted', (stockPairIssue ? `Choose ${nativeSymbol()} or USDC. ` : 'Choose native currency, USDC or a tokenized stock. ') + 'Buyers pay in this asset, and the graduated pool keeps the same pair. Pay the $10 launch fee separately in native currency or USDC. Network gas is always paid in the native coin.'), stockPairIssue ? null : h('p.small.muted', 'Tokenized stocks are issued by third parties such as Ondo Global Markets. Elpida is independent and not affiliated with or endorsed by Ondo or any issuer. Stock pairs are not available to US persons (Terms, “Tokenized stock pairs”).'), pairGrid, assetBox),
+      h('div.stack', h('h3', 'Trading pair'), h('p.small.muted', (stockPairIssue ? `Choose ${nativeSymbol()} or USDC. ` : 'Choose native currency, USDC or a tokenized stock. ') + 'Buyers pay in this asset, and the graduated pool keeps the same pair. ' + (tierFeeUsd() > 0 ? `Pay the $${tierFeeUsd()} launch fee separately in native currency or USDC. ` : 'There is no launch fee. ') + 'Network gas is always paid in the native coin.'), stockPairIssue ? null : h('p.small.muted', 'Tokenized stocks are issued by third parties such as Ondo Global Markets. Elpida is independent and not affiliated with or endorsed by Ondo or any issuer. Stock pairs are not available to US persons (Terms, “Tokenized stock pairs”).'), pairGrid, assetBox),
       draft.chain && draft.chain !== 'local' && (solana() ? !solanaPriced() : !ctx.config.oracles?.[draft.chain]?.available)
         ? callout('warn', 'info', solana() ? 'USD pricing is not active on this Solana cluster yet. It turns on when the team upgrades the program and runs the deploy (solana-upgrade.cmd). Existing tokens can still be browsed and traded.'
           : `Verified launch pricing is pending configuration on this network.${simulationAllowed ? ' Use simulation to test creation.' : ''}`) : null,
@@ -534,7 +562,7 @@ export function renderLaunch(ctx) {
     const balance = () => { if (!connected()) return null; const a = selectedAsset(); const v = a ? ctx.state?.pairBalances?.[a.id] ?? (draft.pair === 'native' ? ctx.state?.nativeBalance : null) : null; return v == null ? null : `${number(v, 6)} ${pairSymbol()}`; };
     const drawEstimate = () => {
       const e = estimate();
-      estBox.replaceChildren(...[...conversionRows(), h('dl.kv', h('dt', 'Launch fee · $10'), h('dd', feeAmount()===null?'Quote unavailable':`${number(feeAmount(), 6)} ${feeSymbol()}${connected()?'':' (estimate)'}`), h('dt', 'First purchase'), h('dd', buyText()), h('dt', 'Trading fee included'), h('dd', `${number(buyAmount() * (v2Chosen() ? Number(draft.feeBps ?? V2.defaultFeeBps) / 10000 : 0.0125), 6)} ${pairSymbol()}`),
+      estBox.replaceChildren(...[...conversionRows(), h('dl.kv', h('dt', `Launch fee · ${tierFeeLabel()}`), h('dd', tierFeeUsd() === 0 ? 'None' : feeAmount()===null?'Quote unavailable':`${number(feeAmount(), 6)} ${feeSymbol()}${connected()?'':' (estimate)'}`), h('dt', 'First purchase'), h('dd', buyText()), h('dt', 'Trading fee included'), h('dd', `${number(buyAmount() * (v2Chosen() ? Number(draft.feeBps ?? V2.defaultFeeBps) / 10000 : 0.0125), 6)} ${pairSymbol()}`),
         h('dt', 'Estimated tokens'), h('dd', e ? `${compact(e.tokens)} (${number(e.share, 2)}% of supply)` : 'Shown after launch'), balance() ? [h('dt', 'Available balance'), h('dd', balance())] : null,
         connected()&&draft.chain!=='local'?[h('dt','Available for native payment and gas'),h('dd',`${number(ctx.state?.nativeBalance??0,8)} ${nativeSymbol()}`)]:null),
         connected()&&draft.chain!=='local'&&Number(ctx.state?.nativeBalance)===0?callout('warn','info',`This wallet has no ${nativeSymbol()} on ${net()?.name}. Add native currency for approval and launch gas, even when both payments use USDC.`):null,
@@ -545,10 +573,10 @@ export function renderLaunch(ctx) {
     conversionDrawn = drawEstimate;
     drawAmount(); quoteConversion(); drawEstimate();
     pricingRefresh=()=>{drawEstimate();priceStatus.textContent=priceNote();};
-    const payment=h('select.select',{on:{change:e=>{draft.feeCurrency=e.target.value;save();drawEstimate();}}},h('option',{value:'native',selected:draft.feeCurrency!=='usdc'},nativeSymbol()+' · $10 equivalent'),h('option',{value:'usdc',disabled:!usdcAvailable(),selected:draft.feeCurrency==='usdc'},'USDC · 10 USDC'+(usdcAvailable()?'':' (unavailable on this network)')));
+    const payment=h('select.select',{on:{change:e=>{draft.feeCurrency=e.target.value;save();drawEstimate();}}},h('option',{value:'native',selected:draft.feeCurrency!=='usdc'},nativeSymbol()+` · $${tierFeeUsd()} equivalent`),h('option',{value:'usdc',disabled:!usdcAvailable(),selected:draft.feeCurrency==='usdc'},`USDC · ${tierFeeUsd()} USDC`+(usdcAvailable()?'':' (unavailable on this network)')));
     if(draft.feeCurrency==='usdc'&&!usdcAvailable()){draft.feeCurrency='native';payment.value='native';drawEstimate();}
     return { body: [
-      field({label:'Pay launch fee with',control:payment,hint:'Independent of the trading pair. USDC payment does not change your token’s pool.'}),
+      tierFeeUsd() === 0 ? null : field({label:'Pay launch fee with',control:payment,hint:'Independent of the trading pair. USDC payment does not change your token’s pool.'}),
       priceStatus,
       buyWith ? field({ label: 'Pay first purchase with', control: buyWith, hint: `Buyers always trade in ${pairSymbol()}. Paying in ${nativeSymbol()} adds one conversion confirmation before the launch.` }) : null,
       amountField,
@@ -583,10 +611,10 @@ export function renderLaunch(ctx) {
     return { body: [
       h('div.review',
         block('Token', 0, row('Name', draft.name), row('Symbol', `$${draft.symbol.toUpperCase()}`), row('Description', draft.description), row('Token icon', 'Uploaded image'), row('Banner', draft.banner ? 'Uploaded image' : 'None'), row('Links', ['website', 'twitter', 'telegram', 'discord'].filter(k => draft[k]).map(k => ({ website: 'Website', twitter: 'X', telegram: 'Telegram', discord: 'Discord' })[k]).join(', ') || 'None')),
-        block('Network and trading pair', 1, ...(modelsOffered() ? [row('Launch model', modelName())] : []), ...(v2Chosen() ? [row('Trading fee', `${feePercent()}% on every trade, fixed for good`), row('Fee split', v2Deployment(net())?.model === 'v2.3-hook' ? '50% traders · 30% you · 20% Elpida' : '30% you · 30% traders · 10% flywheel · 10% holders · 20% Elpida')] : []), row('Network', draft.chain === 'local' ? 'Local simulation' : net()?.name ?? '—'), row('Wallet', draft.chain === 'local' ? `Demo ${ctx.config.accounts[Number(ctx.account)].name.toLowerCase()}` : short(ctx.wallet.address)), row('Trading pair', `${PAIR_INFO[draft.pair]?.title ?? ''} · ${pairSymbol()}`), v4Chosen() || (v2Chosen() && !solana()) ? row('Liquidity', 'Locked from launch in the same Uniswap v4 pool') : row('Graduates into', `A locked ${dexName()} pool`)),
+        block('Network and trading pair', 1, ...(modelsOffered() ? [row('Launch model', modelName())] : []), ...(tiers().length > 1 ? [row('Starting market cap', `${tier().label}, graduates at ${tier().graduationLabel}`)] : []), ...(v2Chosen() ? [row('Trading fee', `${feePercent()}% on every trade, fixed for good`), row('Fee split', threeWay() ? '50% traders · 30% you · 20% Elpida' : '30% you · 30% traders · 10% flywheel · 10% holders · 20% Elpida')] : []), row('Network', draft.chain === 'local' ? 'Local simulation' : net()?.name ?? '—'), row('Wallet', draft.chain === 'local' ? `Demo ${ctx.config.accounts[Number(ctx.account)].name.toLowerCase()}` : short(ctx.wallet.address)), row('Trading pair', `${PAIR_INFO[draft.pair]?.title ?? ''} · ${pairSymbol()}`), v4Chosen() || (v2Chosen() && !solana()) ? row('Liquidity', 'Locked from launch in the same Uniswap v4 pool') : row('Graduates into', `A locked ${dexName()} pool`)),
         block('Creator rewards', 2, row('Strategy', STRATEGIES[draft.rewardMode].name), ...(['holders', 'paired'].includes(draft.rewardMode) ? [row('Distribution threshold', draft.chain === 'local' ? `${draft.threshold} ${pairSymbol()}` : `$${number(draft.thresholdUsd, 2)} (in ${pairSymbol()} at the launch price)`), row('Minimum token holding', `${number(draft.minimumHolding, 0)} ${draft.symbol.toUpperCase()}`), ...(Number(draft.minimumHoldingUsd) > 0 ? [row('Minimum holding value', `$${number(draft.minimumHoldingUsd, 2)}`)] : [])] : [row('Recipients', recipients)]), draft.rewardMode === 'paired' ? row('Reward asset', rewardData?.assets.find(a => a.address === draft.rewardToken)?.symbol ?? '—') : null, draft.rewardMode === 'buyback' ? row('Vesting', `${draft.vestingDays} days`) : null),
-        block('Creator purchase and costs', 3, row('Launch fee · $10', feeAmount()===null?'Quote unavailable':`${number(feeAmount(), 6)} ${feeSymbol()}${connected()?'':' (estimate)'}`), row('First purchase', buyText()), payNative() ? row('Paid with', `${nativeSymbol()}, converted to ${pairSymbol()} in a separate confirmation first`) : null, row('Buy / sell token tax', `${draft.taxBuy||0}% / ${draft.taxSell||0}% · additional to trading fees`), row('Estimated tokens', estimate() ? compact(estimate().tokens) : 'Shown after launch'), row('Conversion',priceNote()),row('Network gas', 'Estimated before signing; paid separately'))),
-      h('section.summary-card', h('h4', 'Fixed after launch'), h('ul.fixed-list', h('li', 'Name, symbol and the 1,000,000,000 fixed supply'), h('li', `Trading pair (${pairSymbol()})`), h('li', 'Creator reward strategy, recipients and percentages'), ...(v2Chosen() ? [h('li', `Trading fee ${feePercent()}% and its ${v2Deployment(net())?.model === 'v2.3-hook' ? 'three-way' : 'five-way'} split`)] : []), h('li', v4Chosen() || (v2Chosen() && !solana()) ? 'Uniswap v4 liquidity locked from launch; the milestone keeps the same pool' : `Graduation into a ${dexName()} pool with permanently locked liquidity`))),
+        block('Creator purchase and costs', 3, row(`Launch fee · ${tierFeeLabel()}`, tierFeeUsd() === 0 ? 'None' : feeAmount()===null?'Quote unavailable':`${number(feeAmount(), 6)} ${feeSymbol()}${connected()?'':' (estimate)'}`), row('First purchase', buyText()), payNative() ? row('Paid with', `${nativeSymbol()}, converted to ${pairSymbol()} in a separate confirmation first`) : null, row('Buy / sell token tax', `${draft.taxBuy||0}% / ${draft.taxSell||0}% · additional to trading fees`), row('Estimated tokens', estimate() ? compact(estimate().tokens) : 'Shown after launch'), row('Conversion',priceNote()),row('Network gas', 'Estimated before signing; paid separately'))),
+      h('section.summary-card', h('h4', 'Fixed after launch'), h('ul.fixed-list', h('li', 'Name, symbol and the 1,000,000,000 fixed supply'), h('li', `Trading pair (${pairSymbol()})`), h('li', 'Creator reward strategy, recipients and percentages'), ...(v2Chosen() ? [h('li', `Trading fee ${feePercent()}% and its ${threeWay() ? 'three-way' : 'five-way'} split`)] : []), h('li', v4Chosen() || (v2Chosen() && !solana()) ? 'Uniswap v4 liquidity locked from launch; the milestone keeps the same pool' : `Graduation into a ${dexName()} pool with permanently locked liquidity`))),
       ctx.mode!=='local'&&!solana() ? h('p.hint',draft.pair==='native'&&draft.feeCurrency!=='usdc' ? 'One launch confirmation pays the native fee, records supported metadata, creates your token and makes the first purchase. No token spending approval is needed.' : ctx.wallet.atomicLaunch ? 'Your wallet supports one atomic confirmation for payment approval, creation, supported metadata and the first purchase.' : 'Metadata uses the launch confirmation. This wallet may require a separate token payment approval; one-confirmation approval and launch requires an atomic-capable wallet.') : null,
       draft.chain==='base-sepolia'&&!ctx.wallet.needsMetadataUpgrade ? h('p.hint',ctx.config.metadataPublishing?.publicEnabled ? 'Token details are pinned to public IPFS and their reference is included in your launch transaction.' : 'Token details are stored on Elpida’s persistent server and their content reference is included in your launch transaction. Public IPFS pinning is not configured.') : null,
       policy ? null : callout('error', 'circle-alert', 'The reward settings need attention before you can create this token.'),
@@ -611,7 +639,7 @@ export function renderLaunch(ctx) {
     if (payNative() && Number(draft.nativeBuy) > 0) { body.firstBuyPayment = 'native'; body.nativeBuy = String(draft.nativeBuy); }
     if(!solana())body.tax=taxPolicy({buy:draft.taxBuy,sell:draft.taxSell,recipients:draft.recipients,owner:ctx.state?.wallet});
     if (v4Chosen()) { body.model = V4_MODEL; delete body.tax; delete body.firstBuyPayment; delete body.nativeBuy; }
-    if (v2Chosen()) { body.model = V2_MODEL; body.feeBps = draft.feeBps ?? V2.defaultFeeBps; delete body.tax; }
+    if (v2Chosen()) { body.model = V2_MODEL; body.feeBps = draft.feeBps ?? V2.defaultFeeBps; delete body.tax; if (!solana()) { body.tier = tierId(); if (tierFeeUsd() === 0) body.feeCurrency = 'native'; } }
     if (draft.chain === 'local' && (draft.pair === 'token' || draft.pair === 'xstock')) body.quoteToken = body.quoteAsset;
     if (draft.chain === 'local') body.rewardPolicy = policy;
     else if (v2Strategies() && policy.mode === 'exclusive') { const rows = policy.recipients.map(r => ({ kind: r.kind, target: r.target, bps: recipientBps(r) })); if (rows.some(r => r.kind !== 'wallet')) { body.rewardIdentities = rows; delete body.reward; } else if (rows.length > 1) { body.rewardSplit = rows.map((r, i) => ({ wallet: r.target || (i === 0 ? ctx.wallet.address : ''), bps: r.bps })); delete body.reward; } else body.reward = rows[0].target || ctx.wallet.address; }
@@ -652,7 +680,7 @@ export function renderLaunch(ctx) {
     drawStepper(); drawPreview();
     if (phase === 'done') {
       panel.replaceChildren(h('div.success.panel', h('div.lk-icon-preview', artwork('image')), h('h2', { tabindex: '-1' }, `${draft.symbol.toUpperCase()} is live`),
-        h('p', v2Chosen() && solana() ? `${draft.name} is trading on its Elpida curve on ${net()?.name}, at a ${feePercent()}% fee shared five ways (ELPIDA V2${net()?.mainnet ? ' mainnet beta' : ' test, not audited'}). When the curve completes it moves to ${draft.pair === 'xstock' ? 'Elpida\u2019s locked pool' : 'a locked DEX pool'}, and the fee continues. Share it with your community.` : v2Chosen() ? `${draft.name} is trading in its Uniswap v4 pool on ${net()?.name}, liquidity locked from the first trade, at a ${feePercent()}% fee ${v2Deployment(net())?.model === 'v2.3-hook' ? 'shared with traders, you and Elpida' : 'shared five ways'}${net()?.mainnet ? '' : ' on a test network'}. Share it with your community.` : v4Chosen() ? `${draft.name} is trading in its Uniswap v4 pool on ${net()?.name}, with its liquidity locked from the first trade (Model 11 test, not audited). Share it with your community; creator fees follow the reward settings you chose.` : `${draft.name} is trading on its bonding curve${draft.chain === 'local' ? ' in the local simulation' : ` on ${net()?.name}`}. Share it with your community; creator fees follow the reward settings you chose.`),
+        h('p', v2Chosen() && solana() ? `${draft.name} is trading on its Elpida curve on ${net()?.name}, at a ${feePercent()}% fee shared five ways (ELPIDA V2${net()?.mainnet ? ' mainnet beta' : ' test, not audited'}). When the curve completes it moves to ${draft.pair === 'xstock' ? 'Elpida\u2019s locked pool' : 'a locked DEX pool'}, and the fee continues. Share it with your community.` : v2Chosen() ? `${draft.name} is trading in its Uniswap v4 pool on ${net()?.name}, liquidity locked from the first trade, at a ${feePercent()}% fee ${threeWay() ? 'shared with traders, you and Elpida' : 'shared five ways'}${net()?.mainnet ? '' : ' on a test network'}. Share it with your community.` : v4Chosen() ? `${draft.name} is trading in its Uniswap v4 pool on ${net()?.name}, with its liquidity locked from the first trade (Model 11 test, not audited). Share it with your community; creator fees follow the reward settings you chose.` : `${draft.name} is trading on its bonding curve${draft.chain === 'local' ? ' in the local simulation' : ` on ${net()?.name}`}. Share it with your community; creator fees follow the reward settings you chose.`),
         result?.metadataPublished ? h('p.small',result.metadataStorage==='elpida-hosted' ? 'Token details are hosted by Elpida, with their content reference recorded on-chain. Public IPFS pinning is not configured.' : 'Token details published and linked on-chain.') : null,
         h('div.actions', result?.token ? h('a.btn.btn-primary', { href: `#/token/${result.token}` }, 'View token') : null, ctx.txLink(result?.hash) ? h('a.btn.btn-secondary', { href: ctx.txLink(result.hash).href, target: '_blank', rel: 'noopener noreferrer' }, 'View transaction', icon('external-link', 'icon-sm')) : null,
           h('button.btn.btn-ghost', { type: 'button', on: { click: () => { Object.assign(draft, blankDraft(), { chain: launchChain() }); step = 0; maxStep = 0; phase = 'edit'; result = null; draw(); } } }, 'Create another'))));

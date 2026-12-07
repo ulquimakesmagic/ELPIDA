@@ -26,7 +26,10 @@ export const V2_FEE_SPLIT = Object.freeze({ creator: 3_000, traderAirdrop: 3_000
 /** V2.3 (contracts/evm/v2/ElpidaV23Hook.sol; Malik, 23 November 2026): 50% traders / 30% creator / 20% Elpida. */
 export const V23_FEE_SPLIT = Object.freeze({ creator: 3_000, traderAirdrop: 5_000, treasury: 2_000 });
 /** The split a launchpad record pays (`model` 'v2.3-hook' or the V2.0 hook). */
-export const feeSplitOf = model => (model === 'v2.3-hook' ? V23_FEE_SPLIT : V2_FEE_SPLIT);
+export const feeSplitOf = model => (model === 'v2.3-hook' || model === LOWCAP_LAUNCHPAD ? V23_FEE_SPLIT : V2_FEE_SPLIT);
+/** The low-cap launchpad (contracts/evm/v2/ElpidaLowCapFactory.sol, 7 December 2026): V2.3's split on a smaller curve. */
+export const LOWCAP_LAUNCHPAD = 'lowcap-hook';
+export const LOWCAP_MODEL_VERSION = 24;
 const BPS = 10_000n;
 
 /** Graduation price multiple r = graduation FDV / start FDV (×5 under V2). */
@@ -185,3 +188,29 @@ export function splitAccrued(accrued, treasuryExtra = 0n, split = V2_FEE_SPLIT) 
 /** The site's model id for V2 launches (index records, token pages, routing). */
 export const V2_MODEL = 'v2-hook';
 export const V2_MODEL_VERSION = 20;
+/** The on-chain MODEL_VERSION a launchpad of this `model` ('v2-hook', 'v2.3-hook' or 'lowcap-hook') reports. */
+export const modelVersionOf = launchpad => (launchpad === LOWCAP_LAUNCHPAD ? LOWCAP_MODEL_VERSION : V2_MODEL_VERSION);
+/**
+ * Every V2 launchpad of a network, current first: `v2.shared` (V2.3), `v2.lowcap` (the low-cap launchpad beside it, once its
+ * record is ready) and any earlier one (`v2.previous`). Each has its own factory, hook, router and airdrop distributor.
+ */
+export const v2Launchpads = net => [net?.v2?.shared, net?.v2?.lowcap, ...(net?.v2?.previous ?? [])].filter(d => d?.factory || d?.hook);
+/** "$3K", "$20K", "$1.5K", "$500": a dollar amount as the launch toggle writes it. */
+export const dollarsShort = usd => (usd >= 1000 ? `$${Number((usd / 1000).toFixed(2))}K` : `$${usd}`);
+/**
+ * The starting market caps a creator can launch at on a network, the way the launch form's toggle offers them (7 December
+ * 2026): the low-cap launchpad ($3K by default, from its deployed terms) first, then V2.3's $20K. Each tier carries the
+ * deployment that launches it, the market cap it graduates at, its launch fee in dollars (0 = none) and its virtual token.
+ * A chain without the low-cap launchpad offers V2.3 alone, so its form is unchanged.
+ */
+export function v2LaunchTiers(net) {
+  const tiers = [], low = net?.v2?.lowcap, standard = net?.v2?.shared;
+  if (low?.factory && low.hook && low.terms) tiers.push({ id: 'lowcap', startUsd: low.terms.startMcapUsd, graduationUsd: low.terms.graduationMcapUsd, launchFeeUsd: low.terms.launchFeeUsd, virtualToken: BigInt(low.terms.virtualToken), deployment: low });
+  if (standard?.factory) tiers.push({ id: 'standard', startUsd: Number(V2.startFdvUsdE6 / 1_000_000n), graduationUsd: Number(V2.graduationFdvUsdE6 / 1_000_000n), launchFeeUsd: Number(V2.launchFeeUsdE6 / 1_000_000n), virtualToken: virtualToken(), deployment: standard });
+  return tiers.map(t => ({ ...t, label: dollarsShort(t.startUsd), graduationLabel: dollarsShort(t.graduationUsd) }));
+}
+/** The tier a draft's choice means on this network: the one asked for if offered, else the first offered (the smallest start). */
+export const v2TierOf = (net, id) => { const all = v2LaunchTiers(net); return all.find(t => t.id === id) ?? all[0] ?? null; };
+
+/** The key a launchpad's keeper worker and rewards snapshot are saved under: the network's own for V2.0, "-v23" or "-lowcap" after it. */
+export const v2LaunchpadKey = (net, d) => (d?.model === 'v2.3-hook' ? `${net.key}-v23` : d?.model === LOWCAP_LAUNCHPAD ? `${net.key}-lowcap` : net.key);

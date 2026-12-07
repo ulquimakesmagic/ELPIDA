@@ -6,7 +6,7 @@ import { V4Indexer, V4_ABIS, v4Slot0 } from './v4-indexer.mjs';
 import { ratio } from './evm-indexer.mjs';
 import { supplyPercent } from '../core/curve-model.mjs';
 import { V4_FLAG_MASK, V4_HOOK_FLAGS, grossForNet, v4PoolState, v4Price } from '../core/v4-model.mjs';
-import { V2_MODEL, V2_MODEL_VERSION, V2_SNIPE_START_BPS, V2_SNIPE_WINDOW_SECONDS, V2_FEE_SPLIT } from '../core/v2-economics.mjs';
+import { V2_MODEL, modelVersionOf, V2_SNIPE_START_BPS, V2_SNIPE_WINDOW_SECONDS, V2_FEE_SPLIT, feeSplitOf, LOWCAP_LAUNCHPAD } from '../core/v2-economics.mjs';
 
 const dead = '0x000000000000000000000000000000000000dead';
 const RECIPIENTS = ['creator', 'traderAirdrop', 'flywheel', 'holderRewards', 'treasury'];
@@ -27,12 +27,13 @@ export const V2_ABIS = Object.freeze({
 });
 
 export class V2Indexer extends V4Indexer {
-  constructor(options) { super({ ...options, abis: V2_ABIS }); }
+  /** `launchpad`: 'v2-hook' (default), 'v2.3-hook' or 'lowcap-hook'; the low-cap launchpad reports model 24 and pays V2.3's split. */
+  constructor(options) { super({ ...options, abis: V2_ABIS }); this.launchpad = options.launchpad ?? 'v2-hook'; }
 
   async launchFields(address, factoryEvent, hookEvent, call) {
     const launch = await this.hookContract.launchOf(address, call), feeBps = Number(hookEvent.args.feeBps);
-    return { curveModel: V2_MODEL_VERSION, model: V2_MODEL, launchedAt: Number(launch.launchedAt), feeBps,
-      feeSchedule: { base: feeBps, start: V2_SNIPE_START_BPS, window: V2_SNIPE_WINDOW_SECONDS }, poolFeeBps: feeBps, buybackBps: 0, feeSplit: V2_FEE_SPLIT };
+    return { curveModel: modelVersionOf(this.launchpad), model: V2_MODEL, launchedAt: Number(launch.launchedAt), feeBps,
+      feeSchedule: { base: feeBps, start: V2_SNIPE_START_BPS, window: V2_SNIPE_WINDOW_SECONDS }, poolFeeBps: feeBps, buybackBps: 0, feeSplit: this.launchpad === LOWCAP_LAUNCHPAD ? feeSplitOf(LOWCAP_LAUNCHPAD) : V2_FEE_SPLIT };
   }
 
   async readSnapshot(r, height, block) {
@@ -58,10 +59,10 @@ export class V2Indexer extends V4Indexer {
 }
 
 /** Reads a V2 deployment's wiring from the chain: factory ↔ hook, the hook's permission bits, the router's hook. */
-export async function verifyV2Deployment(provider, { factory, hook, router, poolManager }) {
+export async function verifyV2Deployment(provider, { factory, hook, router, poolManager, launchpad }) {
   const f = new Contract(factory, V2_ABIS.factory, provider), h = new Contract(hook, V2_ABIS.hook, provider);
   const [version, factoryHook, hookFactory] = await Promise.all([f.MODEL_VERSION(), f.hook(), h.factory()]);
-  if (Number(version) !== V2_MODEL_VERSION || factoryHook.toLowerCase() !== hook.toLowerCase() || hookFactory.toLowerCase() !== factory.toLowerCase()) throw new Error('V2 deployment mismatch');
+  if (Number(version) !== modelVersionOf(launchpad) || factoryHook.toLowerCase() !== hook.toLowerCase() || hookFactory.toLowerCase() !== factory.toLowerCase()) throw new Error('V2 deployment mismatch');
   if ((BigInt(getAddress(hook)) & V4_FLAG_MASK) !== V4_HOOK_FLAGS) throw new Error('Hook address lacks its permission bits');
   if (router) { const r = new Contract(router, V2_ABIS.router, provider), [rh, rm] = await Promise.all([r.hook(), r.poolManager()]); if (rh.toLowerCase() !== hook.toLowerCase() || rm.toLowerCase() !== poolManager.toLowerCase()) throw new Error('V2 router mismatch'); }
   return true;

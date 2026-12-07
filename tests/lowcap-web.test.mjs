@@ -1,0 +1,107 @@
+// 7 December 2026: the launch form's "Starting market cap" toggle ($3K or $20K). One form, two launchpads per chain:
+// the $3K one (low-cap hook) and V2.3. These tests cover the tier helpers, the launchpad each tier launches on, the
+// $3K pairs, the first-buy maths on its own curve, and the form's wiring.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import './helpers/browser-modules.mjs';
+const { v2LaunchTiers, v2TierOf, dollarsShort, virtualToken, maxFirstBuyGross, firstBuyCapTokens, V2 } = await import('../packages/core/v2-economics.mjs');
+const { v2LaunchDeployment, v2Deployments } = await import('../apps/web/v4-launchpad.mjs');
+const { loadLowCapPairs, launchCurve, v2FirstBuyTokens } = await import('../apps/web/v2-launchpad.mjs');
+const { TestnetWallet } = await import('../apps/web/wallet.mjs');
+
+const USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
+const standard = { factory: '0x29f0000000000000000000000000000000000001', hook: '0x29f0000000000000000000000000000000000002', model: 'v2.3-hook', minFeeBps: 100 };
+const lowVirtual = virtualToken({ multiple: 10n });
+const lowcap = { factory: '0x24a0000000000000000000000000000000000001', hook: '0x24a0000000000000000000000000000000000002', model: 'lowcap-hook', minFeeBps: 100,
+  terms: { startMcapUsd: 3000, graduationMcapUsd: 30000, launchFeeUsd: 10, multiple: 10, virtualToken: lowVirtual.toString(), saleTicks: 23030, modelVersion: 24 } };
+const base = { key: 'base-mainnet', chainId: 8453, mainnet: true, name: 'Base', nativeCurrency: { symbol: 'ETH', name: 'Ether' }, usd: { usdc: USDC }, payoutStable: { symbol: 'USDC', decimals: 6 }, v4: { poolManager: '0x498581fF718922c3f8e6A244956aF099B2652b2b' } };
+const both = { ...base, v2: { shared: standard, lowcap } }, only = { ...base, v2: { shared: standard } };
+const uint = v => '0x' + BigInt(v).toString(16).padStart(64, '0');
+
+test('dollarsShort writes a start the way the toggle shows it', () => {
+  assert.equal(dollarsShort(3000), '$3K'); assert.equal(dollarsShort(20000), '$20K'); assert.equal(dollarsShort(1500), '$1.5K'); assert.equal(dollarsShort(500), '$500');
+});
+
+test('a network with the $3K launchpad offers $3K first and $20K second; without it, $20K alone', () => {
+  const tiers = v2LaunchTiers(both);
+  assert.deepEqual(tiers.map(t => [t.id, t.label, t.graduationLabel, t.launchFeeUsd]), [['lowcap', '$3K', '$30K', 10], ['standard', '$20K', '$100K', 10]]);
+  assert.equal(tiers[0].virtualToken, lowVirtual); assert.equal(tiers[1].virtualToken, virtualToken());
+  assert.deepEqual(v2LaunchTiers(only).map(t => t.id), ['standard']);
+  assert.deepEqual(v2LaunchTiers({ ...both, v2: { shared: standard, lowcap: { factory: lowcap.factory, hook: lowcap.hook } } }).map(t => t.id), ['standard'], 'a low-cap record without terms is not offered');
+  assert.deepEqual(v2LaunchTiers({ ...base }), []);
+  assert.equal(v2TierOf(both, 'standard').id, 'standard'); assert.equal(v2TierOf(both, undefined).id, 'lowcap');
+  assert.equal(v2TierOf(only, 'lowcap').id, 'standard', 'a saved $3K choice falls back where it is not offered');
+  assert.equal(v2TierOf(base, 'lowcap'), null);
+});
+
+test('each tier launches on its own launchpad; a missing $3K launchpad is never replaced by V2.3', () => {
+  assert.equal(v2LaunchDeployment(both, 'lowcap').factory, lowcap.factory);
+  assert.equal(v2LaunchDeployment(both, 'standard').factory, standard.factory);
+  assert.equal(v2LaunchDeployment(only, 'lowcap'), null);
+  assert.deepEqual(v2Deployments(both).map(d => d.model), ['v2.3-hook', 'lowcap-hook'], 'tokens of both launchpads resolve to their own');
+  assert.equal(v2Deployments(both)[1].poolManager, base.v4.poolManager);
+});
+
+test('launchCurve: the low-cap launchpad carries its own virtual token and fee; V2.3 uses the constants', () => {
+  assert.deepEqual(launchCurve(lowcap), { vT: lowVirtual, feeUsd: 10 });
+  assert.deepEqual(launchCurve({ ...lowcap, terms: { ...lowcap.terms, launchFeeUsd: 0 } }).feeUsd, 0);
+  assert.deepEqual(launchCurve(standard), { vT: virtualToken(), feeUsd: 10 });
+});
+
+test('first-buy maths follows the tier\'s curve and its 3% cap', () => {
+  const vQ = 3_000n * 10n ** 18n / 2500n;
+  const gross = 10n ** 17n;
+  const onLow = v2FirstBuyTokens(vQ, gross, 125, lowVirtual), onStandard = v2FirstBuyTokens(vQ, gross, 125);
+  assert.ok(onLow > 0n && onLow < onStandard, 'the smaller virtual token buys fewer tokens for the same quote');
+  assert.equal(onStandard, v2FirstBuyTokens(vQ, gross, 125, virtualToken()));
+  const max = maxFirstBuyGross({ feeBps: 125, vQ, vT: lowVirtual });
+  assert.ok(v2FirstBuyTokens(vQ, max, 125, lowVirtual) <= firstBuyCapTokens());
+  assert.ok(v2FirstBuyTokens(vQ, max + 10n ** 12n, 125, lowVirtual) > firstBuyCapTokens(), 'the cap is exactly where the maths says');
+});
+
+test('loadLowCapPairs reads the $3K factory: native virtual quote, launch fee and USDC when approved', async () => {
+  const w = { net: both, provider: { call: async () => uint(2n * 10n ** 18n) } };
+  const out = await loadLowCapPairs(w);
+  assert.equal(out.nativeVq, 2); assert.equal(out.launchFee, '2');
+  assert.deepEqual(out.quotes.map(q => [q.kind, q.address, q.decimals]), [['usdc', USDC, 6]]);
+  assert.equal(await loadLowCapPairs({ net: only, provider: w.provider }), null, 'no $3K launchpad: nothing loaded');
+  assert.equal(await loadLowCapPairs({ net: both, provider: { call: async () => { throw new Error('rpc down'); } } }), null, 'an unreadable factory is not guessed at');
+});
+
+test('pairOptions(\'lowcap\') offers native and USDC at the $3K launchpad\'s own quote and fee, and no stocks yet', () => {
+  const wallet = Object.create(TestnetWallet.prototype);
+  Object.assign(wallet, { config: { publicDexes: {} }, net: both, launchFee: 3n * 10n ** 15n, v2PairsFor: 8453, approvedQuotes: [{ id: 'stock', kind: 'xstock', symbol: 'AAPLon', v2Vq: 5 }], v2NativeVq: 9,
+    lowcapPairs: { nativeVq: 2, launchFee: '0.004', quotes: [{ id: USDC, address: USDC, kind: 'usdc', symbol: 'USDC', decimals: 6, v2Vq: 3000 }] } });
+  const low = wallet.pairOptions('lowcap');
+  assert.equal(low.native.assets[0].curve.v2vq, 2); assert.equal(low.native.assets[0].feeAmount, '0.004');
+  assert.equal(low.usdc.assets[0].curve.v2vq, 3000); assert.equal(low.usdc.assets[0].feeAmount, '0.004');
+  assert.equal(low.xstock.assets.length, 0); assert.match(low.xstock.unavailable, /\$20K/);
+  const std = wallet.pairOptions('standard');
+  assert.equal(std.native.assets[0].curve.v2vq, 9, 'the $20K start still reads V2.3');
+  assert.equal(std.xstock.assets.length, 1);
+  wallet.lowcapPairs = { nativeVq: 2, launchFee: '0', quotes: [] };
+  assert.equal(wallet.pairOptions('lowcap').native.assets[0].feeAmount, '0', 'fee off: no native fee');
+  wallet.lowcapPairs = null;
+  assert.equal(wallet.pairOptions('lowcap').native.assets[0].feeAmount, null, 'not loaded yet: no invented fee');
+});
+
+test('the launch form: a toggle, per-tier summary, fee and body', () => {
+  const flow = readFileSync(new URL('../apps/web/launch-flow.mjs', import.meta.url), 'utf8');
+  const v2 = readFileSync(new URL('../apps/web/v2-launchpad.mjs', import.meta.url), 'utf8');
+  assert.match(flow, /h\('h3', 'Starting market cap'\)/);
+  assert.match(flow, /'aria-pressed': String\(x\.id === t\.id\)/);
+  assert.match(flow, /body\.tier = tierId\(\)/);
+  assert.match(flow, /ctx\.wallet\.pairOptions\?\.\(tierId\(\)\)/);
+  assert.match(flow, /row\('Starting market cap'/);
+  assert.match(flow, /tierFeeUsd\(\) === 0 \? null : field\(\{label:'Pay launch fee with'/, 'fee off: no fee-currency choice');
+  assert.doesNotMatch(flow, /Launch fee · \$10/, 'the fee label follows the tier');
+  assert.doesNotMatch(flow, /1\.25e9 \* net/, 'the estimate uses the tier\'s virtual token');
+  assert.match(v2, /v2LaunchDeployment\(w\.net, tier\)/);
+  assert.match(v2, /modelVersionOf\(d\.model\)/);
+  assert.doesNotMatch(v2, /MODEL_VERSION\(\)\) !== 20/);
+});
+
+test('V2 constants are untouched by the $3K tier', () => {
+  assert.equal(V2.startFdvUsdE6, 20_000_000_000n); assert.equal(V2.graduationFdvUsdE6, 100_000_000_000n);
+});

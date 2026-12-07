@@ -254,9 +254,21 @@ export class TestnetWallet {
    * paired-token assets are the factory's approved quotes (DEX launchpads only). Native and USDC fee
    * payment remain independent of the trading pair.
    */
-  pairOptions() {
+  pairOptions(tier = 'standard') {
     const native = this.net.nativeCurrency.symbol;
     const fee = { feeAmount: this.feeText(), feeSymbol: native };
+    // The $3K launchpad (7 December 2026): the native coin and USDC, at its own virtual quote and its own launch fee (none when off).
+    if (tier === 'lowcap' && this.net.mainnet && !this.deployment) {
+      const low = this.lowcapPairs, lowFee = { feeAmount: low ? low.launchFee : null, feeSymbol: native };
+      const wait = this.v2PairsFor !== this.net.chainId ? 'Loading the approved pairs…' : this.v2PairsError ?? null;
+      const later = 'Stock pairs launch from the $20K start for now.';
+      return {
+        native: { assets: [{ id: 'native', symbol: native, name: this.net.nativeCurrency.name, decimals: 18, ...lowFee, ...(low?.nativeVq ? { curve: { v2vq: low.nativeVq } } : {}) }] },
+        usdc: low?.quotes?.length ? { assets: low.quotes.map(a => ({ ...a, ...lowFee, curve: { v2vq: a.v2Vq } })) } : { assets: [], unavailable: wait ?? `USDC is not a pair on the $3K launchpad on ${this.net.name} yet.` },
+        xstock: { assets: [], unavailable: later },
+        token: { assets: [], unavailable: 'ELPIDA V2 pairs with the native coin or USDC. Pairing with another token is not offered.' },
+      };
+    }
     const approved = kind => (this.approvedQuotes ?? []).filter(a => a.kind === kind).map(a => ({ ...a, ...fee }));
     // Mainnet: no curve launchpad, only ELPIDA V2 (loadV2Pairs). Paired-token launches are not a V2 pair kind.
     if (this.net.mainnet && !this.deployment) {
