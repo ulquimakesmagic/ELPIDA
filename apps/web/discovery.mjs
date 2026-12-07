@@ -174,10 +174,14 @@ export function pageButtons(page, pages) {
   for (const p of [...keep].sort((a, b) => a - b)) { if (p - last > 1) out.push('…'); out.push(p); last = p; }
   return out;
 }
-/** Tokens that traded in the last 24 hours, in trending order. Empty means the strip stays hidden. */
-export function trendingTokens(tokens, limit = 10, now = nowSeconds()) {
+/** Trending shows only once this many tokens traded in the last 24 hours (Malik, 7 December 2026): one or two is not a trend. */
+export const TRENDING_MIN = 5;
+/** Tokens that traded in the last 24 hours, in trending order. Empty (fewer than `min` traded) means the strip stays hidden. */
+export function trendingTokens(tokens, limit = 10, now = nowSeconds(), { min = TRENDING_MIN } = {}) {
   const order = trendingOrder(now);
-  return tokens.filter(t => Number(t.volume24h) > 0).sort((a, b) => order(a, b) || identityOf(a).localeCompare(identityOf(b))).slice(0, limit);
+  const traded = tokens.filter(t => Number(t.volume24h) > 0);
+  if (traded.length < min) return [];
+  return traded.sort((a, b) => order(a, b) || identityOf(a).localeCompare(identityOf(b))).slice(0, limit);
 }
 /**
  * Creators ranked by the dollar volume their launches traded in the last 24 hours. Only volume with a

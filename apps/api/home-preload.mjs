@@ -13,18 +13,19 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
  * Thumbnail URLs of the first `limit` trending tokens, as the browser will request them, for this server's own stored
  * logos only (other hosts are not preloaded). `sources`: [{ network, tokens (with 24h activity), solana }].
  */
-export function homePreloads({ sources, prices = {}, now = Math.floor(Date.now() / 1000), limit = 2 }) {
-  return trendingLogos({ sources, prices, now, limit }).filter(Boolean);
+export function homePreloads({ sources, prices = {}, now = Math.floor(Date.now() / 1000), limit = 2, min }) {
+  return trendingLogos({ sources, prices, now, limit, min }).filter(Boolean);
 }
 
 /**
  * The first `limit` trending cards in rank order, as { src, name, symbol }: `src` is this site's own thumbnail URL for
  * the logo, or null for an image anywhere else.
  */
-export function trendingCards({ sources, prices = {}, now = Math.floor(Date.now() / 1000), limit = 5, imageOf = () => '' }) {
+export function trendingCards({ sources, prices = {}, now = Math.floor(Date.now() / 1000), limit = 5, imageOf = () => '', min }) {
   const tokens = pairTokenReferences(sources.flatMap(({ network, tokens, solana }) => (tokens ?? []).map(t => ({ ...t, network,
     usdReference: usdReferenceFor(solana ? { ...t, network, usdReference: t.pair === 'xstock' ? t.usdReference ?? null : null } : { ...t, network }, prices?.[network] ?? null, now) }))));
-  return trendingTokens(tokens, limit, now).map(t => {
+  // Same rule as the page: no Trending strip, so no server-drawn cards, until enough tokens trade (TRENDING_MIN).
+  return trendingTokens(tokens, limit, now, min == null ? {} : { min }).map(t => {
     const banner = /^\/api\/content\/[A-Za-z0-9]+$/.test(safeImage(t.metadata?.banner ?? ''));
     const logo = safeImage(t.metadata?.image || t.image || imageOf(t) || '');
     const src = banner ? artworkVariantUrl(t.metadata.banner, 600, 'banner')

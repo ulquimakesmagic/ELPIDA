@@ -30,8 +30,11 @@ test('trending ranks by dollar volume; pairs without a dollar price follow; toke
     t('stable', { pair: 'usdc', usdReference: usdc, volume24h: 500, trades24h: 2 }), // $500
     t('meme', { pair: 'token', usdReference: null, volume24h: 9e9, trades24h: 9 }),  // unknown dollars
   ];
-  assert.deepEqual(trendingTokens(tokens, 10, now).map(x => x.address), ['big', 'stable', 'small', 'meme']);
-  assert.deepEqual(trendingTokens([t('quiet')], 10, now), []);
+  assert.deepEqual(trendingTokens(tokens, 10, now, { min: 1 }).map(x => x.address), ['big', 'stable', 'small', 'meme']);
+  assert.deepEqual(trendingTokens([t('quiet')], 10, now, { min: 1 }), []);
+  // Trending shows only with five or more traded tokens (7 December 2026): four is not enough.
+  assert.deepEqual(trendingTokens(tokens, 10, now), []);
+  assert.equal(trendingTokens([...tokens, t('fifth', { volume24h: 0.1 })], 10, now).length, 5);
 });
 
 test('Explore tabs, pair and chain filters, search and chip counts', () => {
@@ -129,7 +132,7 @@ test('a live wallet read laid over the index keeps 24h activity, the price chang
   assert.equal(overlayToken(indexed, { ...live, metadata: { name: 'Mash', image: '' } }).metadata.image, '/api/content/abc', 'nor does a blank field');
   assert.equal(overlayToken(indexed, { ...live, metadata: { image: '/api/wallet-logo/x' } }).metadata.image, '/api/wallet-logo/x', 'a real new image replaces it');
   // The Trending strip sees the token after the overlay, as it did before the refresh.
-  assert.deepEqual(trendingTokens([merged, { ...indexed, address: 'other', volume24h: 0 }], 10, now).map(t => t.symbol), ['MASHLE']);
+  assert.deepEqual(trendingTokens([merged, { ...indexed, address: 'other', volume24h: 0 }], 10, now, { min: 1 }).map(t => t.symbol), ['MASHLE']);
   assert.equal(overlayToken(undefined, live), live); assert.equal(overlayToken(indexed, null), indexed);
   assert.equal(tokenKey('ethereum-sepolia', '0xABC'), tokenKey('ethereum-sepolia', '0xabc'), 'one key whatever the address casing');
 });
@@ -167,4 +170,15 @@ test('listing activity: a live read counts a trade stamped a little after the se
   const live = activityOf(indexedActivity(db), '0xt');
   assert.deepEqual([live.trades24h, live.buys24h, live.lastBuyAt], [1, 1, now + 34]);
   assert.equal(activityOf(indexedActivity(db, now), '0xt').trades24h, 0);
+});
+
+test('home polish (7 December 2026): no +0% chip, no dashes on cards, Last sale only for recent buys', async () => {
+  const { readFileSync } = await import('node:fs');
+  const view = readFileSync(new URL('../apps/web/explore-view.mjs', import.meta.url), 'utf8');
+  const shell = readFileSync(new URL('../apps/web/shell.mjs', import.meta.url), 'utf8');
+  assert.match(view, /Math\.abs\(change\.percent\) < 0\.005\) return null;/);
+  assert.match(view, /capText: cap > 0 \? blank\(fmtMarketCap\(token\)\) : ''/);
+  assert.match(view, /volumeText: volume == null \? '' : blank\(fmtValue\(Number\(volume\), token\)\)/);
+  assert.match(shell, /t\.side === 'buy' && Number\(t\.timestamp\) >= recent/);
+  assert.match(shell, /const recent = nowSeconds\(\) - 86400;/);
 });

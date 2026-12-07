@@ -10,9 +10,11 @@ test('the first trending logos, ranked as the browser ranks them, become preload
     { network: 'bnb-testnet', tokens: [token('0xd', 3, 'https://example.com/logo.png'), token('0xe', 2, '/api/content/bafkreieeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', { metadata: { image: '/api/content/bafkreiffffffffffffffffffffffffffffffffffffffffffffffffffff' } })] }];
   const prices = { 'base-sepolia': { status: 'fresh', usd: 3000, updatedAt: now, source: 't' }, 'bnb-testnet': { status: 'fresh', usd: 600, updatedAt: now, source: 't' } };
   // Dollar volume: 0xb $15,000, 0xa $3,000, 0xd $1,800, 0xe $1,200; 0xc did not trade.
-  assert.deepEqual(homePreloads({ sources, prices, now }), ['/api/content/bafkreibbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb?w=512&fit=inside', '/api/content/bafkreiaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?w=512&fit=inside']);
-  assert.deepEqual(homePreloads({ sources, prices, now, limit: 3 }).length, 2, 'a logo on another host is not preloaded');
+  assert.deepEqual(homePreloads({ sources, prices, now, min: 1 }), ['/api/content/bafkreibbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb?w=512&fit=inside', '/api/content/bafkreiaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?w=512&fit=inside']);
+  assert.deepEqual(homePreloads({ sources, prices, now, limit: 3, min: 1 }).length, 2, 'a logo on another host is not preloaded');
   assert.deepEqual(homePreloads({ sources: [], prices, now }), []);
+  // Four traded tokens are below the Trending minimum (five, 7 December 2026): no strip, so nothing is preloaded.
+  assert.deepEqual(homePreloads({ sources, prices, now }), []);
   const html = withPreloads('<html><head><title>x</title></head><body></body></html>', ['/api/content/bafkreiaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?w=512&fit=inside']);
   assert.match(html, /<link rel="preload" as="image" href="\/api\/content\/bafkreiaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\?w=512&amp;fit=inside" fetchpriority="high">\n<\/head>/);
   assert.equal(withPreloads('<head></head>', []), '<head></head>');
@@ -38,7 +40,7 @@ test('the home page draws the first trending logos into the app\'s own loading s
   assert.equal(withFirstScreen(page, [null, null]), page, 'no logo of our own: the page is unchanged');
   assert.equal(withFirstScreen('<div id="view"></div>', [a]), '<div id="view"></div>');
   assert.equal(homeFirstScreen([]).match(/tc-media skeleton/g).length, 5);
-  assert.deepEqual(trendingLogos({ sources: [{ network: 'x', tokens: [{ address: '0x1', volume24h: 2, image: 'https://example.com/a.png' }, { address: '0x2', volume24h: 1, image: '/api/content/bafkrei' + 'a'.repeat(52) }] }], limit: 3, now: 1 }), [null, a]);
+  assert.deepEqual(trendingLogos({ min: 1, sources: [{ network: 'x', tokens: [{ address: '0x1', volume24h: 2, image: 'https://example.com/a.png' }, { address: '0x2', volume24h: 1, image: '/api/content/bafkrei' + 'a'.repeat(52) }] }], limit: 3, now: 1 }), [null, a]);
 });
 
 test('a V2 token whose logo is only in its launch metadata gets its stored logo, never a network fetch', async () => {
@@ -52,8 +54,8 @@ test('a V2 token whose logo is only in its launch metadata gets its stored logo,
   assert.equal(storedMetadataImage({ get: () => ({ type: 'application/json', data: Buffer.from('{"schema":"other","image":"ipfs://x"}').toString('base64') }) }, { metadataURI: `ipfs://${meta}` }), '');
   assert.equal(storedMetadataImage(store, {}), '');
   const sources = [{ network: 'base-sepolia', tokens: [{ address: '0x1', volume24h: 5, metadataURI: `ipfs://${meta}`, metadata: {} }, { address: '0x2', volume24h: 1, image: '/api/content/bafkrei' + 'a'.repeat(52) }] }];
-  assert.deepEqual(trendingLogos({ sources, now: 1, limit: 2, imageOf: t => storedMetadataImage(store, t) }), [`/api/content/${logo}?w=512&fit=inside`, '/api/content/bafkrei' + 'a'.repeat(52) + '?w=512&fit=inside']);
-  assert.deepEqual(trendingLogos({ sources, now: 1, limit: 2 }), [null, '/api/content/bafkrei' + 'a'.repeat(52) + '?w=512&fit=inside'], 'without the store the first card keeps its shimmer');
+  assert.deepEqual(trendingLogos({ min: 1, sources, now: 1, limit: 2, imageOf: t => storedMetadataImage(store, t) }), [`/api/content/${logo}?w=512&fit=inside`, '/api/content/bafkrei' + 'a'.repeat(52) + '?w=512&fit=inside']);
+  assert.deepEqual(trendingLogos({ min: 1, sources, now: 1, limit: 2 }), [null, '/api/content/bafkrei' + 'a'.repeat(52) + '?w=512&fit=inside'], 'without the store the first card keeps its shimmer');
 });
 
 test('server-drawn trending cards carry the rank, name and ticker, escaped', async () => {
@@ -63,6 +65,6 @@ test('server-drawn trending cards carry the rank, name and ticker, escaped', asy
   assert.match(html, /<\/div><\/div><div class="tc-band"><div class="tc-heading"><span class="rank-chip">#1<\/span><h3 class="tc-name">Iphone &lt;Duo&gt;<\/h3><\/div><span class="tc-ticker">\$I&quot;DUO<\/span><\/div>/);
   assert.match(html, /<div class="tc-media skeleton"><\/div>/, 'a logo on another host keeps the plain shimmer (same size as the app\'s skeleton)');
   assert.doesNotMatch(html, /<Duo>/);
-  const cards = trendingCards({ sources: [{ network: 'x', tokens: [{ address: '0x1', volume24h: 1, image: a.split('?')[0], metadata: { name: 'Eren', symbol: 'EREN' } }] }], now: 1 });
+  const cards = trendingCards({ min: 1, sources: [{ network: 'x', tokens: [{ address: '0x1', volume24h: 1, image: a.split('?')[0], metadata: { name: 'Eren', symbol: 'EREN' } }] }], now: 1 });
   assert.deepEqual(cards, [{ src: a, name: 'Eren', symbol: 'EREN' }]);
 });

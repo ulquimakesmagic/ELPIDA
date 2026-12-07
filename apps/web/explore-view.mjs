@@ -42,7 +42,8 @@ function pairStack(token, nativeSymbol, networkName) {
 }
 function changePill(token) {
   const change = token.priceChange24h;
-  if (!change || !Number.isFinite(change.percent)) return null;
+  // No "+0%" chip: an unchanged price shows nothing (Malik, 7 December 2026).
+  if (!change || !Number.isFinite(change.percent) || Math.abs(change.percent) < 0.005) return null;
   const up = change.percent >= 0;
   return h(`span.pct-pill.${up ? 'pct-up' : 'pct-down'}`, { title: `${change.basis ?? '24h change'}` }, `${up ? '+' : ''}${number(change.percent, 2)}%`);
 }
@@ -65,7 +66,9 @@ function updateCurve(node, token) {
 /** Figures shown on cards, with the raw numbers used to decide which way a change rolls. */
 function figures(token) {
   const cap = pricing(token).marketCap, volume = token.volume24h;
-  return { cap, capText: cap > 0 ? fmtMarketCap(token) : '—', volume: volume == null ? null : Number(volume), volumeText: volume == null ? '—' : fmtValue(Number(volume), token) };
+  // A missing figure is left empty rather than a dash (Malik, 7 December 2026); a real zero still reads $0.
+  const blank = text => (text === '—' ? '' : text);
+  return { cap, capText: cap > 0 ? blank(fmtMarketCap(token)) : '', volume: volume == null ? null : Number(volume), volumeText: volume == null ? '' : blank(fmtValue(Number(volume), token)) };
 }
 function devBadge(token) {
   if (token.devBoughtPct == null) return null;

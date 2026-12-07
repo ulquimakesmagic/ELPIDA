@@ -57,7 +57,9 @@ let saleSignature = '';
 export function renderLastSale(trades, { href, networkName = () => null }) {
   const strip = $('#last-sale'), items = $('#last-sale-items');
   if (!strip || !items) return;
-  const list = (trades ?? []).filter(t => t.side === 'buy').slice(0, 12);
+  // Only buys from the last 24 hours (Malik, 7 December 2026): with nothing recent the strip hides instead of showing old sales.
+  const recent = nowSeconds() - 86400;
+  const list = (trades ?? []).filter(t => t.side === 'buy' && Number(t.timestamp) >= recent).slice(0, 12);
   strip.hidden = !list.length;
   if (!list.length) { items.replaceChildren(); saleSignature = ''; return; }
   const now = nowSeconds();
