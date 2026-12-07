@@ -17,16 +17,18 @@ interface ILowCapUsdFeed {
 }
 
 /// @notice ELPIDA low-cap launchpad (Malik, 7 December 2026; NOT AUDITED): the V2.3 launchpad with two changes, a
-/// smaller curve and no launch fee. It runs next to the V2.3 factory on each chain; V2.3 is untouched. Terms:
+/// smaller curve and a configurable launch fee (default $10, can be off). It runs next to the V2.3 factory on each chain; V2.3 is untouched. Terms:
 ///  - starts at `startMcapUsd` and graduates at `graduationMcapUsd` (default $3,000 → $30,000, ×10), both whole dollars
 ///    fixed at deployment, in the same locked Uniswap v4 pool: no migration, no second pool, no sell wall;
-///  - NO launch fee: a launch costs gas plus whatever the creator chooses to buy first;
+///  - launch fee: `launchFeeUsd` whole dollars, chosen at deployment (the deploy script reads it from the environment; 0 means
+///    no fee) and changeable later by the treasury only (`setLaunchFeeUsd`, at most $1,000). Paid at launch in the native
+///    coin at the oracle price, or in the chain's dollar when `inUsdc`, straight to the treasury; nothing is hardcoded here;
 ///  - everything else is ElpidaV2Factory with the V2.3 hook's economics: the creator picks the token's fee (hook
 ///    minimum to 4.00%, 1.25% default), an optional first buy of at most 3% of the supply, 50% traders / 30% creator
 ///    / 20% treasury, anti-snipe fee, tickers of 1-10 ASCII letters or digits, launch controls (guardian, pause, daily cap).
 /// The `launch` signature and the views the site reads (`launchFee`, `price`, `nativeVirtualQuote`, `quoteVirtual`,
 /// `launchesLeftToday`, `requiresMetadata`, `testSized`) match ElpidaV2Factory, so the same ABI drives both.
-/// Pricing is local to this contract: ElpidaUsdPricing is not inherited because its `launchFee()` is a $10 quote.
+/// Pricing is local to this contract: ElpidaUsdPricing is not inherited because it hardcodes a $10 fee.
 contract ElpidaLowCapFactory {
     uint256 public constant TOKEN_SUPPLY = 1_000_000_000 ether;
     uint256 public constant MODEL_VERSION = 24;
@@ -35,6 +37,7 @@ contract ElpidaLowCapFactory {
     uint256 public constant STOCK_FEEDS_VERSION = 1;
     uint256 public constant MAX_STOCK_FEED_AGE = 4 days;
     uint256 public constant LAUNCH_CONTROLS_VERSION = 1;
+    uint256 public constant MAX_LAUNCH_FEE_USD = 1_000;
     address public immutable treasury;
     /// Starting and graduation market caps in whole US dollars. The curve is ×(graduation / start).
     uint256 public immutable startMcapUsd;
@@ -51,7 +54,9 @@ contract ElpidaLowCapFactory {
     bool private entered;
     address public guardian;
     bool public launchesPaused;
-    /// Most launches per UTC day; 0 means no cap. The only brake on spam while launching is free: keep it set.
+    /// Launch fee in whole US dollars; 0 means no fee. Set at deployment, changeable by the treasury.
+    uint256 public launchFeeUsd;
+    /// Most launches per UTC day; 0 means no cap.
     uint256 public dailyLaunchCap;
     mapping(uint256 => uint256) public launchesOnDay;
 
@@ -68,25 +73,28 @@ contract ElpidaLowCapFactory {
     event GuardianSet(address indexed guardian);
     event LaunchesPaused(bool paused, address indexed by);
     event DailyLaunchCapSet(uint256 cap);
+    event LaunchFeeUsdSet(uint256 usd);
+    event LaunchFeePaid(address indexed payer, address indexed asset, uint256 amount, uint256 priceUpdatedAt);
     event HookSet(address indexed hook);
     event QuoteApproved(address indexed asset, uint256 virtualQuote);
     event FeedQuoteApproved(address indexed asset, address indexed feed, uint256 maxAge);
     event MetadataPublished(address indexed token, string uri);
     event Launched(address indexed creator, address indexed token, address indexed quote, uint256 feeBps, uint256 firstBuy, uint256 bought);
 
-    constructor(address treasury_, uint256 startMcapUsd_, uint256 graduationMcapUsd_, bool requireMetadata_) {
+    constructor(address treasury_, uint256 startMcapUsd_, uint256 graduationMcapUsd_, bool requireMetadata_, uint256 launchFeeUsd_) {
         require(treasury_ != address(0), "zero address");
+        require(launchFeeUsd_ <= MAX_LAUNCH_FEE_USD, "launch fee");
         // Whole dollars, a curve of at least ×2 and at most ×1,000 (the hook checks the tick width for the same multiple).
         require(startMcapUsd_ >= 1 && startMcapUsd_ <= 1_000_000, "start market cap");
         require(graduationMcapUsd_ >= startMcapUsd_ * 2 && graduationMcapUsd_ <= startMcapUsd_ * 1000, "graduation market cap");
-        treasury = treasury_; startMcapUsd = startMcapUsd_; graduationMcapUsd = graduationMcapUsd_; metadataRequired = requireMetadata_;
+        treasury = treasury_; startMcapUsd = startMcapUsd_; graduationMcapUsd = graduationMcapUsd_; metadataRequired = requireMetadata_; launchFeeUsd = launchFeeUsd_;
     }
 
     function requiresMetadata() public view returns (bool) { return metadataRequired; }
     /// Test-sized means a start of $100 or less (a test network deployment).
     function testSized() external view returns (bool) { return startMcapUsd <= 100; }
-    /// There is no launch fee. Kept so a reader of ElpidaV2Factory.launchFee() gets an honest zero.
-    function launchFee() external pure returns (uint256) { return 0; }
+    /// The launch fee in the native coin at the current oracle price (what ElpidaV2Factory.launchFee() shows); 0 when off.
+    function launchFee() public view returns (uint256) { return launchFeeUsd == 0 ? 0 : nativeUsdAmount(launchFeeUsd); }
 
     /// The curve's virtual token reserve: vT = r·S/(r-1) with r = graduation / start, i.e. S·graduation/(graduation-start).
     function virtualToken() public view returns (uint256) {
@@ -148,6 +156,12 @@ contract ElpidaLowCapFactory {
         require(msg.sender == treasury, "owner only"); launchesPaused = false; emit LaunchesPaused(false, msg.sender);
     }
 
+    /// Turn the launch fee off (0) or set it, in whole dollars, up to MAX_LAUNCH_FEE_USD. Treasury only.
+    function setLaunchFeeUsd(uint256 usd) external {
+        require(msg.sender == treasury, "owner only"); require(usd <= MAX_LAUNCH_FEE_USD, "launch fee");
+        launchFeeUsd = usd; emit LaunchFeeUsdSet(usd);
+    }
+
     function setDailyLaunchCap(uint256 cap) external {
         require(msg.sender == treasury, "owner only"); dailyLaunchCap = cap; emit DailyLaunchCapSet(cap);
     }
@@ -192,16 +206,16 @@ contract ElpidaLowCapFactory {
 
     // ---- launch ----
 
-    /// Launches a token for no fee. `asset`: 0 for the native coin or an approved quote. `feeBps`: the token's fee for
+    /// Launches a token. `asset`: 0 for the native coin or an approved quote. `feeBps`: the token's fee for
     /// good, from hook.minFeeBps() to 400. `firstBuy`: in the quote (native: exactly msg.value; ERC-20: pulled from the
-    /// caller, msg.value must be 0). `uri`: the token details (ipfs://, required where requiresMetadata()). `inUsdc`
-    /// exists only for ABI parity with ElpidaV2Factory and must be false: there is no fee to pay.
+    /// caller). `uri`: the token details (ipfs://, required where requiresMetadata()). The launch fee, if on, is paid on top: in the
+    /// native coin (msg.value must cover the first buy plus launchFee(); any excess is refunded) or, with `inUsdc`, in the
+    /// chain's dollar. With the fee off, `inUsdc` must be false and msg.value exactly the native first buy.
     function launch(string calldata name_, string calldata symbol_, address asset, uint256 feeBps, uint256 firstBuy, uint256 minOut, address reward, string calldata uri, bool inUsdc) external payable returns (address token, uint256 bought) {
         require(!entered, "reentrancy"); entered = true;
         require(address(hook) != address(0) && reward != address(0), "hook/reward");
         require(!launchesPaused, "launches paused");
-        require(!inUsdc, "no launch fee");
-        require(msg.value == (asset == address(0) ? firstBuy : 0), "value");
+        _chargeLaunchFee(asset == address(0) ? firstBuy : 0, inUsdc);
         if (dailyLaunchCap != 0) require(++launchesOnDay[block.timestamp / 1 days] <= dailyLaunchCap, "daily launch cap");
         _checkName(name_); _checkSymbol(symbol_);
         if (bytes(uri).length > 0) _checkUri(uri); else require(!metadataRequired, "metadata required");
@@ -218,6 +232,30 @@ contract ElpidaLowCapFactory {
         if (bytes(uri).length > 0) { tokenMetadataURI[token] = uri; emit MetadataPublished(token, uri); }
         emit Launched(msg.sender, token, asset, feeBps, firstBuy, bought);
         entered = false;
+    }
+
+    /// Takes the launch fee (if any) to the treasury and checks msg.value against the native first buy plus the fee.
+    function _chargeLaunchFee(uint256 nativeBuy, bool inUsdc) private {
+        uint256 usd = launchFeeUsd;
+        if (usd == 0) { require(!inUsdc, "no launch fee"); require(msg.value == nativeBuy, "value"); return; }
+        (, uint256 stamp,) = price();
+        if (inUsdc) {
+            require(feeUsdc != address(0), "usdc unavailable"); require(msg.value == nativeBuy, "value");
+            IV2Quote coin = IV2Quote(feeUsdc);
+            uint256 amount = usd * 10 ** uint256(coin.decimals());
+            uint256 before = coin.balanceOf(treasury);
+            require(coin.transferFrom(msg.sender, treasury, amount), "fee transfer");
+            require(coin.balanceOf(treasury) == before + amount, "fee transfer");
+            emit LaunchFeePaid(msg.sender, feeUsdc, amount, stamp);
+        } else {
+            uint256 fee = nativeUsdAmount(usd);
+            uint256 required = nativeBuy + fee;
+            require(msg.value >= required, "fee quote moved");
+            (bool ok,) = treasury.call{value: fee}(""); require(ok, "fee transfer");
+            emit LaunchFeePaid(msg.sender, address(0), fee, stamp);
+            uint256 refund = msg.value - required;
+            if (refund > 0) { (bool sent,) = msg.sender.call{value: refund}(""); require(sent, "fee refund"); }
+        }
     }
 
     /// CREATE2 with the first salt that puts the token's address above the quote's, so the quote is always the pool's

@@ -1,5 +1,5 @@
 // ELPIDA low-cap contracts on a local chain: the low-cap factory and hook against Uniswap's own v4 PoolManager. Default
-// terms: start $3,000, graduate at $30,000 (×10) in the same locked pool, no launch fee. The reference numbers come from
+// terms: start $3,000, graduate at $30,000 (×10) in the same locked pool, launch fee configurable. The reference numbers come from
 // packages/core/lowcap-economics.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -16,13 +16,14 @@ const E18 = 10n ** 18n, SUPPLY = V2.tokenSupply;
 const mcapUsd = sqrtPrice => { const p = (Number(sqrtPrice) / 2 ** 96) ** 2; return 1e9 / p * Number(ETH_USD); };
 const VQ = lowCapVirtualQuote({ startMcapUsd: 3_000, graduationMcapUsd: 30_000 }, { quoteUsdE6: 2_500_000_000n, quoteDecimals: 18 });
 
-test('the low-cap factory and hook carry the model: ×10 curve, $3,000 start, MODEL_VERSION 24, no launch fee', async t => {
+test('the low-cap factory and hook carry the model: ×10 curve, $3,000 start, MODEL_VERSION 24, launch fee off', async t => {
   const f = await lowCapFixture(t);
   assert.equal(await f.factory.MODEL_VERSION(), 24n);
   assert.equal(await f.hook.MODEL_VERSION(), 24n);
   assert.equal(await f.factory.startMcapUsd(), 3_000n);
   assert.equal(await f.factory.graduationMcapUsd(), 30_000n);
-  assert.equal(await f.factory.launchFee(), 0n, 'no launch fee');
+  assert.equal(await f.factory.launchFee(), 0n, 'launch fee off');
+  assert.equal(await f.factory.launchFeeUsd(), 0n);
   assert.equal(await f.factory.testSized(), false);
   assert.equal(await f.factory.virtualToken(), lowCapVirtualToken());
   assert.equal(await f.hook.VIRTUAL_TOKEN(), lowCapVirtualToken());
@@ -32,7 +33,7 @@ test('the low-cap factory and hook carry the model: ×10 curve, $3,000 start, MO
   assert.equal((await f.factory.hook()).toLowerCase(), f.hook.target.toLowerCase());
 });
 
-test('a launch costs no fee: the treasury and the factory receive nothing, and the creator pays only gas', async t => {
+test('with the fee off a launch costs no fee: the treasury and the factory receive nothing, and the creator pays only gas', async t => {
   const f = await lowCapFixture(t);
   const before = await f.provider.getBalance(f.treasury);
   const l = await launchLowCap(f);
@@ -200,7 +201,7 @@ test('the factory only accepts a hook for the same curve, treasury and factory, 
 
 test('the factory rejects terms it cannot serve', async t => {
   const f = await lowCapFixture(t);
-  const make = (...args) => f.deploy(v4Art('ElpidaLowCapFactory'), ...args);
+  const make = (t, s, g, m, fee = 0) => f.deploy(v4Art('ElpidaLowCapFactory'), t, s, g, m, fee);
   await assert.rejects(make(f.treasury, 0, 10, false), /start market cap/);
   await assert.rejects(make(f.treasury, 1_000_001, 3_000_000_000, false), /start market cap/);
   await assert.rejects(make(f.treasury, 3_000, 5_999, false), /graduation market cap/);

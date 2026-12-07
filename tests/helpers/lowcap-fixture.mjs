@@ -14,9 +14,10 @@ const hex = s => (s.startsWith('0x') ? s : '0x' + s);
 
 /**
  * `startMcapUsd` / `graduationMcapUsd`: the model's terms (default $3,000 → $30,000). `hookArgs`: overrides the hook's curve
- * arguments to test a mismatch. `setHook: false` leaves the factory without its hook.
+ * arguments to test a mismatch. `launchFeeUsd`: the launch fee in whole dollars (default 0 here so most tests launch for free;
+ * the model's own default is $10). `setHook: false` leaves the factory without its hook.
  */
-export async function lowCapFixture(t, { startMcapUsd = 3_000, graduationMcapUsd = 30_000, minFeeBps = TEST_MIN_FEE_BPS, requireMetadata = false, hookArgs, wireHook = true } = {}) {
+export async function lowCapFixture(t, { startMcapUsd = 3_000, graduationMcapUsd = 30_000, minFeeBps = TEST_MIN_FEE_BPS, requireMetadata = false, launchFeeUsd = 0, hookArgs, wireHook = true } = {}) {
   const connection = await network.create('localCancun');
   const provider = new BrowserProvider(connection.provider, undefined, { cacheTimeout: -1 });
   provider.pollingInterval = 10; t.after(async () => { provider.destroy(); await connection.close(); });
@@ -25,7 +26,7 @@ export async function lowCapFixture(t, { startMcapUsd = 3_000, graduationMcapUsd
   const treasury = addresses[2], owner = signers[2], terms = lowCapTerms({ startMcapUsd, graduationMcapUsd });
   const airdrop = Wallet.createRandom().address;
   const manager = await deploy(uniswapV4Artifact('PoolManager'), addresses[0]);
-  const factory = await deploy(v4Art('ElpidaLowCapFactory'), treasury, startMcapUsd, graduationMcapUsd, requireMetadata);
+  const factory = await deploy(v4Art('ElpidaLowCapFactory'), treasury, startMcapUsd, graduationMcapUsd, requireMetadata, launchFeeUsd);
   const usdc = await deploy(v4Art('MockUSDC'));
   const stock = await deploy(v4Art('MockIssuerStock'));
   const feed = await deploy(v4Art('MockUsdFeed'), ETH_USD * 10n ** 8n);
@@ -59,12 +60,13 @@ export async function deployHook(f, { virtualToken, saleTicks, factory = f.facto
   return new Contract(address, f.hookArt.abi, f.signers[0]);
 }
 
-/** Launches a low-cap token for no fee. `pair`: 'native' | 'usdc'. `value` overrides msg.value to test the exact-value rule. */
-export async function launchLowCap(f, { signer = f.signers[0], pair = 'native', feeBps = 125, firstBuy = 0n, minOut = 0n, name = 'Hope', symbol = 'HOPE', reward, uri = '', inUsdc = false, value } = {}) {
+/** Launches a low-cap token. `pair`: 'native' | 'usdc'. `value` overrides msg.value to test the exact-value rule; `extra` adds to the default value (a native launch fee); `approveUsdc` approves the factory for a USDC launch fee. */
+export async function launchLowCap(f, { signer = f.signers[0], pair = 'native', feeBps = 125, firstBuy = 0n, minOut = 0n, name = 'Hope', symbol = 'HOPE', reward, uri = '', inUsdc = false, value, extra = 0n, approveUsdc = 0n } = {}) {
   const quote = pair === 'usdc' ? f.usdc : null, asset = quote ? quote.target : ZeroAddress;
   reward ??= Wallet.createRandom().address;
   if (quote && firstBuy > 0n) await mined(quote.connect(signer).approve(f.factory.target, firstBuy));
-  const receipt = await mined(f.factory.connect(signer).launch(name, symbol, asset, feeBps, firstBuy, minOut, reward, uri, inUsdc, { value: value ?? (quote ? 0n : firstBuy) }));
+  if (approveUsdc > 0n) await mined(f.usdc.connect(signer).approve(f.factory.target, approveUsdc));
+  const receipt = await mined(f.factory.connect(signer).launch(name, symbol, asset, feeBps, firstBuy, minOut, reward, uri, inUsdc, { value: value ?? ((quote ? 0n : firstBuy) + extra) }));
   const [ev] = parse(f.factory, receipt, 'Launched'), [launched] = parse(f.hook, receipt, 'Launched');
   const token = new Contract(ev.args.token, v4Art('ElpidaV2Token').abi, signer);
   return { receipt, token, quote, asset, reward, key: [asset, ev.args.token, 0, 10, f.hook.target], bought: ev.args.bought, launched: launched.args };

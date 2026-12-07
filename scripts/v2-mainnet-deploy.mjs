@@ -29,7 +29,7 @@ import { AbiCoder, Contract, ContractFactory, Interface, JsonRpcProvider, Wallet
 import { withSafeChecksum } from '../apps/web/safe-batch.mjs';
 import { compileV4, uniswapV4Artifact } from './compile-v4.mjs';
 import { V4_HOOK_FLAGS, V4_FLAG_MASK } from '../packages/core/v4-model.mjs';
-import { assertLowCapTerms } from '../packages/core/lowcap-economics.mjs';
+import { assertLowCapTerms, assertLaunchFeeUsd } from '../packages/core/lowcap-economics.mjs';
 // One set of rules (#234): the start cap, the approval's age limit and the plan-versus-chain comparison come from the gate.
 import { MAINNET_START_MCAP_USD, APPROVAL_MAX_AGE_DAYS, buildPlan, verifyDeployment as gateVerify, deploymentRecord } from '../packages/core/v2-deploy-gate.mjs';
 
@@ -66,7 +66,8 @@ export const planHash = text => createHash('sha256').update(text).digest('hex');
 /** `local`: a rehearsal on a local chain fills the wallets and mocks itself, so they may still be blank. */
 export function readPlan(path, { local = false, forkRehearsal = false } = {}) {
   const text = readFileSync(path, 'utf8'), plan = JSON.parse(text);
-  const required = ['key', 'name', 'chainId', 'treasury', 'keeper', 'guardian', 'poolManager', 'usdFeed', 'usdc', 'feedMaxAge', 'minFeeBps', 'dailyLaunchCap', 'startMcapUsd'];
+  // The low-cap plan sets no daily launch cap (7 Dec 2026): its factory's default, 0, is unlimited, so the field is absent.
+  const required = ['key', 'name', 'chainId', 'treasury', 'keeper', 'guardian', 'poolManager', 'usdFeed', 'usdc', 'feedMaxAge', 'minFeeBps', ...(plan.model === 'lowcap-hook' ? ['launchFeeUsd'] : ['dailyLaunchCap']), 'startMcapUsd'];
   // A local rehearsal mocks every external address; a fork rehearsal uses the real ones but may stand in the roles.
   const optional = local ? ['treasury', 'keeper', 'guardian', 'poolManager', 'usdFeed', 'usdc'] : forkRehearsal ? ['treasury', 'keeper', 'guardian'] : [];
   for (const k of required.filter(k => !optional.includes(k)))
@@ -116,11 +117,12 @@ export async function preflight({ provider, plan, deployer = null }) {
   if (plan.model === 'lowcap-hook') {
     // The low-cap model (7 December 2026, scripts/lowcap-mainnet-deploy.mjs) starts and graduates at the plan's own terms.
     let ok = true, detail = '';
-    try { const t = assertLowCapTerms({ startMcapUsd: plan.startMcapUsd, graduationMcapUsd: plan.graduationMcapUsd }); detail = `$${t.startMcapUsd} to $${t.graduationMcapUsd}`; } catch (e) { ok = false; detail = e.message; }
+    try { const t = assertLowCapTerms({ startMcapUsd: plan.startMcapUsd, graduationMcapUsd: plan.graduationMcapUsd }); const fee = assertLaunchFeeUsd(plan.launchFeeUsd); detail = `$${t.startMcapUsd} to $${t.graduationMcapUsd}, launch fee ${fee ? `$${fee}` : 'off'}`; } catch (e) { ok = false; detail = e.message; }
     add('low-cap terms are valid', ok, detail);
   } else add('start market cap $20,000', Number(plan.startMcapUsd) === MAINNET_START_MCAP_USD, `${plan.startMcapUsd}`);
   add('minimum fee 0.01–1.25%', Number.isInteger(plan.minFeeBps) && plan.minFeeBps >= 1 && plan.minFeeBps <= 125, `${plan.minFeeBps} bps`);
-  add('daily launch cap set', Number.isInteger(plan.dailyLaunchCap) && plan.dailyLaunchCap > 0, `${plan.dailyLaunchCap}`);
+  if (plan.model === 'lowcap-hook') add('no daily launch cap in a low-cap plan', plan.dailyLaunchCap === undefined, 'unlimited by design');
+  else add('daily launch cap set', Number.isInteger(plan.dailyLaunchCap) && plan.dailyLaunchCap > 0, `${plan.dailyLaunchCap}`);
   const addrs = { treasury: plan.treasury, keeper: plan.keeper, guardian: plan.guardian, poolManager: plan.poolManager, usdFeed: plan.usdFeed, usdc: plan.usdc };
   for (const [k, v] of Object.entries(addrs)) add(`${k} is an address`, isAddress(v), String(v));
   if (out.some(c => !c.ok)) return Object.assign(out, { failed: out.filter(c => !c.ok) });
