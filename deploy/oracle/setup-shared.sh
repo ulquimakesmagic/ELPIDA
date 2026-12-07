@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# One-time setup of Elpida on a server that already runs other people's apps (24 November 2026: Micheal's Oracle VM,
-# Ubuntu 24.04 arm64, with Caddy, Postgres, Redis and about ten services). docs/ORACLE_HOSTING.md, "Shared server".
+# One-time setup of Elpida on a server that already runs other people's apps (24 November 2026: a friend's Oracle VM,
+# Ubuntu 24.04 arm64, with Caddy, Postgres and Redis). docs/ORACLE_HOSTING.md, "Shared server".
 #
 #   git clone https://github.com/ulquimakesmagic/ELPIDA.git ~/elpida-setup
 #   sudo bash ~/elpida-setup/deploy/oracle/setup-shared.sh
