@@ -92,7 +92,7 @@ export function renderToken(ctx, address, { previousPage } = {}) {
   // Solana V2 tokens (16 Nov): the same, from the creator vault or the creator wallet (solana-creator-vault-view.mjs).
   const v2Allocations=(token?.deploymentModel==='v2-hook'&&!String(token.network??'').startsWith('solana'))||!!token?.solanaV2;
   const creatorFeesStat=h('section.tk-card.tk-fees',{'aria-label':'Creator fees',title:'Lifetime creator fees, including claimed amounts. LP fees include collected and currently collectible fees. Assets are shown separately.'},h('h2.tk-h','Creator fees'),creatorFeesTotal,h('p.hint','Lifetime total, including amounts already claimed.'),h('a.btn.btn-secondary.btn-sm',{href:'#/rewards'},'Claim fees',icon('arrow-right','icon-sm')));
-  const liquidityNote=isV2Token(token)?`Everything locked in the pool at today's price: the ${q} buyers have paid in plus the tokens not yet bought. "Paid in" is the ${q} side alone. A new token's pool starts with its tokens and no ${q}, so at first this is close to the market cap.`:'Actual quote assets in the curve or pool. Virtual reserves are excluded.';
+  const liquidityNote=isV2Token(token)?`The ${q} actually in the locked pool, paid in by buyers. A new token's pool starts with its tokens and no ${q}; some scanners count the token side too and show about the market cap as liquidity.`:'Actual quote assets in the curve or pool. Virtual reserves are excluded.';
 
   const chartIdentity = `${chainKey}:${token.address}`;
   const sameToken = previousPage?.dataset.chartIdentity === chartIdentity;
@@ -199,7 +199,7 @@ export function renderToken(ctx, address, { previousPage } = {}) {
   let statsAt = 0, statsTimer = null;
   const liveStats = () => { if (statsTimer) return; const wait = Math.max(0, statsAt + 3000 - Date.now()); statsTimer = setTimeout(() => { statsTimer = null; statsAt = Date.now(); if (location.hash.toLowerCase().includes(String(token.address).toLowerCase())) ctx.refresh?.({ preserveInput: true }).catch?.(() => {}); }, wait); };
   const activity = marketActivity(ctx, token, q, { addressUrl, isCreator, me, info,
-    onCounts: ({ holders, trades }) => { market.setHolders(holders, trades); chart.setTradeCount?.(trades); },
+    onCounts: ({ holders }) => market.setHolders(holders),
     onHolders: rows => drawSafety(rows), onLiveTrade: () => { chart.refresh?.(); document.dispatchEvent(new CustomEvent('elpida:trade', { detail: { token: token.address } })); liveStats(); } });
   const desk=holderTerminal(ctx, token, { onMarket: market.setActivity });
   const trade = tradePanel(ctx, token, { dex, solana });
@@ -252,6 +252,11 @@ function marketActivity(ctx,token,q,{addressUrl,isCreator,me,info,onCounts,onHol
     const reason=String(error?.message??error??'').slice(0,120)||'no response';
     return `Requested ${path} on ${network}: ${reason}`;
   };
+  // The Uniswap v4 pool holds the tokens not yet bought, so it is a holder and is counted (Malik, 7 December 2026).
+  // The indexer leaves it out of the holder list, which the safety checks read; it is added here for the count and table.
+  const poolRow=()=>{const n=Number(token.poolTokens),s=Number(token.supply);return token.pool&&!/^0x0+$/.test(token.pool)&&n>0?{address:token.pool,balance:String(token.poolTokens),supplyShare:String(s>0?n/s:0)}:null;};
+  const withPool=rows=>{const p=poolRow();return p?[p,...(rows??[]).filter(r=>String(r?.address).toLowerCase()!==String(token.pool).toLowerCase())]:rows??[];};
+  const holderCount=rows=>walletHolders(rows,token).length+(poolRow()?1:0);
   const fetchKind=async kind=>{const url=`${base}/${kind}${net}`;try{return await ctx.api(url);}
     // The reader needs to know which request failed, not just that one did: a token page opened for another
     // network looks identical to an indexer outage.
@@ -273,7 +278,7 @@ function marketActivity(ctx,token,q,{addressUrl,isCreator,me,info,onCounts,onHol
     if(selected==='info'){content.replaceChildren(info);return;}
     try{const fetched=await fetchKind(selected==='traders'?'trades':selected);if(current!==revision||!panel.isConnected)return;
       // A live reload carries the newest list, so the tab count follows it instead of keeping the first load's figure.
-      const kind=selected==='traders'?'trades':selected,count=kind==='trades'?`${fetched.length}${fetched.length>=100?'+':''}`:kind==='holders'?`${walletHolders(fetched,token).length}${fetched.length>=50?'+':''}`:null;
+      const kind=selected==='traders'?'trades':selected,count=kind==='trades'?`${fetched.length}${fetched.length>=100?'+':''}`:kind==='holders'?`${holderCount(fetched)}${fetched.length>=50?'+':''}`:null;
       if(count!==null&&counts[kind]!==count){counts={...counts,[kind]:count};onCounts({trades:counts.trades,holders:counts.holders});drawTabs();}
       if(selected==='trades'){onTrades?.(fetched);
         const all=filterTrades(filterByWho(fetched,who,{creator:token.creator,me}),side),nav=pager(all.length,'trades'),rows=all.slice(pageNo*PAGE_SIZE,(pageNo+1)*PAGE_SIZE);
@@ -290,14 +295,14 @@ function marketActivity(ctx,token,q,{addressUrl,isCreator,me,info,onCounts,onHol
         const table=h('table.market-table.tk-table',h('thead',h('tr',...['#','Trader','Bought','Sold','Net','Trades'].map((l,i)=>h('th',{scope:'col',class:i>1?'num':''},l)))),h('tbody',rows.map((row,i)=>h('tr',{class:'tk-row'},h('td',String(i+1)),h('td',trader(row.account)),h('td.num',money(row.bought)),h('td.num',money(row.sold)),h('td.num',{class:row.net>0?'up':row.net<0?'down':''},money(row.net)),h('td.num',h('span.up',String(row.buys)),' / ',h('span.down',String(row.sells)))))));
         content.replaceChildren(rows.length?h('div.table-scroll',table):h('p.muted.small.tk-empty','No trades yet.'),h('p.meta','Net is what a wallet took out minus what it put in. Tokens still held are not counted.'));
       }else{onHolders?.(fetched);
-        const nav=pager(fetched.length,'holders'),rows=fetched.slice(pageNo*PAGE_SIZE,(pageNo+1)*PAGE_SIZE);
-        total.textContent=`${walletHolders(fetched,token).length}${fetched.length>=50?'+':''} holders`;
+        const listed=withPool(fetched),nav=pager(listed.length,'holders'),rows=listed.slice(pageNo*PAGE_SIZE,(pageNo+1)*PAGE_SIZE);
+        total.textContent=`${holderCount(fetched)}${fetched.length>=50?'+':''} holders`;
         const table=h('table.market-table.tk-table',h('thead',h('tr',...['#','Holder','Balance','Share'].map((l,i)=>h('th',{scope:'col',class:i>1?'num':''},l)))),h('tbody',rows.map((row,i)=>{const share=Number(row.supplyShare)*100,r=role(row.address);return h('tr',{class:'tk-row'},h('td',String(pageNo*PAGE_SIZE+i+1)),h('td',trader(row.address),r?h('span.tk-role',r):null),h('td.num',compact(row.balance)),h('td.num.tk-share',h('span',number(share,2)+'%'),h('span.tk-minibar',{'aria-hidden':'true'},h('i',{style:{width:`${Math.min(100,Math.max(1,Number(row.supplyShare)*400))}%`}}))));})));
-        content.replaceChildren(...[rows.length?h('div.table-scroll',table):h('p.muted.small.tk-empty','No holders yet.'),nav,h('p.meta','Wallets only: the curve, the DEX pool and the burn address are not counted. Shares use the full 1B supply.')].filter(Boolean));
+        content.replaceChildren(...[rows.length?h('div.table-scroll',table):h('p.muted.small.tk-empty','No holders yet.'),nav,h('p.meta',poolRow()?'Wallets and the locked Uniswap v4 pool. The burn address is not counted. Shares use the full 1B supply.':'Wallets only: the curve, the DEX pool and the burn address are not counted. Shares use the full 1B supply.')].filter(Boolean));
       }
     }catch(error){if(current===revision)content.replaceChildren(h('p.muted.small',`Trades are still indexing or temporarily unavailable. ${failedRequest(error)}`),h('button.btn.btn-secondary.btn-sm',{type:'button',on:{click:load}},'Retry'));}
   }
-  Promise.allSettled([fetchKind('trades'),fetchKind('holders')]).then(([t,hd])=>{const f=r=>r.status==='fulfilled'?r.value:null,tr=f(t),ho=f(hd);if(tr)onTrades?.(tr);if(ho)onHolders?.(ho);const wallets=ho?walletHolders(ho,token).length:null;counts={trades:tr?`${tr.length}${tr.length>=100?'+':''}`:null,holders:ho?`${wallets}${ho.length>=50?'+':''}`:null};onCounts({trades:counts.trades,holders:counts.holders});if(panel.isConnected)drawTabs();});
+  Promise.allSettled([fetchKind('trades'),fetchKind('holders')]).then(([t,hd])=>{const f=r=>r.status==='fulfilled'?r.value:null,tr=f(t),ho=f(hd);if(tr)onTrades?.(tr);if(ho)onHolders?.(ho);const wallets=ho?holderCount(ho):null;counts={trades:tr?`${tr.length}${tr.length>=100?'+':''}`:null,holders:ho?`${wallets}${ho.length>=50?'+':''}`:null};onCounts({trades:counts.trades,holders:counts.holders});if(panel.isConnected)drawTabs();});
   // Live: a streamed trade of this token reloads the open table and the chart at once; a light poll covers a dropped
   // stream (only when the newest trade changed, so an idle page does not redraw).
   let liveTimer=null,newest=null;
@@ -460,7 +465,7 @@ export function tradePanel(ctx, token, { dex, solana }) {
         if (!routed() && side === 'buy' && remaining && exceedsRemaining(amount.value, token.remainingBuy)) amount.value = token.remainingBuy;
       }
       quote();
-    } } }, value === 'curve' ? 'Buy all remaining' : String(value).startsWith('quick:') ? String(value).slice(6) : value === 100 ? 'Max' : `${value}%`)));
+    } } }, value === 'curve' ? 'Complete curve' : String(value).startsWith('quick:') ? String(value).slice(6) : value === 100 ? 'Max' : `${value}%`)));
   }
   function quote() {
     nativeQuote=null; const value = amount.value, rev = ++revision; clearTimeout(timer); error.textContent = '';
