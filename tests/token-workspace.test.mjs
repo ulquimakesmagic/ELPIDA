@@ -132,3 +132,25 @@ test('an unsupported chart network falls back to Elpida and unpriced totals stay
   assert.equal(value(panel, 'Volume'), '—');
   assert.equal(value(panel, 'Trades'), '8');
 });
+
+test('Liquidity is the whole locked pool at today\'s price, with what buyers paid in under it (7 December 2026)', t => {
+  const dom = installFakeDom();
+  t.after(() => dom.body.replaceChildren());
+  // 2 ETH paid in, 600M tokens still in the pool at 0.000001 ETH: 2 + 600 = 602 ETH, at $2,000.
+  const { panel } = tokenMarket({ ...token, spotPrice: '0.000001', poolTokens: '600000000' }, 'ETH');
+  const cell = panel.querySelector('.tk-market-liquidity');
+  assert.match(cell.textContent, /^\$1\.2M/);
+  assert.equal(cell.querySelector('.tk-market-paid').textContent, '$4K paid in');
+  // Nothing bought yet: 1B tokens at 0.000001 ETH = 1,000 ETH, all on the token side; paid in is $0.
+  const fresh = tokenMarket({ ...token, spotPrice: '0.000001', poolTokens: '1000000000', reserve: '0' }, 'ETH').panel.querySelector('.tk-market-liquidity');
+  assert.match(fresh.textContent, /^\$2M/); assert.equal(fresh.querySelector('.tk-market-paid').textContent, '$0 paid in');
+});
+
+test('the swap button connects the wallet when none is connected, and the curve uses plain words', async () => {
+  const src = (await import('node:fs')).readFileSync(new URL('../apps/web/token-page.mjs', import.meta.url), 'utf8');
+  assert.match(src, /submit\.textContent = connected \? `\$\{side === 'buy' \? 'Buy' : 'Sell'\} \$\$\{token\.symbol\}` : 'Connect wallet';/);
+  assert.match(src, /if \(!connected\) submit\.addEventListener\('click', event => \{ event\.preventDefault\(\); document\.getElementById\('account-button'\)\?\.click\(\); \}\);/);
+  assert.doesNotMatch(src, /Connect your wallet using the button above/);
+  assert.match(src, /Left until graduation: /); assert.match(src, /'Buy all remaining'/);
+  assert.doesNotMatch(src, /Curve remaining: |'Complete curve'/);
+});
