@@ -1,8 +1,6 @@
 # Token trading terminal
 
-The token page puts a combined DEX and Trade panel beside the chart on wider screens. On phones, the chart, combined panel and activity stack vertically. The token icon, optional banner and live prices stay visible above the DEX / Trade switch. DEX opens by default and shows market figures, creator allocations and project details. Trade shows the inline swap form and wallet position. Both views preserve their scroll position, and switching keeps the trade inputs. Buy and Sell on the DEX view open the selected trade side. The switch supports arrow keys, Home and End, with reduced-motion support.
-
-Supported networks can show a GMGN chart. The Elpida chart uses indexed candles with TradingView Lightweight Charts 5.2.1 and retains its attribution and Apache 2.0 license.
+The desktop token page puts the market panel to the left of the chart and activity tabs. Trading and wallet position sit on the right. The market panel starts with the pair and network, then shows the creator banner when supplied, token links, and market figures. Creator allocations appear directly below the figures when available. Sharing and base fee details are in the Info tab. The same panels adapt to fit the workspace. Tablets keep the overview alongside the chart where space allows. Phones stack the overview, chart and inline trading form. Supported networks can show a GMGN chart. The Elpida chart uses indexed candles with TradingView Lightweight Charts 5.2.1 and retains its attribution and Apache 2.0 license.
 
 The market panel uses indexed executions for price change, trade counts, quote volume and distinct indexed accounts over 5 minutes, 1 hour, 6 hours and 24 hours. Price change compares the latest execution with the last price at or before the window, or the first execution available within it. Pool recipient addresses can represent routers. The liquidity figure displays actual quote reserves. USD figures use the current reference.
 

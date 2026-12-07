@@ -43,76 +43,6 @@ export function ago(seconds) {
 }
 const toSeconds = value => { const n = Number(value); return !Number.isFinite(n) || n <= 0 ? null : n > 1e12 ? Math.floor(n / 1000) : n; };
 
-// Keep both faces mounted so switching preserves quotes, form inputs and independent scroll positions.
-function tokenDesk(parts, previous) {
-  if (previous?.update) {
-    previous.update(parts);
-    return previous;
-  }
-  const scroll = { dex: 0, trade: 0 };
-  const header = h('div.tk-desk-header');
-  const panes = {
-    dex: h('section#tk-dex-view.tk-desk-view', { role: 'tabpanel', 'aria-labelledby': 'tk-dex-tab', tabIndex: 0 }),
-    trade: h('section#tk-trade-view.tk-desk-view', { role: 'tabpanel', 'aria-labelledby': 'tk-trade-tab', tabIndex: 0, hidden: true }),
-  };
-  const tabs = h('div.tk-desk-tabs', { role: 'tablist', 'aria-label': 'Token panel' });
-  const buttons = {};
-  const actions = h('div.tk-desk-actions');
-  const desk = h('aside.tk-card.tk-summary.tk-desk', { 'aria-label': 'Token details and trading', 'data-face': 'dex' },
-    header, tabs, h('div.tk-desk-views', panes.dex, panes.trade), actions);
-
-  function select(face) {
-    const current = desk.dataset.face;
-    if (face === current) return;
-    scroll[current] = panes[current].scrollTop;
-    desk.dataset.face = face;
-    for (const key of ['dex', 'trade']) {
-      const active = key === face;
-      panes[key].hidden = !active;
-      buttons[key].setAttribute('aria-selected', String(active));
-      buttons[key].tabIndex = active ? 0 : -1;
-    }
-    actions.hidden = face === 'trade' || !panes.trade.querySelector('.tk-trade')?.selectSide;
-    panes[face].scrollTop = scroll[face];
-  }
-  for (const [key, label] of [['dex', 'DEX'], ['trade', 'Trade']]) {
-    const button = h('button', {
-      id: 'tk-' + key + '-tab', type: 'button', role: 'tab',
-      'aria-controls': panes[key].id, 'aria-selected': String(key === 'dex'), tabIndex: key === 'dex' ? 0 : -1,
-      on: { click: () => select(key) },
-    }, label);
-    buttons[key] = button;
-    tabs.append(button);
-  }
-  tabs.addEventListener('keydown', event => {
-    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-    event.preventDefault();
-    const face = event.key === 'Home' ? 'dex' : event.key === 'End' ? 'trade' : desk.dataset.face === 'dex' ? 'trade' : 'dex';
-    select(face);
-    buttons[face].focus({ preventScroll: true });
-  });
-  desk.openTrade = side => {
-    select('trade');
-    panes.trade.querySelector('.tk-trade')?.selectSide?.(side);
-  };
-  desk.update = ({ brand, banner, prices, dex, project, trade, position, symbol }) => {
-    const active = desk.dataset.face;
-    scroll[active] = panes[active].scrollTop;
-    header.replaceChildren(...[brand, banner, prices].filter(Boolean));
-    panes.dex.replaceChildren(dex, project);
-    const settings = trade.querySelector('.trade-settings');
-    if (settings && panes.trade.querySelector('.trade-settings')?.open) settings.open = true;
-    panes.trade.replaceChildren(h('div.tk-rail', trade, position));
-    const quick = (side, label) => h('button.btn.btn-lg', { type: 'button', 'data-side-action': side,
-      on: { click: () => desk.openTrade(side) } }, label);
-    actions.replaceChildren(quick('buy', 'Buy $' + symbol), quick('sell', 'Sell'));
-    actions.hidden = active === 'trade' || !trade.selectSide;
-    panes[active].scrollTop = scroll[active];
-  };
-  desk.update(parts);
-  return desk;
-}
-
 // Token trading workspace: token information, chart and activity, and wallet trading.
 export function renderToken(ctx, address, { previousPage } = {}) {
   const state = ctx.state;
@@ -179,7 +109,8 @@ export function renderToken(ctx, address, { previousPage } = {}) {
     h('nav.tk-crumb', { 'aria-label': 'Breadcrumb' },
       h('a', { href: '#/' }, icon('arrow-left', 'icon-sm'), 'Explore'),
       h('span', { 'aria-hidden': 'true' }, '/'), h('span.tk-crumb-now', token.symbol),
-      h('span.tk-crumb-end', walletMirror)));
+      h('span.tk-crumb-end', walletMirror)),
+    h('p.tk-device-note', 'For the best experience, view this page on a PC or iPad.'));
   const brand = h('header.tk-profile',
     h('div.tk-id', h('span.tk-avatar', avatar(token, 'avatar-lg', { priority: true })),
       h('div.tk-id-copy', h('h1#tk-token-name', { title: token.name }, token.name),
@@ -194,14 +125,16 @@ export function renderToken(ctx, address, { previousPage } = {}) {
       icon('chart-candlestick', 'icon-xs'), `${q} · ${STOCK_LABELS[stock.status] ?? stock.status}`) : null)(testStockStatus(token.stock)),
     (token.antiSnipeActive && isV2Token(token) && Number(token.feeBps) > ownFeeBps(token)) ?
       h('p.hint.tk-launch-protection', `Launch protection active. The fee returns to ${(ownFeeBps(token) / 100).toFixed(2)}% within a minute.`) : null);
-  const prices = market.panel.querySelector('.tk-market-prices');
-  const dexDetails = h('div.tk-dex-details',
+  const summary = h('section.tk-card.tk-summary', { 'aria-labelledby': 'tk-token-name' },
+    brand,
+    tokenBanner(token, { priority: true }),
     linkPills.length ? h('nav.tk-token-links', { 'aria-label': 'Token links' }, linkPills) : null,
     market.panel,
     identityAllocationCard(ctx, token), solanaCreatorVaultCard(ctx, token),
     creatorSplitCard(ctx, token), creatorWalletCard(ctx, token));
-  // Retain the mounted chart and its zoom through background data and wallet refreshes.
-  const oldChart = sameToken ? previousPage.querySelector('.tk-pricecard') : null;
+  // Keep the embedded chart in place while indexed trades update the surrounding panels.
+  const oldChart = sameToken && previousPage.querySelector('.tk-gmgn')
+    ? previousPage.querySelector('.tk-pricecard') : null;
   const chart = oldChart ?? workspaceChart(ctx, token, q, chainKey, priceSource);
   oldChart?.updateMarket(token, priceSource);
 
@@ -263,7 +196,7 @@ export function renderToken(ctx, address, { previousPage } = {}) {
   // background refresh). The server indexes each block within a few seconds; a trade of this token re-reads the listing,
   // at most once every 3 seconds.
   let statsAt = 0, statsTimer = null;
-  const liveStats = () => { if (statsTimer) return; const wait = Math.max(0, statsAt + 3000 - Date.now()); statsTimer = setTimeout(() => { statsTimer = null; statsAt = Date.now(); if (!ctx.busy && location.hash.toLowerCase().includes(String(token.address).toLowerCase())) ctx.refresh?.({ preserveInput: true }).catch?.(() => {}); }, wait); };
+  const liveStats = () => { if (statsTimer) return; const wait = Math.max(0, statsAt + 3000 - Date.now()); statsTimer = setTimeout(() => { statsTimer = null; statsAt = Date.now(); if (location.hash.toLowerCase().includes(String(token.address).toLowerCase())) ctx.refresh?.({ preserveInput: true }).catch?.(() => {}); }, wait); };
   const activity = marketActivity(ctx, token, q, { addressUrl, isCreator, me, info,
     onCounts: ({ holders }) => market.setHolders(holders),
     onHolders: rows => drawSafety(rows), onLiveTrade: () => { chart.refresh?.(); document.dispatchEvent(new CustomEvent('elpida:trade', { detail: { token: token.address } })); liveStats(); } });
@@ -272,17 +205,17 @@ export function renderToken(ctx, address, { previousPage } = {}) {
   const project = h('div.tk-project.stack',
     description ? h('section.tk-card.tk-description', h('h2.tk-h', 'Token description'), h('p', description)) : null,
     creatorStrategyCard(ctx, token), v2Allocations ? null : creatorFeesStat, curve, safety);
-  const deskPanel = tokenDesk({
-    brand, banner: tokenBanner(token, { priority: true }), prices, dex: dexDetails, project,
-    trade, position: desk.position, symbol: token.symbol,
-  }, sameToken ? previousPage.querySelector('.tk-desk') : null);
+  const overview = h('aside.tk-overview', { 'aria-label': 'Token overview' }, summary, project);
+  const rail = h('aside.tk-rail', { 'aria-label': 'Trading and position' }, trade, desk.position);
   let page = previousPage;
-  if (sameToken) {
+  if (oldChart) {
     page.querySelector('.tk-head').replaceWith(head);
+    page.querySelector('.tk-overview').replaceWith(overview);
+    page.querySelector('.tk-rail').replaceWith(rail);
     page.querySelector('.tk-records').replaceWith(activity);
   } else {
     page = h('div.tk-page', { 'data-chart-identity': chartIdentity }, head,
-      h('div.tk-workspace', h('div.tk-layout', h('div.tk-center', chart, activity), deskPanel)));
+      h('div.tk-workspace', h('div.tk-layout', overview, h('div.tk-center', chart, activity), rail)));
   }
   async function loadCreatorFees(){if(!creatorFeesStat.isConnected)return;try{const result=await ctx.api(`creator-fees?network=${encodeURIComponent(token.network??ctx.currentChain())}&token=${encodeURIComponent(token.address)}`);if(!creatorFeesStat.isConnected)return;if(result.status==='ready'){creatorFeesTotal.textContent=result.assets.filter(a=>Number(a.amount)>0).map(a=>`${number(a.amount,6)} ${a.symbol}`).join(' + ')||`0 ${q}`;creatorFeesStat.title=`Lifetime creator fees through indexed block ${result.indexedBlock}, including claimed amounts. Token and quote assets are shown separately.`;}else{creatorFeesTotal.textContent=result.status==='loading'?'Loading…':'Unavailable';}}catch{creatorFeesTotal.textContent='Unavailable';}if(creatorFeesStat.isConnected)setTimeout(loadCreatorFees,15000);}
   queueMicrotask(loadCreatorFees);
