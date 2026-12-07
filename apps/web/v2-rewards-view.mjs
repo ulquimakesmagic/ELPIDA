@@ -22,7 +22,19 @@ const pad = n => String(n).padStart(2, '0');
 const dateOf = t => new Date(t * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const dateTimeOf = t => new Date(t * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }) + ' UTC';
 const usdText = n => '$' + (n < 1 ? n.toFixed(n > 0 && n < 0.01 ? 4 : 2) : compact(n));
-const names = list => list.length < 3 ? list.join(' and ') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`;
+const names = all => { const list = [...new Set(all)]; return list.length < 3 ? list.join(' and ') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`; };
+/**
+ * One entry per network (7 December 2026): a chain's launchpads (V2.3, the $3K launchpad, any earlier one) are separate
+ * entries in the rewards summary, but on the page a chain is one row and one name, its holdings added together.
+ */
+export function chainGroups(list) {
+  const groups = new Map();
+  for (const c of list) {
+    const network = c.network ?? c.key, g = groups.get(network) ?? { key: network, name: String(c.name ?? network).replace(/ · earlier launchpad$/, ''), members: [] };
+    g.members.push(c); groups.set(network, g);
+  }
+  return [...groups.values()];
+}
 
 const assetOf = (chain, address) => chain.assets?.[address] ?? chain.assets?.[String(address).toLowerCase()] ?? { symbol: short(address), decimals: 18, usd: null };
 /** One holding on one chain: its display amount, and dollars when the asset is priced. */
@@ -123,9 +135,10 @@ export function rewardsSection({ api, onData = () => {}, mainnetSite = false }) 
    * chain's holdings. Chain colours follow the chain, never its rank. Solana is listed until its V2 rewards exist.
    */
   function breakdown() {
-    const rows = chains().map(chain => {
-      const per = VAULTS.map(v => ({ v, c: combine((chain[v.key]?.assets ?? []).map(a => holding(chain, a.asset, a.size))) }));
-      const all = combine(VAULTS.flatMap(v => (chain[v.key]?.assets ?? []).map(a => holding(chain, a.asset, a.size))));
+    const held = (members, key) => members.flatMap(m => (m[key]?.assets ?? []).map(a => holding(m, a.asset, a.size)));
+    const rows = chainGroups(chains()).map(chain => {
+      const per = VAULTS.map(v => ({ v, c: combine(held(chain.members, v.key)) }));
+      const all = combine(VAULTS.flatMap(v => held(chain.members, v.key)));
       return { chain, per, all, usd: all.usd ?? 0 };
     });
     const total = rows.reduce((n, r) => n + r.usd, 0);
@@ -298,7 +311,7 @@ export function rewardsSection({ api, onData = () => {}, mainnetSite = false }) 
   const tile = (title, value, note, glyph) => h('div.tile.analytics-metric', h('p.an-tile-label', icon(glyph, 'icon-sm'), title), h('strong', value), h('p.small.muted', note));
 
   function draw() {
-    const on = chains().map(c => c.name);
+    const on = chainGroups(chains()).map(c => c.name);
     root.replaceChildren(
       h('div.analytics-section-head', h('div', h('h2', { id: 'rw-title' }, 'Rewards'), h('p.small.muted', `Where every fee goes, on ${names(on)} together: 50% to traders, 30% to the token's creator, 20% to Elpida. Read from the contracts.${mainnetSite ? ' The traders\' half is paid monthly in USDC.' : ''}`)), h('div.analytics-controls', h('span.badge', mainnetSite ? 'Mainnet' : 'Test networks · no monetary value'))),
       h('div.rw-countdowns', ...countdownCards('airdrop', 'Trader airdrop')),
