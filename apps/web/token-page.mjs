@@ -129,14 +129,8 @@ export function renderToken(ctx, address, { previousPage } = {}) {
     tokenBanner(token, { priority: true }),
     linkPills.length ? h('nav.tk-token-links', { 'aria-label': 'Token links' }, linkPills) : null,
     market.panel,
-    h('details.tk-market-details', { open: sameToken && previousPage.querySelector('.tk-market-details')?.open },
-      h('summary', 'Fees and sharing', icon('chevron-down', 'icon-sm')),
-      h('div.tk-market-detail-body',
-        isV2Token(token) ? h('span.tk-tag', { title: 'Base trading fee' },
-          `${ctx.wallet?.net?.mainnet ? 'ELPIDA' : 'V2 test'} · ${(ownFeeBps(token) / 100).toFixed(2)}% fee`)
-          : isV4Token(token) ? h('span.tk-tag', 'Model 11 test') : null,
-        kothTag(ctx, token), claimFeesTag(ctx, token), solanaClaimTag(ctx, token),
-        copyButton(`${location.origin}/token/${encodeURIComponent(chainKey)}/${token.address}`, 'Share token'))));
+    identityAllocationCard(ctx, token), solanaCreatorVaultCard(ctx, token),
+    creatorSplitCard(ctx, token), creatorWalletCard(ctx, token));
   // Keep the embedded chart in place while indexed trades update the surrounding panels.
   const oldChart = sameToken && previousPage.querySelector('.tk-gmgn')
     ? previousPage.querySelector('.tk-pricecard') : null;
@@ -152,7 +146,13 @@ export function renderToken(ctx, address, { previousPage } = {}) {
 
   const about = h('section.about', { 'aria-labelledby': 'about-title' }, h('h2#about-title', 'About'),
     h('p.section-text', token.metadata?.description || 'The creator has not added a description.'),
-    token.metadataURI ? h('p.small.muted', token.metadataStatus === 'unavailable' ? 'Published metadata is temporarily unavailable.' : 'Metadata reference recorded on-chain.') : null);
+    token.metadataURI ? h('p.small.muted', token.metadataStatus === 'unavailable' ? 'Published metadata is temporarily unavailable.' : 'Metadata reference recorded on-chain.') : null,
+    h('div.tk-links',
+      isV2Token(token) ? h('span.tk-tag', { title: 'Base trading fee' },
+        `${ctx.wallet?.net?.mainnet ? 'ELPIDA' : 'V2 test'} · ${(ownFeeBps(token) / 100).toFixed(2)}% fee`)
+        : isV4Token(token) ? h('span.tk-tag', 'Model 11 test') : null,
+      kothTag(ctx, token), claimFeesTag(ctx, token), solanaClaimTag(ctx, token),
+      copyButton(`${location.origin}/token/${encodeURIComponent(chainKey)}/${token.address}`, 'Share token')));
   if(ctx.mode==='testnet'&&!solana){
     const walletToken={...token,network:ctx.wallet.net.key};
     const image=tokenWalletImage(walletToken,location.origin);
@@ -208,11 +208,10 @@ export function renderToken(ctx, address, { previousPage } = {}) {
     const seen = new IntersectionObserver(([entry]) => { if (!mobileBar.isConnected && !trade.isConnected) { seen.disconnect(); return; } mobileBar.dataset.hidden = String(entry.isIntersecting); }, { threshold: 0.15 });
     seen.observe(trade);
   }
-  const allocations = h('div.tk-project.stack',
+  const project = h('div.tk-project.stack',
     description ? h('section.tk-card.tk-description', h('h2.tk-h', 'Token description'), h('p', description)) : null,
-    identityAllocationCard(ctx, token), solanaCreatorVaultCard(ctx, token), creatorSplitCard(ctx, token),
-    creatorWalletCard(ctx, token), creatorStrategyCard(ctx, token), v2Allocations ? null : creatorFeesStat, curve, safety);
-  const overview = h('aside.tk-overview', { 'aria-label': 'Token overview' }, summary, allocations);
+    creatorStrategyCard(ctx, token), v2Allocations ? null : creatorFeesStat, curve, safety);
+  const overview = h('aside.tk-overview', { 'aria-label': 'Token overview' }, summary, project);
   const rail = h('aside.tk-rail', { 'aria-label': 'Trading and position' }, trade, desk.position);
   let page = previousPage;
   if (oldChart) {

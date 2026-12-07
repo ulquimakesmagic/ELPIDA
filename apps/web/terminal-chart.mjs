@@ -55,18 +55,7 @@ export function terminalChart(ctx,token,q){
     chart?.remove();chart=candles=volume=markers=null;
   }
 
-  // Desktop: the chart sits beside the trade panel, so size it to end just above the fold (320–560 px).
-  const wide=typeof matchMedia==='function'?matchMedia('(min-width: 1001px)'):null;
-  function fitHeight(){
-    if(!stage.isConnected)return;
-    if(!wide?.matches){stage.style.removeProperty('height');return;}
-    const top=stage.getBoundingClientRect().top+(window.scrollY||0);
-    stage.style.height=`${Math.round(Math.min(560,Math.max(320,window.innerHeight-top-150)))}px`;
-  }
-  let fitTimer;
-  const onResize=()=>{clearTimeout(fitTimer);fitTimer=setTimeout(fitHeight,120);};
-  if(typeof window!=='undefined'&&window.addEventListener){window.addEventListener('resize',onResize);requestAnimationFrame?.(()=>requestAnimationFrame(fitHeight));}
-  const lifecycle=new MutationObserver(()=>{if(!panel.isConnected){cleanup();clearInterval(timer);window.removeEventListener?.('resize',onResize);lifecycle.disconnect();}});
+  const lifecycle=new MutationObserver(()=>{if(!panel.isConnected){cleanup();clearInterval(timer);lifecycle.disconnect();}});
 
   /* ---------- toolbar: candle size and value basis ---------- */
   function segment(label,items,value,onPick){
