@@ -1,0 +1,44 @@
+{
+  "version": "1.0",
+  "chainId": "1",
+  "createdAt": 1796646758391,
+  "meta": {
+    "name": "ELPIDA low-cap Ethereum wiring",
+    "description": "Plan 6fa7b6ce42747efd: connect the hook ($3000 to $30000), set USD pricing, approve USDC, set the guardian. Treasury only (no daily launch cap).",
+    "checksum": "0x763576dbda8cf66ebaa00731b750fa284a5590298ca22d97dfad5fceffb5cb66"
+  },
+  "transactions": [
+    {
+      "to": "0x10A67c9A3e7D0Fb4d0AaB2B35e042aDfF94897bD",
+      "value": "0",
+      "data": "0x3dfd3873000000000000000000000000a444bd7cb5c44b8a802aa05451e00e0ea45ba8cc",
+      "contractMethod": null,
+      "contractInputsValues": null,
+      "description": "setHook(0xA444BD7CB5c44B8A802aa05451e00e0ea45BA8cc)"
+    },
+    {
+      "to": "0x10A67c9A3e7D0Fb4d0AaB2B35e042aDfF94897bD",
+      "value": "0",
+      "data": "0x4d6e402e0000000000000000000000005f4ec3df9cbd43714fe2740f5e3616155c5b84190000000000000000000000000000000000000000000000000000000000002a30000000000000000000000000a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+      "contractMethod": null,
+      "contractInputsValues": null,
+      "description": "configureUsdPricing(0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419, 10800, 0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48)"
+    },
+    {
+      "to": "0x10A67c9A3e7D0Fb4d0AaB2B35e042aDfF94897bD",
+      "value": "0",
+      "data": "0x56fafe72000000000000000000000000a0b86991c6218b36c1d19d4a2e9eb0ce3606eb4800000000000000000000000000000000000000000000000000000000c6aea156",
+      "contractMethod": null,
+      "contractInputsValues": null,
+      "description": "approveQuote(0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48, 3333333334)"
+    },
+    {
+      "to": "0x10A67c9A3e7D0Fb4d0AaB2B35e042aDfF94897bD",
+      "value": "0",
+      "data": "0x8a0dac4a000000000000000000000000fc08505efef934c3ff19d82d189f60f28a0255eb",
+      "contractMethod": null,
+      "contractInputsValues": null,
+      "description": "setGuardian(0xfC08505EfEf934c3fF19d82D189f60f28a0255eB)"
+    }
+  ]
+}
