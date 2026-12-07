@@ -2,18 +2,19 @@
 // same numbers in tests/lowcap-hook.test.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { LOWCAP, LOWCAP_ENV, assertLowCapTerms, lowCapTermsFromEnv, lowCapVirtualToken, lowCapSaleTicks, lowCapVirtualQuote, lowCapTerms, lowCapSaleShare } from '../packages/core/lowcap-economics.mjs';
+import { LOWCAP, LOWCAP_ENV, assertLowCapTerms, assertLaunchFeeUsd, lowCapLaunchFeeFromEnv, lowCapTermsFromEnv, lowCapVirtualToken, lowCapSaleTicks, lowCapVirtualQuote, lowCapTerms, lowCapSaleShare } from '../packages/core/lowcap-economics.mjs';
 import { V2, virtualToken as v2VirtualToken, saleTicks as v2SaleTicks, priceMultiple } from '../packages/core/v2-economics.mjs';
 
 const E18 = 10n ** 18n;
 
-test('the default low-cap terms are $3,000 → $30,000 with no launch fee', () => {
+test('the default low-cap terms are $3,000 → $30,000 with a $10 launch fee', () => {
   assert.equal(LOWCAP.startMcapUsd, 3_000);
   assert.equal(LOWCAP.graduationMcapUsd, 30_000);
-  assert.equal(LOWCAP.launchFeeUsd, 0);
+  assert.equal(LOWCAP.launchFeeUsd, 10);
   const t = lowCapTerms();
   assert.equal(t.multiple, 10);
-  assert.equal(t.launchFeeUsd, 0);
+  assert.equal(t.launchFeeUsd, 10);
+  assert.equal(lowCapTerms({ startMcapUsd: 3_000, graduationMcapUsd: 30_000, launchFeeUsd: 0 }).launchFeeUsd, 0, 'a fee of 0 is off, not the default');
   assert.equal(t.virtualToken, 1_000_000_000n * E18 * 10n / 9n, 'vT = 10/9 of the supply');
   assert.equal(t.saleTicks, 23_030);
   assert.ok(Math.abs(lowCapSaleShare() - 0.7597) < 0.0001, 'the curve sells about 75.97% of the supply');
@@ -39,10 +40,10 @@ test('the virtual quote is start × graduation/(graduation − start), rounded u
 });
 
 test('terms come from the environment, default when unset, and are validated like the factory', () => {
-  assert.deepEqual(lowCapTermsFromEnv({}), { startMcapUsd: 3_000, graduationMcapUsd: 30_000 });
-  assert.deepEqual(lowCapTermsFromEnv({ [LOWCAP_ENV.start]: '5000' }), { startMcapUsd: 5_000, graduationMcapUsd: 30_000 });
-  assert.deepEqual(lowCapTermsFromEnv({ [LOWCAP_ENV.start]: '2000', [LOWCAP_ENV.graduation]: '15000' }), { startMcapUsd: 2_000, graduationMcapUsd: 15_000 });
-  assert.deepEqual(lowCapTermsFromEnv({ [LOWCAP_ENV.start]: '', [LOWCAP_ENV.graduation]: '' }), { startMcapUsd: 3_000, graduationMcapUsd: 30_000 }, 'empty means default');
+  assert.deepEqual(lowCapTermsFromEnv({}), { startMcapUsd: 3_000, graduationMcapUsd: 30_000, launchFeeUsd: 10 });
+  assert.deepEqual(lowCapTermsFromEnv({ [LOWCAP_ENV.start]: '5000' }), { startMcapUsd: 5_000, graduationMcapUsd: 30_000, launchFeeUsd: 10 });
+  assert.deepEqual(lowCapTermsFromEnv({ [LOWCAP_ENV.start]: '2000', [LOWCAP_ENV.graduation]: '15000' }), { startMcapUsd: 2_000, graduationMcapUsd: 15_000, launchFeeUsd: 10 });
+  assert.deepEqual(lowCapTermsFromEnv({ [LOWCAP_ENV.start]: '', [LOWCAP_ENV.graduation]: '' }), { startMcapUsd: 3_000, graduationMcapUsd: 30_000, launchFeeUsd: 10 }, 'empty means default');
   assert.equal(LOWCAP_ENV.start, 'ELPIDA_LOWCAP_START_MCAP_USD');
   assert.equal(LOWCAP_ENV.graduation, 'ELPIDA_LOWCAP_GRADUATION_MCAP_USD');
   for (const bad of [
@@ -62,4 +63,19 @@ test('a custom multiple is not limited to whole numbers: $2,000 → $15,000 is �
   assert.ok(Math.pow(1.0001, 20_160) >= 7.5 && Math.pow(1.0001, 20_150) < 7.5);
   // The supply is a V2 constant: a low-cap token has the same 1,000,000,000 supply and 18 decimals.
   assert.equal(lowCapVirtualToken(LOWCAP, V2.tokenSupply) / E18, 1_111_111_111n);
+});
+
+test('the launch fee comes from two environment variables: on/off and the amount', () => {
+  assert.equal(LOWCAP_ENV.feeEnabled, 'ELPIDA_LOWCAP_LAUNCH_FEE_ENABLED'); assert.equal(LOWCAP_ENV.feeUsd, 'ELPIDA_LOWCAP_LAUNCH_FEE_USD');
+  assert.equal(lowCapLaunchFeeFromEnv({}), 10, 'default: on, $10');
+  assert.equal(lowCapLaunchFeeFromEnv({ [LOWCAP_ENV.feeEnabled]: '', [LOWCAP_ENV.feeUsd]: '' }), 10, 'blank means the default');
+  assert.equal(lowCapLaunchFeeFromEnv({ [LOWCAP_ENV.feeUsd]: '25' }), 25, 'editable');
+  assert.equal(lowCapLaunchFeeFromEnv({ [LOWCAP_ENV.feeEnabled]: 'false' }), 0, 'off');
+  assert.equal(lowCapLaunchFeeFromEnv({ [LOWCAP_ENV.feeEnabled]: ' FALSE ', [LOWCAP_ENV.feeUsd]: '25' }), 0, 'off wins over an amount');
+  assert.equal(lowCapLaunchFeeFromEnv({ [LOWCAP_ENV.feeEnabled]: 'true', [LOWCAP_ENV.feeUsd]: '25' }), 25);
+  assert.equal(lowCapTermsFromEnv({ [LOWCAP_ENV.feeUsd]: '5' }).launchFeeUsd, 5);
+  assert.equal(lowCapTermsFromEnv({ [LOWCAP_ENV.feeEnabled]: 'false' }).launchFeeUsd, 0);
+  for (const bad of [{ [LOWCAP_ENV.feeEnabled]: 'yes' }, { [LOWCAP_ENV.feeEnabled]: '1' }, { [LOWCAP_ENV.feeUsd]: '0.5' }, { [LOWCAP_ENV.feeUsd]: '-1' }, { [LOWCAP_ENV.feeUsd]: '1001' }, { [LOWCAP_ENV.feeUsd]: 'ten' }, { [LOWCAP_ENV.feeUsd]: '010' }])
+    assert.throws(() => lowCapLaunchFeeFromEnv(bad), undefined, JSON.stringify(bad));
+  assert.equal(assertLaunchFeeUsd(0), 0); assert.equal(assertLaunchFeeUsd('1000'), 1000); assert.throws(() => assertLaunchFeeUsd(1001));
 });

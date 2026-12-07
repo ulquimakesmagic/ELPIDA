@@ -15,7 +15,7 @@
  "minDeployerBalance": "0.01",
  "startMcapUsd": 3000,
  "graduationMcapUsd": 30000,
- "dailyLaunchCap": 200,
+ "launchFeeUsd": 10,
  "model": "lowcap-hook",
- "notes": "ELPIDA low-cap launchpad on Base (Malik, 7 December 2026): a second launchpad beside V2.3 with the same 50% traders / 30% creator / 20% treasury split, starting at $3000 and graduating at $30000 inside the same locked pool (no migration), with no launch fee. Same Safe, keeper, guardian, PoolManager, feed and dollar as the V2.3 plan. The terms are immutable constructor arguments of the factory and hook. dailyLaunchCap 200 is the only brake on free launches; the Safe can change it with setDailyLaunchCap."
+ "notes": "ELPIDA low-cap launchpad on Base (Malik, 7 December 2026): a second launchpad beside V2.3 with the same 50% traders / 30% creator / 20% treasury split, starting at $3000 and graduating at $30000 inside the same locked pool (no migration), with a $10 launch fee paid to the treasury (native coin or the chain's dollar). Same Safe, keeper, guardian, PoolManager, feed and dollar as the V2.3 plan. The curve terms are immutable constructor arguments of the factory and hook; the launch fee is a constructor argument the treasury Safe can change or turn off later with setLaunchFeeUsd. No daily launch cap is set (the factory's default is unlimited); the Safe can add one later with setDailyLaunchCap."
 }

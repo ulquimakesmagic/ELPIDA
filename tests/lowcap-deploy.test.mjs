@@ -6,7 +6,7 @@ import { readFileSync, readdirSync, writeFileSync, mkdtempSync, rmSync } from 'n
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { LOWCAP_ENV, lowCapVirtualToken, lowCapSaleTicks } from '../packages/core/lowcap-economics.mjs';
-import { lowCapPlanFrom, planTerms, lowCapUsdcVirtualQuote, lowCapSafeBatch, rehearseLowCap, isLowCap, LOWCAP_DAILY_CAP_ENV, LOWCAP_DEFAULT_DAILY_CAP } from '../scripts/lowcap-mainnet-deploy.mjs';
+import { lowCapPlanFrom, planTerms, lowCapUsdcVirtualQuote, lowCapSafeBatch, rehearseLowCap, isLowCap } from '../scripts/lowcap-mainnet-deploy.mjs';
 import { readPlan, approvalFor, planHash, preflight } from '../scripts/v2-mainnet-deploy.mjs';
 
 const plansDir = new URL('../deployments/plans/', import.meta.url);
@@ -19,7 +19,7 @@ test('every chain with a V2.3 plan has a low-cap plan that is exactly what the g
     assert.equal(text, JSON.stringify(lowCapPlanFrom(v23, {}), null, 1) + '\n', `${file} matches the generator with the default terms`);
     const plan = JSON.parse(text);
     assert.equal(plan.key, `${chain}-mainnet-lowcap`); assert.equal(plan.model, 'lowcap-hook'); assert.ok(isLowCap(plan));
-    assert.equal(plan.startMcapUsd, 3000); assert.equal(plan.graduationMcapUsd, 30000); assert.equal(plan.dailyLaunchCap, LOWCAP_DEFAULT_DAILY_CAP);
+    assert.equal(plan.startMcapUsd, 3000); assert.equal(plan.graduationMcapUsd, 30000); assert.ok(!('dailyLaunchCap' in plan), 'no daily launch cap in the plan'); assert.equal(plan.launchFeeUsd, 10, 'a $10 launch fee');
     // Same roles and chain addresses as V2.3, so the same Safe, keeper, guardian, PoolManager, feed and dollar.
     for (const k of ['chainId', 'treasury', 'keeper', 'guardian', 'poolManager', 'usdFeed', 'usdc', 'feedMaxAge', 'minFeeBps', 'minSafeThreshold'])
       assert.deepEqual(plan[k], v23[k], `${chain} ${k}`);
@@ -31,30 +31,37 @@ test('every chain with a V2.3 plan has a low-cap plan that is exactly what the g
 
 test('the terms come from the environment, are written into the plan, and bad values are refused', () => {
   const v23 = read('base-mainnet-v23.json');
-  const custom = lowCapPlanFrom(v23, { [LOWCAP_ENV.start]: '5000', [LOWCAP_ENV.graduation]: '37500', [LOWCAP_DAILY_CAP_ENV]: '50' });
-  assert.deepEqual([custom.startMcapUsd, custom.graduationMcapUsd, custom.dailyLaunchCap], [5000, 37500, 50]);
+  const custom = lowCapPlanFrom(v23, { [LOWCAP_ENV.start]: '5000', [LOWCAP_ENV.graduation]: '37500', ELPIDA_LOWCAP_DAILY_LAUNCH_CAP: '50' });
+  assert.deepEqual([custom.startMcapUsd, custom.graduationMcapUsd], [5000, 37500]);
+  assert.ok(!('dailyLaunchCap' in custom), 'the old cap variable is ignored: there is no daily cap');
   const terms = planTerms(custom);
+  assert.equal(custom.launchFeeUsd, 10, 'the fee defaults to $10');
+  // The launch fee: edited, or turned off, from the environment; it is inside the plan, so it is inside the approval's hash.
+  const text0 = o => JSON.stringify(o, null, 1) + '\n', base = lowCapPlanFrom(v23, {});
+  assert.equal(lowCapPlanFrom(v23, { [LOWCAP_ENV.feeUsd]: '25' }).launchFeeUsd, 25);
+  const off = lowCapPlanFrom(v23, { [LOWCAP_ENV.feeEnabled]: 'false' });
+  assert.equal(off.launchFeeUsd, 0); assert.match(off.notes, /no launch fee/); assert.match(base.notes, /\$10 launch fee/);
+  assert.notEqual(planHash(text0(off)), planHash(text0(base))); assert.notEqual(planHash(text0(lowCapPlanFrom(v23, { [LOWCAP_ENV.feeUsd]: '25' }))), planHash(text0(base)));
+  for (const bad of [{ [LOWCAP_ENV.feeEnabled]: 'maybe' }, { [LOWCAP_ENV.feeUsd]: '1001' }, { [LOWCAP_ENV.feeUsd]: '2.5' }]) assert.throws(() => lowCapPlanFrom(v23, bad), undefined, JSON.stringify(bad));
   assert.equal(terms.virtualToken, lowCapVirtualToken({ startMcapUsd: 5000, graduationMcapUsd: 37500 }));
   assert.equal(terms.saleTicks, lowCapSaleTicks({ startMcapUsd: 5000, graduationMcapUsd: 37500 }));
   // The terms are inside the plan, so the plan's hash (what an approval signs) names them: another value is another plan.
   const text = o => JSON.stringify(o, null, 1) + '\n';
   assert.notEqual(planHash(text(custom)), planHash(text(lowCapPlanFrom(v23, {}))));
-  assert.notEqual(planHash(text(custom)), planHash(text(lowCapPlanFrom(v23, { [LOWCAP_DAILY_CAP_ENV]: '51', [LOWCAP_ENV.start]: '5000', [LOWCAP_ENV.graduation]: '37500' }))));
-  for (const bad of [{ [LOWCAP_ENV.start]: '0' }, { [LOWCAP_ENV.start]: '3000.5' }, { [LOWCAP_ENV.graduation]: '4000' }, { [LOWCAP_ENV.graduation]: '9000000' }, { [LOWCAP_DAILY_CAP_ENV]: '0' }, { [LOWCAP_DAILY_CAP_ENV]: 'many' }])
+  for (const bad of [{ [LOWCAP_ENV.start]: '0' }, { [LOWCAP_ENV.start]: '3000.5' }, { [LOWCAP_ENV.graduation]: '4000' }, { [LOWCAP_ENV.graduation]: '9000000' }])
     assert.throws(() => lowCapPlanFrom(v23, bad), undefined, JSON.stringify(bad));
   assert.throws(() => lowCapPlanFrom({ ...v23, model: 'v2-hook' }, {}), /V2\.3 plan/);
 });
 
-test('the Safe batch wires the same five calls and approves USDC at the low-cap virtual quote in the chain\'s own decimals', () => {
+test('the Safe batch wires four calls (no daily launch cap) and approves USDC at the low-cap virtual quote in the chain\'s own decimals', () => {
   const plan = read('bnb-mainnet-lowcap.json');
   assert.equal(plan.usdcDecimals, 18);
   assert.equal(lowCapUsdcVirtualQuote(plan), 3_333_333_333_333_333_333_334n, '$3,333.33 of an 18-decimal USDC, rounded up');
   assert.equal(lowCapUsdcVirtualQuote(read('base-mainnet-lowcap.json')), 3_333_333_334n, 'six decimals');
   const contracts = { factory: '0x' + '11'.repeat(20), hook: '0x' + '22'.repeat(20) };
   const batch = lowCapSafeBatch(plan, { planSha256: 'ab'.repeat(32), contracts });
-  assert.deepEqual(batch.transactions.map(t => t.description.split('(')[0]), ['setHook', 'configureUsdPricing', 'approveQuote', 'setGuardian', 'setDailyLaunchCap']);
+  assert.deepEqual(batch.transactions.map(t => t.description.split('(')[0]), ['setHook', 'configureUsdPricing', 'approveQuote', 'setGuardian']);
   assert.ok(batch.transactions.every(t => t.to === contracts.factory && t.value === '0'));
-  assert.ok(batch.transactions[4].description.endsWith('(200)'));
 });
 
 test('a deployment is refused without an approval for exactly this plan, and a changed plan needs a new one', () => {
@@ -82,7 +89,7 @@ test('the preflight judges a low-cap plan by its own terms and still holds V2.3 
   const provider = { getNetwork: async () => ({ chainId: 8453n }), getCode: async () => '0x' };
   const run = plan => preflight({ provider, plan });
   const good = (await run(read('base-mainnet-lowcap.json'))).find(c => c.check === 'low-cap terms are valid');
-  assert.ok(good.ok); assert.equal(good.detail, '$3000 to $30000');
+  assert.ok(good.ok); assert.equal(good.detail, '$3000 to $30000, launch fee $10');
   const bad = (await run({ ...read('base-mainnet-lowcap.json'), graduationMcapUsd: 5000 })).find(c => c.check === 'low-cap terms are valid');
   assert.equal(bad.ok, false);
   const v23 = await run(read('base-mainnet-v23.json'));
@@ -90,7 +97,7 @@ test('the preflight judges a low-cap plan by its own terms and still holds V2.3 
   assert.ok(!v23.some(c => c.check === 'low-cap terms are valid'));
 });
 
-test('a local rehearsal deploys, wires, verifies and launches for no fee, with the default and with custom terms', async t => {
+test('a local rehearsal deploys, wires, verifies and launches with the $10 fee, and with the fee off or custom', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'elpida-lowcap-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   for (const [file, expectStart] of [['base-mainnet-lowcap.json', 3000], ['bnb-mainnet-lowcap.json', 3000]]) {
@@ -102,7 +109,9 @@ test('a local rehearsal deploys, wires, verifies and launches for no fee, with t
     assert.equal(r.record.model, 'lowcap-hook');
     assert.equal(r.record.terms.startMcapUsd, 3000); assert.equal(r.record.terms.saleTicks, 23030); assert.equal(r.record.terms.virtualToken, '1111111111111111111111111111');
     assert.ok(Math.abs(r.launch.startMcapUsd - expectStart) / expectStart < 0.01, `starts near $${expectStart}: ${r.launch.startMcapUsd}`);
-    assert.equal(r.launch.feeTaken, 0n, 'no launch fee reaches the treasury');
+    assert.equal(r.record.terms.launchFeeUsd, 10);
+    assert.equal(r.launch.feeTaken, r.launch.expectedFee, 'the $10 fee reaches the treasury');
+    assert.ok(r.launch.expectedFee > 0n);
     assert.equal(r.guardianPaused, true);
   }
   // Custom terms, chosen the way the environment does: ×7.5 from a $4,000 start.
@@ -111,4 +120,22 @@ test('a local rehearsal deploys, wires, verifies and launches for no fee, with t
   assert.ok(r.record.constructorChecks.every(c => c.ok));
   assert.equal(r.record.terms.saleTicks, 20160);
   assert.ok(Math.abs(r.launch.startMcapUsd - 4000) / 4000 < 0.01, `starts near $4,000: ${r.launch.startMcapUsd}`);
+  // Fee off: the deployed factory reads 0 and a launch pays nothing.
+  const free = await rehearseLowCap({ plan: lowCapPlanFrom(read('base-mainnet-v23.json'), { [LOWCAP_ENV.feeEnabled]: 'false' }), recordPath: join(dir, 'free.rehearsal.json') });
+  assert.ok(free.record.constructorChecks.every(c => c.ok) && free.verified.every(c => c.ok));
+  assert.equal(free.record.terms.launchFeeUsd, 0); assert.equal(free.launch.expectedFee, 0n); assert.equal(free.launch.feeTaken, 0n);
+  // A $25 fee, edited from the environment.
+  const pricey = await rehearseLowCap({ plan: lowCapPlanFrom(read('base-mainnet-v23.json'), { [LOWCAP_ENV.feeUsd]: '25' }), recordPath: join(dir, 'pricey.rehearsal.json') });
+  assert.equal(pricey.launch.feeTaken, 10n ** 16n, '$25 at $2,500 per ETH');
+});
+
+test('only a low-cap plan may leave out the daily launch cap; a V2.3 plan without one is still refused', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'elpida-cap-'));
+  try {
+    const v23 = read('base-mainnet-v23.json'), file = join(dir, 'v23.json');
+    delete v23.dailyLaunchCap; writeFileSync(file, JSON.stringify(v23));
+    assert.throws(() => readPlan(file), /no dailyLaunchCap/);
+    const low = read('base-mainnet-lowcap.json'); assert.ok(!('dailyLaunchCap' in low));
+    assert.doesNotThrow(() => readPlan(new URL('base-mainnet-lowcap.json', plansDir).pathname));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

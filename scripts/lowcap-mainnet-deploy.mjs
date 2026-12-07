@@ -11,8 +11,10 @@
 //
 // `plan` writes a draft from the chain's V2.3 plan (same Safe, keeper, guardian, PoolManager, feed and dollar). The curve
 // terms come from the environment, ELPIDA_LOWCAP_START_MCAP_USD and ELPIDA_LOWCAP_GRADUATION_MCAP_USD (defaults $3,000 and
-// $30,000), and from ELPIDA_LOWCAP_DAILY_LAUNCH_CAP (default 200). They are written INTO the plan, so the plan's hash, and
-// therefore the approval, names the exact terms. On chain they are immutable constructor arguments. `deploy` needs
+// $30,000) and the launch fee, ELPIDA_LOWCAP_LAUNCH_FEE_ENABLED (true or false, default true) and ELPIDA_LOWCAP_LAUNCH_FEE_USD
+// (default 10). They are written INTO the plan, so the plan's hash, and therefore the approval, names the exact terms
+// (a fee turned off is `launchFeeUsd: 0`). On chain the curve terms are immutable constructor arguments; the fee is a
+// constructor argument too, and the treasury Safe can change or turn it off later with setLaunchFeeUsd. `deploy` needs
 // ELPIDA_MAINNET_RPC_URL and asks for the deployer key with a hidden prompt; the key is never printed or stored.
 // `rehearse` runs the whole sequence on a local chain with mocks and no key.
 import { readFileSync, writeFileSync, existsSync, rmSync, renameSync } from 'node:fs';
@@ -21,19 +23,16 @@ import { fileURLToPath } from 'node:url';
 import { AbiCoder, Contract, ContractFactory, Interface, JsonRpcProvider, Wallet, ZeroAddress, concat, getAddress, id, formatEther, isAddress } from 'ethers';
 import { withSafeChecksum } from '../apps/web/safe-batch.mjs';
 import { compileV4, uniswapV4Artifact } from './compile-v4.mjs';
-import { LOWCAP, LOWCAP_ENV, lowCapTerms, lowCapTermsFromEnv, lowCapVirtualQuote } from '../packages/core/lowcap-economics.mjs';
+import { LOWCAP, LOWCAP_ENV, assertLaunchFeeUsd, lowCapTerms, lowCapTermsFromEnv, lowCapVirtualQuote } from '../packages/core/lowcap-economics.mjs';
 import { readPlan, approvalFor, planHash, preflight, mineHookSalt, usdcDecimals, nativeSymbol, safeBatchPath, sendAs, deployerKey, askHidden } from './v2-mainnet-deploy.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const Z = ZeroAddress;
-export const LOWCAP_DAILY_CAP_ENV = 'ELPIDA_LOWCAP_DAILY_LAUNCH_CAP';
-/** Free launches have no price brake, so the daily cap is the only one: lower than V2.3's 1,000 by default. The Safe can change it. */
-export const LOWCAP_DEFAULT_DAILY_CAP = 200;
 export const isLowCap = plan => plan?.model === 'lowcap-hook';
 const saveJson = (path, value) => { writeFileSync(path + '.tmp', JSON.stringify(value, null, 2) + '\n'); renameSync(path + '.tmp', path); };
 
 /** The terms a plan fixes, validated and expanded (virtual token, sale ticks). */
-export const planTerms = plan => lowCapTerms({ startMcapUsd: plan.startMcapUsd, graduationMcapUsd: plan.graduationMcapUsd });
+export const planTerms = plan => lowCapTerms({ startMcapUsd: plan.startMcapUsd, graduationMcapUsd: plan.graduationMcapUsd, launchFeeUsd: assertLaunchFeeUsd(plan.launchFeeUsd) });
 /** The USDC pair's virtual quote in USDC's own units: start × graduation / (graduation − start) dollars. */
 export const lowCapUsdcVirtualQuote = plan => lowCapVirtualQuote(planTerms(plan), { quoteUsdE6: 1_000_000n, quoteDecimals: usdcDecimals(plan) });
 
@@ -43,15 +42,13 @@ export const lowCapUsdcVirtualQuote = plan => lowCapVirtualQuote(planTerms(plan)
  */
 export function lowCapPlanFrom(v23, env = process.env) {
   if (v23?.model !== 'v2.3-hook') throw new Error('Start from the chain\'s V2.3 plan (model "v2.3-hook").');
-  const terms = lowCapTermsFromEnv(env), capText = env[LOWCAP_DAILY_CAP_ENV];
-  const cap = capText === undefined || capText === '' ? LOWCAP_DEFAULT_DAILY_CAP : Number(capText);
-  if (!Number.isInteger(cap) || cap < 1 || cap > 100_000) throw new Error(`${LOWCAP_DAILY_CAP_ENV} must be a whole number from 1 to 100,000.`);
+  const terms = lowCapTermsFromEnv(env);
   const copy = ['name', 'chainId', 'nativeSymbol', 'minFeeBps', 'treasury', 'keeper', 'guardian', 'minSafeThreshold', 'poolManager', 'usdFeed', 'feedMaxAge', 'usdc', 'usdcDecimals', 'confirmations', 'minDeployerBalance', 'deployGas']
     .filter(k => v23[k] !== undefined);
   const plan = { key: v23.key.replace(/-v23$/, '') + '-lowcap' };
   for (const k of copy) plan[k] = v23[k];
-  Object.assign(plan, { startMcapUsd: terms.startMcapUsd, graduationMcapUsd: terms.graduationMcapUsd, dailyLaunchCap: cap, model: 'lowcap-hook',
-    notes: `ELPIDA low-cap launchpad on ${v23.name} (Malik, 7 December 2026): a second launchpad beside V2.3 with the same 50% traders / 30% creator / 20% treasury split, starting at $${terms.startMcapUsd} and graduating at $${terms.graduationMcapUsd} inside the same locked pool (no migration), with no launch fee. Same Safe, keeper, guardian, PoolManager, feed and dollar as the V2.3 plan. The terms are immutable constructor arguments of the factory and hook. dailyLaunchCap ${cap} is the only brake on free launches; the Safe can change it with setDailyLaunchCap.` });
+  Object.assign(plan, { startMcapUsd: terms.startMcapUsd, graduationMcapUsd: terms.graduationMcapUsd, launchFeeUsd: terms.launchFeeUsd, model: 'lowcap-hook',
+    notes: `ELPIDA low-cap launchpad on ${v23.name} (Malik, 7 December 2026): a second launchpad beside V2.3 with the same 50% traders / 30% creator / 20% treasury split, starting at $${terms.startMcapUsd} and graduating at $${terms.graduationMcapUsd} inside the same locked pool (no migration), ${terms.launchFeeUsd ? `with a $${terms.launchFeeUsd} launch fee paid to the treasury (native coin or the chain's dollar)` : 'with no launch fee'}. Same Safe, keeper, guardian, PoolManager, feed and dollar as the V2.3 plan. The curve terms are immutable constructor arguments of the factory and hook; the launch fee is a constructor argument the treasury Safe can change or turn off later with setLaunchFeeUsd. No daily launch cap is set (the factory's default is unlimited); the Safe can add one later with setDailyLaunchCap.` });
   return plan;
 }
 
@@ -71,7 +68,7 @@ export async function deployLowCap({ provider, signer, plan, hash, approval, rec
   const terms = planTerms(plan);
   const record = existsSync(recordPath) ? JSON.parse(readFileSync(recordPath, 'utf8'))
     : { network: plan.key, name: plan.name, chainId: plan.chainId, planSha256: hash, approval: approval ? basename(approval.file) : null, model: 'lowcap-hook', modelVersion: terms.modelVersion,
-      terms: { startMcapUsd: terms.startMcapUsd, graduationMcapUsd: terms.graduationMcapUsd, multiple: terms.multiple, virtualToken: String(terms.virtualToken), saleTicks: terms.saleTicks, launchFeeUsd: 0 },
+      terms: { startMcapUsd: terms.startMcapUsd, graduationMcapUsd: terms.graduationMcapUsd, multiple: terms.multiple, virtualToken: String(terms.virtualToken), saleTicks: terms.saleTicks, launchFeeUsd: terms.launchFeeUsd },
       contracts: {}, txs: {}, status: 'deploying', startedAt: new Date().toISOString() };
   if (record.planSha256 !== hash) throw new Error(`${recordPath} belongs to another plan. Nothing was deployed.`);
   const save = () => saveJson(recordPath, record);
@@ -86,7 +83,7 @@ export async function deployLowCap({ provider, signer, plan, hash, approval, rec
   const t = (await provider.getBlock('latest')).timestamp, d = new Date(t * 1000);
   const month = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) / 1000;
   await deploy('create2', art.create2, []);
-  await deploy('factory', art.factory, [plan.treasury, terms.startMcapUsd, terms.graduationMcapUsd, true]);
+  await deploy('factory', art.factory, [plan.treasury, terms.startMcapUsd, terms.graduationMcapUsd, true, terms.launchFeeUsd]);
   // The monthly trader airdrop distributor, operated by the keeper (a separate one from V2.3's: its own hook pays it).
   await deploy('airdrop', art.distributor, [plan.keeper, 0, record.airdropGenesis ??= month, 'trader-airdrop', Z, Z, Z]);
   if (!await have('hook')) {
@@ -106,7 +103,7 @@ export async function deployLowCap({ provider, signer, plan, hash, approval, rec
   record.constructorChecks = checks; save();
   if (checks.some(c => !c.ok)) throw new Error(`Deployed, but a constructor check failed: ${checks.filter(c => !c.ok).map(c => c.check).join('; ')}. Do not execute the Safe batch.`);
   record.safeBatch = basename(safeBatchPath(recordPath)); record.status = 'awaiting_safe';
-  record.pending = { safe: 'Execute the Safe batch (setHook, configureUsdPricing, approveQuote USDC, setGuardian, setDailyLaunchCap), then run verify.' };
+  record.pending = { safe: 'Execute the Safe batch (setHook, configureUsdPricing, approveQuote USDC, setGuardian), then run verify.' };
   save(); saveJson(safeBatchPath(recordPath), lowCapSafeBatch(plan, record, art));
   return record;
 }
@@ -118,7 +115,7 @@ export async function lowCapConstructorChecks({ provider, plan, record, art = lo
   eq('factory treasury', await f.treasury(), plan.treasury);
   eq(`factory start $${terms.startMcapUsd}`, await f.startMcapUsd(), terms.startMcapUsd); eq(`factory graduation $${terms.graduationMcapUsd}`, await f.graduationMcapUsd(), terms.graduationMcapUsd);
   eq('factory requires metadata', await f.requiresMetadata(), true); eq('factory is the low-cap model (24)', await f.MODEL_VERSION(), LOWCAP.modelVersion);
-  eq('factory launch fee is zero', await f.launchFee(), 0); eq('factory virtual token', await f.virtualToken(), terms.virtualToken);
+  eq(terms.launchFeeUsd ? `factory launch fee $${terms.launchFeeUsd}` : 'factory launch fee is off', await f.launchFeeUsd(), terms.launchFeeUsd); eq('factory virtual token', await f.virtualToken(), terms.virtualToken);
   eq('factory has launch controls', await f.LAUNCH_CONTROLS_VERSION(), 1);
   eq('hook factory', await h.factory(), c.factory); eq('hook treasury', await h.protocolTreasury(), plan.treasury); eq('hook PoolManager', await h.poolManager(), plan.poolManager);
   eq('hook airdrop vault', await h.traderAirdropVault(), c.airdrop); eq('hook flywheel vault', await h.flywheelVault(), Z); eq('hook holder vault', await h.holderRewardVault(), Z);
@@ -132,11 +129,11 @@ export async function lowCapConstructorChecks({ provider, plan, record, art = lo
   return out;
 }
 
-/** The treasury-only wiring as a Safe Transaction Builder batch. The same five calls as V2.3, with the low-cap USDC virtual quote. */
+/** The treasury-only wiring as a Safe Transaction Builder batch. The V2.3 wiring minus setDailyLaunchCap (the low-cap plan sets no cap), with the low-cap USDC virtual quote. */
 export function lowCapSafeBatch(plan, record, art = lowCapArtifacts()) {
   const i = new Interface(art.factory.abi), f = record.contracts.factory, terms = planTerms(plan);
-  const calls = [['setHook', [record.contracts.hook]], ['configureUsdPricing', [plan.usdFeed, plan.feedMaxAge, plan.usdc]], ['approveQuote', [plan.usdc, lowCapUsdcVirtualQuote(plan)]], ['setGuardian', [plan.guardian]], ['setDailyLaunchCap', [plan.dailyLaunchCap]]];
-  return withSafeChecksum({ version: '1.0', chainId: String(plan.chainId), createdAt: Date.now(), meta: { name: `ELPIDA low-cap ${plan.name} wiring`, description: `Plan ${record.planSha256.slice(0, 16)}: connect the hook ($${terms.startMcapUsd} to $${terms.graduationMcapUsd}), set USD pricing, approve USDC, set the guardian and the daily launch cap. Treasury only.` },
+  const calls = [['setHook', [record.contracts.hook]], ['configureUsdPricing', [plan.usdFeed, plan.feedMaxAge, plan.usdc]], ['approveQuote', [plan.usdc, lowCapUsdcVirtualQuote(plan)]], ['setGuardian', [plan.guardian]]];
+  return withSafeChecksum({ version: '1.0', chainId: String(plan.chainId), createdAt: Date.now(), meta: { name: `ELPIDA low-cap ${plan.name} wiring`, description: `Plan ${record.planSha256.slice(0, 16)}: connect the hook ($${terms.startMcapUsd} to $${terms.graduationMcapUsd}), set USD pricing, approve USDC, set the guardian. Treasury only (no daily launch cap).` },
     transactions: calls.map(([name, args]) => ({ to: f, value: '0', data: i.encodeFunctionData(name, args.map(a => (typeof a === 'bigint' ? a : a))), contractMethod: null, contractInputsValues: null, description: `${name}(${args.join(', ')})` })) }, id);
 }
 
@@ -146,7 +143,9 @@ export async function verifyLowCap({ provider, plan, record, recordPath, art = l
   const terms = planTerms(plan);
   eq('factory hook', await f.hook(), c.hook); eq('USD feed', await f.usdFeed(), plan.usdFeed);
   eq('USDC approved at the low-cap virtual quote', await f.approvedQuotes(plan.usdc), lowCapUsdcVirtualQuote(plan));
-  eq('guardian', await f.guardian(), plan.guardian); eq('daily launch cap', await f.dailyLaunchCap(), plan.dailyLaunchCap); eq('launches paused', await f.launchesPaused(), false);
+  eq('guardian', await f.guardian(), plan.guardian); eq('no daily launch cap (unlimited)', await f.dailyLaunchCap(), 0); eq('launches paused', await f.launchesPaused(), false);
+  let fee = 0n, feeReadable = true; try { fee = await f.launchFee(); } catch { feeReadable = false; }
+  out.push({ check: terms.launchFeeUsd ? `launch fee $${terms.launchFeeUsd} is quoted in the native coin` : 'launch fee is off', ok: feeReadable && (terms.launchFeeUsd ? fee > 0n : fee === 0n), detail: `${formatEther(fee)} native` });
   let vq = 0n; try { vq = await f.nativeVirtualQuote(); } catch { /* feed */ }
   out.push({ check: 'native start price readable', ok: vq > 0n, detail: `${formatEther(vq)} native virtual quote (start $${terms.startMcapUsd})` });
   record.verify = { at: new Date().toISOString(), checks: out };
@@ -182,16 +181,17 @@ export async function rehearseLowCap({ plan: given, recordPath, log = () => {} }
     for (const tx of lowCapSafeBatch(plan, record, art).transactions) await sendAs(provider, plan.treasury, tx.to, tx.data, `Safe batch: ${tx.description ?? tx.to}`);
     const verified = await verifyLowCap({ provider, plan, record, recordPath, art });
     if (verified.some(c => !c.ok)) throw new Error(`Verify failed: ${verified.filter(c => !c.ok).map(c => c.check).join('; ')}`);
-    // A real launch with no fee and no first buy: the treasury must not receive anything.
+    // A real launch with no first buy: the treasury must receive exactly the launch fee (nothing when the fee is off).
     const factory = new Contract(record.contracts.factory, art.factory.abi, signers[0]), before = await provider.getBalance(plan.treasury);
-    const receipt = await (await factory.launch('Rehearsal', 'REHEARSE', Z, 125, 0n, 0n, addrs[0], 'ipfs://bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy', false, { value: 0n })).wait();
+    const expectedFee = await factory.launchFee();
+    const receipt = await (await factory.launch('Rehearsal', 'REHEARSE', Z, 125, 0n, 0n, addrs[0], 'ipfs://bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy', false, { value: expectedFee })).wait();
     const launched = receipt.logs.map(l => { try { return factory.interface.parseLog(l); } catch { return null; } }).find(e => e?.name === 'Launched');
     const hook = new Contract(record.contracts.hook, art.hook.abi, provider), info = await hook.launchOf(launched.args.token);
     const terms = planTerms(plan), ethUsd = 2500, priceTokensPerEth = 1.0001 ** Number(info.upperTick), startMcap = 1e9 / priceTokensPerEth * ethUsd;
     const feeTaken = (await provider.getBalance(plan.treasury)) - before;
     await sendAs(provider, plan.guardian, record.contracts.factory, new Interface(art.factory.abi).encodeFunctionData('pauseLaunches'), 'guardian stops launches');
     const paused = await new Contract(record.contracts.factory, art.factory.abi, provider).launchesPaused();
-    return { record, checks, verified, launch: { token: launched.args.token, startMcapUsd: startMcap, expectedStartMcapUsd: terms.startMcapUsd, feeTaken }, guardianPaused: paused };
+    return { record, checks, verified, launch: { token: launched.args.token, startMcapUsd: startMcap, expectedStartMcapUsd: terms.startMcapUsd, feeTaken, expectedFee }, guardianPaused: paused };
   } finally { provider.destroy(); await connection.close(); }
 }
 
@@ -201,19 +201,19 @@ async function main() {
   if (cmd === 'plan') {
     const from = arg('from'); if (!from) throw new Error('usage: plan --from deployments/plans/<chain>-v23.json [--write]');
     const plan = lowCapPlanFrom(JSON.parse(readFileSync(from, 'utf8'))), text = JSON.stringify(plan, null, 1) + '\n', out = join(root, 'deployments', 'plans', `${plan.key}.json`);
-    console.log(text); console.log(`terms $${plan.startMcapUsd} to $${plan.graduationMcapUsd}, daily launch cap ${plan.dailyLaunchCap}; sha256 ${planHash(text)}`);
+    console.log(text); console.log(`terms $${plan.startMcapUsd} to $${plan.graduationMcapUsd}, launch fee ${plan.launchFeeUsd ? `$${plan.launchFeeUsd}` : 'off'}; sha256 ${planHash(text)}`);
     if (flag('write')) { writeFileSync(out, text); console.log(`written: deployments/plans/${plan.key}.json`); }
-    else console.log('Draft only. Add --write to save it. Change the terms with ' + `${LOWCAP_ENV.start}, ${LOWCAP_ENV.graduation} and ${LOWCAP_DAILY_CAP_ENV}.`);
+    else console.log('Draft only. Add --write to save it. Change the terms with ' + `${LOWCAP_ENV.start}, ${LOWCAP_ENV.graduation}, ${LOWCAP_ENV.feeEnabled} and ${LOWCAP_ENV.feeUsd}.`);
     return;
   }
   const planPath = arg('plan'); if (!cmd || !planPath) { console.log('usage: node scripts/lowcap-mainnet-deploy.mjs plan|check|rehearse|deploy|verify (see the header)'); process.exit(2); }
   const { plan, hash } = readPlan(planPath, { local: cmd === 'rehearse' }), recordPath = join(root, 'deployments', `${plan.key}.json`);
   if (!isLowCap(plan)) throw new Error('This plan is not a low-cap plan (model "lowcap-hook"). Use scripts/v2-mainnet-deploy.mjs for V2.3.');
-  console.log(`plan ${plan.key} (${plan.name}), sha256 ${hash}, terms $${plan.startMcapUsd} to $${plan.graduationMcapUsd}`);
+  console.log(`plan ${plan.key} (${plan.name}), sha256 ${hash}, terms $${plan.startMcapUsd} to $${plan.graduationMcapUsd}, launch fee ${plan.launchFeeUsd ? `$${plan.launchFeeUsd}` : 'off'}`);
   if (cmd === 'rehearse') {
     const r = await rehearseLowCap({ plan, recordPath: join(dirname(recordPath), `${plan.key}.rehearsal.json`), log: m => console.log(m) });
     print(r.checks); print(r.record.constructorChecks); print(r.verified);
-    console.log(`rehearsal launch ${r.launch.token}: starts at $${r.launch.startMcapUsd.toFixed(2)} (plan $${r.launch.expectedStartMcapUsd}); fee taken ${r.launch.feeTaken}; guardian stop works: ${r.guardianPaused}`);
+    console.log(`rehearsal launch ${r.launch.token}: starts at $${r.launch.startMcapUsd.toFixed(2)} (plan $${r.launch.expectedStartMcapUsd}); fee taken ${r.launch.feeTaken} (expected ${r.launch.expectedFee}); guardian stop works: ${r.guardianPaused}`);
     return;
   }
   const rpc = process.env.ELPIDA_MAINNET_RPC_URL; if (!rpc) throw new Error('Set ELPIDA_MAINNET_RPC_URL.');
