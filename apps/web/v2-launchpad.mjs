@@ -601,9 +601,12 @@ export function creatorSplitTerms(rows) {
 export const SPLIT_ABI = ['function recipients(uint256) view returns(address)', 'function shares(uint256) view returns(uint16)', 'function accounted(address) view returns(uint256)', 'function claimable(address,address) view returns(uint256)', 'function claim(address asset,address recipient) returns(bool)'];
 export const V2_HOOK_FEES_ABI = ['function launchOf(address) view returns(address quote,address creatorVault,uint64 launchedAt,uint16 feeBps,bool graduated,int24 upperTick,int24 lowerTick,uint128 liquidityBonus,uint128 accrued)', 'function withdrawFees(address token)'];
 
+// EIP-7702 writes a 23-byte delegation indicator to the account instead of deploying a vault.
+const isWalletCode = code => code === '0x' || /^0xef0100[0-9a-f]{40}$/i.test(code);
+
 /** The split's wallets and shares, or null when the token's creator vault is a plain wallet (or anything else). */
 export async function readSplit(provider, vault) {
-  if (!vault || vault === ZeroAddress || (await provider.getCode(vault)) === '0x') return null;
+  if (!vault || vault === ZeroAddress || isWalletCode(await provider.getCode(vault))) return null;
   const c = new Contract(vault, SPLIT_ABI, provider), rows = [];
   for (let i = 0; i < 8; i++) { let wallet; try { wallet = await c.recipients(i); } catch { break; } rows.push({ wallet, bps: Number(await c.shares(i)) }); }
   return rows.length >= 2 && rows.reduce((a, r) => a + r.bps, 0) === 10000 ? rows : null;
@@ -664,7 +667,7 @@ export async function creatorSplitState({ provider, net, token }) {
 export async function creatorWalletState({ provider, net, token }) {
   const d = await v2DeploymentFor(provider, net, token); if (!d?.hook) return null;
   const l = await new Contract(d.hook, V2_HOOK_FEES_ABI, provider).launchOf(token);
-  if (!l.creatorVault || l.creatorVault === ZeroAddress || (await provider.getCode(l.creatorVault)) !== '0x') return null;
+  if (!l.creatorVault || l.creatorVault === ZeroAddress || !isWalletCode(await provider.getCode(l.creatorVault))) return null;
   const ledger = await creatorLedger(provider, d.hook, token);
   return { vault: l.creatorVault, asset: l.quote, rows: [{ kind: 'wallet', wallet: l.creatorVault, bps: 10000, claimable: ledger.owed, claimed: ledger.paid }], earned: ledger.earned };
 }
@@ -689,7 +692,7 @@ const STRATEGY_ABI = ['function CREATOR_REWARDS_VERSION() view returns(uint256)'
 export async function creatorStrategyState({ provider, net, token }) {
   const d = await v2DeploymentFor(provider, net, token); if (!d?.hook) return null;
   const l = await new Contract(d.hook, V2_HOOK_FEES_ABI, provider).launchOf(token);
-  if (!l.creatorVault || l.creatorVault === ZeroAddress || (await provider.getCode(l.creatorVault)) === '0x') return null;
+  if (!l.creatorVault || l.creatorVault === ZeroAddress || isWalletCode(await provider.getCode(l.creatorVault))) return null;
   const v = new Contract(l.creatorVault, STRATEGY_ABI, provider);
   let version; try { version = await v.CREATOR_REWARDS_VERSION(); if (version !== 1n && version !== 2n) return null; } catch { return null; }
   // Version 2 also records the creator's dollar figures: the threshold as chosen, and the minimum holding value.
@@ -708,7 +711,7 @@ const IDENTITY_ABI = ['function IDENTITY_ALLOCATION_VERSION() view returns(uint2
 export async function identityAllocationState({ provider, net, token }) {
   const d = await v2DeploymentFor(provider, net, token); if (!d?.hook) return null;
   const l = await new Contract(d.hook, V2_HOOK_FEES_ABI, provider).launchOf(token);
-  if (!l.creatorVault || l.creatorVault === ZeroAddress || (await provider.getCode(l.creatorVault)) === '0x') return null;
+  if (!l.creatorVault || l.creatorVault === ZeroAddress || isWalletCode(await provider.getCode(l.creatorVault))) return null;
   const c = new Contract(l.creatorVault, IDENTITY_ABI, provider);
   try { if ((await c.IDENTITY_ALLOCATION_VERSION()) !== 1n) return null; } catch { return null; }
   const n = Number(await c.rowCount()), asset = l.quote;
@@ -729,7 +732,7 @@ export async function identityAllocationState({ provider, net, token }) {
 export async function allocationKind({ provider, net, token }) {
   const d = await v2DeploymentFor(provider, net, token); if (!d?.hook) return null;
   const l = await new Contract(d.hook, V2_HOOK_FEES_ABI, provider).launchOf(token);
-  if (!l.creatorVault || l.creatorVault === ZeroAddress || (await provider.getCode(l.creatorVault)) === '0x') return null;
+  if (!l.creatorVault || l.creatorVault === ZeroAddress || isWalletCode(await provider.getCode(l.creatorVault))) return null;
   try { if ((await new Contract(l.creatorVault, IDENTITY_ABI, provider).IDENTITY_ALLOCATION_VERSION()) === 1n) return 'identity'; } catch {}
   return (await readSplit(provider, l.creatorVault)) ? 'split' : null;
 }

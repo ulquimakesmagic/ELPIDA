@@ -3,7 +3,7 @@
 // site calls them, on a local cancun chain with Uniswap's own PoolManager.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Contract, ContractFactory, formatUnits, parseEther, getAddress } from 'ethers';
+import { Contract, ContractFactory, Interface, ZeroAddress, formatUnits, parseEther, getAddress } from 'ethers';
 import './helpers/browser-modules.mjs';
 import { v4Fixture, v4Art, mined, TEST_URI } from './helpers/v4-fixture.mjs';
 import { v4Artifacts } from '../apps/api/v4-artifacts.mjs';
@@ -11,8 +11,37 @@ import { V2Indexer } from '../packages/indexer/v2-indexer.mjs';
 import { V2_MODEL, splitFee } from '../packages/core/v2-economics.mjs';
 import { DEFAULT_CROP } from '../apps/web/branding-spec.mjs';
 
-const { deployV2, launchV2, v2LaunchTerms, splitPreview, feeBpsFrom, v2StockPairs, approveV2Stock, claimCreatorSplit, creatorSplitState, creatorStrategyState, identityAllocationState, claimIdentityRow, allocationKind, creatorWalletState, claimV2CreatorFees, creatorEarnings } = await import('../apps/web/v2-launchpad.mjs');
+const { deployV2, launchV2, v2LaunchTerms, splitPreview, feeBpsFrom, v2StockPairs, approveV2Stock, claimCreatorSplit, creatorSplitState, creatorStrategyState, identityAllocationState, claimIdentityRow, allocationKind, creatorWalletState, claimV2CreatorFees, creatorEarnings, V2_HOOK_FEES_ABI } = await import('../apps/web/v2-launchpad.mjs');
 const { v2Deployment, v4Quote, v4Trade, isV4Token, isV2Token, v4WithdrawFees } = await import('../apps/web/v4-launchpad.mjs');
+
+test('creator allocations treat EIP-7702 accounts as the payout wallet', async () => {
+  const address = digit => '0x' + digit.repeat(40);
+  const recipient = address('1'), token = address('2'), hook = address('3');
+  const net = { mainnet: true, v4: { poolManager: address('4') }, v2: { shared: { factory: address('5'), hook } } };
+  const abi = new Interface([...V2_HOOK_FEES_ABI, 'function ledgers(address) view returns(uint256[5] owed,uint128[5] paid)']);
+  let walletCode = '0xef0100' + '6'.repeat(40);
+  const provider = {
+    getCode: async at => { assert.equal(at, recipient); return walletCode; },
+    call: async ({ to, data }) => {
+      assert.equal(to, hook, 'only the hook should be read for a delegated payout wallet');
+      const { name, args } = abi.parseTransaction({ data });
+      assert.equal(args[0], token);
+      const result = name === 'launchOf' ? [ZeroAddress, recipient, 1, 125, false, 0, 0, 0, 0]
+        : [[23n, 0n, 0n, 0n, 0n], [42n, 0n, 0n, 0n, 0n]];
+      return abi.encodeFunctionResult(name, result);
+    }
+  };
+  const args = { provider, net, token };
+  assert.deepEqual((await creatorWalletState(args)).rows, [
+    { kind: 'wallet', wallet: recipient, bps: 10000, claimable: 23n, claimed: 42n }
+  ]);
+  assert.equal(await allocationKind(args), null);
+  assert.equal(await creatorSplitState(args), null);
+  assert.equal(await identityAllocationState(args), null);
+  assert.equal(await creatorStrategyState(args), null);
+  walletCode += '00';
+  assert.equal(await creatorWalletState(args), null, 'a longer contract code with this prefix is not a delegation indicator');
+});
 
 function browser(t) {
   const store = new Map(), oldStorage = globalThis.localStorage, oldFetch = globalThis.fetch;
