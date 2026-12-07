@@ -272,7 +272,7 @@
   .tk-page { padding-bottom: 76px; }
   .tk-mobilebar { display: grid; grid-template-columns: 2fr 1fr; gap: 8px; position: fixed; z-index: 39; left: 50%; transform: translateX(-50%);
     bottom: calc(104px + env(safe-area-inset-bottom)); width: min(480px, calc(100% - 24px)); padding: 8px; border-radius: 20px;
-    background: var(--topbar-bg); -webkit-backdrop-filter: blur(16px) saturate(1.2); backdrop-filter: blur(16px) saturate(1.2); border: .67px solid var(--line); box-shadow: var(--shadow-pop); }
+    background: var(--topbar-bg); border: .67px solid var(--line); box-shadow: var(--shadow-pop); }
   .tk-mobilebar .btn { min-height: 46px; }
   .tk-mobilebar .btn-buy { background: linear-gradient(180deg, var(--accent-hi), var(--accent)); color: var(--accent-ink); border-color: transparent; }
 }

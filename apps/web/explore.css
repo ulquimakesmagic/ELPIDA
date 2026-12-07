@@ -71,7 +71,7 @@
 /* Curve progress (cards) */
 .curve-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .curve-track { flex: 1; height: 3px; border-radius: 99px; background: rgba(255, 255, 255, .07); overflow: hidden; }
-.curve-track > span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--accent-lo), var(--accent)); transition: width .6s var(--ease); }
+.curve-track > span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--accent-lo), var(--accent)); transition: width var(--t-slow, 300ms) var(--ease); }
 .curve-line[data-state="done"] .curve-track > span { background: var(--up); }
 .curve-pct { flex: none; font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .curve-done { display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; font-weight: 600; color: var(--up); }
@@ -358,7 +358,7 @@
 .koth { --koth: #f5c542; --koth-bg: rgba(245, 197, 66, .12); --koth-line: rgba(245, 197, 66, .38); }
 .koth-badge { --koth: #f5c542; position: absolute; z-index: 2; pointer-events: none; display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px;
   border-radius: var(--r-pill); border: .67px solid rgba(245, 197, 66, .45); background: rgba(38, 30, 8, .82); color: var(--koth);
-  font: 700 10px/1.2 var(--font-sans); letter-spacing: .02em; -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+  font: 700 10px/1.2 var(--font-sans); letter-spacing: .02em; }
 .koth-badge[data-king="true"] { background: linear-gradient(#ffe08a, #f5c542 70%); color: #2a1d00; border-color: transparent; }
 .tc-ticker .koth-badge { position: static; }
 .lc-media .koth-badge { bottom: -8px; left: 50%; transform: translateX(-50%); padding: 2px 6px; font-size: 9px; white-space: nowrap; }
