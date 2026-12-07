@@ -35,29 +35,15 @@
 .tk-lock { margin: 0; display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
 
 .tk-workspace { container: token-workspace / inline-size; min-width: 0; }
-.tk-layout { display: grid; grid-template-columns: minmax(288px, 26%) minmax(0, 1fr) minmax(272px, 22%); gap: 12px; align-items: start; }
-.tk-overview, .tk-center, .tk-rail { display: grid; gap: 12px; min-width: 0; }
-.tk-rail { position: sticky; top: 14px; }
+.tk-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 32%); gap: 16px; align-items: start; }
+.tk-center, .tk-rail { display: grid; gap: 12px; min-width: 0; }
 .tk-project { min-width: 0; }
-
-/* Keep the desktop columns where the chart and order form still have usable widths. */
-@container token-workspace (838px <= width < 1100px) {
-  .tk-layout { grid-template-columns: minmax(216px, 25%) minmax(0, 1fr) minmax(252px, 28%); }
-}
-@container token-workspace (width < 838px) {
-  .tk-layout { grid-template-columns: minmax(220px, 31%) minmax(0, 1fr);
-    grid-template-areas: "overview chart" "overview rail" "overview activity"; }
-  .tk-overview { grid-area: overview; }
+@container token-workspace (width < 680px) {
+  .tk-layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: "chart" "desk" "activity"; }
   .tk-center { display: contents; }
   .tk-pricecard { grid-area: chart; }
+  .tk-desk { grid-area: desk; }
   .tk-records { grid-area: activity; }
-  .tk-rail { grid-area: rail; position: static; }
-}
-@container token-workspace (width < 610px) {
-  .tk-layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: "summary" "chart" "rail" "activity" "project"; }
-  .tk-overview { display: contents; }
-  .tk-summary { grid-area: summary; }
-  .tk-project { grid-area: project; }
 }
 
 .tk-card { background: linear-gradient(180deg, var(--panel-hi), var(--panel-lo)); border: .67px solid var(--line-soft); border-radius: var(--r-card); box-shadow: var(--shadow-card); padding: 20px; min-width: 0; }
@@ -463,7 +449,7 @@ a#tv-attr-logo svg { display: block; width: 100%; height: 100%; }
 .claim-steps p { margin: 2px 0 0; }
 /* Recipient information follows the market data inside the token panel. */
 .tk-alloc { border-color: var(--accent-line); }
-.tk-summary > .tk-alloc { padding: 13px 14px; border: 0; border-top: 1px solid var(--line); border-radius: 0; box-shadow: none; background: var(--panel-lo); }
+.tk-dex-details > .tk-alloc { padding: 13px 14px; border: 0; border-top: 1px solid var(--line); border-radius: 0; box-shadow: none; background: var(--panel-lo); }
 .tk-alloc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .tk-alloc-head .tk-h { display: inline-flex; align-items: center; gap: 6px; }
 /* Blue tick on a verified allocation (X blue, readable on both themes). */
@@ -495,7 +481,7 @@ a#tv-attr-logo svg { display: block; width: 100%; height: 100%; }
 .tk-stock-status { display: flex; align-items: center; gap: 5px; font: 550 12px/1.25 var(--font-sans); color: var(--up); }
 .tk-stock-status[data-ok="false"] { color: var(--down); }
 .tk-launch-protection { margin: 0; }
-.tk-summary > .token-banner { width: 100%; border-block: 1px solid var(--line-soft); }
+.tk-desk-header > .token-banner { width: 100%; border-block: 1px solid var(--line-soft); }
 .tk-token-links { display: flex; flex-wrap: wrap; column-gap: 5px; align-items: center; padding: 0 10px; border-bottom: 1px solid var(--line-soft); }
 .tk-token-links .tk-pill { min-height: 40px; border: 0; border-radius: 8px; padding: 0 7px; font-weight: 600; }
 .tk-token-links .tk-pill:hover { color: var(--accent-text); }
@@ -574,3 +560,36 @@ a#tv-attr-logo svg { display: block; width: 100%; height: 100%; }
 }
 .tk-pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 12px 20px 4px; }
 .tk-pager .btn { display: inline-flex; align-items: center; gap: 4px; }
+
+/* Both faces share the token identity, banner and live prices. */
+.tk-desk { padding: 0; position: sticky; top: 14px; }
+.tk-desk-header { min-width: 0; }
+.tk-desk-header > .tk-market-prices { margin: 10px 12px; }
+.tk-desk-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 6px 12px 10px; border-bottom: 1px solid var(--line-soft); }
+.tk-desk-tabs button { min-height: 44px; border: 1px solid transparent; border-radius: var(--r-pill); background: var(--panel-2);
+  color: var(--muted); font: 650 14px/1 var(--font-sans); cursor: pointer; }
+.tk-desk-tabs button[aria-selected="true"] { color: var(--accent-text); background: var(--accent-tint); border-color: var(--accent-line); }
+.tk-desk-tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tk-desk-view { height: clamp(220px, calc(100svh - 520px), 480px); overflow-y: auto; scrollbar-gutter: stable; overscroll-behavior-y: contain; min-width: 0; }
+.tk-desk [hidden] { display: none !important; }
+.tk-desk-view:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+.tk-desk-view .tk-project { padding: 12px; }
+.tk-desk-view .tk-rail { padding: 12px; }
+.tk-desk-view .tk-rail > .tk-trade { margin: 0; box-shadow: none; }
+.tk-desk-view .tk-project > :first-child { margin-top: 0; }
+.tk-desk-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line-soft); }
+.tk-desk-actions .btn { min-height: 44px; }
+.tk-desk-actions [data-side-action="buy"] { color: var(--accent-ink); background: var(--accent); }
+.tk-desk-actions [data-side-action="sell"] { color: var(--down); background: var(--down-bg); }
+.tk-desk[data-face="trade"] #tk-trade-view { animation: tk-show-trade 180ms ease-out; }
+.tk-desk[data-face="dex"] #tk-dex-view { animation: tk-show-dex 180ms ease-out; }
+@keyframes tk-show-trade { from { opacity: .5; transform: translateX(8px); } to { opacity: 1; transform: none; } }
+@keyframes tk-show-dex { from { opacity: .5; transform: translateX(-8px); } to { opacity: 1; transform: none; } }
+@container token-workspace (width < 680px) {
+  .tk-desk { position: static; }
+  .tk-desk-view { height: clamp(300px, 55svh, 520px); overscroll-behavior-y: auto; }
+  .tk-desk .tk-profile .copy { min-width: 44px; min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tk-desk .tk-desk-view { animation: none; }
+}
