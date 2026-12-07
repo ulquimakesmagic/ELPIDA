@@ -1,0 +1,44 @@
+{
+  "version": "1.0",
+  "chainId": "999",
+  "createdAt": 1796641938805,
+  "meta": {
+    "name": "ELPIDA low-cap HyperEVM wiring",
+    "description": "Plan 1dd63208ce4cd938: connect the hook ($3000 to $30000), set USD pricing, approve USDC, set the guardian. Treasury only (no daily launch cap).",
+    "checksum": "0x5c0e80646197e497b2a721cde874cc6cdb6202c6f2676dc3d8941cf5edb10def"
+  },
+  "transactions": [
+    {
+      "to": "0x4fa7d56C0033BD17A882b7A675Cd4a49252D4528",
+      "value": "0",
+      "data": "0x3dfd3873000000000000000000000000521d883c7d1be2bc268622d9c10230352d1168cc",
+      "contractMethod": null,
+      "contractInputsValues": null,
+      "description": "setHook(0x521d883c7d1BE2bc268622D9c10230352d1168cC)"
+    },
+    {
+      "to": "0x4fa7d56C0033BD17A882b7A675Cd4a49252D4528",
+      "value": "0",
+      "data": "0x4d6e402e0000000000000000000000002b25bc41d55de29f3a2e163f8eebf63966b25b570000000000000000000000000000000000000000000000000000000000015180000000000000000000000000b88339cb7199b77e23db6e890353e22632ba630f",
+      "contractMethod": null,
+      "contractInputsValues": null,
+      "description": "configureUsdPricing(0x2b25BC41D55de29F3A2e163F8Eebf63966B25b57, 86400, 0xb88339CB7199b77E23DB6E890353E22632Ba630f)"
+    },
+    {
+      "to": "0x4fa7d56C0033BD17A882b7A675Cd4a49252D4528",
+      "value": "0",
+      "data": "0x56fafe72000000000000000000000000b88339cb7199b77e23db6e890353e22632ba630f00000000000000000000000000000000000000000000000000000000c6aea156",
+      "contractMethod": null,
+      "contractInputsValues": null,
+      "description": "approveQuote(0xb88339CB7199b77E23DB6E890353E22632Ba630f, 3333333334)"
+    },
+    {
+      "to": "0x4fa7d56C0033BD17A882b7A675Cd4a49252D4528",
+      "value": "0",
+      "data": "0x8a0dac4a000000000000000000000000fc08505efef934c3ff19d82d189f60f28a0255eb",
+      "contractMethod": null,
+      "contractInputsValues": null,
+      "description": "setGuardian(0xfC08505EfEf934c3fF19d82D189f60f28a0255eB)"
+    }
+  ]
+}

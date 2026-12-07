@@ -1,0 +1,218 @@
+{
+  "network": "robinhood-mainnet-lowcap",
+  "name": "Robinhood Chain",
+  "chainId": 4663,
+  "planSha256": "67be7999c15efa707c8a7c497275b3611fb217e3abd4f773a4b55bb743dfd0e3",
+  "approval": "robinhood-mainnet-lowcap-67be7999c15efa70.json",
+  "model": "lowcap-hook",
+  "modelVersion": 24,
+  "terms": {
+    "startMcapUsd": 3000,
+    "graduationMcapUsd": 30000,
+    "multiple": 10,
+    "virtualToken": "1111111111111111111111111111",
+    "saleTicks": 23030,
+    "launchFeeUsd": 10
+  },
+  "contracts": {
+    "create2": "0xF34B15bd767c23FC77C73d519a46F90bbAE3884f",
+    "factory": "0x84B5af2d2fa874833838Ad0BF7bAEaDA075A129A",
+    "airdrop": "0xF8E6aF46a5c602F74B90f5977D7587Ce827e1B70",
+    "hook": "0x9B8f011E073c28B114435b7be6144E71CB6bE8Cc",
+    "router": "0x6BcF848322FA77a37582283f48b09c2D06565Af9"
+  },
+  "txs": {
+    "create2": {
+      "hash": "0xe32ac8f2526b63dbcc5de01d3e3a491d25bf7ba27da745d4e213d77e260337b6",
+      "block": 132200314
+    },
+    "factory": {
+      "hash": "0x53aa11f87a7d9227cc171d62ccdee5aea8d2c8b1141e518b48323135e238ab81",
+      "block": 132200338
+    },
+    "airdrop": {
+      "hash": "0xe9d8a19b35cbf92126a3b7e803b583d9f12fe53a8f64f9dfe09dce0396cd8d9d",
+      "block": 132200359
+    },
+    "hook": {
+      "hash": "0x019898aa6076ff41fdf5417e2b3ed8f62fe8a4b9fc3e3e1571b4dd9f0eca3768",
+      "block": 132200428
+    },
+    "router": {
+      "hash": "0x16b63bfc2ed03a7c669290ddfe2f1819b9e8e31b81344f3f16c7ee3f71842d2c",
+      "block": 132200503
+    }
+  },
+  "status": "ready",
+  "startedAt": "2026-12-07T10:58:13.960Z",
+  "deployer": "0x9c99387c63A5d893D3bDe9c71CF2fe2b1191F08E",
+  "block": 132200338,
+  "airdropGenesis": 1796083200,
+  "hookSalt": "0x0000000000000000000000000000000000000000000000000000000000004ba8",
+  "constructorChecks": [
+    {
+      "check": "factory treasury",
+      "ok": true,
+      "detail": "0x8bB68257d69c717779B7f5c52DfEDDDb4c31Fd01"
+    },
+    {
+      "check": "factory start $3000",
+      "ok": true,
+      "detail": "3000"
+    },
+    {
+      "check": "factory graduation $30000",
+      "ok": true,
+      "detail": "30000"
+    },
+    {
+      "check": "factory requires metadata",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "check": "factory is the low-cap model (24)",
+      "ok": true,
+      "detail": "24"
+    },
+    {
+      "check": "factory launch fee $10",
+      "ok": true,
+      "detail": "10"
+    },
+    {
+      "check": "factory virtual token",
+      "ok": true,
+      "detail": "1111111111111111111111111111"
+    },
+    {
+      "check": "factory has launch controls",
+      "ok": true,
+      "detail": "1"
+    },
+    {
+      "check": "hook factory",
+      "ok": true,
+      "detail": "0x84B5af2d2fa874833838Ad0BF7bAEaDA075A129A"
+    },
+    {
+      "check": "hook treasury",
+      "ok": true,
+      "detail": "0x8bB68257d69c717779B7f5c52DfEDDDb4c31Fd01"
+    },
+    {
+      "check": "hook PoolManager",
+      "ok": true,
+      "detail": "0x8366a39CC670B4001A1121B8F6A443A643e40951"
+    },
+    {
+      "check": "hook airdrop vault",
+      "ok": true,
+      "detail": "0xF8E6aF46a5c602F74B90f5977D7587Ce827e1B70"
+    },
+    {
+      "check": "hook flywheel vault",
+      "ok": true,
+      "detail": "0x0000000000000000000000000000000000000000"
+    },
+    {
+      "check": "hook holder vault",
+      "ok": true,
+      "detail": "0x0000000000000000000000000000000000000000"
+    },
+    {
+      "check": "hook is the low-cap model (24)",
+      "ok": true,
+      "detail": "24"
+    },
+    {
+      "check": "hook virtual token",
+      "ok": true,
+      "detail": "1111111111111111111111111111"
+    },
+    {
+      "check": "hook sale ticks",
+      "ok": true,
+      "detail": "23030"
+    },
+    {
+      "check": "hook minimum fee",
+      "ok": true,
+      "detail": "100"
+    },
+    {
+      "check": "hook split 50% traders / 30% creator / 20% treasury / 0 / 0",
+      "ok": true,
+      "detail": "5000/3000/2000/0/0"
+    },
+    {
+      "check": "airdrop operator is the keeper",
+      "ok": true,
+      "detail": "0x10299c3Cff25C3e775e91463c5D9c8670483d39F"
+    },
+    {
+      "check": "airdrop period",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "check": "router hook",
+      "ok": true,
+      "detail": "0x9B8f011E073c28B114435b7be6144E71CB6bE8Cc"
+    },
+    {
+      "check": "router PoolManager",
+      "ok": true,
+      "detail": "0x8366a39CC670B4001A1121B8F6A443A643e40951"
+    }
+  ],
+  "safeBatch": "robinhood-mainnet-lowcap-safe-batch.json",
+  "pending": {
+    "safe": "Execute the Safe batch (setHook, configureUsdPricing, approveQuote USDC, setGuardian), then run verify."
+  },
+  "verify": {
+    "at": "2026-12-07T11:04:07.736Z",
+    "checks": [
+      {
+        "check": "factory hook",
+        "ok": true,
+        "detail": "0x9B8f011E073c28B114435b7be6144E71CB6bE8Cc"
+      },
+      {
+        "check": "USD feed",
+        "ok": true,
+        "detail": "0x78F3556b67E17Df817D51Ef5a990cDaF09E8d3A9"
+      },
+      {
+        "check": "USDC approved at the low-cap virtual quote",
+        "ok": true,
+        "detail": "3333333334"
+      },
+      {
+        "check": "guardian",
+        "ok": true,
+        "detail": "0xfC08505EfEf934c3fF19d82D189f60f28a0255eB"
+      },
+      {
+        "check": "no daily launch cap (unlimited)",
+        "ok": true,
+        "detail": "0"
+      },
+      {
+        "check": "launches paused",
+        "ok": true,
+        "detail": "false"
+      },
+      {
+        "check": "launch fee $10 is quoted in the native coin",
+        "ok": true,
+        "detail": "0.006764794351507768 native"
+      },
+      {
+        "check": "native start price readable",
+        "ok": true,
+        "detail": "2.254931450502589119 native virtual quote (start $3000)"
+      }
+    ]
+  }
+}
