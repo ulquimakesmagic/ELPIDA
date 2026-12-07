@@ -583,7 +583,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
             position=positionSummary({trades,balance,price:token.spotPrice??'0',supply:token.supply??'1000000000',untrackedTransfers});balances.set(i.author,balance);
           }
           const feed=theses.list(network,i.token).map(r=>({...r,balance:balances.get(r.author)??(sol?null:'0')})).filter(r=>r.balance===null||Number(r.balance)>0).sort((a,b)=>Number(b.balance??-1)-Number(a.balance??-1)||a.author.localeCompare(b.author)).slice(0,100);
-          const market=marketActivity(index.db,i.token,{solana:sol}),day=market['24h'];
+          const market=marketActivity(index.db,i.token,{solana:sol,now:network==='local'?runtime.marketNow(index):undefined}),day=market['24h'];
           return send(200,{position,theses:feed,market,volume24hQuote:String(day.buyVolume+day.sellVolume),holderCoverage:sol?'Solana ranking covers the largest indexed token accounts; other authors are unranked.':'Ranked by current confirmed indexed wallet balances.',indexedBlock:sol?index.status().cursorSlot:index.tip()?.height,own:author?theses.latest(i):null});
         }
         if(url.pathname==='/api/theses/history'){const i=thesisIdentity(url.searchParams.get('network'),url.searchParams.get('token'),url.searchParams.get('author'));indexedMarket(i.network,i.token);return send(200,theses.history(i));}

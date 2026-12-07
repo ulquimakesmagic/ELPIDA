@@ -119,6 +119,9 @@ test('localhost API exercises launch, trading, fee payout and request protection
     assert.equal((await state()).balance,before.balance);
     const metadata = {description:'A garden for our community 🌱',image:'https://example.com/garden.png',website:'https://example.com/',twitter:'https://x.com/garden',telegram:'https://t.me/garden',discord:'https://discord.gg/garden'};
     const treasuryBefore = Number(before.treasuryBalance);
+    // Local mining can advance ahead of wall time. Listings and terminal windows must still include confirmed trades.
+    const chainNow = (await app.runtime.provider.getBlock('latest')).timestamp;
+    await app.runtime.provider.send('evm_setNextBlockTimestamp', [Math.max(chainNow, Math.floor(Date.now() / 1000)) + 120]);
     const result = await request('launch', { name: 'API Garden', symbol: 'APIG', firstBuy: '0.025',...metadata });
     assert.equal(result.status, 200);
     address = result.body.token;
