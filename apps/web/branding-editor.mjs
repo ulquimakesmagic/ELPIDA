@@ -1,6 +1,6 @@
 import { BRANDING, BRANDING_FORMATS, DEFAULT_CROP, artworkCrop } from './branding-spec.mjs';
 import { MAX_IMAGE_BYTES, normalizeMetadata } from './metadata.mjs';
-import { h, errorText } from './ui.mjs';
+import { h, icon, errorText } from './ui.mjs';
 
 export function cropPreview(source, kind, crop, { editable = false } = {}) {
   const stage = h(`div.branding-stage.branding-${kind}`, editable ? { 'data-editable': '' } : {});
@@ -29,10 +29,16 @@ export function cropPreview(source, kind, crop, { editable = false } = {}) {
 export function artworkEditor(kind, initialSource, initialCrop, onChange) {
   const spec = BRANDING[kind], isBanner = kind === 'banner';
   const label = isBanner ? 'Token banner (optional)' : 'Token icon';
-  const file = h('input', { id: isBanner ? 'banner-file' : 'logo-file', type: 'file', accept: BRANDING_FORMATS.join(','), 'aria-required': String(!isBanner), 'aria-describedby': `branding-${kind}-hint branding-${kind}-error` });
+  const file = h('input.visually-hidden', { id: isBanner ? 'banner-file' : 'logo-file', type: 'file', accept: BRANDING_FORMATS.join(','), 'aria-required': String(!isBanner), 'aria-describedby': `branding-${kind}-hint branding-${kind}-error` });
   const error = h('p.error-text', { id: `branding-${kind}-error`, role: 'alert' });
   const preview = h('div.branding-edit');
+  // A styled picker in place of the browser's "Choose File" control (Malik, 7 December 2026). The input itself is only
+  // visually hidden, so keyboard focus, drag and drop and the validation focus still work.
+  const fileName = h('span.small.muted.branding-file-name', initialSource ? 'Image added' : 'No image yet');
+  file.addEventListener('change', () => { fileName.textContent = file.files[0]?.name ?? fileName.textContent; });
   const drop = h('div.branding-drop', h('label.field-label', { for: file.id }, label), file,
+    h('div.branding-pick-row', h('label.btn.btn-secondary.btn-sm.branding-pick', { for: file.id }, icon('upload', 'icon-sm'), isBanner ? 'Choose banner' : 'Choose icon'),
+      fileName, h('span.small.muted.branding-drop-note', 'or drop an image here')),
     h('p.hint', { id: `branding-${kind}-hint` }, `Recommended ${spec.width} × ${spec.height} px · ${spec.width / spec.height}:1 · Max 5 MB · PNG, JPEG, WebP or GIF`));
   const root = h('div.field', drop, preview, error);
   let source = initialSource, crop = initialCrop ?? { ...DEFAULT_CROP }, selection = 0;
@@ -109,7 +115,7 @@ export function artworkEditor(kind, initialSource, initialCrop, onChange) {
   }
   file.addEventListener('change', () => load(file.files[0]));
   drop.addEventListener('dragover', e => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
-  drop.addEventListener('drop', e => { e.preventDefault(); load(e.dataTransfer.files[0]); });
+  drop.addEventListener('drop', e => { e.preventDefault(); if (e.dataTransfer.files[0]) fileName.textContent = e.dataTransfer.files[0].name; load(e.dataTransfer.files[0]); });
   draw();
   return root;
 }

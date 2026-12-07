@@ -29,10 +29,27 @@ test('the success screen describes a Model 11 launch as a Uniswap v4 pool, not a
 
 test('the launch summary and the review name the launch model wherever Model 11 or V2 is offered', () => {
   assert.match(flow, /const modelsOffered = \(\) => v4Offered\(\) \|\| v2Offered\(\);/);
-  assert.match(flow, /modelsOffered\(\) \? \[h\('dt', 'Launch model'\), h\('dd', modelName\(\)\)\]/);
+  // Before the network step is reached the summary shows a dash, not a default (7 December 2026).
+  assert.match(flow, /modelsOffered\(\) \? \[h\('dt', 'Launch model'\), h\('dd', chosen \? modelName\(\) : '—'\)\]/);
   assert.match(flow, /modelsOffered\(\) \? \[row\('Launch model', modelName\(\)\)\]/);
   // V2: the creator's fee is chosen in the form, reviewed, and sent with the launch.
-  assert.match(flow, /v2Chosen\(\) \? feeSelector\(\) : null/);
+  // The fee sits in a collapsed Advanced section that names the current fee (7 December 2026).
+  assert.match(flow, /v2Chosen\(\) \? h\('details\.advanced-settings'/);
+  assert.match(flow, /`Advanced · trading fee \$\{/); assert.match(flow, /feeSelector\(\)\) : null,/);
   assert.match(flow, /row\('Trading fee', `\$\{feePercent\(\)\}% on every trade, fixed for good`\)/);
   assert.match(flow, /if \(v2Chosen\(\)\) \{ body\.model = V2_MODEL; body\.feeBps = draft\.feeBps \?\? V2\.defaultFeeBps;/);
+});
+
+test('launch flow polish (7 December 2026): optional description, network & market step, pairs before connecting, honest summary', () => {
+  assert.match(flow, /'Description ', h\('span\.opt', 'Optional'\)/);
+  assert.doesNotMatch(flow, /Add a short description so people know/);
+  assert.match(flow, /key: 'network', title: 'Network & market'/);
+  // Order: network, starting market cap, trading pair, wallet, the launch model line, Advanced.
+  const body = flow.slice(flow.indexOf('networkPicker(),\n'));
+  const at = s => body.indexOf(s);
+  assert.ok(at('tierPicker()') < at("h('h3', 'Trading pair')") && at("h('h3', 'Trading pair')") < at('connection,') && at('connection,') < at("h('details.model-line'") && at("h('details.model-line'") < at("h('details.advanced-settings'"));
+  // Pair types are offered before a wallet is connected; the asset is picked after.
+  assert.match(flow, /: !pairs \? \(draft\.chain === 'local' \? 'The local simulation is not running\.' : null\) :/);
+  assert.match(flow, /draft\.quoteAsset = group\?\.assets\[0\]\?\.id \?\? ''/);
+  assert.match(flow, /const strategy = maxStep >= 2 \? STRATEGIES\[draft\.rewardMode\]\?\.name \?\? 'Creator wallets' : '—';/);
 });

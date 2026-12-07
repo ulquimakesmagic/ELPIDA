@@ -92,7 +92,9 @@ test('the launch form: a toggle, per-tier summary, fee and body', () => {
   const flow = readFileSync(new URL('../apps/web/launch-flow.mjs', import.meta.url), 'utf8');
   const v2 = readFileSync(new URL('../apps/web/v2-launchpad.mjs', import.meta.url), 'utf8');
   assert.match(flow, /h\('h3', 'Starting market cap'\)/);
-  assert.match(flow, /'aria-pressed': String\(x\.id === t\.id\)/);
+  // Two large cards, each with start → graduation and its own launch fee (7 December 2026).
+  assert.match(flow, /h\('button\.tier-card', \{ type: 'button', role: 'radio', 'aria-checked': String\(x\.id === t\.id\)/);
+  assert.match(flow, /`Starts at \$\{x\.label\}, graduates at \$\{x\.graduationLabel\}`/);
   assert.match(flow, /body\.tier = tierId\(\)/);
   assert.match(flow, /ctx\.wallet\.pairOptions\?\.\(tierId\(\)\)/);
   assert.match(flow, /row\('Starting market cap'/);
