@@ -180,7 +180,7 @@ export function renderToken(ctx, address, { previousPage } = {}) {
     h('dt', 'Creator'), h('dd', token.creator ?? '—'), h('dt', 'Creator fee wallet'), h('dd', token.reward ?? '—'),
     h('dt', 'Trading reserve'), h('dd', fmtValue(Number(token.reserve ?? 0), token)),
     h('dt', 'Fees not yet distributed'), h('dd', `${number(token.creatorFees, 6)} ${q} to the creator`),
-    h('dt','Market cap convention'),h('dd','Market cap = price × total supply (1,000,000,000). The whole supply is minted at launch into the curve, so circulating supply equals total supply.'),
+    h('dt','Market cap convention'),h('dd','Explore market cap uses price × current total supply (FDV). Float cap uses the smaller circulating supply estimated by the indexer.'),
     token.metadataURI ? [h('dt', 'Metadata URI'), h('dd', token.metadataURI)] : null));
 
   // Safety: facts the contracts guarantee, plus dev and top-10 holdings once the holder list arrives.

@@ -60,7 +60,7 @@
 .tc-name { flex: 1; font-size: 17px; font-weight: 600; letter-spacing: -.35px; line-height: 1.25; color: var(--ink); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tc-link { color: inherit; text-decoration: none; position: relative; z-index: 2; pointer-events: auto; }
 .tc-link:hover { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
-.tc-ticker { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 10px; color: var(--muted); overflow-wrap: anywhere; }
+.tc-ticker { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
 .tc-band .curve-line { margin-top: 5px; }
 .tc-stats { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; margin: 12px 15px 0; padding-top: 12px; border-top: .67px solid var(--line-faint); }
 .tc-stats > div { display: grid; gap: 5px; min-width: 0; }
@@ -76,11 +76,14 @@
 .curve-pct { flex: none; font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .curve-done { display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; font-weight: 600; color: var(--up); }
 
-/* Pair asset + chain icons, overlapped */
-.pair-stack { display: inline-flex; align-items: center; flex: none; }
-.pair-stack > .asset-icon, .pair-stack > .icon, .pair-stack > .stock-tile { width: 16px; height: 16px; border-radius: 50%; box-shadow: 0 0 0 1.5px var(--panel); }
-.pair-stack > .asset-icon, .pair-stack > .icon { background: var(--panel-2); color: var(--ink-2); }
-.pair-stack > * + * { margin-left: -4px; }
+/* Keep both logos fully visible, including when the pair uses the chain's native asset. */
+.pair-stack { display: inline-flex; align-items: center; flex: none; gap: 4px; }
+.pair-stack > :is(.asset-icon, .icon, .stock-tile) {
+  width: 22px; height: 22px; flex: none; border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--line);
+}
+.pair-stack > :is(.asset-icon, .icon) { background: var(--panel-2); color: var(--ink-2); }
+.pair-stack > .icon { padding: 3px; }
 
 /* ---------- Top creators ---------- */
 .creator-track { grid-auto-columns: max-content; }
@@ -183,7 +186,8 @@
 .lc-link:focus-visible::after { outline: 2px solid var(--accent); outline-offset: 2px; }
 .lc-go { flex: none; color: var(--muted); transition: color .15s; }
 .list-card:hover .lc-go { color: var(--accent-text); }
-.lc-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 5px; min-width: 0; font-size: 10px; color: var(--muted); }
+.lc-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 7px; min-width: 0; font-size: 11px; color: var(--muted); }
+.lc-pair { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
 .lc-meta .sep { opacity: .6; }
 .lc-ticker { max-width: 12ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lc-age { white-space: nowrap; }
@@ -198,7 +202,8 @@
 .lc-figures { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; min-width: 0; }
 .lc-figures > div { display: grid; gap: 2px; min-width: 0; }
 .lc-right { justify-items: end; text-align: right; }
-.lc-label { font-size: 9.5px; color: var(--muted); }
+.lc-label { font-size: 10.5px; color: var(--muted); }
+.lc-cap, .lc-volume { font-variant-numeric: tabular-nums; }
 .lc-cap { font-size: 19px; font-weight: 650; letter-spacing: -.55px; }
 .lc-volume { font-size: 14px; font-weight: 500; color: var(--ink-2); }
 .lc-foot { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; padding-top: 10px; border-top: .67px solid var(--line-faint); font-size: 10.5px; color: var(--muted); }
@@ -211,14 +216,14 @@
 .list-skeleton { min-height: 176px; border-radius: 23px; }
 
 /* Compact card for the four-per-row grid. The body's rows join the card's own grid: the avatar sits beside the name
-   and the ticker line, and the figures and curve use the card's full width, so every card in a row lines up. The
-   launch age is left out here (the footer still says when it was last bought) so the ticker line fits on one row. */
+   and the ticker line. The figures and curve use the card's full width. The footer shows the last buy, leaving
+   extra room for the pair and badges in the compact card. */
 .explore-body[data-feed="false"] .list-card { grid-template-columns: 52px minmax(0, 1fr); align-content: start; gap: 8px 10px; padding: 12px; border-radius: 20px; }
 .explore-body[data-feed="false"] .lc-body { display: contents; }
 .explore-body[data-feed="false"] .lc-media { grid-row: 1 / span 2; align-self: center; }
 .explore-body[data-feed="false"] .lc-top, .explore-body[data-feed="false"] .lc-meta { grid-column: 2; }
 .explore-body[data-feed="false"] .lc-top { align-self: end; }
-.explore-body[data-feed="false"] .lc-meta { align-self: start; flex-wrap: nowrap; overflow: hidden; }
+.explore-body[data-feed="false"] .lc-meta { align-self: start; }
 .explore-body[data-feed="false"] .lc-meta .lc-age, .explore-body[data-feed="false"] .lc-meta .sep:has(+ .lc-age) { display: none; }
 .explore-body[data-feed="false"] .lc-figures, .explore-body[data-feed="false"] .curve-line, .explore-body[data-feed="false"] .curve-done { grid-column: 1 / -1; }
 .explore-body[data-feed="false"] .lc-figures { margin-top: 4px; }

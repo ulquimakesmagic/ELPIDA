@@ -16,7 +16,7 @@ test('migration and graduation filters use confirmed lifecycle states',()=>{
  assert.deepEqual(discoveryTokens(all,{category:'migrating'},now).map(t=>t.address),['pending']);assert.deepEqual(discoveryTokens(all,{category:'graduated'},now).map(t=>t.address),['dex']);
 });
 test('price change: the latest trade against the last one at least 24h old, else against the first trade',()=>{
- const db=new DatabaseSync(':memory:');db.exec('CREATE TABLE trades(address TEXT,timestamp INTEGER,data TEXT)');const insert=db.prepare('INSERT INTO trades VALUES(?,?,?)');
+ const db=new DatabaseSync(':memory:');db.exec('CREATE TABLE trades(address TEXT,timestamp INTEGER,data TEXT,height INTEGER,idx INTEGER)');const insert=db.prepare('INSERT INTO trades(address,timestamp,data) VALUES(?,?,?)');
  assert.equal(indexedChange(db,{address:'a'},now),null,'never traded: no change');
  for(const [timestamp,priceQuote] of [[now-86400,2],[now-20,3]])insert.run('a',timestamp,JSON.stringify({timestamp,priceQuote}));
  const day=indexedChange(db,{address:'a'},now);assert.equal(day.percent,50);assert.equal(day.interval,'24h');
@@ -28,4 +28,22 @@ test('price change: the latest trade against the last one at least 24h old, else
  // A single trade: no movement yet.
  insert.run('c',now-30,JSON.stringify({timestamp:now-30,priceQuote:7}));assert.equal(indexedChange(db,{address:'c'},now).percent,0);
  db.close();
+});
+
+test('same-timestamp executions use indexed order and future executions stay out of price changes', () => {
+ for (const [column, block] of [['address', 'height'], ['mint', 'slot']]) {
+  const db = new DatabaseSync(':memory:');
+  try {
+   db.exec(`CREATE TABLE trades(${column} TEXT, timestamp INTEGER, data TEXT, ${block} INTEGER, idx INTEGER)`);
+   const add = db.prepare('INSERT INTO trades VALUES (?,?,?,?,?)');
+   const address = column === 'mint' ? 'MintCase' : '0xabc';
+   for (const [timestamp, height, idx, priceQuote] of [
+    [now - 86400, 9, 3, 4], [now - 86400, 9, 1, 2],
+    [now - 5, 13, 2, 8], [now - 5, 12, 5, 6], [now + 1, 15, 3, 99]
+   ]) add.run(address, timestamp, JSON.stringify({ priceQuote, timestamp }), height, idx);
+   assert.equal(indexedChange(db, { address: column === 'mint' ? address : '0xABC' }, now).percent, 100);
+   add.run('future', now + 1, JSON.stringify({ priceQuote: 5, timestamp: now + 1 }), 15, 4);
+   assert.equal(indexedChange(db, { address: 'future' }, now), null);
+  } finally { db.close(); }
+ }
 });

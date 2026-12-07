@@ -1,11 +1,11 @@
-import { h, icon, fmtMarketCap, fmtPrice, fmtValue, formatPrice, number, pricing } from './ui.mjs';
+import { h, icon, fmtPrice, fmtValue, formatPrice, number, pricing } from './ui.mjs';
 import { odometer } from './odometer.mjs';
 
 const WINDOWS = [['5m', '5 minutes'], ['1h', '1 hour'], ['6h', '6 hours'], ['24h', '24 hours']];
 const WALLET_COUNT_SOURCE = 'Distinct accounts recorded by the indexer. Pool recipients can be routers.';
 
 export function tokenMarket(token, quote, { priceSource, liquidityNote, previous } = {}) {
-  const price = pricing(token);
+  const price = pricing(token), floatCap = price.price * price.circulating;
   const metric = (label, value, title) => h('div.tk-market-tile', { title }, h('span', label), value);
   const holders = h('strong', '—');
   const summary = h('div.tk-market-activity', { 'aria-live': 'polite' });
@@ -13,6 +13,7 @@ export function tokenMarket(token, quote, { priceSource, liquidityNote, previous
   let selected = previous?.dataset.period ?? '24h';
   const periods = h('div.tk-market-periods', { role: 'group', 'aria-label': 'Market activity period' });
   const panel = h('section.tk-market', { 'aria-label': 'Market data' },
+    token.stale ? h('p.callout.callout-warn.small', 'Indexed market data is delayed.') : null,
     h('div.tk-market-prices',
       metric('Price USD', odometer(fmtPrice(token), 'tk-price-value'), priceSource),
       metric(`Price ${quote}`, h('strong.tk-price-value', formatPrice(price.price, '')), 'Spot price in the trading pair')),
@@ -20,7 +21,8 @@ export function tokenMarket(token, quote, { priceSource, liquidityNote, previous
       metric('Liquidity', h('strong.tk-market-liquidity', token.reserve == null ? '—' : fmtValue(token.reserve, token),
         token.liquidityLocked === true ? h('span', { role: 'img', 'aria-label': 'Liquidity locked', title: 'Liquidity locked' }, icon('lock', 'icon-xs')) : null), liquidityNote),
       metric('FDV', h('strong', Number.isFinite(price.fdv) ? fmtValue(price.fdv, token) : '—'), 'Price × total supply'),
-      metric('Mkt cap', h('strong', fmtMarketCap(token)), 'Market capitalization · price × circulating supply')),
+      metric('Float cap', h('strong', Number.isFinite(floatCap) ? fmtValue(floatCap, token) : '—'),
+        'Price × indexed circulating supply, excluding curve or pool inventory and known dead balances')),
     periods, summary,
     h('div.tk-market-holders', h('span', 'Holders'), holders));
 

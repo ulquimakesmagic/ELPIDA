@@ -38,13 +38,16 @@ export function discoveryTokens(tokens,{query='',category='all'}={},now=nowSecon
  * price however long ago it happened, so every traded token has a change.
  */
 export function indexedChange(db,token,now=Math.floor(Date.now()/1000)){
-  const column=db.prepare('PRAGMA table_info(trades)').all().some(c=>c.name==='mint')?'mint':'address';
-  // A chain clock a little ahead of this server's (a local simulation) still counts its latest trade.
-  const latest=db.prepare(`SELECT data FROM trades WHERE ${column}=? AND timestamp<=? ORDER BY timestamp DESC LIMIT 1`).get(token.address,now)
-    ??db.prepare(`SELECT data FROM trades WHERE ${column}=? ORDER BY timestamp DESC LIMIT 1`).get(token.address);
-  if(!latest)return null;
-  const dayOld=db.prepare(`SELECT data FROM trades WHERE ${column}=? AND timestamp<=? ORDER BY timestamp DESC LIMIT 1`).get(token.address,now-86400);
-  const base=dayOld??db.prepare(`SELECT data FROM trades WHERE ${column}=? ORDER BY timestamp ASC LIMIT 1`).get(token.address);
+  const solana = db.prepare('PRAGMA table_info(trades)').all().some(c => c.name === 'mint');
+  const address = solana ? token.address : String(token.address).toLowerCase();
+  const column = solana ? 'mint' : 'address', block = solana ? 'slot' : 'height';
+  const last = db.prepare(`SELECT data FROM trades WHERE ${column}=? AND timestamp<=?
+    ORDER BY timestamp DESC, ${block} DESC, idx DESC, rowid DESC LIMIT 1`);
+  const latest = last.get(address, now);
+  if (!latest) return null;
+  const dayOld = last.get(address, now - 86400);
+  const base = dayOld ?? db.prepare(`SELECT data FROM trades WHERE ${column}=? AND timestamp<=?
+    ORDER BY timestamp, ${block}, idx, rowid LIMIT 1`).get(address, now);
   const old=JSON.parse(base.data),next=JSON.parse(latest.data);
   if(!(old.priceQuote>0)||!(next.priceQuote>0))return null;
   return {percent:(next.priceQuote/old.priceQuote-1)*100,interval:dayOld?'24h':'since launch',basis:dayOld?'24h change: confirmed execution prices in the trading pair, including trader fees':'Change since the first trade: confirmed execution prices in the trading pair, including trader fees',from:old.timestamp,to:next.timestamp};
@@ -60,13 +63,15 @@ export function indexedActivity(db, now = Math.floor(Date.now() / 1000)) {
   const column = db.prepare('PRAGMA table_info(trades)').all().some(c => c.name === 'mint') ? 'mint' : 'address';
   const map = new Map();
   const get = key => { let row = map.get(key); if (!row) { row = { ...EMPTY_ACTIVITY }; map.set(key, row); } return row; };
-  for (const row of db.prepare(`SELECT ${column} AS token, data FROM trades WHERE timestamp > ?`).iterate(now - 86400)) {
-    const trade = JSON.parse(row.data), entry = get(row.token);
+  for (const row of db.prepare(`SELECT ${column} AS token, data FROM trades WHERE timestamp > ? AND timestamp <= ?`).iterate(now - 86400, now)) {
+    const trade = JSON.parse(row.data);
+    if (trade.side !== 'buy' && trade.side !== 'sell') continue;
+    const entry = get(row.token);
     entry.volume24h += Math.max(0, Number(trade.quoteAmount) || 0); entry.trades24h++;
     if (trade.side === 'buy') entry.buys24h++; else entry.sells24h++;
   }
-  for (const row of db.prepare(`SELECT ${column} AS token, MAX(timestamp) AS last FROM trades GROUP BY ${column}`).all()) get(row.token).lastTradeAt = row.last;
-  for (const row of db.prepare(`SELECT ${column} AS token, MAX(timestamp) AS last FROM trades WHERE json_extract(data, '$.side') = 'buy' GROUP BY ${column}`).all()) get(row.token).lastBuyAt = row.last;
+  for (const row of db.prepare(`SELECT ${column} AS token, MAX(timestamp) AS last FROM trades WHERE timestamp <= ? GROUP BY ${column}`).all(now)) get(row.token).lastTradeAt = row.last;
+  for (const row of db.prepare(`SELECT ${column} AS token, MAX(timestamp) AS last FROM trades WHERE timestamp <= ? AND json_extract(data, '$.side') = 'buy' GROUP BY ${column}`).all(now)) get(row.token).lastBuyAt = row.last;
   return map;
 }
 /** The activity fields for one token (zeros when it has never traded). */

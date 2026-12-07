@@ -7,7 +7,7 @@ export function marketActivity(db, address, { solana = false, now = Math.floor(D
   const oldest = now - WINDOWS['24h'];
   const previous = db.prepare(`
     SELECT data FROM trades WHERE ${tokenColumn} = ? AND timestamp <= ?
-    ORDER BY timestamp DESC, ${orderColumn} DESC, idx DESC LIMIT 1
+    ORDER BY timestamp DESC, ${orderColumn} DESC, idx DESC, rowid DESC LIMIT 1
   `).get(address, oldest);
   let lastPrice = executionPrice(previous && JSON.parse(previous.data));
   const windows = Object.entries(WINDOWS).map(([label, seconds]) => ({
@@ -16,9 +16,9 @@ export function marketActivity(db, address, { solana = false, now = Math.floor(D
     sell: { count: 0, volume: 0, accounts: new Set() }
   }));
   const rows = db.prepare(`
-    SELECT timestamp, data FROM trades WHERE ${tokenColumn} = ? AND timestamp > ?
-    ORDER BY timestamp, ${orderColumn}, idx
-  `).iterate(address, oldest);
+    SELECT timestamp, data FROM trades WHERE ${tokenColumn} = ? AND timestamp > ? AND timestamp <= ?
+    ORDER BY timestamp, ${orderColumn}, idx, rowid
+  `).iterate(address, oldest, now);
   for (const { timestamp, data } of rows) {
     const trade = JSON.parse(data), price = executionPrice(trade);
     if (trade.side !== 'buy' && trade.side !== 'sell') continue;

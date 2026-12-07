@@ -49,3 +49,19 @@ test('switching connection re-checks the cluster before indexing', async () => {
   assert.equal(index.networkValidated, false);
   assert.equal(index.rpcHost, 'api.devnet.solana.com');
 });
+
+test('public EVM market data stays stale if a healthy poll is served an old chain head', async () => {
+  const { PublicIndexer } = await import('../apps/api/public-indexer.mjs');
+  const now = Math.floor(Date.now() / 1000);
+  let timestamp = now - 600;
+  const e = { lastSuccess: new Date().toISOString(), error: null, index: { tip: () => ({ timestamp }) } };
+  const indexer = Object.create(PublicIndexer.prototype);
+  indexer.entryFor = () => e;
+  assert.deepEqual(indexer.freshness('base-mainnet', '0x1'), {
+    indexedAt: e.lastSuccess, indexedThrough: new Date(timestamp * 1000).toISOString(), stale: true
+  });
+  timestamp = now;
+  assert.equal(indexer.freshness('base-mainnet', '0x1').stale, false);
+  e.error = 'Indexing unavailable; retrying.';
+  assert.equal(indexer.freshness('base-mainnet', '0x1').stale, true);
+});

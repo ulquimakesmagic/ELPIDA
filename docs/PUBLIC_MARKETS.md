@@ -56,13 +56,23 @@ credentials, request bodies and signature payloads are never logged.
 
 ## Market-page definitions
 
-The headline **market cap · FDV** is price times full minted supply (one billion).
-The free-float capitalization is separately shown in Technical details. Wallet
-holdings exclude curve/pool inventory and the known burn address; it is not a
-claim that only purchased tokens exist. Total supply stays one billion unless
-the token contract actually burns supply. Chart execution prices include trader
-fees and are distinct from marginal spot prices. Historical USD charts apply
-the current reference rate and explicitly label that conversion.
+Explore uses price times current total supply for its market-cap ranking and cards. The token page
+shows this value as **FDV** and shows **Float cap** separately when the index has a circulating-supply
+estimate. The estimate excludes curve or pool inventory and known dead-address balances. Burns can
+reduce the total supply. Execution prices include trader fees and differ from marginal spot prices.
+Historical USD charts apply the current reference rate and label that conversion.
+
+Trade windows end at the current time. Trades with equal timestamps use indexed block or slot and
+event order. The public EVM status reports both the last successful poll and the latest indexed block
+time. A recent poll can still report stale data if it reads a stale head. Token pages label delayed
+index data, and the token detail endpoints return the existing stale header.
+
+On 7 December 2026, a read-only check compared all ten listed mainnet tokens across Base, BNB Chain,
+Robinhood Chain, Ethereum, HyperEVM and Elysium with their indexed block headers, pool slot, ERC-20
+total supply and pool balance. Spot price, quote-denominated FDV and circulating-supply calculations
+matched those reads. The most recent indexed swap per token matched the corresponding receipt.
+The returned trades also reconciled with the listing's 24-hour counts and quote volumes. This was a
+point-in-time check. Solana was covered by local indexer tests.
 
 The chart-first layout, market-cap/price toggle, candle intervals, adjacent trade
 panel and Trades/Holders views reference the visible Pons token interface at

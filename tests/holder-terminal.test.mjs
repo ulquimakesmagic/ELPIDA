@@ -18,7 +18,7 @@ test('market periods use execution prices at their boundaries and deduplicate in
  const add = db.prepare('INSERT INTO trades VALUES (?, ?, ?, ?, ?)');
  const trades = [
   [90000, 'buy', '0xA0', 1], [21601, 'buy', '0xA0', 2], [900, 'sell', '0xB0', 4],
-  [300, 'buy', '0xC0', 4], [10, 'sell', '0xA0', 6], [10, 'buy', '0xa0', 8], [9, 'sell', null, 8]
+  [300, 'buy', '0xC0', 4], [10, 'sell', '0xA0', 6], [10, 'buy', '0xa0', 8], [9, 'sell', null, 8], [-1, 'sell', '0xDead', 99]
  ];
  for (const [idx, [age, side, account, priceQuote]] of trades.entries()) {
   add.run('token', idx, 0, now - age, JSON.stringify({ side, account, priceQuote, quoteAmount: '2' }));
