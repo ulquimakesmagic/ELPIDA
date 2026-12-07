@@ -27,3 +27,21 @@ test('empty vaults and unpriced-only vaults', () => {
   assert.deepEqual(combine([{ n: 0, symbol: 'ETH', usd: 0 }]), { headline: '$0', detail: '', usd: 0, extra: [] });
   assert.deepEqual(combine([{ n: 2, symbol: 'BNB', usd: null }, { n: 1, symbol: 'USDC', usd: null }]), { headline: 'Awaiting a price', detail: '', usd: null, extra: ['BNB', 'USDC'] });
 });
+
+test('a chain\'s launchpads (V2.3, $3K, an earlier one) are one row and one name in the rewards section (7 December 2026)', async () => {
+  const { chainGroups } = await import('../apps/web/v2-rewards-view.mjs');
+  const groups = chainGroups([
+    { key: 'base-mainnet-v23', network: 'base-mainnet', name: 'Base' },
+    { key: 'base-mainnet-lowcap', network: 'base-mainnet', name: 'Base' },
+    { key: 'bnb-mainnet', network: 'bnb-mainnet', name: 'BNB Chain · earlier launchpad' },
+    { key: 'bnb-mainnet-v23', network: 'bnb-mainnet', name: 'BNB Chain' },
+  ]);
+  assert.deepEqual(groups.map(g => [g.key, g.name, g.members.map(m => m.key)]), [
+    ['base-mainnet', 'Base', ['base-mainnet-v23', 'base-mainnet-lowcap']],
+    ['bnb-mainnet', 'BNB Chain', ['bnb-mainnet', 'bnb-mainnet-v23']],
+  ]);
+  const src = (await import('node:fs')).readFileSync(new URL('../apps/web/v2-rewards-view.mjs', import.meta.url), 'utf8');
+  assert.match(src, /const rows = chainGroups\(chains\(\)\)\.map/, 'the pool table has one row per chain');
+  assert.match(src, /const on = chainGroups\(chains\(\)\)\.map\(c => c\.name\)/, 'the section names each chain once');
+  assert.match(src, /const names = all => \{ const list = \[\.\.\.new Set\(all\)\]/, 'every list of chain names is de-duplicated');
+});
