@@ -589,7 +589,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
         if(url.pathname==='/api/theses/history'){const i=thesisIdentity(url.searchParams.get('network'),url.searchParams.get('token'),url.searchParams.get('author'));indexedMarket(i.network,i.token);return send(200,theses.history(i));}
         if(url.pathname==='/api/admin/challenge')return send(200,adminAuth.challenge());
         if(url.pathname==='/api/admin/session'){const s=adminAuth.session(req.headers.cookie);return send(200,s?{signedIn:true,address:s.address,expires:s.expires,...(safeWiring.allows(s.address)?{safeWiring:true}:{}),...(safeTreasury.allows(s.address)?{safeTreasury:true}:{})}:{signedIn:false});}
-        if (url.pathname === '/api/admin/safe-wiring') return safeWiringRequest(req, send, safeWiring.status);
+        if (url.pathname === '/api/admin/safe-wiring') return safeWiringRequest(req, send, address => safeWiring.status(address, url.searchParams.get('batch') ?? undefined));
         if (url.pathname === '/api/admin/safe-treasury') return safeTreasuryRequest(req, send, safeTreasury.status);
         if(url.pathname==='/api/admin/overview'){
           const s=adminAuth.session(req.headers.cookie);if(!s)return send(401,{error:'Sign in as an operator to see this.'});
@@ -857,8 +857,8 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
         try{const r=await adminAuth.signIn(body,isAllowed);res.setHeader('Set-Cookie',sessionCookie(r.token,{secure:!!publicUrl}));return send(200,{signedIn:true,address:r.address,expires:r.expires});}
         catch(error){return send(error.status??400,{error:error.message});}
       }
-      if (action === 'admin/safe-wiring/sign') return safeWiringRequest(req, send, address => safeWiring.sign(address, body.signature));
-      if (action === 'admin/safe-wiring/prepare') return safeWiringRequest(req, send, safeWiring.prepare);
+      if (action === 'admin/safe-wiring/sign') return safeWiringRequest(req, send, address => safeWiring.sign(address, body.signature, body.batch));
+      if (action === 'admin/safe-wiring/prepare') return safeWiringRequest(req, send, address => safeWiring.prepare(address, body.batch));
       if (action === 'admin/safe-treasury/propose') return safeTreasuryRequest(req, send, address => safeTreasury.propose(address, body));
       if (action === 'admin/safe-treasury/sign') return safeTreasuryRequest(req, send, address => safeTreasury.sign(address, body.signature));
       if (action === 'admin/safe-treasury/cancel') return safeTreasuryRequest(req, send, safeTreasury.cancel);

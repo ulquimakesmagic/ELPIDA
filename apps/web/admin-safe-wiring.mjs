@@ -36,7 +36,13 @@ export async function elysiumWallet(address) {
   };
 }
 
+/** One card per Elysium factory wiring: the V2.3 launchpad and the $3K launchpad (7 December 2026). */
 export function renderSafeWiring(ctx, { getJson, address }) {
+  return h('div.stack', ...[['v23', 'Elysium Safe wiring · V2.3 ($20K start)'], ['lowcap', 'Elysium Safe wiring · $3K launchpad']]
+    .map(([batch, title]) => renderWiringCard(ctx, { getJson, address, batch, title })));
+}
+
+function renderWiringCard(ctx, { getJson, address, batch: id, title }) {
   const root = h('section.tk-card.op-card.op-safe-wiring');
   const details = h('div.op-safe-details');
   const status = h('p.small.muted', { role: 'status', 'aria-live': 'polite' });
@@ -57,7 +63,7 @@ export function renderSafeWiring(ctx, { getJson, address }) {
   }
 
   const post = (path, body) => getJson(`admin/safe-wiring/${path}`, { method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Elpida-Token': ctx.config.csrf }, body: JSON.stringify(body) });
+    headers: { 'Content-Type': 'application/json', 'X-Elpida-Token': ctx.config.csrf }, body: JSON.stringify({ ...body, batch: id }) });
 
   async function sign(batch) {
     status.textContent = 'Review the Safe signature request in your wallet.';
@@ -79,7 +85,7 @@ export function renderSafeWiring(ctx, { getJson, address }) {
   }
 
   async function load() {
-    const batch = await getJson('admin/safe-wiring');
+    const batch = await getJson(`admin/safe-wiring?batch=${id}`);
     const pending = batch.state === 'pending';
     const count = batch.owners.filter(owner => owner.signed).length;
     const row = (label, value) => [h('dt', label), h('dd.mono', value)];
@@ -100,7 +106,7 @@ export function renderSafeWiring(ctx, { getJson, address }) {
   }
 
   details.append(refresh);
-  root.append(h('h2.tk-h', 'Elysium Safe wiring'), details, status, error);
+  root.append(h('h2.tk-h', title), details, status, error);
   status.textContent = 'Checking the Safe on Elysium…';
   queueMicrotask(() => run(load));
   return root;
