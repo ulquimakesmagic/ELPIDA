@@ -1,0 +1,21 @@
+{
+ "key": "base-mainnet-lowcap",
+ "name": "Base",
+ "chainId": 8453,
+ "minFeeBps": 100,
+ "treasury": "0x8bB68257d69c717779B7f5c52DfEDDDb4c31Fd01",
+ "keeper": "0x10299c3Cff25C3e775e91463c5D9c8670483d39F",
+ "guardian": "0xfC08505EfEf934c3fF19d82D189f60f28a0255eB",
+ "minSafeThreshold": 2,
+ "poolManager": "0x498581fF718922c3f8e6A244956aF099B2652b2b",
+ "usdFeed": "0x71041dddad3595F9CEd3DcCFBe3D1F4b0a16Bb70",
+ "feedMaxAge": 86400,
+ "usdc": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+ "confirmations": 2,
+ "minDeployerBalance": "0.01",
+ "startMcapUsd": 3000,
+ "graduationMcapUsd": 30000,
+ "dailyLaunchCap": 200,
+ "model": "lowcap-hook",
+ "notes": "ELPIDA low-cap launchpad on Base (Malik, 7 December 2026): a second launchpad beside V2.3 with the same 50% traders / 30% creator / 20% treasury split, starting at $3000 and graduating at $30000 inside the same locked pool (no migration), with no launch fee. Same Safe, keeper, guardian, PoolManager, feed and dollar as the V2.3 plan. The terms are immutable constructor arguments of the factory and hook. dailyLaunchCap 200 is the only brake on free launches; the Safe can change it with setDailyLaunchCap."
+}

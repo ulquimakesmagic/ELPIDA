@@ -42,9 +42,31 @@ Unset or empty means these defaults. `lowCapTermsFromEnv` (packages/core/lowcap-
 
 With no fee the only brake is `dailyLaunchCap`. Set it on deployment (the plans use 1,000 for V2.3) and lower it if the new factory fills with junk; the Safe or the guardian can change or pause it at any time.
 
+## Deploying (phase 2, built 7 December 2026; nothing is deployed)
+
+`scripts/lowcap-mainnet-deploy.mjs` is a separate script with the same gate as V2.3's (`scripts/v2-mainnet-deploy.mjs`, which it leaves alone apart from letting its preflight judge a low-cap plan by its own terms). One low-cap factory, hook, router and trader-airdrop distributor per chain, wired by the chain's existing treasury Safe, keeper, guardian, PoolManager, feed and dollar. The distributor is the low-cap hook's own: it is a separate vault from V2.3's, so the keeper's airdrop job and the rewards service must learn about it in phase 3.
+
+Plans are `deployments/plans/<chain>-mainnet-lowcap.json` for Base, BNB Chain, Robinhood Chain, Ethereum, HyperEVM and Elysium, written from each chain's V2.3 plan by `plan --from … --write`. The terms are chosen by environment variables when the plan is written, and then live inside the plan, so the plan's SHA-256, which an approval signs, names them:
+
+| Variable | Default | Rule |
+| --- | --- | --- |
+| `ELPIDA_LOWCAP_START_MCAP_USD` | 3000 | whole dollars, 1 to 1,000,000 |
+| `ELPIDA_LOWCAP_GRADUATION_MCAP_USD` | 30000 | whole dollars, 2× to 1,000× the start |
+| `ELPIDA_LOWCAP_DAILY_LAUNCH_CAP` | 200 | 1 to 100,000; the Safe can change it later |
+
+Per chain, in order:
+1. `check --plan <plan> --deployer <deployer address>`: every on-chain check (Safe, keeper, PoolManager, feed, USDC, gas, terms). Reads only.
+2. `rehearse --plan <plan>`: the whole sequence on a local chain with mocks, no key.
+3. Malik merges `deployments/approvals/<key>-<first 16 hex of the plan hash>.json` with `planSha256`, `approvedBy`, `date` and the exact statement the script prints. Without it `deploy` refuses. An approval is good for 14 days and for exactly that plan: change a term and it needs a new one.
+4. `deploy --plan <plan>` on Malik's computer with `ELPIDA_MAINNET_RPC_URL` set; the deployer key goes into a hidden prompt, from a fresh wallet that holds only gas. It deploys, reads every constructor argument back, and writes `deployments/<key>.json` and `deployments/<key>-safe-batch.json`.
+5. The treasury Safe executes the batch (Transaction Builder, load the JSON): `setHook`, `configureUsdPricing`, `approveQuote` for USDC, `setGuardian`, `setDailyLaunchCap`.
+6. `verify --plan <plan>` marks the record ready. Commit the record.
+
+A deployed low-cap factory is invisible to the site until phase 3 (it reports model 24, which the V2 page and indexer refuse on purpose), so deploying early is safe but nothing shows or trades through the site yet.
+
 ## Phases
 
-1. **Done here:** contracts, `packages/core/lowcap-economics.mjs`, tests.
-2. **Deployment:** plans and records per chain (`deployments/plans/<chain>-lowcap.json`), the deploy script's model switch, Safe batch, and one low-cap factory and hook per chain that shares the chain's treasury, keeper, trader-airdrop distributor, PoolManager and dollar. Needs Malik's approval per chain; mainnet.
-3. **Site:** the indexer, API, keeper and launch form follow more than one launchpad per chain (today `v2.shared` is one), the launch form offers the model, and token pages show the right start and graduation.
+1. **Done:** contracts, `packages/core/lowcap-economics.mjs`, tests (#468).
+2. **Done here, not deployed:** the deploy script, the six plans, a local rehearsal on each, and the runbook above. Deployment itself needs Malik's approval file per chain.
+3. **Site:** the indexer, API, keeper, rewards service and launch form follow more than one launchpad per chain (today `v2.shared` is one), the launch form offers the model, and token pages show the right start and graduation. The keeper also runs the second airdrop distributor.
 4. **Solana:** the Solana program is separate Rust with its own curve and fee; it needs its own change.

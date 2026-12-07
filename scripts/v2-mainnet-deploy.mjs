@@ -29,6 +29,7 @@ import { AbiCoder, Contract, ContractFactory, Interface, JsonRpcProvider, Wallet
 import { withSafeChecksum } from '../apps/web/safe-batch.mjs';
 import { compileV4, uniswapV4Artifact } from './compile-v4.mjs';
 import { V4_HOOK_FLAGS, V4_FLAG_MASK } from '../packages/core/v4-model.mjs';
+import { assertLowCapTerms } from '../packages/core/lowcap-economics.mjs';
 // One set of rules (#234): the start cap, the approval's age limit and the plan-versus-chain comparison come from the gate.
 import { MAINNET_START_MCAP_USD, APPROVAL_MAX_AGE_DAYS, buildPlan, verifyDeployment as gateVerify, deploymentRecord } from '../packages/core/v2-deploy-gate.mjs';
 
@@ -112,7 +113,12 @@ export async function preflight({ provider, plan, deployer = null }) {
   const code = async a => (await provider.getCode(a)) !== '0x';
   const net = await provider.getNetwork();
   add('network', Number(net.chainId) === Number(plan.chainId), `chain ${net.chainId}, plan ${plan.chainId}`);
-  add('start market cap $20,000', Number(plan.startMcapUsd) === MAINNET_START_MCAP_USD, `${plan.startMcapUsd}`);
+  if (plan.model === 'lowcap-hook') {
+    // The low-cap model (7 December 2026, scripts/lowcap-mainnet-deploy.mjs) starts and graduates at the plan's own terms.
+    let ok = true, detail = '';
+    try { const t = assertLowCapTerms({ startMcapUsd: plan.startMcapUsd, graduationMcapUsd: plan.graduationMcapUsd }); detail = `$${t.startMcapUsd} to $${t.graduationMcapUsd}`; } catch (e) { ok = false; detail = e.message; }
+    add('low-cap terms are valid', ok, detail);
+  } else add('start market cap $20,000', Number(plan.startMcapUsd) === MAINNET_START_MCAP_USD, `${plan.startMcapUsd}`);
   add('minimum fee 0.01–1.25%', Number.isInteger(plan.minFeeBps) && plan.minFeeBps >= 1 && plan.minFeeBps <= 125, `${plan.minFeeBps} bps`);
   add('daily launch cap set', Number.isInteger(plan.dailyLaunchCap) && plan.dailyLaunchCap > 0, `${plan.dailyLaunchCap}`);
   const addrs = { treasury: plan.treasury, keeper: plan.keeper, guardian: plan.guardian, poolManager: plan.poolManager, usdFeed: plan.usdFeed, usdc: plan.usdc };
@@ -451,7 +457,7 @@ export async function guardianStop({ provider, signers, addrs, guardian, factory
   await devRpc(provider, 'impersonateAccount', [guardian]); await devRpc(provider, 'setBalance', [guardian, '0x' + (10n ** 18n).toString(16)]);
   return sendAs(provider, guardian, factory, data, 'guardian stops launches');
 }
-const sendAs = async (provider, from, to, data, what) => minedOrExplained(provider, await provider.send('eth_sendTransaction', [{ from, to, data }]), what);
+export const sendAs = async (provider, from, to, data, what) => minedOrExplained(provider, await provider.send('eth_sendTransaction', [{ from, to, data }]), what);
 /** A signer's contract call, waited with the time limit. */
 const sent = async (provider, txPromise, what) => minedOrExplained(provider, (await txPromise).hash, what);
 
