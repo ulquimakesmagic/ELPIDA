@@ -1,0 +1,44 @@
+{
+  "version": "1.0",
+  "chainId": "4663",
+  "createdAt": 1796641130121,
+  "meta": {
+    "name": "ELPIDA low-cap Robinhood Chain wiring",
+    "description": "Plan 67be7999c15efa70: connect the hook ($3000 to $30000), set USD pricing, approve USDC, set the guardian. Treasury only (no daily launch cap).",
+    "checksum": "0x6625a9d69dcfeb2324ddff8a0c5e70132407a02273aad1a692682be223ff672a"
+  },
+  "transactions": [
+    {
+      "to": "0x84B5af2d2fa874833838Ad0BF7bAEaDA075A129A",
+      "value": "0",
+      "data": "0x3dfd38730000000000000000000000009b8f011e073c28b114435b7be6144e71cb6be8cc",
+      "contractMethod": null,
+      "contractInputsValues": null,
+      "description": "setHook(0x9B8f011E073c28B114435b7be6144E71CB6bE8Cc)"
+    },
+    {
+      "to": "0x84B5af2d2fa874833838Ad0BF7bAEaDA075A129A",
+      "value": "0",
+      "data": "0x4d6e402e00000000000000000000000078f3556b67e17df817d51ef5a990cdaf09e8d3a900000000000000000000000000000000000000000000000000000000000151800000000000000000000000005fc5360d0400a0fd4f2af552add042d716f1d168",
+      "contractMethod": null,
+      "contractInputsValues": null,
+      "description": "configureUsdPricing(0x78F3556b67E17Df817D51Ef5a990cDaF09E8d3A9, 86400, 0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168)"
+    },
+    {
+      "to": "0x84B5af2d2fa874833838Ad0BF7bAEaDA075A129A",
+      "value": "0",
+      "data": "0x56fafe720000000000000000000000005fc5360d0400a0fd4f2af552add042d716f1d16800000000000000000000000000000000000000000000000000000000c6aea156",
+      "contractMethod": null,
+      "contractInputsValues": null,
+      "description": "approveQuote(0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168, 3333333334)"
+    },
+    {
+      "to": "0x84B5af2d2fa874833838Ad0BF7bAEaDA075A129A",
+      "value": "0",
+      "data": "0x8a0dac4a000000000000000000000000fc08505efef934c3ff19d82d189f60f28a0255eb",
+      "contractMethod": null,
+      "contractInputsValues": null,
+      "description": "setGuardian(0xfC08505EfEf934c3fF19d82D189f60f28a0255eB)"
+    }
+  ]
+}

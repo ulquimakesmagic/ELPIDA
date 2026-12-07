@@ -1,0 +1,218 @@
+{
+  "network": "bnb-mainnet-lowcap",
+  "name": "BNB Chain",
+  "chainId": 56,
+  "planSha256": "95816eeb7bbba33821890a4aca5b15ea29bb771bc88a6b1bd3b33e65d8c77eef",
+  "approval": "bnb-mainnet-lowcap-95816eeb7bbba338.json",
+  "model": "lowcap-hook",
+  "modelVersion": 24,
+  "terms": {
+    "startMcapUsd": 3000,
+    "graduationMcapUsd": 30000,
+    "multiple": 10,
+    "virtualToken": "1111111111111111111111111111",
+    "saleTicks": 23030,
+    "launchFeeUsd": 10
+  },
+  "contracts": {
+    "create2": "0xF34B15bd767c23FC77C73d519a46F90bbAE3884f",
+    "factory": "0x84B5af2d2fa874833838Ad0BF7bAEaDA075A129A",
+    "airdrop": "0xF8E6aF46a5c602F74B90f5977D7587Ce827e1B70",
+    "hook": "0x27035B8a2b3B4Cb95b39f2fAcad69c894156a8CC",
+    "router": "0x6BcF848322FA77a37582283f48b09c2D06565Af9"
+  },
+  "txs": {
+    "create2": {
+      "hash": "0xbdd611fcfc6f5d17c36cb84a158424c47e630d3bad64aa64a91e70a44ca7f278",
+      "block": 137940480
+    },
+    "factory": {
+      "hash": "0x48c9d174af403c9d77a3c3e8424e7c30a4c612cb12dcecde9dad22fd0c8e56ad",
+      "block": 137940493
+    },
+    "airdrop": {
+      "hash": "0x010969377f545da49ab1d36c549898f05fa32490767b475fd141f013633f2a28",
+      "block": 137940505
+    },
+    "hook": {
+      "hash": "0x0c761957830dd397ce1bfd390d91a3cc09f91b1aab1fa73264c0aa4f84dba5eb",
+      "block": 137940518
+    },
+    "router": {
+      "hash": "0xceff7cb35c92ab27a924d2ee223e78ad183c206e5c6b322a317153f013973b5f",
+      "block": 137940531
+    }
+  },
+  "status": "ready",
+  "startedAt": "2026-12-07T10:40:34.995Z",
+  "deployer": "0x9c99387c63A5d893D3bDe9c71CF2fe2b1191F08E",
+  "block": 137940493,
+  "airdropGenesis": 1796083200,
+  "hookSalt": "0x0000000000000000000000000000000000000000000000000000000000001654",
+  "constructorChecks": [
+    {
+      "check": "factory treasury",
+      "ok": true,
+      "detail": "0x8bB68257d69c717779B7f5c52DfEDDDb4c31Fd01"
+    },
+    {
+      "check": "factory start $3000",
+      "ok": true,
+      "detail": "3000"
+    },
+    {
+      "check": "factory graduation $30000",
+      "ok": true,
+      "detail": "30000"
+    },
+    {
+      "check": "factory requires metadata",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "check": "factory is the low-cap model (24)",
+      "ok": true,
+      "detail": "24"
+    },
+    {
+      "check": "factory launch fee $10",
+      "ok": true,
+      "detail": "10"
+    },
+    {
+      "check": "factory virtual token",
+      "ok": true,
+      "detail": "1111111111111111111111111111"
+    },
+    {
+      "check": "factory has launch controls",
+      "ok": true,
+      "detail": "1"
+    },
+    {
+      "check": "hook factory",
+      "ok": true,
+      "detail": "0x84B5af2d2fa874833838Ad0BF7bAEaDA075A129A"
+    },
+    {
+      "check": "hook treasury",
+      "ok": true,
+      "detail": "0x8bB68257d69c717779B7f5c52DfEDDDb4c31Fd01"
+    },
+    {
+      "check": "hook PoolManager",
+      "ok": true,
+      "detail": "0x28e2Ea090877bF75740558f6BFB36A5ffeE9e9dF"
+    },
+    {
+      "check": "hook airdrop vault",
+      "ok": true,
+      "detail": "0xF8E6aF46a5c602F74B90f5977D7587Ce827e1B70"
+    },
+    {
+      "check": "hook flywheel vault",
+      "ok": true,
+      "detail": "0x0000000000000000000000000000000000000000"
+    },
+    {
+      "check": "hook holder vault",
+      "ok": true,
+      "detail": "0x0000000000000000000000000000000000000000"
+    },
+    {
+      "check": "hook is the low-cap model (24)",
+      "ok": true,
+      "detail": "24"
+    },
+    {
+      "check": "hook virtual token",
+      "ok": true,
+      "detail": "1111111111111111111111111111"
+    },
+    {
+      "check": "hook sale ticks",
+      "ok": true,
+      "detail": "23030"
+    },
+    {
+      "check": "hook minimum fee",
+      "ok": true,
+      "detail": "100"
+    },
+    {
+      "check": "hook split 50% traders / 30% creator / 20% treasury / 0 / 0",
+      "ok": true,
+      "detail": "5000/3000/2000/0/0"
+    },
+    {
+      "check": "airdrop operator is the keeper",
+      "ok": true,
+      "detail": "0x10299c3Cff25C3e775e91463c5D9c8670483d39F"
+    },
+    {
+      "check": "airdrop period",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "check": "router hook",
+      "ok": true,
+      "detail": "0x27035B8a2b3B4Cb95b39f2fAcad69c894156a8CC"
+    },
+    {
+      "check": "router PoolManager",
+      "ok": true,
+      "detail": "0x28e2Ea090877bF75740558f6BFB36A5ffeE9e9dF"
+    }
+  ],
+  "safeBatch": "bnb-mainnet-lowcap-safe-batch.json",
+  "pending": {
+    "safe": "Execute the Safe batch (setHook, configureUsdPricing, approveQuote USDC, setGuardian), then run verify."
+  },
+  "verify": {
+    "at": "2026-12-07T10:54:06.185Z",
+    "checks": [
+      {
+        "check": "factory hook",
+        "ok": true,
+        "detail": "0x27035B8a2b3B4Cb95b39f2fAcad69c894156a8CC"
+      },
+      {
+        "check": "USD feed",
+        "ok": true,
+        "detail": "0x0567F2323251f0Aab15c8dFb1967E4e8A7D42aeE"
+      },
+      {
+        "check": "USDC approved at the low-cap virtual quote",
+        "ok": true,
+        "detail": "3333333333333333333334"
+      },
+      {
+        "check": "guardian",
+        "ok": true,
+        "detail": "0xfC08505EfEf934c3fF19d82D189f60f28a0255eB"
+      },
+      {
+        "check": "no daily launch cap (unlimited)",
+        "ok": true,
+        "detail": "0"
+      },
+      {
+        "check": "launches paused",
+        "ok": true,
+        "detail": "false"
+      },
+      {
+        "check": "launch fee $10 is quoted in the native coin",
+        "ok": true,
+        "detail": "0.021803167652054535 native"
+      },
+      {
+        "check": "native start price readable",
+        "ok": true,
+        "detail": "7.267722550684844953 native virtual quote (start $3000)"
+      }
+    ]
+  }
+}

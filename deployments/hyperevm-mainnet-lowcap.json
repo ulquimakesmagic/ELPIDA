@@ -1,0 +1,218 @@
+{
+  "network": "hyperevm-mainnet-lowcap",
+  "name": "HyperEVM",
+  "chainId": 999,
+  "planSha256": "1dd63208ce4cd938901debfb898f7c52b5295ae2aa9d6d3560f6fa1497a0c5be",
+  "approval": "hyperevm-mainnet-lowcap-1dd63208ce4cd938.json",
+  "model": "lowcap-hook",
+  "modelVersion": 24,
+  "terms": {
+    "startMcapUsd": 3000,
+    "graduationMcapUsd": 30000,
+    "multiple": 10,
+    "virtualToken": "1111111111111111111111111111",
+    "saleTicks": 23030,
+    "launchFeeUsd": 10
+  },
+  "contracts": {
+    "create2": "0x5a7B3931EdE7a23d5ab115d8458431038EDeC096",
+    "factory": "0x4fa7d56C0033BD17A882b7A675Cd4a49252D4528",
+    "airdrop": "0x10A67c9A3e7D0Fb4d0AaB2B35e042aDfF94897bD",
+    "hook": "0x521d883c7d1BE2bc268622D9c10230352d1168cC",
+    "router": "0x694631dE465d25A8e7934A030529Dd66f90E5B60"
+  },
+  "txs": {
+    "create2": {
+      "hash": "0x0484c47ee6a4f6e40cb64c59534ee0f98d6d7860b6a5e2702acad96f6e1eda58",
+      "block": 53257633
+    },
+    "factory": {
+      "hash": "0x06725cc9d1a7e488f2ba235d3d2371b471b3900223440e59753cb50ead35d8b3",
+      "block": 53257694
+    },
+    "airdrop": {
+      "hash": "0xb2f59be2cb7f392ba17f8bfc46945a5f63c3bd44678eaffba4910017e1749cf7",
+      "block": 53257755
+    },
+    "hook": {
+      "hash": "0xe107ba9a61c0b9175b0a333952ae5195c06acdabfdb0387aa2be1168cb611eb4",
+      "block": 53257816
+    },
+    "router": {
+      "hash": "0x9f93a3f6599d7bc569c0a0d48a37532b92eec87e89e3b2a989aeda4883eeafe6",
+      "block": 53257877
+    }
+  },
+  "status": "ready",
+  "startedAt": "2026-12-07T11:07:01.007Z",
+  "deployer": "0x9c99387c63A5d893D3bDe9c71CF2fe2b1191F08E",
+  "block": 53257694,
+  "airdropGenesis": 1796083200,
+  "hookSalt": "0x0000000000000000000000000000000000000000000000000000000000000fa3",
+  "constructorChecks": [
+    {
+      "check": "factory treasury",
+      "ok": true,
+      "detail": "0x8bB68257d69c717779B7f5c52DfEDDDb4c31Fd01"
+    },
+    {
+      "check": "factory start $3000",
+      "ok": true,
+      "detail": "3000"
+    },
+    {
+      "check": "factory graduation $30000",
+      "ok": true,
+      "detail": "30000"
+    },
+    {
+      "check": "factory requires metadata",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "check": "factory is the low-cap model (24)",
+      "ok": true,
+      "detail": "24"
+    },
+    {
+      "check": "factory launch fee $10",
+      "ok": true,
+      "detail": "10"
+    },
+    {
+      "check": "factory virtual token",
+      "ok": true,
+      "detail": "1111111111111111111111111111"
+    },
+    {
+      "check": "factory has launch controls",
+      "ok": true,
+      "detail": "1"
+    },
+    {
+      "check": "hook factory",
+      "ok": true,
+      "detail": "0x4fa7d56C0033BD17A882b7A675Cd4a49252D4528"
+    },
+    {
+      "check": "hook treasury",
+      "ok": true,
+      "detail": "0x8bB68257d69c717779B7f5c52DfEDDDb4c31Fd01"
+    },
+    {
+      "check": "hook PoolManager",
+      "ok": true,
+      "detail": "0x12D4Fd9C5DeDd00ab8a0bCe2CF0167bbf94b6B1F"
+    },
+    {
+      "check": "hook airdrop vault",
+      "ok": true,
+      "detail": "0x10A67c9A3e7D0Fb4d0AaB2B35e042aDfF94897bD"
+    },
+    {
+      "check": "hook flywheel vault",
+      "ok": true,
+      "detail": "0x0000000000000000000000000000000000000000"
+    },
+    {
+      "check": "hook holder vault",
+      "ok": true,
+      "detail": "0x0000000000000000000000000000000000000000"
+    },
+    {
+      "check": "hook is the low-cap model (24)",
+      "ok": true,
+      "detail": "24"
+    },
+    {
+      "check": "hook virtual token",
+      "ok": true,
+      "detail": "1111111111111111111111111111"
+    },
+    {
+      "check": "hook sale ticks",
+      "ok": true,
+      "detail": "23030"
+    },
+    {
+      "check": "hook minimum fee",
+      "ok": true,
+      "detail": "100"
+    },
+    {
+      "check": "hook split 50% traders / 30% creator / 20% treasury / 0 / 0",
+      "ok": true,
+      "detail": "5000/3000/2000/0/0"
+    },
+    {
+      "check": "airdrop operator is the keeper",
+      "ok": true,
+      "detail": "0x10299c3Cff25C3e775e91463c5D9c8670483d39F"
+    },
+    {
+      "check": "airdrop period",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "check": "router hook",
+      "ok": true,
+      "detail": "0x521d883c7d1BE2bc268622D9c10230352d1168cC"
+    },
+    {
+      "check": "router PoolManager",
+      "ok": true,
+      "detail": "0x12D4Fd9C5DeDd00ab8a0bCe2CF0167bbf94b6B1F"
+    }
+  ],
+  "safeBatch": "hyperevm-mainnet-lowcap-safe-batch.json",
+  "pending": {
+    "safe": "Execute the Safe batch (setHook, configureUsdPricing, approveQuote USDC, setGuardian), then run verify."
+  },
+  "verify": {
+    "at": "2026-12-07T11:20:39.259Z",
+    "checks": [
+      {
+        "check": "factory hook",
+        "ok": true,
+        "detail": "0x521d883c7d1BE2bc268622D9c10230352d1168cC"
+      },
+      {
+        "check": "USD feed",
+        "ok": true,
+        "detail": "0x2b25BC41D55de29F3A2e163F8Eebf63966B25b57"
+      },
+      {
+        "check": "USDC approved at the low-cap virtual quote",
+        "ok": true,
+        "detail": "3333333334"
+      },
+      {
+        "check": "guardian",
+        "ok": true,
+        "detail": "0xfC08505EfEf934c3fF19d82D189f60f28a0255eB"
+      },
+      {
+        "check": "no daily launch cap (unlimited)",
+        "ok": true,
+        "detail": "0"
+      },
+      {
+        "check": "launches paused",
+        "ok": true,
+        "detail": "false"
+      },
+      {
+        "check": "launch fee $10 is quoted in the native coin",
+        "ok": true,
+        "detail": "0.163089140960135635 native"
+      },
+      {
+        "check": "native start price readable",
+        "ok": true,
+        "detail": "54.363046986711878153 native virtual quote (start $3000)"
+      }
+    ]
+  }
+}
