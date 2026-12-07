@@ -194,6 +194,23 @@ export const modelVersionOf = launchpad => (launchpad === LOWCAP_LAUNCHPAD ? LOW
  * Every V2 launchpad of a network, current first: `v2.shared` (V2.3), `v2.lowcap` (the low-cap launchpad beside it, once its
  * record is ready) and any earlier one (`v2.previous`). Each has its own factory, hook, router and airdrop distributor.
  */
-export const v2Launchpads = net => [net?.v2?.shared, net?.v2?.lowcap, ...(net?.v2?.previous ?? [])].filter(d => d?.factory);
+export const v2Launchpads = net => [net?.v2?.shared, net?.v2?.lowcap, ...(net?.v2?.previous ?? [])].filter(d => d?.factory || d?.hook);
+/** "$3K", "$20K", "$1.5K", "$500": a dollar amount as the launch toggle writes it. */
+export const dollarsShort = usd => (usd >= 1000 ? `$${Number((usd / 1000).toFixed(2))}K` : `$${usd}`);
+/**
+ * The starting market caps a creator can launch at on a network, the way the launch form's toggle offers them (7 December
+ * 2026): the low-cap launchpad ($3K by default, from its deployed terms) first, then V2.3's $20K. Each tier carries the
+ * deployment that launches it, the market cap it graduates at, its launch fee in dollars (0 = none) and its virtual token.
+ * A chain without the low-cap launchpad offers V2.3 alone, so its form is unchanged.
+ */
+export function v2LaunchTiers(net) {
+  const tiers = [], low = net?.v2?.lowcap, standard = net?.v2?.shared;
+  if (low?.factory && low.hook && low.terms) tiers.push({ id: 'lowcap', startUsd: low.terms.startMcapUsd, graduationUsd: low.terms.graduationMcapUsd, launchFeeUsd: low.terms.launchFeeUsd, virtualToken: BigInt(low.terms.virtualToken), deployment: low });
+  if (standard?.factory) tiers.push({ id: 'standard', startUsd: Number(V2.startFdvUsdE6 / 1_000_000n), graduationUsd: Number(V2.graduationFdvUsdE6 / 1_000_000n), launchFeeUsd: Number(V2.launchFeeUsdE6 / 1_000_000n), virtualToken: virtualToken(), deployment: standard });
+  return tiers.map(t => ({ ...t, label: dollarsShort(t.startUsd), graduationLabel: dollarsShort(t.graduationUsd) }));
+}
+/** The tier a draft's choice means on this network: the one asked for if offered, else the first offered (the smallest start). */
+export const v2TierOf = (net, id) => { const all = v2LaunchTiers(net); return all.find(t => t.id === id) ?? all[0] ?? null; };
+
 /** The key a launchpad's keeper worker and rewards snapshot are saved under: the network's own for V2.0, "-v23" or "-lowcap" after it. */
 export const v2LaunchpadKey = (net, d) => (d?.model === 'v2.3-hook' ? `${net.key}-v23` : d?.model === LOWCAP_LAUNCHPAD ? `${net.key}-lowcap` : net.key);

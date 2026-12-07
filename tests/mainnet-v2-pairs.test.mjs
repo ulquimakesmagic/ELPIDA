@@ -41,7 +41,7 @@ test('the wallet offers V2 pairs on mainnet and the launch page loads them; laun
   assert.match(v2, /launchStock\(w, body\.quoteAsset\)/);
   assert.match(flow, /!net\(\)\?\.mainnet \? 'Not audited; test networks only\.'/);
   assert.match(flow, /net\(\)\.explorerSourceVerified === false \? '' : 'Contracts verified on the block explorer\.'/);
-  assert.match(flow, /v2Deployment\(net\(\)\)\?\.model === 'v2\.3-hook' \? traderPayoutCopy/);
+  assert.match(flow, /threeWay\(\) \? traderPayoutCopy/);
   assert.match(flow, /Every fee is shared: 50% to traders as a monthly airdrop in USDC/);
   assert.match(flow, /Trading fees accrue 50% for trader rewards, 30% for you, and 20% for Elpida\. Trader payouts are pending\./);
 });

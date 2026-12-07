@@ -64,7 +64,17 @@ export const saveV2Deployment = (net, record) => write(v2Key(net.chainId), recor
 export function v2Deployments(net) {
   const current = v2Deployment(net);
   if (!current) return [];
-  return [current, ...(net?.v2?.previous ?? []).filter(p => p?.factory && p?.hook).map(p => ({ ...p, poolManager: current.poolManager, pinned: true }))];
+  const low = net?.v2?.lowcap?.factory && net.v2.lowcap.hook ? [{ ...net.v2.lowcap, poolManager: current.poolManager, pinned: true }] : [];
+  return [current, ...low, ...(net?.v2?.previous ?? []).filter(p => p?.factory && p?.hook).map(p => ({ ...p, poolManager: current.poolManager, pinned: true }))];
+}
+
+/**
+ * The launchpad a new token launches on for a starting-market-cap tier ('lowcap' or 'standard', 7 December 2026): the
+ * low-cap launchpad, or V2.3. A tier that is not deployed on this network is null, never another tier's launchpad.
+ */
+export function v2LaunchDeployment(net, tier = 'standard') {
+  if (tier === 'lowcap') return v2Deployments(net).find(d => d.model === 'lowcap-hook') ?? null;
+  return v2Deployment(net);
 }
 
 /** The launchpad a token belongs to, from its listing (factory or hook); the current one when it does not say. */
