@@ -10,7 +10,7 @@ export function tokenMarket(token, quote, { priceSource, liquidityNote, previous
   const poolTokens = Number(token.poolTokens ?? 0) > 0 && Number.isFinite(price.price) ? Number(token.poolTokens) : 0;
   const poolValue = token.reserve == null ? null : Number(token.reserve) + poolTokens * price.price;
   const metric = (label, value, title) => h('div.tk-market-tile', { title }, h('span', label), value);
-  const holders = h('strong', '—');
+  const holders = h('strong', '—'), holderNote = h('small.tk-market-holder-note');
   const summary = h('div.tk-market-activity', { 'aria-live': 'polite' });
   const buttons = new Map();
   let selected = previous?.dataset.period ?? '24h';
@@ -26,10 +26,11 @@ export function tokenMarket(token, quote, { priceSource, liquidityNote, previous
         // The whole locked pool at today's price (Malik, 7 December 2026), and under it what buyers have actually paid in.
         poolTokens > 0 && token.reserve != null ? h('small.tk-market-paid', `${fmtValue(token.reserve, token)} paid in`) : null), liquidityNote),
       metric('FDV', h('strong', Number.isFinite(price.fdv) ? fmtValue(price.fdv, token) : '—'), 'Price × total supply'),
-      metric('Float cap', h('strong', Number.isFinite(floatCap) ? fmtValue(floatCap, token) : '—'),
-        'Price × indexed circulating supply, excluding curve or pool inventory and known dead balances')),
+      // No Float cap tile until there is a circulating figure (Malik, 7 December 2026): "$0" read like a broken page.
+      Number.isFinite(floatCap) && floatCap > 0 ? metric('Float cap', h('strong', fmtValue(floatCap, token)),
+        'Price × indexed circulating supply, excluding curve or pool inventory and known dead balances') : null),
     periods, summary,
-    h('div.tk-market-holders', h('span', 'Holders'), holders));
+    h('div.tk-market-holders', h('span', 'Holders', holderNote), holders));
 
   for (const [key, label] of WINDOWS) {
     const change = h('strong');
@@ -75,7 +76,8 @@ export function tokenMarket(token, quote, { priceSource, liquidityNote, previous
   draw();
   return {
     panel,
-    setHolders: value => { holders.textContent = value ?? '—'; },
+    // 0 holders after trades is right when every buyer sold, but reads like a bug without a word (7 December 2026).
+    setHolders: (value, trades) => { holders.textContent = value ?? '—'; holderNote.textContent = String(value) === '0' && parseInt(trades, 10) > 0 ? ' · every buyer has sold' : ''; },
     setActivity: data => { panel.activity = data; draw(); }
   };
 }
