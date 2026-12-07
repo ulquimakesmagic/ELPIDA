@@ -244,6 +244,7 @@ export function terminalChart(ctx,token,q){
 
   /* ---------- hooks: live updates, tests and capture ---------- */
   // A streamed trade of this token: reload quietly (coalesced), keeping the reader's zoom and scroll.
+  panel.updateToken = nextToken => { token = nextToken; };
   panel.refresh=()=>{clearTimeout(live);live=setTimeout(()=>{if(panel.isConnected)load({quiet:true,fit:false});},250);};
   panel.screenshot=()=>chart?.takeScreenshot?.()??null;
   panel.debug=()=>({basis:pref.basis,interval:pref.interval,magnitude,bars:current.bars.length,series:chart?2:0,crosshair:lastCrosshair,tip:!tip.hidden});
