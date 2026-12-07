@@ -76,14 +76,16 @@
 .curve-pct { flex: none; font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .curve-done { display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; font-weight: 600; color: var(--up); }
 
-/* Keep both logos fully visible, including when the pair uses the chain's native asset. */
-.pair-stack { display: inline-flex; align-items: center; flex: none; gap: 4px; }
+/* Overlap the badge edges while leaving the logo centers visible. */
+.pair-stack { display: inline-flex; align-items: center; flex: none; isolation: isolate; }
 .pair-stack > :is(.asset-icon, .icon, .stock-tile) {
   width: 22px; height: 22px; flex: none; border-radius: 50%;
   box-shadow: 0 0 0 1px var(--line);
 }
 .pair-stack > :is(.asset-icon, .icon) { background: var(--panel-2); color: var(--ink-2); }
 .pair-stack > .icon { padding: 3px; }
+.pair-stack > :first-child { z-index: 1; box-shadow: 0 0 0 1px var(--panel), 0 0 0 2px var(--line); }
+.pair-stack > :last-child { margin-inline-start: -5px; }
 
 /* ---------- Top creators ---------- */
 .creator-track { grid-auto-columns: max-content; }
