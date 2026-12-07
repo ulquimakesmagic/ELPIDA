@@ -116,7 +116,7 @@ test('Base mainnet (7 December 2026): the deployed $3K launchpad is offered besi
   assert.equal(base.v2.lowcap.factory, '0x694631dE465d25A8e7934A030529Dd66f90E5B60');
   assert.equal(base.v2.lowcap.hook, '0x9b8302870aa075f8Fd1196784859ADc12F1E68Cc');
   assert.deepEqual(v2LaunchTiers(base).map(t => [t.id, t.label, t.graduationLabel, t.launchFeeUsd]), [['lowcap', '$3K', '$30K', 10], ['standard', '$20K', '$100K', 10]]);
-  assert.equal(base.v2.lowcap.usdcAirdrop, undefined, 'no USDC airdrop distributor on the $3K launchpad yet');
+  assert.equal(base.v2.lowcap.usdcAirdrop, '0x05b91291e6806869F21853b95D7afF32CfEDd216', 'USDC trader airdrop on the $3K launchpad (7 December 2026)');
 });
 
 test('the $3K launchpad on every mainnet: BNB, Robinhood, HyperEVM, Elysium and Ethereum beside Base (7 December 2026)', async () => {
@@ -181,4 +181,22 @@ test('$3K stock list in the operator panel: the $3K factory\'s state, with batch
   const calls = state.groups.flat();
   assert.equal(calls.length, 1); assert.equal(calls[0].to.toLowerCase(), lowcap.factory.toLowerCase(), 'the batch goes to the $3K factory');
   assert.equal(calls[0].symbol, 'TSLAon');
+});
+
+test('USDC trader airdrop distributors on the $3K launchpads (7 December 2026): BNB and Elysium still to come', async () => {
+  const { loadEvmNetworks } = await import('../apps/api/evm-networks.mjs');
+  const { networks } = loadEvmNetworks({ env: { ELPIDA_MODE: 'mainnet' } });
+  const usdc = Object.fromEntries(networks.map(n => [n.key, n.v2?.lowcap?.usdcAirdrop ?? null]));
+  assert.deepEqual(usdc, {
+    'base-mainnet': '0x05b91291e6806869F21853b95D7afF32CfEDd216', 'bnb-mainnet': null,
+    'robinhood-mainnet': '0x5a7B3931EdE7a23d5ab115d8458431038EDeC096', 'ethereum-mainnet': '0x05b91291e6806869F21853b95D7afF32CfEDd216',
+    'hyperevm-mainnet': '0x26d8f75d709cfA2fAF03dDE01BFF61F0B3A59E35', 'elysium-mainnet': null,
+  });
+  const { readFileSync } = await import('node:fs');
+  for (const chain of ['base', 'robinhood', 'hyperevm', 'ethereum']) {
+    const r = JSON.parse(readFileSync(new URL(`../deployments/${chain}-mainnet-lowcap-usdc-airdrop-rehearsal.json`, import.meta.url), 'utf8'));
+    assert.equal(r.ok, true, chain); assert.match(r.scope, /LOCAL FORK ONLY/);
+    const rec = JSON.parse(readFileSync(new URL(`../deployments/${chain}-mainnet-lowcap.json`, import.meta.url), 'utf8'));
+    assert.equal(rec.usdcAirdrop.readBack, 'ok', chain); assert.match(rec.txs.usdcAirdrop.hash, /^0x[0-9a-f]{64}$/, chain);
+  }
 });

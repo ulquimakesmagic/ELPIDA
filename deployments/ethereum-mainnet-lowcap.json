@@ -19,7 +19,8 @@
     "factory": "0x10A67c9A3e7D0Fb4d0AaB2B35e042aDfF94897bD",
     "airdrop": "0x2b0193A90b137BEa5e5eAcb8ecB527896c2C7C39",
     "hook": "0xA444BD7CB5c44B8A802aa05451e00e0ea45BA8cc",
-    "router": "0xb62AfC97a9fd7a84b82996a4Ed4A75F21D0DB672"
+    "router": "0xb62AfC97a9fd7a84b82996a4Ed4A75F21D0DB672",
+    "usdcAirdrop": "0x05b91291e6806869F21853b95D7afF32CfEDd216"
   },
   "txs": {
     "create2": {
@@ -41,6 +42,10 @@
     "router": {
       "hash": "0x5d6930051f2fbe402d5497d83dfcfb9c034ce115964803eb9d27ee54e7562b41",
       "block": 26578358
+    },
+    "usdcAirdrop": {
+      "hash": "0x9423c446aba7de4b5cfc74443d4f5eb5a6da49ab18ee3ff0f7680136ddfe1c86",
+      "block": 26579041
     }
   },
   "status": "ready",
@@ -214,5 +219,10 @@
         "detail": "2.279077611708989139 native virtual quote (start $3000)"
       }
     ]
+  },
+  "usdcAirdrop": {
+    "deployedAt": "2026-12-07T14:49:16.004Z",
+    "deployer": "0x9c99387c63A5d893D3bDe9c71CF2fe2b1191F08E",
+    "readBack": "ok"
   }
 }
