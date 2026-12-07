@@ -19,7 +19,8 @@
     "factory": "0x84B5af2d2fa874833838Ad0BF7bAEaDA075A129A",
     "airdrop": "0xF8E6aF46a5c602F74B90f5977D7587Ce827e1B70",
     "hook": "0x27035B8a2b3B4Cb95b39f2fAcad69c894156a8CC",
-    "router": "0x6BcF848322FA77a37582283f48b09c2D06565Af9"
+    "router": "0x6BcF848322FA77a37582283f48b09c2D06565Af9",
+    "usdcAirdrop": "0x57ea1102545D4411214B21d8d6E8C952D7b11622"
   },
   "txs": {
     "create2": {
@@ -41,6 +42,10 @@
     "router": {
       "hash": "0xceff7cb35c92ab27a924d2ee223e78ad183c206e5c6b322a317153f013973b5f",
       "block": 137940531
+    },
+    "usdcAirdrop": {
+      "hash": "0xfea2fa91c042b047c2cd429d49b17221a60f4f9c9720b5d94ceb656cf057f1bc",
+      "block": 137977762
     }
   },
   "status": "ready",
@@ -214,5 +219,11 @@
         "detail": "7.267722550684844953 native virtual quote (start $3000)"
       }
     ]
+  },
+  "usdcAirdrop": {
+    "deployedAt": "2026-12-07T15:20:22.750Z",
+    "deployer": "0x9c99387c63A5d893D3bDe9c71CF2fe2b1191F08E",
+    "readBack": "ok",
+    "note": "The deploy script stopped after sending (the public RPC refused a later read), so this entry was written afterwards: the address from the deployer nonce 14 and the transaction receipt, and all nine read-back values checked on chain on 7 December 2026."
   }
 }

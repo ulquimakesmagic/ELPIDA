@@ -183,17 +183,17 @@ test('$3K stock list in the operator panel: the $3K factory\'s state, with batch
   assert.equal(calls[0].symbol, 'TSLAon');
 });
 
-test('USDC trader airdrop distributors on the $3K launchpads (7 December 2026): BNB and Elysium still to come', async () => {
+test('USDC trader airdrop distributors on the $3K launchpads (7 December 2026): Elysium still to come', async () => {
   const { loadEvmNetworks } = await import('../apps/api/evm-networks.mjs');
   const { networks } = loadEvmNetworks({ env: { ELPIDA_MODE: 'mainnet' } });
   const usdc = Object.fromEntries(networks.map(n => [n.key, n.v2?.lowcap?.usdcAirdrop ?? null]));
   assert.deepEqual(usdc, {
-    'base-mainnet': '0x05b91291e6806869F21853b95D7afF32CfEDd216', 'bnb-mainnet': null,
+    'base-mainnet': '0x05b91291e6806869F21853b95D7afF32CfEDd216', 'bnb-mainnet': '0x57ea1102545D4411214B21d8d6E8C952D7b11622',
     'robinhood-mainnet': '0x5a7B3931EdE7a23d5ab115d8458431038EDeC096', 'ethereum-mainnet': '0x05b91291e6806869F21853b95D7afF32CfEDd216',
     'hyperevm-mainnet': '0x26d8f75d709cfA2fAF03dDE01BFF61F0B3A59E35', 'elysium-mainnet': null,
   });
   const { readFileSync } = await import('node:fs');
-  for (const chain of ['base', 'robinhood', 'hyperevm', 'ethereum']) {
+  for (const chain of ['base', 'bnb', 'robinhood', 'hyperevm', 'ethereum']) {
     const r = JSON.parse(readFileSync(new URL(`../deployments/${chain}-mainnet-lowcap-usdc-airdrop-rehearsal.json`, import.meta.url), 'utf8'));
     assert.equal(r.ok, true, chain); assert.match(r.scope, /LOCAL FORK ONLY/);
     const rec = JSON.parse(readFileSync(new URL(`../deployments/${chain}-mainnet-lowcap.json`, import.meta.url), 'utf8'));
