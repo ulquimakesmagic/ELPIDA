@@ -49,8 +49,8 @@ From Oracle's Always Free page (last changed 12 June 2026):
 
 ## Shared server (24 November 2026)
 
-Malik could not create an Oracle account, so Elpida goes onto a friend's Oracle VM (Micheal's; Ubuntu 24.04 arm64,
-4 OCPU / 23 GB, public IP 145.241.223.113, user `ubuntu`) that already runs about ten of his apps behind Caddy, with
+Malik could not create an Oracle account, so Elpida goes onto a friend's Oracle VM (Ubuntu 24.04 arm64,
+4 OCPU / 23 GB; the address and login are kept out of this public repo) that already runs other apps behind Caddy, with
 Postgres and Redis. Use **`setup-shared.sh`** there instead of `setup.sh` in step 3:
 
 ```bash
