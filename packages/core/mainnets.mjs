@@ -6,6 +6,8 @@
 // Pure: no I/O. The server reads deployments/<planKey>.json and deployments/plans/<planKey>.json and passes them in.
 // The browser gets the built network from the server's runtime config.
 
+import { lowCapTerms } from './lowcap-economics.mjs';
+
 /** Static facts per chain. `rpcUrl` is a public endpoint for browsers; the server uses ELPIDA_RPC_<chainId>. */
 export const EVM_MAINNETS = Object.freeze([
   Object.freeze({
@@ -83,7 +85,9 @@ const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const CONTRACTS = ['factory', 'hook', 'router', 'airdrop', 'holder', 'flywheel'];
 /** V2.3 launchpads (23 November 2026) have no holder-reward distributor and no flywheel vault. */
 const CONTRACTS_V23 = ['factory', 'hook', 'router', 'airdrop'];
-const isV23Record = record => record?.model === 'v2.3-hook';
+const isV23Record = record => record?.model === 'v2.3-hook' || isLowCapRecord(record);
+/** The low-cap launchpad (7 December 2026) has V2.3's contracts: factory, hook, router and one trader-airdrop distributor. */
+const isLowCapRecord = record => record?.model === 'lowcap-hook';
 
 /** Why a deployment record cannot be used, or null. */
 function unusable(template, record, plan) {
@@ -103,10 +107,19 @@ function unusable(template, record, plan) {
 function sharedOf(record, plan) {
   const c = record.contracts, v23 = isV23Record(record);
   return { factory: c.factory, hook: c.hook, router: c.router, airdrop: c.airdrop, ...(v23 ? {} : { holder: c.holder, flywheel: c.flywheel }),
-    model: v23 ? 'v2.3-hook' : 'v2-hook', split: v23 ? { creator: 30, traders: 50, treasury: 20 } : { creator: 30, traders: 30, flywheel: 10, holders: 10, treasury: 20 },
+    model: isLowCapRecord(record) ? 'lowcap-hook' : v23 ? 'v2.3-hook' : 'v2-hook', split: v23 ? { creator: 30, traders: 50, treasury: 20 } : { creator: 30, traders: 30, flywheel: 10, holders: 10, treasury: 20 },
     keeper: plan.keeper, treasury: plan.treasury, block: record.block, minFeeBps: Number(plan.minFeeBps ?? 100), distributions: false,
     // The USDC trader-airdrop distributor, once `usdc-airdrop` has deployed and recorded it (22 November 2026).
-    ...(ADDRESS.test(String(c.usdcAirdrop ?? '')) ? { usdcAirdrop: c.usdcAirdrop } : {}) };
+    ...(ADDRESS.test(String(c.usdcAirdrop ?? '')) ? { usdcAirdrop: c.usdcAirdrop } : {}),
+    // The low-cap launchpad's terms as deployed (never read from the environment): the site, indexer and token pages use these.
+    ...(isLowCapRecord(record) ? { terms: lowCapTermsOf(record) } : {}) };
+}
+
+/** The deployed terms of a low-cap record, from the record itself; throws when it does not carry valid ones. */
+function lowCapTermsOf(record) {
+  const t = record.terms ?? {}, terms = lowCapTerms({ startMcapUsd: t.startMcapUsd, graduationMcapUsd: t.graduationMcapUsd, launchFeeUsd: t.launchFeeUsd });
+  if (String(t.virtualToken) !== String(terms.virtualToken) || Number(t.saleTicks) !== terms.saleTicks) throw new Error('the low-cap record\'s curve does not match its terms');
+  return { startMcapUsd: terms.startMcapUsd, graduationMcapUsd: terms.graduationMcapUsd, launchFeeUsd: terms.launchFeeUsd, multiple: terms.multiple, virtualToken: String(terms.virtualToken), saleTicks: terms.saleTicks, modelVersion: terms.modelVersion };
 }
 
 /**
@@ -116,17 +129,20 @@ function sharedOf(record, plan) {
  * (Malik: "totally remove previous version and only implement the 50, 30, 20"): the V2.0 launchpad is no longer
  * indexed, traded, kept or shown on the site. Its contracts stay on chain, untouched.
  */
-export function mainnetNetwork(template, record, plan, next = null) {
+export function mainnetNetwork(template, record, plan, next = null, lowcap = null) {
   const nextReady = next?.record && !unusable(template, next.record, next.plan) ? next : null;
   const why = unusable(template, record, plan);
   if (why && !nextReady) return { net: null, reason: why };
   const main = nextReady ?? { record, plan }, previous = [];
+  // The low-cap launchpad beside it: only once its own record is ready and matches its plan; otherwise the chain runs without it.
+  let lowcapEntry = null;
+  if (lowcap?.record && isLowCapRecord(lowcap.record) && !unusable(template, lowcap.record, lowcap.plan)) { try { lowcapEntry = sharedOf(lowcap.record, lowcap.plan); } catch { lowcapEntry = null; } }
   const { planKey, usdMaxAge, usdSource, payoutDex, stable, retired, ...facts } = template, p = main.plan, r = main.record;
   return {
     net: {
       ...facts, enabled: true,
       v4: { poolManager: p.poolManager },
-      v2: { shared: sharedOf(r, p), ...(previous.length ? { previous } : {}) },
+      v2: { shared: sharedOf(r, p), ...(lowcapEntry ? { lowcap: lowcapEntry } : {}), ...(previous.length ? { previous } : {}) },
       usd: { feed: p.usdFeed, usdc: p.usdc, maxAge: usdMaxAge ?? 3600, ...(usdSource ? { source: usdSource } : {}) },
       // The plan's dollar: USDC (18 decimals on BNB Chain), or USDG on Robinhood Chain. Pinned so payouts and amounts use
       // the plan's own symbol and decimals instead of assuming a 6-decimal USDC.

@@ -26,7 +26,10 @@ export const V2_FEE_SPLIT = Object.freeze({ creator: 3_000, traderAirdrop: 3_000
 /** V2.3 (contracts/evm/v2/ElpidaV23Hook.sol; Malik, 23 November 2026): 50% traders / 30% creator / 20% Elpida. */
 export const V23_FEE_SPLIT = Object.freeze({ creator: 3_000, traderAirdrop: 5_000, treasury: 2_000 });
 /** The split a launchpad record pays (`model` 'v2.3-hook' or the V2.0 hook). */
-export const feeSplitOf = model => (model === 'v2.3-hook' ? V23_FEE_SPLIT : V2_FEE_SPLIT);
+export const feeSplitOf = model => (model === 'v2.3-hook' || model === LOWCAP_LAUNCHPAD ? V23_FEE_SPLIT : V2_FEE_SPLIT);
+/** The low-cap launchpad (contracts/evm/v2/ElpidaLowCapFactory.sol, 7 December 2026): V2.3's split on a smaller curve. */
+export const LOWCAP_LAUNCHPAD = 'lowcap-hook';
+export const LOWCAP_MODEL_VERSION = 24;
 const BPS = 10_000n;
 
 /** Graduation price multiple r = graduation FDV / start FDV (×5 under V2). */
@@ -185,3 +188,12 @@ export function splitAccrued(accrued, treasuryExtra = 0n, split = V2_FEE_SPLIT) 
 /** The site's model id for V2 launches (index records, token pages, routing). */
 export const V2_MODEL = 'v2-hook';
 export const V2_MODEL_VERSION = 20;
+/** The on-chain MODEL_VERSION a launchpad of this `model` ('v2-hook', 'v2.3-hook' or 'lowcap-hook') reports. */
+export const modelVersionOf = launchpad => (launchpad === LOWCAP_LAUNCHPAD ? LOWCAP_MODEL_VERSION : V2_MODEL_VERSION);
+/**
+ * Every V2 launchpad of a network, current first: `v2.shared` (V2.3), `v2.lowcap` (the low-cap launchpad beside it, once its
+ * record is ready) and any earlier one (`v2.previous`). Each has its own factory, hook, router and airdrop distributor.
+ */
+export const v2Launchpads = net => [net?.v2?.shared, net?.v2?.lowcap, ...(net?.v2?.previous ?? [])].filter(d => d?.factory);
+/** The key a launchpad's keeper worker and rewards snapshot are saved under: the network's own for V2.0, "-v23" or "-lowcap" after it. */
+export const v2LaunchpadKey = (net, d) => (d?.model === 'v2.3-hook' ? `${net.key}-v23` : d?.model === LOWCAP_LAUNCHPAD ? `${net.key}-lowcap` : net.key);

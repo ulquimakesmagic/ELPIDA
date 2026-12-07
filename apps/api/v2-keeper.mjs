@@ -9,6 +9,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { Contract, JsonRpcProvider, NonceManager, Wallet, ZeroAddress, getAddress, parseEther, solidityPacked } from 'ethers';
 import { buildRound } from '../../packages/core/v2-rounds.mjs';
+import { v2Launchpads, v2LaunchpadKey } from '../../packages/core/v2-economics.mjs';
 import { airdropPlanFor, holderRound, flywheelOrders, personalFunder, boundedFunderLinks, HOLDER_RULES, FLYWHEEL_RULES, latestJobs } from '../../packages/core/v2-keeper-plan.mjs';
 import { usdOracles } from '../../packages/core/usd-oracles.mjs';
 import { testnetDexes } from '../../packages/core/uniswap.mjs';
@@ -833,11 +834,11 @@ export function configuredV2Keeper({ env, networks, indexFor, prices, path, publ
   // Extra exchange or service wallets that must never link the wallets they fund (comma-separated addresses).
   const ignoredFunders = new Set(String(env.ELPIDA_FUNDER_IGNORE ?? '').split(',').map(x => x.trim().toLowerCase()).filter(x => /^0x[0-9a-f]{40}$/.test(x)));
   // One worker per launchpad (23 November 2026: V2.3 takes new launches, the V2.0 launchpad keeps its tokens). The V2.0
-  // worker keeps the network's key, so its saved rounds and cursors carry on; a V2.3 worker is "<network>-v23". Workers of
+  // worker keeps the network's key, so its saved rounds and cursors carry on; a V2.3 worker is "<network>-v23" and the low-cap one "<network>-lowcap" (7 December 2026). Workers of
   // one network share one provider and one nonce manager, since they sign with the same key.
   const workers = nets.flatMap(net => {
     const provider = new RotatingRpcProvider(net, env, undefined, { cacheTimeout: -1, batchMaxCount: 1, log }), signer = Object.assign(new NonceManager(new Wallet(key, provider)), { address });
-    return [net.v2.shared, ...(net.v2.previous ?? [])].filter(d => d?.hook && d.airdrop).map(d => ({ chain: d.model === 'v2.3-hook' ? `${net.key}-v23` : net.key, net, provider, signer, deployment: { ...d, poolManager: net.v4?.poolManager },
+    return v2Launchpads(net).filter(d => d?.hook && d.airdrop).map(d => ({ chain: v2LaunchpadKey(net, d), net, provider, signer, deployment: { ...d, poolManager: net.v4?.poolManager },
       dex: testnetDexes[net.key]?.enabled ? testnetDexes[net.key] : net.payoutDex ?? null, usdc: payoutStable(net, oracles)?.address ?? null, usdcDecimals: payoutStable(net, oracles)?.decimals ?? 6,
       index: () => indexFor(net.key, d.factory), funderOf: funderFor(net.chainId, env), ignoredFunders,
       usdPerUnit: asset => { if (lower(asset) === lower(ZeroAddress)) { const p = prices()[net.key]; return p?.status === 'fresh' ? p.usd : null; } const usdc = oracles[net.key]?.usdc; if (usdc && lower(asset) === lower(usdc)) return 1;
