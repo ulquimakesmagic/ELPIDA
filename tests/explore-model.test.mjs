@@ -158,3 +158,13 @@ test('King of the Hill: 80%+ of the curve sold and not graduated; the king is th
   assert.equal(model.items.at(-1).address, 'done', 'waiting migrations come last');
   assert.equal(model.items.at(-2).address, 'edge');
 });
+
+test('listing activity: a live read counts a trade stamped a little after the server clock; a fixed-time read stays strict', t => {
+  const db = new DatabaseSync(':memory:'), now = Math.floor(Date.now() / 1000);
+  t.after(() => db.close());
+  db.exec('CREATE TABLE trades (address TEXT, height INTEGER, idx INTEGER, timestamp INTEGER, data TEXT)');
+  db.prepare('INSERT INTO trades VALUES (?, ?, ?, ?, ?)').run('0xt', 1, 0, now + 34, JSON.stringify({ side: 'buy', quoteAmount: '0.025' }));
+  const live = activityOf(indexedActivity(db), '0xt');
+  assert.deepEqual([live.trades24h, live.buys24h, live.lastBuyAt], [1, 1, now + 34]);
+  assert.equal(activityOf(indexedActivity(db, now), '0xt').trades24h, 0);
+});

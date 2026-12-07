@@ -1,7 +1,14 @@
 const WINDOWS = { '5m': 300, '1h': 3600, '6h': 21600, '24h': 86400 };
+// Trades stamped a little after the server clock: see CLOCK_SKEW_SECONDS in apps/web/discovery.mjs.
+import { CLOCK_SKEW_SECONDS } from '../web/discovery.mjs';
+export { CLOCK_SKEW_SECONDS };
 
 /** Summarize indexed executions once per token, with a price baseline at or before each window. */
-export function marketActivity(db, address, { solana = false, now = Math.floor(Date.now() / 1000) } = {}) {
+export function marketActivity(db, address, { solana = false, now, skew } = {}) {
+  // A live read (no `now` given) allows the clock skew; a read at a fixed `now` stays strict.
+  const live = now === undefined;
+  now ??= Math.floor(Date.now() / 1000);
+  const upper = now + (skew ?? (live ? CLOCK_SKEW_SECONDS : 0));
   const tokenColumn = solana ? 'mint' : 'address';
   const orderColumn = solana ? 'slot' : 'height';
   const oldest = now - WINDOWS['24h'];
@@ -18,7 +25,7 @@ export function marketActivity(db, address, { solana = false, now = Math.floor(D
   const rows = db.prepare(`
     SELECT timestamp, data FROM trades WHERE ${tokenColumn} = ? AND timestamp > ? AND timestamp <= ?
     ORDER BY timestamp, ${orderColumn}, idx, rowid
-  `).iterate(address, oldest, now);
+  `).iterate(address, oldest, upper);
   for (const { timestamp, data } of rows) {
     const trade = JSON.parse(data), price = executionPrice(trade);
     if (trade.side !== 'buy' && trade.side !== 'sell') continue;
