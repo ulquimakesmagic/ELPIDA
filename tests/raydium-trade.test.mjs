@@ -96,7 +96,7 @@ test('the client selects Raydium mainnet accounts only for the mainnet build', (
 test('claiming fees of a graduated ELPIDA V2 token signs withdraw_v2_fees and the V2 Raydium harvest, never the old ones', async () => {
   const { w, log, client } = wallet();
   const config = { address: web3.Keypair.generate().publicKey, quoteDecimals: 9, wsol: true, symbol: 'SOL', treasury: web3.Keypair.generate().publicKey, quoteMint: new web3.PublicKey('So11111111111111111111111111111111111111112'), quoteTokenProgram: new web3.PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA') };
-  const v2Pool = { status: STATUS_MIGRATED, symbol: 'SHIB', mint, reward: web3.Keypair.generate().publicKey, protocolFees: 0n, creatorFees: 0n, v2: { feeBps: 125, accrued: 1_000_000n, paid: [0n, 0n, 0n, 0n, 0n] } };
+  const v2Pool = { status: STATUS_MIGRATED, symbol: 'SHIB', mint, reward: w.publicKey, protocolFees: 0n, creatorFees: 0n, v2: { feeBps: 125, accrued: 1_000_000n, paid: [0n, 0n, 0n, 0n, 0n] } };
   Object.assign(w, { loadConfig: async () => config, configOf: () => config, refsOf: c => c, freshPool: async () => ({ mint, pool: v2Pool }),
     pumpStates: async () => new Map([['x', { venue: 'Raydium', harvestable: 10n ** 9n, migration: { pendingBuyback: 5n * 10n ** 9n }, state: { lpSupply: 10n ** 12n, base: 200_000_000n * 10n ** 6n, quote: 10n ** 10n } }]]),
     fitsOneTransaction: async () => true });
