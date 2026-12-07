@@ -45,12 +45,7 @@ export function workspaceChart(ctx, token, quote, network, priceSource) {
     }
   });
   card.refresh = () => localChart?.refresh?.();
-  card.updateMarket = (nextToken, nextSource) => {
-    token = nextToken;
-    priceSource = nextSource;
-    localChart?.updateToken(nextToken);
-    if (localChart) caption.textContent = priceSource;
-  };
+  card.updateMarket = (nextToken, nextSource) => { token = nextToken; priceSource = nextSource; };
   if (!/^[a-z0-9-]+-mainnet$/.test(network) || ctx.mode === 'local') {
     showElpida();
   } else {
