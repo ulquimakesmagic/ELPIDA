@@ -37,6 +37,15 @@ The relay checks for a newer round before quoting fees. It skips rounds already 
 
 Before enabling public Elysium launches, confirm the publishing service has delivered a fresh round and the receiver reports the same round and observation timestamp as the source. Keep the rolling budget funded and review expiry and delivery incidents in Operations.
 
+### Relay wallet balance and logs (7 Dec 2026)
+
+The relay wallet ran out of HYPE on 5 Dec 2026 and the Elysium price stopped updating for about 40 hours, with nothing in the journal. A delivery costs 0.0001 to 0.00012 HYPE at most (the spend ledger's `maximum` column, 5 to 7 Dec), roughly every 1.5 hours when every round was delivered and less often under the current policy. The relay now:
+- shows the wallet address (linked to HyperEVMScan) and its HYPE balance on the Operations relay card;
+- raises an Operations warning when the balance is under 0.002 HYPE (`RELAY_LOW_BALANCE`), before deliveries stop;
+- writes `elysium_relay_error` to the journal once when a failure code appears or changes, and `elysium_relay_recovered` when it clears. Only the code is logged, never the error text, because RPC errors can carry URLs with keys.
+
+To top up, send HYPE on HyperEVM (chain 999, not Elysium and not HyperCore) to the wallet shown on the card.
+
 ## Public V2.3 launchpad
 
 The [treasury Safe execution](https://elysiumexplore.com/tx/0xf823ee74d801ca1559dc6b5f89fd141579ff4d2c44d315376fb91cc325ae9a6a) wired the factory, and all seven verification checks passed. The [automatic oracle delivery](https://elysiumexplore.com/tx/0xf9648ccb8594b5f7f98324afe2cd68796224c9693d2efe4223c024efa905db98) provided the same round, answer and observation timestamp as Chainlink. The verified [deployment record](../deployments/elysium-mainnet-v23.json) registers Elysium as chain 99901 with HYPE for network gas.
