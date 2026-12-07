@@ -7,7 +7,9 @@ import { readFileSync } from 'node:fs';
 import './helpers/browser-modules.mjs';
 const { v2LaunchTiers, v2TierOf, dollarsShort, virtualToken, maxFirstBuyGross, firstBuyCapTokens, V2 } = await import('../packages/core/v2-economics.mjs');
 const { v2LaunchDeployment, v2Deployments } = await import('../apps/web/v4-launchpad.mjs');
-const { loadLowCapPairs, launchCurve, v2FirstBuyTokens } = await import('../apps/web/v2-launchpad.mjs');
+const { loadLowCapPairs, launchCurve, v2FirstBuyTokens, V2_FACTORY_ABI, v2StockListState } = await import('../apps/web/v2-launchpad.mjs');
+const { Interface } = await import('ethers');
+const { STOCK_LIST_SCHEMA } = await import('../packages/core/stock-list.mjs');
 const { TestnetWallet } = await import('../apps/web/wallet.mjs');
 
 const USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
@@ -76,7 +78,7 @@ test('pairOptions(\'lowcap\') offers native and USDC at the $3K launchpad\'s own
   const low = wallet.pairOptions('lowcap');
   assert.equal(low.native.assets[0].curve.v2vq, 2); assert.equal(low.native.assets[0].feeAmount, '0.004');
   assert.equal(low.usdc.assets[0].curve.v2vq, 3000); assert.equal(low.usdc.assets[0].feeAmount, '0.004');
-  assert.equal(low.xstock.assets.length, 0); assert.match(low.xstock.unavailable, /\$20K/);
+  assert.equal(low.xstock.assets.length, 0); assert.match(low.xstock.unavailable, /No stock is approved on the \$3K launchpad/, 'none approved on $3K yet');
   const std = wallet.pairOptions('standard');
   assert.equal(std.native.assets[0].curve.v2vq, 9, 'the $20K start still reads V2.3');
   assert.equal(std.xstock.assets.length, 1);
@@ -130,4 +132,53 @@ test('the $3K launchpad on every mainnet: BNB, Robinhood, HyperEVM, Elysium and 
     assert.deepEqual(v2LaunchTiers(n).map(t => [t.label, t.graduationLabel, t.launchFeeUsd]), [['$3K', '$30K', 10], ['$20K', '$100K', 10]], n.key);
     assert.equal(n.v2.lowcap.treasury, n.key === 'elysium-mainnet' ? '0x99654F654450F0e070Bf62ee2566005b69d54428' : '0x8bB68257d69c717779B7f5c52DfEDDDb4c31Fd01', n.key);
   }
+});
+
+
+/** A fake $3K factory (model 24, no STOCK_FEEDS_VERSION getter) that prices STOCK_A from a feed and not STOCK_B. */
+const STOCK_A = '0x1111111111111111111111111111111111111111', STOCK_B = '0x2222222222222222222222222222222222222222';
+function fakeLowCapFactory({ quoteFeedA = true } = {}) {
+  const f = new Interface(V2_FACTORY_ABI), enc = (name, v) => f.encodeFunctionResult(name, v);
+  return { call: async ({ data }) => {
+    const t = f.parseTransaction({ data });
+    switch (t.name) {
+      case 'STOCK_FEEDS_VERSION': throw Object.assign(new Error('execution reverted'), { code: 'CALL_EXCEPTION', data: '0x' });
+      case 'MODEL_VERSION': return enc(t.name, [24n]);
+      case 'approvedQuotes': return enc(t.name, [String(t.args[0]).toLowerCase() === USDC.toLowerCase() ? 3333333334n : 0n]);
+      case 'nativeVirtualQuote': return enc(t.name, [2n * 10n ** 18n]);
+      case 'launchFee': return enc(t.name, [4n * 10n ** 15n]);
+      case 'treasury': return enc(t.name, ['0x8bB68257d69c717779B7f5c52DfEDDDb4c31Fd01']);
+      case 'quoteFeeds': return enc(t.name, [String(t.args[0]).toLowerCase() === STOCK_A && quoteFeedA ? '0x3333333333333333333333333333333333333333' : '0x0000000000000000000000000000000000000000', 345600n, 8, 18]);
+      case 'quoteVirtual': return enc(t.name, [37n * 10n ** 18n]);
+      default: throw new Error(`unexpected ${t.name}`);
+    }
+  } };
+}
+const stockRows = [{ id: STOCK_A, address: STOCK_A, kind: 'xstock', symbol: 'AAPLon', name: 'Apple (Ondo)', decimals: 18, verified: true },
+  { id: STOCK_B, address: STOCK_B, kind: 'xstock', symbol: 'TSLAon', name: 'Tesla (Ondo)', decimals: 18, verified: true }];
+
+test('$3K stock pairs: a model-24 factory counts as feed-priced, and only the stocks it prices are offered', async () => {
+  const w = { net: both, provider: fakeLowCapFactory(), approvedQuotes: stockRows };
+  const out = await loadLowCapPairs(w);
+  assert.deepEqual(out.stocks.map(s => [s.symbol, s.v2Vq]), [['AAPLon', 37]], 'TSLAon has no feed on the $3K factory');
+  assert.equal(out.quotes[0].kind, 'usdc');
+  const none = await loadLowCapPairs({ net: both, provider: fakeLowCapFactory({ quoteFeedA: false }), approvedQuotes: stockRows });
+  assert.deepEqual(none.stocks, []);
+
+  const wallet = Object.create(TestnetWallet.prototype);
+  Object.assign(wallet, { config: { publicDexes: {} }, net: both, launchFee: 3n * 10n ** 15n, v2PairsFor: 8453, approvedQuotes: stockRows, lowcapPairs: out });
+  const low = wallet.pairOptions('lowcap');
+  assert.deepEqual(low.xstock.assets.map(a => [a.symbol, a.curve.v2vq, a.feeAmount]), [['AAPLon', 37, out.launchFee]]);
+});
+
+test('$3K stock list in the operator panel: the $3K factory\'s state, with batches for the stocks it does not price yet', async t => {
+  const real = globalThis.fetch; t.after(() => { globalThis.fetch = real; });
+  globalThis.fetch = async url => { assert.match(String(url), /stock-list\?network=base-mainnet$/); return new Response(JSON.stringify({ schema: STOCK_LIST_SCHEMA, network: 'base-mainnet', chainId: 8453, checkedAt: '2026-12-07T00:00:00Z', source: 'test',
+    stocks: [{ address: STOCK_A, symbol: 'AAPLon', name: 'Apple (Ondo)', decimals: 18, feed: '0x3333333333333333333333333333333333333333', maxAge: 345600 }, { address: STOCK_B, symbol: 'TSLAon', name: 'Tesla (Ondo)', decimals: 18, feed: '0x4444444444444444444444444444444444444444', maxAge: 345600 }] }), { status: 200 }); };
+  const state = await v2StockListState({ net: both, provider: fakeLowCapFactory() }, 'lowcap');
+  assert.equal(state.feeds, true, 'model 24 takes the stock list');
+  assert.equal(state.listed, 2); assert.equal(state.approved, 1);
+  const calls = state.groups.flat();
+  assert.equal(calls.length, 1); assert.equal(calls[0].to.toLowerCase(), lowcap.factory.toLowerCase(), 'the batch goes to the $3K factory');
+  assert.equal(calls[0].symbol, 'TSLAon');
 });

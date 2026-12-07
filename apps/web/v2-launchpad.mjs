@@ -143,7 +143,12 @@ export async function deployV2(w, body = {}) {
 }
 
 /** 1 when this V2 factory prices stocks at launch from their feeds, 0 for launchpads deployed before that. */
-async function stockFeedsVersion(factory) { try { return Number(await factory.STOCK_FEEDS_VERSION()); } catch { return 0; } }
+// The $3K launchpad (model 24, 7 December 2026) prices stocks from their feeds like the newer V2.3 factories, but has no
+// STOCK_FEEDS_VERSION getter: its model version says so instead.
+async function stockFeedsVersion(factory) {
+  try { return Number(await factory.STOCK_FEEDS_VERSION()); } catch { /* older factories and the $3K launchpad */ }
+  try { return Number(await factory.MODEL_VERSION()) === modelVersionOf('lowcap-hook') ? 1 : 0; } catch { return 0; }
+}
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
 /** Whether `asset` is a V2 pair on this factory: a fixed approval, or (newer factories) a feed-priced one. */
 export async function v2PairApproved(factory, asset) {
@@ -301,8 +306,8 @@ export async function loadV2Pairs(w) {
 }
 
 /**
- * The low-cap launchpad's pairs (7 December 2026): the native coin and, when its factory approves it, USDC. Stock pairs
- * launch from the $20K start for now. Null when the network has no low-cap launchpad or its factory cannot be read.
+ * The low-cap launchpad's pairs (7 December 2026): the native coin, USDC when its factory approves it, and each verified
+ * stock its factory prices from a feed. Null when the network has no low-cap launchpad or its factory cannot be read.
  */
 export async function loadLowCapPairs(w) {
   const d = v2LaunchDeployment(w.net, 'lowcap'); if (!d) return null;
@@ -313,7 +318,13 @@ export async function loadLowCapPairs(w) {
       quotes.push({ id: usdc, address: usdc, kind: 'usdc', symbol: w.net.payoutStable?.symbol ?? 'USDC', name: 'USD Coin', decimals, v2Vq: Number(formatUnits(await v2VirtualQuote(factory, usdc), decimals)) });
     }
     const [vq, fee] = await Promise.all([factory.nativeVirtualQuote(), factory.launchFee()]);
-    return { quotes, nativeVq: Number(formatUnits(vq, 18)), launchFee: formatUnits(fee, 18).replace(/\.0$/, '') };
+    // Stocks from the verified list that this factory prices from their feed (approved by the treasury Safe).
+    const stocks = [];
+    for (const s of (w.approvedQuotes ?? []).filter(a => a.kind === 'xstock' && a.verified)) {
+      try { if ((await factory.quoteFeeds(s.address)).feed === ZERO_ADDRESS) continue; stocks.push({ ...s, v2Vq: Number(formatUnits(await v2VirtualQuote(factory, s.address), s.decimals)) }); }
+      catch { /* not priced right now (market closed, feed paused): left out until it is */ }
+    }
+    return { quotes, stocks, nativeVq: Number(formatUnits(vq, 18)), launchFee: formatUnits(fee, 18).replace(/\.0$/, '') };
   } catch { return null; }
 }
 
@@ -349,8 +360,8 @@ export async function approveV2Stock(w, { asset } = {}) {
  * The verified stock list for this network (config/stocks/<network>.json) against the V2 launchpad: how many stocks are
  * listed, how many are approved, and the approval groups still to sign. Reads only.
  */
-export async function v2StockListState(w) {
-  const d = v2Deployment(w.net); if (!d?.factory) return null;
+export async function v2StockListState(w, tier = 'standard') {
+  const d = v2LaunchDeployment(w.net, tier); if (!d?.factory) return null;
   const response = await fetch(`/api/public/stock-list?network=${encodeURIComponent(w.net.key)}`);
   if (response.status === 404) return { listed: 0, approved: 0, groups: [], feeds: false };
   if (!response.ok) throw new Error('The stock list is unavailable right now.');
@@ -366,9 +377,9 @@ export async function v2StockListState(w) {
  * connected wallet (test networks) signs each call here; a Safe treasury gets one Transaction Builder file per group
  * of 25, to drag into Safe{Wallet}.
  */
-export async function approveV2StockList(w) {
+export async function approveV2StockList(w, { tier = 'standard' } = {}) {
   await w.checkNetwork();
-  const state = await v2StockListState(w);
+  const state = await v2StockListState(w, tier === 'lowcap' ? 'lowcap' : 'standard');
   if (!state?.listed) throw new Error(`There is no verified stock list for ${w.net.name} yet. Build it with scripts/stock-list.mjs. Nothing was submitted.`);
   if (!state.feeds) throw new Error('This V2 launchpad was deployed before stocks were priced at launch, so it cannot take the stock list. Nothing was submitted.');
   if (!state.groups.length) return { message: `All ${state.listed} listed stocks are already approved on ${w.net.name}.` };
@@ -378,7 +389,7 @@ export async function approveV2StockList(w) {
     for (const group of state.groups) for (const c of group) { await step(w, w.signer.sendTransaction({ to: c.to, data: c.data }), `Approve ${c.symbol} (${++n} of ${state.groups.flat().length}), priced at each launch by its feed…`); }
     return { message: `${n} stocks approved on ${w.net.name}.` };
   }
-  const batches = state.groups.map((group, i) => safeBatch({ keccak: keccakText, chainId: w.net.chainId, safe: state.treasury, name: `Elpida V2 stock approvals ${i + 1} of ${state.groups.length}`,
+  const batches = state.groups.map((group, i) => safeBatch({ keccak: keccakText, chainId: w.net.chainId, safe: state.treasury, name: `Elpida ${tier === 'lowcap' ? '$3K launchpad' : 'V2'} stock approvals ${i + 1} of ${state.groups.length}`,
     description: `Approve ${group.map(c => c.symbol).join(', ')} as V2 pairs, each priced at launch by its verified feed (config/stocks/${w.net.key}.json, checked ${state.checkedAt}).`, transactions: group }));
   return { safeBatches: batches, message: `${batches.length} Safe ${batches.length === 1 ? 'batch' : 'batches'} for ${state.groups.flat().length} stocks downloaded. Drag each into Safe{Wallet} → Transaction Builder, check it, then sign and execute.` };
 }
