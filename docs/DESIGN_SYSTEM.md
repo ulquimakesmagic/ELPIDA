@@ -72,6 +72,16 @@ Live updates: one Explore controller per visit; refreshes update cards in place 
 ### Odometer (`odometer.mjs`)
 `odometer(text, class)` renders one span per character plus a visually hidden copy for screen readers. `setOdometer(el, text, direction)`: when the value keeps its shape, changed digits roll up (rose) or down (fell) in 280ms; the value tints `--up` / `--down` for 1.2s and eases back. Unit changes (dollars ↔ pair asset) swap without rolling. Reduced motion keeps the tint, drops the roll.
 
+## Glass (7 Dec 2026)
+`apps/web/glass.css` is loaded last and only changes how surfaces are filled, edged and lit. It adds no layout, markup or behaviour, so every route and feature is unchanged. The page stays dark first (#08090B canvas, #ADFF45 accent) and the light theme has its own tokens.
+
+Three intensities, used by how much a surface floats:
+- **Subtle**: cards, token cards, stats, tiles, rows. Translucent fill, hairline edge, inner top highlight, soft shadow. No backdrop blur, because there can be dozens on a page.
+- **Elevated**: top bar, tab bar, toasts, cookie banner (14px blur, 10px on screens up to 780px), plus the dock, the trading panel (`.tk-trade`) and dropdowns (no blur, a firmer fill; a dropdown that overlaps text is opaque).
+- **Liquid**: dialogs (wallet, Terms). Brighter specular edge and sheen over a near-opaque fill. The scrim behind already blurs the page once, so the dialog adds no second blur.
+
+Rules: blur is 8 to 24px and only inside `@supports`; never nest blurs; never blur repeated surfaces; the canvas glow is a static fixed gradient; motion is 150, 220 or 300ms and is off for reduced motion; reduced transparency and more-contrast swap every translucent fill for a solid one. Interactions: token cards lift 2px with an accent edge, buttons press to 0.98, the bonding bar eases over 300ms, dialogs and toasts fade and rise. `tests/glass-css.test.mjs` enforces the blur range, `@supports` gating, the no-nested-blur set, fallbacks, motion timings, token parity between themes, contrast and that the file sets no layout properties.
+
 ## Motion
 Dock width 220ms; label fades 120ms; marquee about 40px per second. Cards enter with a 260ms fade-up, staggered 30ms (first 12); hover lifts cards 2px and scales images to 1.03; feed rows arrive in 300ms. `prefers-reduced-motion` turns off the dock transition, the marquee, rolls, lifts and slides, keeping opacity fades and colour flashes.
 
