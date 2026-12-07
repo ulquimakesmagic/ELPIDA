@@ -8,7 +8,7 @@
 import { Interface, getAddress } from 'ethers';
 import { scannerFeed, scannerToken } from './scanner-feed.mjs';
 import { PUBLIC_ABIS } from '../../packages/core/public-abi.mjs';
-import { V23_FEE_SPLIT } from '../../packages/core/v2-economics.mjs';
+import { V23_FEE_SPLIT, v2LaunchTiers } from '../../packages/core/v2-economics.mjs';
 
 export const API_V1_VERSION = 1;
 /** Requests a client may make per minute; beyond it the API answers 429 with Retry-After. */
@@ -50,6 +50,15 @@ export function publicApiV1(ctx) {
     return Object.fromEntries(Object.entries(pick).filter(([, a]) => typeof a === 'string' && ADDRESS.test(a)).map(([k, a]) => [k, getAddress(a)]));
   };
   const v23 = net => (net.v2?.shared?.model ?? '') === 'v2.3-hook';
+  // Every launchpad on the chain (7 December 2026): the $3K start one has its own factory, hook and router, so an
+  // indexer that only watched `contracts.factory` would miss its launches. `contracts` stays the $20K one, unchanged.
+  const launchpadsOf = net => {
+    let tiers = []; try { tiers = v2LaunchTiers(net); } catch { return []; }
+    const addr = a => (typeof a === 'string' && ADDRESS.test(a) ? getAddress(a) : null);
+    return tiers.map(t => ({ id: t.id === 'lowcap' ? 'lowcap' : 'standard', startMarketCapUsd: t.startUsd, graduationMarketCapUsd: t.graduationUsd, launchFeeUsd: t.launchFeeUsd,
+      factory: addr(t.deployment?.factory), hook: addr(t.deployment?.hook), router: addr(t.deployment?.router), traderAirdrop: addr(t.deployment?.usdcAirdrop), startBlock: t.deployment?.block ?? null }))
+      .filter(l => l.factory);
+  };
 
   return async function handle(req, res, url, send) {
     if (url.pathname !== '/api/v1' && !url.pathname.startsWith('/api/v1/')) return false;
@@ -64,7 +73,7 @@ export function publicApiV1(ctx) {
     if (path === '/api/v1') { send(200, { version: API_V1_VERSION, launchpad: 'Elpida', site: origin, docs: `${origin}/#/docs/developers`, rateLimitPerMinute: API_V1_PER_MINUTE, endpoints: ENDPOINTS.map(([route, description]) => ({ route, description })) }); return true; }
     if (path === '/api/v1/chains') {
       res.setHeader('Cache-Control', 'public, max-age=300');
-      send(200, { version: API_V1_VERSION, chains: mainnets().map(net => ({ chainId: net.chainId, chain: net.key, name: net.name, explorer: net.explorer ?? null, nativeSymbol: net.nativeCurrency?.symbol ?? null, payoutToken: net.payoutStable?.symbol ?? 'USDC', contracts: contractsOf(net), feeSplitBps: v23(net) ? { traders: V23_FEE_SPLIT.traderAirdrop, creator: V23_FEE_SPLIT.creator, elpida: V23_FEE_SPLIT.treasury } : null })) });
+      send(200, { version: API_V1_VERSION, chains: mainnets().map(net => ({ chainId: net.chainId, chain: net.key, name: net.name, explorer: net.explorer ?? null, nativeSymbol: net.nativeCurrency?.symbol ?? null, payoutToken: net.payoutStable?.symbol ?? 'USDC', contracts: contractsOf(net), launchpads: launchpadsOf(net), feeSplitBps: v23(net) ? { traders: V23_FEE_SPLIT.traderAirdrop, creator: V23_FEE_SPLIT.creator, elpida: V23_FEE_SPLIT.treasury } : null })) });
       return true;
     }
     if (path === '/api/v1/abi') { res.setHeader('Cache-Control', 'public, max-age=3600'); send(200, { version: API_V1_VERSION, abis }); return true; }
