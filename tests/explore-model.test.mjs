@@ -12,7 +12,7 @@ test('24h activity per token: volume, counts and the latest trade and buy, on EV
     const db = new DatabaseSync(':memory:');
     db.exec(`CREATE TABLE trades(${column} TEXT, timestamp INTEGER, data TEXT)`);
     const insert = db.prepare('INSERT INTO trades VALUES(?,?,?)');
-    for (const [token, timestamp, side, quoteAmount] of [['a', now - 90000, 'buy', '5'], ['a', now - 600, 'buy', '0.5'], ['a', now - 60, 'sell', '0.25'], ['b', now - 100000, 'buy', '1']]) insert.run(token, timestamp, JSON.stringify({ side, quoteAmount, timestamp }));
+    for (const [token, timestamp, side, quoteAmount] of [['a', now - 90000, 'buy', '5'], ['a', now - 600, 'buy', '0.5'], ['a', now - 60, 'sell', '0.25'], ['b', now - 100000, 'buy', '1'], ['a', now + 3, 'buy', '100']]) insert.run(token, timestamp, JSON.stringify({ side, quoteAmount, timestamp }));
     const activity = indexedActivity(db, now);
     assert.deepEqual(activityOf(activity, 'a'), { volume24h: 0.75, trades24h: 2, buys24h: 1, sells24h: 1, lastTradeAt: now - 60, lastBuyAt: now - 600 });
     // Traded before the window: no 24h volume, but the last trade and buy times remain.

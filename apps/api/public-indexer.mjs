@@ -159,9 +159,9 @@ export class PublicIndexer {
   providerFor(key){return this.entries.get(key)?.provider??null;}
   /** `factory`: one launchpad's index (the keeper runs one worker per launchpad); without it, the first validated V2. */
   v2Index(key,factory=null){const e=this.all(key).find(x=>x.v2&&x.validated&&(!factory||deploymentOf(x).factory.toLowerCase()===String(factory).toLowerCase()));return e?.index??null;}
-  status(key){const e=this.entries.get(key);return e?{...e.index.status(),error:e.error,errorCode:e.errorCode??null,rpc:rpcHost(this.rpcs?.get(key)),lastSuccess:e.lastSuccess,enabled:true,
+  status(key){const e=this.entries.get(key);return e?{...e.index.status(),error:e.error,errorCode:e.errorCode??null,rpc:rpcHost(this.rpcs?.get(key)),lastSuccess:e.lastSuccess,...indexFreshness(e),enabled:true,
     // Earlier launchpads on the same network have their own index; a stuck one must be visible too.
-    legacy:(this.legacy?.get(key)??[]).map(l=>{const s=l.index.status();return {factory:deploymentOf(l).factory,model:deploymentOf(l).model??null,indexedBlock:s.indexedBlock,lag:s.lag,error:l.error??null,errorCode:l.errorCode??null,lastSuccess:l.lastSuccess??null};})}: {enabled:false,network:key,reason:'No public factory is configured for this network.'};}
+    legacy:(this.legacy?.get(key)??[]).map(l=>{const s=l.index.status();return {factory:deploymentOf(l).factory,model:deploymentOf(l).model??null,indexedBlock:s.indexedBlock,lag:s.lag,error:l.error??null,errorCode:l.errorCode??null,lastSuccess:l.lastSuccess??null,...indexFreshness(l)};})}: {enabled:false,network:key,reason:'No public factory is configured for this network.'};}
   quotes(key){const e=this.entries.get(key);if(!e)return null;const status=e.index.status();if(!e.validated||status.indexedBlock==null)return null;const factory=deploymentOf(e).factory;return {factory,chainId:e.net.chainId,indexedBlock:status.indexedBlock,assets:e.index.db.prepare("SELECT data FROM events WHERE json_extract(data,'$.name')='QuoteApproved' ORDER BY height,idx").all().map(r=>JSON.parse(r.data)).filter(r=>r.kind==='factory'&&r.address.toLowerCase()===factory.toLowerCase()).map(r=>r.args[0])};}
   /** Tokens from every deployment on the network. `extra(entry, token)` adds per-deployment fields. */
   /** The listing row for a single token; `listings(key)` exists for the market list, not for one page. */
@@ -170,17 +170,30 @@ export class PublicIndexer {
     const d=deploymentOf(e),s=e.index.snapshot(t.address)??{};
     return this.decorate(key,{...t,...s,metadata:publicMetadata(e,t),metadataStatus:t.metadataURI?'published':e.metadata.has(t.address)?'creator-signed':'browser-only',balance:'0',url:e.net.explorer+'/token/'+t.address,network:key,factory:d.factory,deploymentModel:d.model,...(e.v2?{launchpad:d.launchpad,router:d.router,feeSplit:d.split??null}:{}),legacyDeployment:!!e.legacy,...(extra?.(e,t)??{})});
   }
-  listings(key,extra){return this.all(key).flatMap(e=>{const d=deploymentOf(e);return e.index.listings().map(t=>this.decorate(key,{...t,metadata:publicMetadata(e,t),metadataStatus:t.metadataURI?'published':e.metadata.has(t.address)?'creator-signed':'browser-only',balance:'0',url:e.net.explorer+'/token/'+t.address,network:key,factory:d.factory,deploymentModel:d.model,...(e.v2?{launchpad:d.launchpad,router:d.router,feeSplit:d.split??null}:{}),legacyDeployment:!!e.legacy,...(extra?.(e,t)??{})}));});}
+  listings(key,extra){return this.all(key).flatMap(e=>{const d=deploymentOf(e),freshness=indexFreshness(e);return e.index.listings().map(t=>this.decorate(key,{...t,...freshness,metadata:publicMetadata(e,t),metadataStatus:t.metadataURI?'published':e.metadata.has(t.address)?'creator-signed':'browser-only',balance:'0',url:e.net.explorer+'/token/'+t.address,network:key,factory:d.factory,deploymentModel:d.model,...(e.v2?{launchpad:d.launchpad,router:d.router,feeSplit:d.split??null}:{}),legacyDeployment:!!e.legacy,...(extra?.(e,t)??{})}));});}
   // No post-launch metadata path: details are published only in the launch transaction. Details a creator signed
   // before this rule (22-23 Oct 2026 testnet) are still loaded from metadata.json and shown as before.
   /** Latest trades on every indexed network, each with the token's public name, symbol and image. */
   /** A wallet's balances on one network, across every deployment indexed there. Skips entries that are not validated. */
   balancesOf(key,owner){return this.all(key).filter(e=>e.validated&&!e.error).flatMap(e=>e.index.balancesOf(owner).map(b=>({...b,network:key})));}
   recentTrades(limit=20){const out=[];for(const key of this.entries.keys()){const tokens=new Map(this.listings(key).map(t=>[t.address.toLowerCase(),t]));for(const e of this.all(key))for(const trade of e.index.recentTrades(limit)){const t=tokens.get(String(trade.token).toLowerCase());if(t)out.push(recentTrade(key,t,trade));}}return out.sort((a,b)=>b.timestamp-a.timestamp).slice(0,limit);}
-  /** How fresh the index answering for `address` is (audit BE-06): stale after three minutes without a successful sync. */
-  freshness(key,address){const e=this.entryFor(key,address);if(!e)return null;const at=e.lastSuccess?Date.parse(e.lastSuccess):NaN;return {indexedAt:e.lastSuccess??null,stale:!Number.isFinite(at)||Date.now()-at>180_000};}
+  /** Freshness of the indexed chain data, including when the RPC keeps returning an old head. */
+  freshness(key,address){
+    const e=this.entryFor(key,address);
+    return e ? indexFreshness(e) : null;
+  }
   detail(key,address,kind,interval=60,limit=100){const e=this.entryFor(key,address),token=this.listing(key,address);if(!token)return null;return kind==='trades'?e.index.trades(address,limit):kind==='candles'?e.index.candles(address,interval,limit):kind==='holders'?e.index.holders(address):token;}
   async close(){this.stopping=true;clearInterval(this.timer);while(this.running)await new Promise(r=>setTimeout(r,100));const providers=new Set();for(const e of [...this.entries.keys()].flatMap(key=>this.all(key))){await e.index.close();providers.add(e.provider);}for(const p of providers)p.destroy();}
+}
+
+function indexFreshness(entry) {
+  const lastSuccess = Date.parse(entry.lastSuccess ?? '');
+  const timestamp = entry.index.tip?.()?.timestamp;
+  const indexedThrough = Number.isFinite(timestamp) ? new Date(timestamp * 1000).toISOString() : null;
+  const now = Date.now(), maxAge = 180_000;
+  const stale = Boolean(entry.error) || !Number.isFinite(lastSuccess) || now - lastSuccess > maxAge
+    || !indexedThrough || now - timestamp * 1000 > maxAge;
+  return { indexedAt: entry.lastSuccess ?? null, indexedThrough, stale };
 }
 
 const deploymentOf=e=>e.deployment??e.net.shared;

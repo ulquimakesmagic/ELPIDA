@@ -217,6 +217,9 @@ export class EvmIndexer {
       if(e?.name==='Graduated' && !addressMap.has(e.args.pool.toLowerCase())) {addressMap.set(e.args.pool.toLowerCase(),{r:info.r,kind:this.contracts.dexPool?'dexPool':'pool'});newPools.push(e.args.pool);}
     }
     if(newPools.length) logs.push(...await this.provider.getLogs({address:newPools,fromBlock:height,toBlock:height}));
+    if ([...launches, ...logs].some(log => log.blockHash && log.blockHash !== block.hash)) {
+      throw new Error('Event block changed during indexing; retry.');
+    }
     // Creator transparency: the atomic first buy is the curve's Bought event inside the launch transaction.
     for(const r of fresh){
       const first=logs.filter(l=>l.address.toLowerCase()===r.curve&&l.transactionHash===r.hash).map(l=>this.parse('curve',l)).find(e=>e?.name==='Bought');

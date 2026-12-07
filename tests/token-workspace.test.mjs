@@ -23,7 +23,11 @@ const value = (panel, label) => panel.querySelectorAll('.tk-market-cell')
 test('market window data uses indexed totals and retains the selected window through a refresh', async t => {
   const dom = installFakeDom();
   t.after(() => dom.body.replaceChildren());
-  const { panel, setActivity, setHolders } = tokenMarket(token, 'ETH');
+  const { panel, setActivity, setHolders } = tokenMarket({ ...token, circulatingSupply: '2000000', stale: true }, 'ETH');
+  const metrics = panel.querySelector('.tk-market-key-values').querySelectorAll('.tk-market-tile');
+  assert.equal(metrics[1].textContent, 'FDV$10B');
+  assert.equal(metrics[2].textContent, 'Float cap$20M');
+  assert.match(panel.textContent, /Indexed market data is delayed/);
   assert.equal(panel.dataset.period, '24h');
   assert.equal(value(panel, 'Volume'), '$14K');
   assert.equal(value(panel, 'Traders'), '—');

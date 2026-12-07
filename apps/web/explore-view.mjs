@@ -37,7 +37,8 @@ function tickTimes(root) { for (const node of root.querySelectorAll('time[data-a
 
 /* ---------- Small pieces ---------- */
 function pairStack(token, nativeSymbol, networkName) {
-  return h('span.pair-stack', { title: `${token.quoteSymbol ?? nativeSymbol} pair on ${networkName}` }, pairAssetIcon(token, nativeSymbol), chainIcon(token.network ?? 'local'));
+  const label = `${token.quoteSymbol ?? nativeSymbol} pair on ${networkName}`;
+  return h('span.pair-stack', { role: 'img', 'aria-label': label, title: label }, pairAssetIcon(token, nativeSymbol), chainIcon(token.network ?? 'local'));
 }
 function changePill(token) {
   const change = token.priceChange24h;
@@ -107,9 +108,9 @@ function listCard(token, ctx) {
     h('div.lc-media', avatar(token, 'lc-avatar'), isNew ? h('span.new-chip', 'New') : null, kothBadge(token, ctx.king?.())),
     h('div.lc-body',
       h('div.lc-top', h('h3.lc-name', h('a.lc-link', { href }, name)), icon('arrow-up-right', 'icon-sm lc-go')),
-      h('div.lc-meta', h('span.lc-ticker', `$${symbol}`), h('span.sep', { 'aria-hidden': 'true' }, '·'), pairStack(token, ctx.nativeSymbol(token), ctx.networkName(token)), token.created ? [h('span.sep', { 'aria-hidden': 'true' }, '·'), timeNode('time.lc-age', Math.floor(token.created / 1000), 'age')] : null, devBadge(token), burnBadge(token)),
+      h('div.lc-meta', h('span.lc-pair', h('span.lc-ticker', `$${symbol}`), pairStack(token, ctx.nativeSymbol(token), ctx.networkName(token))), token.created ? [h('span.sep', { 'aria-hidden': 'true' }, '·'), timeNode('time.lc-age', Math.floor(token.created / 1000), 'age')] : null, devBadge(token), burnBadge(token)),
       h('div.lc-figures',
-        h('div', h('span.lc-label', 'Market cap'), h('span.lc-cap-row', cap, change)),
+        h('div', h('span.lc-label', { title: 'Price × current total supply (FDV)' }, 'Market cap'), h('span.lc-cap-row', cap, change)),
         h('div.lc-right', h('span.lc-label', '24h volume'), volume)),
       curveLine(token)),
     h('div.lc-foot', bought, h('button.lc-copy', { type: 'button', 'aria-label': `Copy token address ${token.address}`, on: { click: () => copy(token.address) } }, h('span.mono', short(token.address)), icon('copy', 'icon-xs'))));
@@ -146,7 +147,7 @@ function trendCard(token, rank, ctx) {
       h('div.tc-heading', rankChip, h('h3.tc-name', h('a.tc-link', { href }, name)), pill),
       h('span.tc-ticker', `$${symbol}`, pairStack(token, ctx.nativeSymbol(token), ctx.networkName(token)), kothBadge(token, ctx.king?.())),
       curveLine(token)),
-    h('div.tc-stats', h('div', h('span.label-xs', 'Market cap'), cap), h('div', h('span.label-xs', '24h volume'), volume)),
+    h('div.tc-stats', h('div', h('span.label-xs', { title: 'Price × current total supply (FDV)' }, 'Market cap'), cap), h('div', h('span.label-xs', '24h volume'), volume)),
     h('div.tc-foot', h('span.mono.tc-address', short(token.address)), token.created ? timeNode('time.mono.tc-age', Math.floor(token.created / 1000), 'age-long') : null)));
   card._sig = staticSignature(token);
   card._raw = f;

@@ -62,3 +62,15 @@ test('public EVM indexers read the newest block, and a replaced head block takes
  await head.sync();
  assert.deepEqual(head.trades(token).map(r => r.quoteAmount).sort(), ['0.01', '0.03'], 'the replaced block\'s trade is gone and the new one is in');
 });
+
+test('a legacy EVM scan rejects events from a replaced block before it can write a snapshot', async () => {
+ const index = Object.create(EvmIndexer.prototype);
+ const factory = '0x0000000000000000000000000000000000000001';
+ index.factory = factory;
+ index.contracts = {};
+ index.provider = { getLogs: async () => [{ address: factory, blockHash: '0xold' }] };
+ index.tip = () => null;
+ index.tokens = () => [];
+ index.parse = () => null;
+ await assert.rejects(index.scanBlock(20, { block: { hash: '0xnew' } }), /Event block changed/);
+});

@@ -58,9 +58,9 @@ export function formatPrice(value, prefix = '$') {
 export function pricing(token) {
   const supply = Number(token.supply), sold = Number(token.sold), reserve = Number(token.reserve);
   const price = Number(token.spotPrice ?? (supply - sold > 0 ? reserve / (supply - sold) : 0));
-  // The full 1B supply is minted at launch (into the curve), so circulating supply is the total supply
-  // and market cap equals FDV: price × 1B. Tokens still in the curve or pool are part of that supply.
-  return { price, fdv: price * supply, marketCap: price * supply, circulating: supply, supply };
+  // Elpida's headline cap uses the current total supply, including inventory in the curve or pool.
+  const circulating = Number(token.circulatingSupply ?? NaN);
+  return { price, fdv: price * supply, marketCap: price * supply, circulating, supply };
 }
 /** The dollar rate to display (see `freshUsd`: a missed price refresh does not blank every dollar value). */
 export function usdRate(token) { return freshUsd(token, nowSeconds()); }
