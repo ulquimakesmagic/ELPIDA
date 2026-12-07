@@ -412,7 +412,7 @@ export function renderLaunch(ctx) {
       asset.wsol ? callout('', 'info', 'You pay and receive plain SOL. Elpida wraps it for each trade and unwraps what is left in the same transaction.') : null) : null;
     const mainnetPairCopy = stockPairIssue ? 'Native or USDC pairs. ' : 'Native, USDC or approved stock pairs. ';
     const explorerCopy = !net()?.mainnet ? 'Not audited; test networks only.' : net().explorerSourceVerified === false ? '' : 'Contracts verified on the block explorer.';
-    const traderPayoutCopy = net()?.key === 'elysium-mainnet' && !v2Deployment(net())?.usdcAirdrop
+    const traderPayoutCopy = net()?.mainnet && !launchDeployment()?.usdcAirdrop // the $3K launchpad has no USDC airdrop distributor yet (7 Dec 2026)
       ? 'Trading fees accrue 50% for trader rewards, 30% for you, and 20% for Elpida. Trader payouts are pending. '
       : 'Every fee is shared: 50% to traders as a monthly airdrop in USDC, 30% to you, 20% to Elpida. ';
     return { body: [

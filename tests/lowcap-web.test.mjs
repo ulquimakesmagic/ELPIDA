@@ -97,6 +97,7 @@ test('the launch form: a toggle, per-tier summary, fee and body', () => {
   assert.match(flow, /tierFeeUsd\(\) === 0 \? null : field\(\{label:'Pay launch fee with'/, 'fee off: no fee-currency choice');
   assert.doesNotMatch(flow, /Launch fee · \$10/, 'the fee label follows the tier');
   assert.doesNotMatch(flow, /1\.25e9 \* net/, 'the estimate uses the tier\'s virtual token');
+  assert.match(flow, /traderPayoutCopy = net\(\)\?\.mainnet && !launchDeployment\(\)\?\.usdcAirdrop/, 'no USDC payout promise without a USDC distributor');
   assert.match(v2, /v2LaunchDeployment\(w\.net, tier\)/);
   assert.match(v2, /modelVersionOf\(d\.model\)/);
   assert.doesNotMatch(v2, /MODEL_VERSION\(\)\) !== 20/);
@@ -104,4 +105,15 @@ test('the launch form: a toggle, per-tier summary, fee and body', () => {
 
 test('V2 constants are untouched by the $3K tier', () => {
   assert.equal(V2.startFdvUsdE6, 20_000_000_000n); assert.equal(V2.graduationFdvUsdE6, 100_000_000_000n);
+});
+
+test('Base mainnet (7 December 2026): the deployed $3K launchpad is offered beside V2.3; the other chains are unchanged', async () => {
+  const { loadEvmNetworks } = await import('../apps/api/evm-networks.mjs');
+  const { networks } = loadEvmNetworks({ env: { ELPIDA_MODE: 'mainnet' } });
+  const base = networks.find(n => n.key === 'base-mainnet');
+  assert.equal(base.v2.lowcap.factory, '0x694631dE465d25A8e7934A030529Dd66f90E5B60');
+  assert.equal(base.v2.lowcap.hook, '0x9b8302870aa075f8Fd1196784859ADc12F1E68Cc');
+  assert.deepEqual(v2LaunchTiers(base).map(t => [t.id, t.label, t.graduationLabel, t.launchFeeUsd]), [['lowcap', '$3K', '$30K', 10], ['standard', '$20K', '$100K', 10]]);
+  assert.equal(base.v2.lowcap.usdcAirdrop, undefined, 'no USDC airdrop distributor on the $3K launchpad yet');
+  for (const n of networks.filter(n => n.key !== 'base-mainnet')) assert.equal(n.v2?.lowcap, undefined, n.key);
 });
