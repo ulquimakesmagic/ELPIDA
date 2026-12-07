@@ -82,10 +82,13 @@ export async function checks({ provider, plan, record }) {
 }
 
 /** Deploys and reads every constructor argument back. Returns { address, hash, block, readBack }. */
-export async function deployUsdcAirdrop({ signer, plan, record, art = usdcArtifact(), confirmations = plan.confirmations ?? 2 }) {
+/** `onSent({ address, hash })`: called as soon as the deploy transaction is sent, before any wait or read-back. */
+export async function deployUsdcAirdrop({ signer, plan, record, art = usdcArtifact(), confirmations = plan.confirmations ?? 2, onSent = () => {} }) {
   const dex = payoutDexFor(plan), provider = signer.provider, source = new Contract(record.contracts.airdrop, SOURCE, provider);
   const args = [plan.keeper, await source.period(), await source.genesis(), 'trader-airdrop', plan.usdc, dex.router, dex.weth, record.contracts.airdrop, dex.routerVersion === 1];
-  const c = await new ContractFactory(art.abi, art.bytecode, signer).deploy(...args), tx = c.deploymentTransaction(), receipt = await tx.wait(confirmations);
+  const c = await new ContractFactory(art.abi, art.bytecode, signer).deploy(...args), tx = c.deploymentTransaction();
+  await onSent({ address: await c.getAddress(), hash: tx.hash });
+  const receipt = await tx.wait(confirmations);
   const d = new Contract(await c.getAddress(), art.abi, provider);
   const readBack = [
     ['operator', (await d.operator()).toLowerCase() === plan.keeper.toLowerCase()],
@@ -169,7 +172,23 @@ async function main() {
   const signer = new Wallet(key, provider);
   console.log(`deployer ${signer.address}, balance ${formatEther(await provider.getBalance(signer.address))}`);
   if ((await askTyped('Type DEPLOY to deploy on mainnet: ')).trim() !== 'DEPLOY') throw new Error('Cancelled. Nothing was deployed.');
-  const dep = await deployUsdcAirdrop({ signer, plan, record });
+  // 7 December 2026: on BNB the deploy went through but the public RPC then refused a read, and the script stopped
+  // before saving anything. The address and transaction are now recorded the moment the deploy is sent.
+  let sent = null;
+  const onSent = ({ address, hash }) => {
+    sent = { address, hash };
+    const early = JSON.parse(readFileSync(recordPath, 'utf8'));
+    early.contracts.usdcAirdrop = address; early.txs.usdcAirdrop = { hash };
+    early.usdcAirdrop = { deployedAt: new Date().toISOString(), deployer: signer.address, readBack: 'pending' };
+    saveJson(recordPath, early);
+    console.log(`sent: ${address} (transaction ${hash}), recorded as pending in deployments/${plan.key}.json`);
+  };
+  let dep;
+  try { dep = await deployUsdcAirdrop({ signer, plan, record, onSent }); }
+  catch (e) {
+    if (sent) throw new Error(`${e.message}\nThe deploy transaction was sent: ${sent.address} (${sent.hash}). It is recorded as pending; do not deploy again. Tell Claude, who will read it back from the chain.`);
+    throw e;
+  }
   print(dep.readBack);
   const fresh = JSON.parse(readFileSync(recordPath, 'utf8'));
   fresh.contracts.usdcAirdrop = dep.address; fresh.txs.usdcAirdrop = { hash: dep.hash, block: dep.block };
