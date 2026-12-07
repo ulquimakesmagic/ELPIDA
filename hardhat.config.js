@@ -1,4 +1,17 @@
+// Chains Hardhat does not know (7 December 2026): without a hardfork history a fork of them refuses every contract call
+// ("No known hardfork for execution on historical block"), so the USDC distributor's fork rehearsal
+// (scripts/v2-usdc-airdrop.mjs rehearse) failed on BNB and Robinhood. Elpida's contracts target cancun, which these
+// chains run, so a fork executes every historical block with cancun rules. Only `hardhat node --fork` of these chain ids
+// uses this; the local test networks below are unchanged.
+const cancunFork = name => ({ name, chainType: 'generic', hardforkHistory: { cancun: { blockNumber: 0 } } });
+
 export default {
+  chainDescriptors: {
+    56: cancunFork('BNB Chain'),
+    999: cancunFork('HyperEVM'),
+    4663: cancunFork('Robinhood Chain'),
+    99901: cancunFork('Elysium'),
+  },
   networks: {
     localTest: {
       type: 'edr-simulated',
