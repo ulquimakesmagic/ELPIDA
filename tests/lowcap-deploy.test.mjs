@@ -83,7 +83,12 @@ test('a deployment is refused without an approval for exactly this plan, and a c
   // Nothing is approved until Malik merges an approval: Base, then BNB, Robinhood, HyperEVM, Elysium and Ethereum
   // (7 December 2026). Every committed low-cap approval names the exact plan file in the repository.
   const approvals = readdirSync(new URL('../deployments/approvals/', import.meta.url));
-  assert.deepEqual(approvals.filter(f => f.includes('lowcap')).map(f => f.split('-mainnet-')[0]).sort(), ['base', 'bnb', 'elysium', 'ethereum', 'hyperevm', 'robinhood']);
+  assert.deepEqual(approvals.filter(f => /-mainnet-lowcap-[0-9a-f]{16}\.json$/.test(f)).map(f => f.split('-mainnet-')[0]).sort(), ['base', 'bnb', 'elysium', 'ethereum', 'hyperevm', 'robinhood']);
+  // The USDC trader-airdrop distributor for each $3K launchpad (approved in chat, 7 December 2026); deployed only after a fork rehearsal.
+  for (const chain of ['base', 'bnb', 'robinhood', 'hyperevm', 'elysium', 'ethereum']) {
+    const a = JSON.parse(readFileSync(new URL(`../deployments/approvals/${chain}-mainnet-lowcap-usdc-airdrop.json`, import.meta.url), 'utf8'));
+    assert.deepEqual([a.contract, a.purpose, a.launchpad, a.approvedBy], ['ElpidaV2UsdcDistributor', 'trader-airdrop', `${chain}-mainnet-lowcap`, 'Malik'], chain);
+  }
   for (const chain of ['base', 'bnb', 'robinhood', 'hyperevm', 'elysium', 'ethereum']) {
     const { plan, hash } = readPlan(new URL(`${chain}-mainnet-lowcap.json`, plansDir).pathname);
     assert.equal(approvalFor(plan.key, hash).planSha256, hash, `the ${chain} approval names the committed plan`);
