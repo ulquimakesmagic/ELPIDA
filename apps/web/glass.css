@@ -1,26 +1,12 @@
-/* Glass surface system (7 December 2026). Loaded last, after theme.css and every page stylesheet, so it only changes how
-   surfaces are filled, edged and lit: no layout, no markup, no behaviour. docs/DESIGN_SYSTEM.md ("Glass") has the rules.
-
-   Three intensities, matched to how much a surface floats:
-   - Subtle: cards, stats, tiles, secondary containers. A translucent fill, a hairline, an inner top highlight and a soft
-     shadow. NO backdrop blur: there can be dozens of them on a page and they sit over a flat canvas.
-   - Elevated: the top bar, the tab bar, toasts, the cookie banner, the dock, the trading panel, dropdowns. The top bar, tab
-     bar, toasts and cookie banner add a 14px blur; the dock and dropdowns do not (see the notes below), and a dropdown
-     that overlaps page text is fully opaque.
-   - Liquid: modals (the wallet dialog, the Terms dialog). A brighter specular edge and a sheen over a near-opaque fill; the
-     page behind is already blurred by the dialog's backdrop, so the dialog adds no second blur.
-   Rules that keep it fast and readable: never nest blurs; blur only on surfaces that float over scrolling content; the
-   canvas behind is a static gradient (no animation); everything falls back to a solid fill without backdrop-filter, under
-   "reduce transparency" or "more contrast", and the blur is lighter on small screens. Motion is 150 to 300ms and switches
-   off for "reduce motion". The CSP forbids inline styles, so all of this is in this file. */
-
+/* Glass surface system. Loaded after the page styles to apply the same surfaces across routes.
+   Subtle glass groups supporting content, elevated surfaces frame controls, and liquid glass
+   distinguishes floating dialogs. Backdrop filtering is limited to desktop chrome and dialogs. */
 :root, [data-theme="dark"] {
-  --glass-blur-elevated: 14px;
-  --glass-sat: 1.25;
-  --glass-fill-subtle: rgba(21, 22, 25, .6);
-  --glass-fill-elevated: rgba(27, 28, 32, .8);
-  --glass-fill-liquid: rgba(30, 31, 36, .9);
-  --glass-solid: #17181b;
+  --glass-blur-elevated: 12px;
+  --glass-fill-subtle: rgba(19, 21, 23, .89);
+  --glass-fill-elevated: rgba(27, 31, 31, .91);
+  --glass-fill-liquid: rgba(26, 30, 30, .94);
+  --glass-solid: #171a1b;
   --glass-edge: rgba(255, 255, 255, .11);
   --glass-edge-hi: rgba(255, 255, 255, .2);
   --glass-sheen: rgba(255, 255, 255, .07);
@@ -28,9 +14,9 @@
   --glass-shadow-subtle: 0 10px 26px -14px rgba(0, 0, 0, .75);
   --glass-shadow-elevated: 0 16px 44px -12px rgba(0, 0, 0, .7), 0 2px 6px rgba(0, 0, 0, .35);
   --glass-shadow-liquid: 0 30px 80px -18px rgba(0, 0, 0, .8), 0 4px 14px rgba(0, 0, 0, .4);
-  --glass-input: rgba(4, 5, 7, .5);
-  --glass-ambient-a: rgba(173, 255, 69, .075);
-  --glass-ambient-b: rgba(173, 255, 69, .035);
+  --glass-input: #101214;
+  --glass-ambient-a: #172016;
+  --glass-ambient-b: #1a1d22;
   --t-fast: 150ms; --t-base: 220ms; --t-slow: 300ms;
   --ease-glass: cubic-bezier(.2, .7, .2, 1);
 }
@@ -46,35 +32,53 @@
   --glass-shadow-subtle: 0 10px 26px -16px rgba(30, 44, 18, .28);
   --glass-shadow-elevated: 0 16px 44px -14px rgba(30, 44, 18, .3), 0 2px 6px rgba(30, 44, 18, .1);
   --glass-shadow-liquid: 0 30px 80px -20px rgba(30, 44, 18, .34), 0 4px 14px rgba(30, 44, 18, .12);
-  --glass-input: rgba(255, 255, 255, .8);
-  --glass-ambient-a: rgba(111, 190, 20, .08);
-  --glass-ambient-b: rgba(111, 190, 20, .035);
+  --glass-input: #fdfdff;
+  --glass-ambient-a: #e6ebf7;
+  --glass-ambient-b: #ebedf4;
 }
-@media (max-width: 780px) { :root { --glass-blur-elevated: 10px; } }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  :root, [data-theme="light"] { --glass-fill-subtle: var(--glass-solid); --glass-fill-elevated: var(--glass-solid); --glass-fill-liquid: var(--glass-solid); --glass-blur-elevated: 0px; }
+  :root, [data-theme] {
+    --glass-fill-subtle: var(--glass-solid);
+    --glass-fill-elevated: var(--glass-solid);
+    --glass-fill-liquid: var(--glass-solid);
+    --glass-ambient-a: transparent;
+    --glass-ambient-b: transparent;
+  }
 }
 
-/* The canvas the glass sits on: two soft accent glows, fixed and static. */
-body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
-  background: radial-gradient(70vw 46vh at 88% -8%, var(--glass-ambient-a), transparent 70%), radial-gradient(60vw 50vh at -6% 108%, var(--glass-ambient-b), transparent 70%); }
+/* Stationary lighting over Elpida's existing canvas. */
+body {
+  background: radial-gradient(ellipse 680px 390px at 76% 0%, var(--glass-ambient-a), transparent),
+    radial-gradient(ellipse 540px 440px at 9% 5%, var(--glass-ambient-b), transparent), var(--bg);
+}
 
 /* ---------- Subtle glass ---------- */
 .card, .panel, .preview-card, .summary-card, .review-block, .connection, .treasury, .activity, .stats,
-.token-card, .tk-card, .tk-stat, .tk-tile, .token-terminal-bar {
+.token-card, .trend-card:not(.trend-skeleton), .list-card, .tk-card, .tk-stat, .tk-tile,
+.token-terminal-bar, .lk-stepper, .analytics-metrics, .analytics-metric.tile:not([data-hl="true"]) {
   background: linear-gradient(150deg, var(--glass-sheen), transparent 52%), var(--glass-fill-subtle);
   border-color: var(--glass-edge);
   box-shadow: inset 0 1px 0 var(--glass-sheen), var(--glass-shadow-subtle);
 }
-.choice, .copy, .callout { background-color: var(--glass-fill-subtle); border-color: var(--glass-edge); }
-.token-card { transition: transform var(--t-base) var(--ease-glass), border-color var(--t-base) var(--ease-glass), box-shadow var(--t-base) var(--ease-glass); }
-.token-card:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--glass-edge-hi)); transform: translateY(-2px);
-  box-shadow: inset 0 1px 0 var(--glass-edge-hi), 0 0 0 1px color-mix(in srgb, var(--accent) 12%, transparent), var(--glass-shadow-elevated); }
+.choice, .copy, .callout:not(.callout-warn, .callout-error, .callout-ok) { background-color: var(--glass-fill-subtle); border-color: var(--glass-edge); }
+:is(.token-card, .trend-card, .list-card) {
+  transition: transform var(--t-base) var(--ease-glass), border-color var(--t-base) var(--ease-glass), box-shadow var(--t-base) var(--ease-glass);
+}
+:is(.token-card, .trend-card, .list-card):is(:hover, :focus-within) { border-color: var(--glass-edge-hi); }
+:is(.trend-card, .list-card):is(:hover, :focus-within) { transform: none; }
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  :is(.token-card, .trend-card, .list-card):hover {
+    border-color: color-mix(in srgb, var(--accent) 35%, var(--glass-edge-hi));
+    transform: translateY(-2px);
+    box-shadow: inset 0 1px 0 var(--glass-edge-hi), var(--glass-shadow-elevated);
+  }
+}
+.tc-value, .analytics-metric strong, .stats strong, .reward-grid :is(strong, dd) { font-variant-numeric: tabular-nums; }
 .skeleton { background-image: linear-gradient(90deg, var(--glass-sheen), var(--glass-specular), var(--glass-sheen)); background-color: var(--glass-fill-subtle); background-size: 200% 100%; }
 
 /* ---------- Elevated glass ---------- */
-.topbar, .tabbar, .toast, .ck-banner, .chain-options, .dock {
-  background: var(--glass-solid); border-color: var(--glass-edge); box-shadow: inset 0 1px 0 var(--glass-sheen), var(--glass-shadow-elevated);
+.topbar, .tabbar, .tk-mobilebar, .toast, .ck-banner, .chain-options, .dock {
+  background: linear-gradient(155deg, var(--glass-sheen), transparent 70%), var(--glass-solid); border-color: var(--glass-edge); box-shadow: inset 0 1px 0 var(--glass-sheen), var(--glass-shadow-elevated);
 }
 /* The dock and the dropdowns stay blur-free: a backdrop-filter would make the dock the containing block of its fixed chain
    menu (and clip it), and a dropdown inside the blurred top bar would be a nested blur. They get a firmer fill instead. */
@@ -82,29 +86,51 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-even
 .chain-options { background: linear-gradient(155deg, var(--glass-sheen), transparent 60%), var(--glass-solid); } /* opaque: it overlaps text */
 .tk-trade { background: linear-gradient(180deg, var(--accent-tint), transparent 45%), linear-gradient(150deg, var(--glass-sheen), transparent 55%), var(--glass-fill-elevated);
   box-shadow: inset 0 1px 0 var(--glass-edge-hi), var(--glass-shadow-elevated); }
-@supports ((-webkit-backdrop-filter: none) or (backdrop-filter: none)) {
-  .topbar, .tabbar, .toast, .ck-banner { background: var(--glass-fill-elevated); -webkit-backdrop-filter: blur(var(--glass-blur-elevated)) saturate(var(--glass-sat)); backdrop-filter: blur(var(--glass-blur-elevated)) saturate(var(--glass-sat)); }
+/* Apply one blur to the floating surface. Keep the dock and its fixed menu unfiltered. */
+@media (hover: hover) and (pointer: fine) and (min-width: 900px)
+  and (not (prefers-reduced-transparency: reduce)) and (not (prefers-contrast: more)) {
+  @supports ((-webkit-backdrop-filter: blur(12px)) or (backdrop-filter: blur(12px))) {
+    .topbar, dialog {
+      -webkit-backdrop-filter: blur(var(--glass-blur-elevated));
+      backdrop-filter: blur(var(--glass-blur-elevated));
+    }
+    .topbar { background: linear-gradient(155deg, var(--glass-sheen), transparent 70%), var(--glass-fill-elevated); }
+    dialog { --glass-dialog-bg: var(--glass-fill-liquid); }
+  }
 }
 .toast { color: var(--ink); animation: glass-rise var(--t-base) var(--ease-glass) both; }
-.toast[data-kind="error"] { border-color: var(--down-line); }
-.toast[data-kind="success"] { border-color: color-mix(in srgb, var(--up) 28%, transparent); }
+.toast[data-kind="error"] { border-inline-start-color: var(--down); }
+.toast[data-kind="success"] { border-inline-start-color: var(--up); }
 
 /* ---------- Liquid glass: dialogs ---------- */
-dialog { background: linear-gradient(155deg, var(--glass-specular), transparent 38%), linear-gradient(0deg, var(--glass-sheen), transparent 22%), var(--glass-fill-liquid);
+dialog { background: linear-gradient(155deg, var(--glass-specular), transparent 38%), linear-gradient(0deg, var(--glass-sheen), transparent 22%), var(--glass-dialog-bg, var(--glass-solid));
   border-color: var(--glass-edge-hi); box-shadow: inset 0 1px 0 var(--glass-specular), inset 0 -1px 0 var(--glass-sheen), var(--glass-shadow-liquid); }
-dialog::backdrop { background: rgba(4, 5, 6, .6); -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px); }
+dialog::backdrop { background: var(--scrim); }
 [data-theme="light"] dialog::backdrop { background: rgba(240, 243, 234, .55); }
 .tm-dialog::backdrop { background: rgba(4, 5, 6, .78); }
 .tm-foot { background: var(--glass-fill-subtle); }
-.wallet-row { background: var(--glass-fill-subtle); border-color: var(--glass-edge); transition: background-color var(--t-fast) var(--ease-glass), border-color var(--t-fast) var(--ease-glass); }
-/* Dialogs fade and rise in and out (browsers that cannot animate display ignore the transition and just show or hide). */
-dialog { opacity: 0; transform: translateY(10px) scale(.985);
-  transition: opacity var(--t-base) var(--ease-glass), transform var(--t-base) var(--ease-glass), overlay var(--t-base) allow-discrete, display var(--t-base) allow-discrete; }
-dialog[open] { opacity: 1; transform: none; }
-@starting-style { dialog[open] { opacity: 0; transform: translateY(10px) scale(.985); } }
-dialog::backdrop { opacity: 0; transition: opacity var(--t-base) var(--ease-glass), overlay var(--t-base) allow-discrete, display var(--t-base) allow-discrete; }
-dialog[open]::backdrop { opacity: 1; }
-@starting-style { dialog[open]::backdrop { opacity: 0; } }
+.wallet-row { background: var(--glass-fill-subtle); border-color: var(--glass-edge); }
+.wallet-row:not(:disabled):is(:hover, :focus-visible) { background: var(--glass-fill-elevated); border-color: var(--glass-edge-hi); }
+.chain-option[aria-selected="true"] { background: var(--accent-tint); box-shadow: inset 2px 0 var(--accent-line); }
+/* Keep the native entrance animation as the fallback for discrete transitions. */
+@supports (transition-behavior: allow-discrete) and (overlay: auto) {
+  dialog {
+    opacity: 0;
+    translate: 0 6px;
+    transition: opacity var(--t-base) var(--ease-glass), translate var(--t-base) var(--ease-glass),
+      overlay var(--t-base) allow-discrete, display var(--t-base) allow-discrete;
+  }
+  dialog[open] { opacity: 1; translate: none; animation: none; }
+  dialog::backdrop {
+    opacity: 0;
+    transition: opacity var(--t-base) var(--ease-glass), overlay var(--t-base) allow-discrete, display var(--t-base) allow-discrete;
+  }
+  dialog[open]::backdrop { opacity: 1; }
+  @starting-style {
+    dialog[open] { opacity: 0; translate: 0 6px; }
+    dialog[open]::backdrop { opacity: 0; }
+  }
+}
 
 /* ---------- Controls ---------- */
 .input, .select, .textarea { background: var(--glass-input); border-color: var(--glass-edge); box-shadow: inset 0 1px 2px rgba(0, 0, 0, .22);
@@ -117,7 +143,40 @@ dialog[open]::backdrop { opacity: 1; }
 .btn:active:not(:disabled), .btn-accent:active:not(:disabled), .btn-primary:active:not(:disabled), .btn-secondary:active:not(:disabled), .btn-sell:active:not(:disabled), .round-button:active:not(:disabled) { transform: scale(.98); }
 .btn-secondary { background-color: var(--glass-fill-subtle); border-color: var(--glass-edge); }
 .btn-secondary:hover:not(:disabled) { border-color: var(--glass-edge-hi); }
-:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent); outline-offset: 2px; }
+/* Trading and launch controls keep solid wells for numbers, assets and input affordances. */
+.tk-pricecard, .tk-records { background: var(--panel); }
+.tk-gmgn, .tk-chart-loading { background: var(--glass-input); }
+.swap-card, .lk .step-panel {
+  background: linear-gradient(150deg, var(--glass-sheen), transparent 55%), var(--glass-fill-elevated);
+  border-color: var(--glass-edge-hi);
+  box-shadow: inset 0 1px 0 var(--glass-sheen), var(--glass-shadow-subtle);
+}
+:is(.tk-trade, .swap-card) :is(.pay-box, .receive), .lk :is(.branding-drop, .stock-select-trigger),
+.filter-field { background: var(--glass-input); }
+:is(.tk-trade, .swap-card) .pay-box {
+  transition: border-color var(--t-fast) var(--ease-glass), box-shadow var(--t-fast) var(--ease-glass);
+}
+:is(.tk-trade, .swap-card) .pay-box:focus-within, .lk .branding-drop:focus-within {
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 2px var(--accent-glow);
+}
+:is(.tk-trade, .swap-card) .trade-meta strong, :is(.tk-trade, .swap-card) .pay-input input, .swap-amount {
+  font-variant-numeric: tabular-nums;
+}
+.tk-trade .segmented button[data-side="sell"][aria-selected="true"] {
+  background: var(--down-bg);
+  border-color: var(--down-line);
+  color: var(--down);
+  box-shadow: none;
+}
+.tk-trade .swap-asset-menu, .lk .stock-select-panel {
+  background: var(--glass-solid);
+  box-shadow: var(--glass-shadow-elevated);
+}
+.lk input[type=file]::file-selector-button { background: var(--glass-solid); }
+.lk input[type=file]:hover::file-selector-button { border-color: var(--accent-line); }
+.lk :is(.input, .select, .textarea)[aria-invalid="true"] { border-color: var(--down); }
+.filter-chip:not([aria-pressed="true"]) { background: var(--glass-fill-subtle); }
 
 /* ---------- Navigation: a smooth active state ---------- */
 .dock-link, .dock-launch { transition: background-color var(--t-base) var(--ease-glass), border-color var(--t-base) var(--ease-glass), box-shadow var(--t-base) var(--ease-glass), color var(--t-base) var(--ease-glass); }
@@ -132,9 +191,14 @@ dialog[open]::backdrop { opacity: 1; }
 
 @keyframes glass-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) {
-  dialog, dialog::backdrop { transition: none; opacity: 1; transform: none; }
-  .toast { animation: none; }
+  dialog, dialog::backdrop { transition: none; opacity: 1; translate: none; }
+  .toast, .skeleton { animation: none; }
   .token-card:hover { transform: none; }
   .btn:active, .btn-accent:active, .btn-primary:active, .btn-secondary:active, .btn-sell:active, .round-button:active { transform: none; }
   .dock-link::before, .bar > span { transition: none; }
+}
+
+@media (forced-colors: active) {
+  :is(.panel, .card, .dock, .topbar, .tabbar, .toast, dialog) { border-color: CanvasText; }
+  :focus-visible { outline-color: Highlight; }
 }
