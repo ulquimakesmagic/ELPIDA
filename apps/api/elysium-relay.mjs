@@ -25,6 +25,9 @@ export function relayDue({ deliveredFresh, secondsLeft, source, delivered }) {
   const moved = (source > delivered ? source - delivered : delivered - source) * 10_000n / delivered;
   return moved >= RELAY_POLICY.deviationBps;
 }
+// The relay wallet pays about 0.0001 HYPE per delivery (7 Dec 2026 ledger: 0.000096 to 0.000118 at most). Below this it has
+// fewer than about 17 deliveries left, so Operations warns before the relay stops (it ran dry on 5 Dec 2026 and nothing said so).
+export const RELAY_LOW_BALANCE = parseEther('0.002');
 const deliveryGrace = 15 * 60_000;
 const parentPublicRpc = 'https://hyperliquid-rpc.publicnode.com';
 const feedAbi = ['function latestRoundData() view returns (uint80,int256,uint256,uint256,uint80)', 'function decimals() view returns (uint8)'];
@@ -138,7 +141,7 @@ export function createElysiumOracleReader(env = process.env) {
     return { transaction, balance, baseFee: head.baseFeePerGas };
   }
 
-  return { read, queued, quote, broadcast: raw => parent.broadcastTransaction(raw),
+  return { read, queued, quote, balance: address => parent.getBalance(address), broadcast: raw => parent.broadcastTransaction(raw),
     receipt: hash => parent.getTransactionReceipt(hash), close() { parent.destroy(); child.destroy(); history.destroy(); } };
 }
 
@@ -220,6 +223,8 @@ export function createElysiumRelay({ env = {}, enabled = false, durable = false,
   async function run() {
     const snapshot = await chain.read();
     const { head, childHead, round, delivered } = snapshot;
+    // The relay wallet's HYPE on HyperEVM, so Operations can show it and warn before it runs out. A failed read keeps the last value.
+    const walletWei = wallet && chain.balance ? await chain.balance(wallet.address).catch(() => undefined) : undefined;
     const time = now();
     if ([head, childHead].some(block => Math.abs(time - block.timestamp * 1000) > pollInterval)) throw fault('chain_head_stale');
     const pending = await reconcile();
@@ -232,6 +237,8 @@ export function createElysiumRelay({ env = {}, enabled = false, durable = false,
     const due = !sameRound && relayDue({ deliveredFresh, secondsLeft, source: round[1], delivered: delivered?.[1] });
     const observationsChanged = status.sourceRound !== roundId || status.deliveredRound !== deliveredRound;
     status = { mode, configurationIssue, checkedAt: time, wallet: wallet?.address, sourceRound: roundId, deliveredRound, expiresAt, secondsLeft,
+      walletBalance: walletWei === undefined ? status.walletBalance : formatEther(walletWei),
+      walletLow: walletWei === undefined ? status.walletLow : walletWei < RELAY_LOW_BALANCE,
       state: deliveredFresh ? (sameRound || !due ? 'current' : 'awaiting_delivery') : 'stale_or_missing',
       pendingHash: pending?.hash, pendingSince: pending?.submitted,
       delaySeconds: Math.max(0, childHead.timestamp - Number(round[3])) };
@@ -267,10 +274,21 @@ export function createElysiumRelay({ env = {}, enabled = false, durable = false,
     logEvent('elysium_relay_submitted', { round: roundId, hash, maximumHype: formatEther(maximum) });
   }
 
+  // A failure used to live only in memory, so the journal said nothing when the wallet ran out of gas on 5 Dec 2026.
+  // Log the failure code once when it appears or changes, and once when the relay recovers. Only the code is logged,
+  // never the error text, which can carry RPC URLs with keys.
+  let lastLogged;
   function tick() {
     if (active) return active;
-    active = run().catch(error => {
-      status = { ...status, error: error.relayCode ?? 'rpc_or_ledger_unavailable' };
+    active = run().then(() => {
+      if (lastLogged) { logEvent('elysium_relay_recovered', { previous: lastLogged }); lastLogged = undefined; }
+    }, error => {
+      const code = error.relayCode ?? 'rpc_or_ledger_unavailable';
+      status = { ...status, error: code };
+      if (code !== lastLogged) {
+        lastLogged = code;
+        logEvent('elysium_relay_error', { code, mode, sourceRound: status.sourceRound, deliveredRound: status.deliveredRound, walletBalance: status.walletBalance });
+      }
     }).finally(() => { active = null; });
     return active;
   }
@@ -286,6 +304,7 @@ export function elysiumRelayIncident(relay, now) {
   if (!relay || relay.mode === 'off') return null;
   if (relay.configurationIssue) return 'Elysium price relay publishing has a configuration issue.';
   if (relay.pendingSince != null && now - relay.pendingSince > deliveryGrace) return 'An Elysium price relay submission is unresolved. Check its transaction before retrying.';
+  if (relay.error === 'gas_balance_low' || relay.walletLow) return 'The Elysium price relay wallet is low on HYPE on HyperEVM. Send HYPE to the wallet on the relay card in Operations.';
   if (relay.error || !relay.checkedAt || now - relay.checkedAt > 2 * pollInterval) return 'Elysium price relay reports an error or has missed its latest checks.';
   if (relay.state === 'stale_or_missing') return 'The Elysium HYPE/USD price has expired or is missing.';
   if (relay.secondsLeft <= 7200) return 'The Elysium HYPE/USD price expires within two hours.';

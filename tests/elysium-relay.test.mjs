@@ -129,3 +129,68 @@ test('a new round is delivered only when the Elysium price is missing, nearly ex
     assert.equal(relay.status().error, undefined);
   } finally { await relay.close(); for (const suffix of ['', '-wal', '-shm']) rmSync(path + suffix, { force: true }); }
 });
+
+// 5 Dec 2026: the relay wallet ran out of HYPE and nothing said so. The failure lived only in memory, so the journal was
+// silent, and Operations did not show the wallet or its balance.
+test('the relay logs why it stopped once, shows its wallet balance, warns before it runs dry and logs recovery', async t => {
+  const path = join(tmpdir(), `elpida-relay-test-${randomUUID()}.sqlite`);
+  const wallet = Wallet.createRandom();
+  const env = { ELPIDA_ELYSIUM_RELAY_MODE: 'publish', ELPIDA_ELYSIUM_RELAY_KEY: wallet.privateKey,
+    ELPIDA_ELYSIUM_RELAY_TX_CAP_HYPE: '0.00025', ELPIDA_ELYSIUM_RELAY_24H_CAP_HYPE: '0.0003' };
+  let data = snapshot(oracleRound(9, 120), null), balance = parseEther('0.0005');
+  const reader = { read: async () => data, queued: async () => null, receipt: async () => null, balance: async address => { assert.equal(address, wallet.address); return balance; },
+    quote: async () => { throw Object.assign(new Error('gas_balance_low'), { relayCode: 'gas_balance_low' }); } };
+  const lines = [];
+  const relay = createElysiumRelay({ enabled: true, durable: true, env, ledgerPath: path, reader, now: () => time, log: line => lines.push(line) });
+  t.after(async () => { await relay.close(); for (const suffix of ['', '-wal', '-shm']) rmSync(path + suffix, { force: true }); });
+  const events = name => lines.map(line => JSON.parse(line)).filter(item => item.event === name);
+  const incident = () => evaluateOperations({ now: time, startedAt: time - 200_000, durable: true, elysiumRelay: relay.status() })
+    .incidents.find(item => item.code === 'elysium_price_relay');
+
+  await relay.tick();
+  await relay.tick();
+  assert.equal(relay.status().error, 'gas_balance_low');
+  assert.equal(relay.status().wallet, wallet.address);
+  assert.equal(relay.status().walletBalance, '0.0005');
+  assert.equal(relay.status().walletLow, true);
+  assert.equal(events('elysium_relay_error').length, 1, 'the same failure is logged once, not every five minutes');
+  assert.deepEqual(events('elysium_relay_error')[0], { event: 'elysium_relay_error', network: 'elysium-mainnet', code: 'gas_balance_low', mode: 'publish',
+    sourceRound: '9', deliveredRound: null, walletBalance: '0.0005' });
+  assert.match(incident().message, /low on HYPE on HyperEVM/);
+  assert.ok(!lines.join('\n').includes(wallet.privateKey), 'the key is never logged');
+  assert.ok(!JSON.stringify(relay.status()).includes(wallet.privateKey), 'the key is never in the status');
+
+  // Topped up and delivered: the relay logs the recovery and the warning clears.
+  data = snapshot(oracleRound(9, 120), oracleRound(9, 120));
+  balance = parseEther('0.05');
+  await relay.tick();
+  assert.equal(relay.status().error, undefined);
+  assert.equal(relay.status().walletBalance, '0.05');
+  assert.equal(relay.status().walletLow, false);
+  assert.deepEqual(events('elysium_relay_recovered').map(item => item.previous), ['gas_balance_low']);
+  assert.equal(incident(), undefined);
+});
+
+test('a low wallet is flagged before any failure, and an RPC error is logged by code only', async t => {
+  const path = join(tmpdir(), `elpida-relay-test-${randomUUID()}.sqlite`);
+  const env = { ELPIDA_ELYSIUM_RELAY_MODE: 'publish', ELPIDA_ELYSIUM_RELAY_KEY: Wallet.createRandom().privateKey,
+    ELPIDA_ELYSIUM_RELAY_TX_CAP_HYPE: '0.00025', ELPIDA_ELYSIUM_RELAY_24H_CAP_HYPE: '0.0003' };
+  let broken = false;
+  const reader = { read: async () => { if (broken) throw new Error('request to https://rpc.example/v2/SECRETKEY failed'); return snapshot(oracleRound(9, 120, '63.2'), oracleRound(7, 3000)); },
+    queued: async () => null, receipt: async () => null, balance: async () => parseEther('0.0015') };
+  const lines = [];
+  const relay = createElysiumRelay({ enabled: true, durable: true, env, ledgerPath: path, reader, now: () => time, log: line => lines.push(line) });
+  t.after(async () => { await relay.close(); for (const suffix of ['', '-wal', '-shm']) rmSync(path + suffix, { force: true }); });
+  await relay.tick();
+  assert.equal(relay.status().state, 'current');
+  assert.equal(relay.status().walletLow, true, '0.0015 HYPE is under the 0.002 warning level');
+  const incident = evaluateOperations({ now: time, startedAt: time - 200_000, durable: true, elysiumRelay: relay.status() }).incidents.find(item => item.code === 'elysium_price_relay');
+  assert.match(incident.message, /low on HYPE/);
+  broken = true;
+  await relay.tick();
+  assert.equal(relay.status().error, 'rpc_or_ledger_unavailable');
+  assert.equal(relay.status().walletBalance, '0.0015', 'the last balance is kept when a check fails');
+  const text = lines.join('\n');
+  assert.match(text, /rpc_or_ledger_unavailable/);
+  assert.ok(!text.includes('SECRETKEY') && !text.includes('rpc.example'), 'RPC error text, which can carry keys, is never logged');
+});

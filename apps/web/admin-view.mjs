@@ -149,6 +149,8 @@ export function renderAdmin(ctx, { connect }) {
       ['Delivered round', er.deliveredRound ?? '—'],
       ['Price expires', er.expiresAt ? new Date(er.expiresAt * 1000).toLocaleString() : '—'],
       ['Last check', ago(er.checkedAt)],
+      er.wallet ? ['Relay wallet (HyperEVM)', h('a.mono', { href: `https://hyperevmscan.io/address/${er.wallet}`, target: '_blank', rel: 'noopener noreferrer', title: er.wallet }, short(er.wallet))] : null,
+      er.walletBalance != null ? ['Wallet balance', h('span', pill(er.walletLow ? 'bad' : 'ok', `${number(Number(er.walletBalance), 5)} HYPE`), er.walletLow ? h('small.muted', ' Low. Send HYPE on HyperEVM to this wallet.') : null)] : null,
       er.pendingHash ? ['Pending relay', h('a.mono', { href: `https://hyperevmscan.io/tx/${er.pendingHash}`, target: '_blank', rel: 'noopener noreferrer' }, short(er.pendingHash))] : null,
       er.error || er.configurationIssue ? ['Issue', (er.error ?? er.configurationIssue).replaceAll('_', ' ')] : null,
     ])) : null;
