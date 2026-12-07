@@ -9,7 +9,7 @@ import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {positionSummary} from '../packages/core/position.mjs';
 import {HolderTheses} from '../apps/api/holder-theses.mjs';
-import {marketActivity} from '../apps/api/market-activity.mjs';
+import {marketActivity, CLOCK_SKEW_SECONDS} from '../apps/api/market-activity.mjs';
 
 test('market periods use execution prices at their boundaries and deduplicate indexed accounts', t => {
  const db = new DatabaseSync(':memory:'), now = 200000;
@@ -28,6 +28,17 @@ test('market periods use execution prices at their boundaries and deduplicate in
  assert.deepEqual(Object.values(market).map(window => [window.buys + window.sells, window.traders, window.change]),
   [[3, 1, 100], [5, 3, 300], [5, 3, 300], [6, 3, 700]]);
  assert.equal(marketActivity(db, 'missing', { now })['24h'].change, null);
+});
+test('a live read counts a trade stamped a little after the server clock (7 December 2026: CI dropped a fresh launch)', t => {
+ const db = new DatabaseSync(':memory:'), now = Math.floor(Date.now() / 1000);
+ t.after(() => db.close());
+ db.exec('CREATE TABLE trades (address TEXT, height INTEGER, idx INTEGER, timestamp INTEGER, data TEXT)');
+ const add = db.prepare('INSERT INTO trades VALUES (?, ?, ?, ?, ?)');
+ add.run('token', 1, 0, now + 34, JSON.stringify({ side: 'buy', account: '0xA0', priceQuote: 1, quoteAmount: '0.025' }));
+ add.run('token', 2, 0, now + CLOCK_SKEW_SECONDS + 60, JSON.stringify({ side: 'buy', account: '0xB0', priceQuote: 1, quoteAmount: '5' }));
+ const live = marketActivity(db, 'token');
+ for (const w of Object.values(live)) { assert.equal(w.buys, 1); assert.equal(w.buyVolume, 0.025); }
+ assert.equal(marketActivity(db, 'token', { now })['24h'].buys, 0, 'a read at a fixed time stays strict');
 });
 test('weighted average cost keeps remaining basis and realized P&L across partial sells',()=>{
  const p=positionSummary({trades:[{side:'buy',tokenAmount:'100',quoteAmount:'10'},{side:'buy',tokenAmount:'100',quoteAmount:'30'},{side:'sell',tokenAmount:'50',quoteAmount:'15'}],balance:'150',price:'0.3',supply:'1000000000'});

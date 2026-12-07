@@ -59,19 +59,27 @@ const EMPTY_ACTIVITY = Object.freeze({ volume24h: 0, trades24h: 0, buys24h: 0, s
  * asset, including trader fees), trade counts, and the latest trade and buy times (seconds).
  * One pass over the last day plus two grouped queries, so a listing of every token stays cheap.
  */
-export function indexedActivity(db, now = Math.floor(Date.now() / 1000)) {
+/**
+ * A block can be stamped a little after this server's clock (validator clock skew, or a local test chain that runs ahead:
+ * CI on 7 December 2026 dropped every trade of a fresh launch). On a live read (no `now` given), trades up to this many
+ * seconds "in the future" count as now; a read at a fixed `now` stays strict.
+ */
+export const CLOCK_SKEW_SECONDS = 600;
+export function indexedActivity(db, now) {
+  const upper = now === undefined ? Math.floor(Date.now() / 1000) + CLOCK_SKEW_SECONDS : now;
+  now ??= Math.floor(Date.now() / 1000);
   const column = db.prepare('PRAGMA table_info(trades)').all().some(c => c.name === 'mint') ? 'mint' : 'address';
   const map = new Map();
   const get = key => { let row = map.get(key); if (!row) { row = { ...EMPTY_ACTIVITY }; map.set(key, row); } return row; };
-  for (const row of db.prepare(`SELECT ${column} AS token, data FROM trades WHERE timestamp > ? AND timestamp <= ?`).iterate(now - 86400, now)) {
+  for (const row of db.prepare(`SELECT ${column} AS token, data FROM trades WHERE timestamp > ? AND timestamp <= ?`).iterate(now - 86400, upper)) {
     const trade = JSON.parse(row.data);
     if (trade.side !== 'buy' && trade.side !== 'sell') continue;
     const entry = get(row.token);
     entry.volume24h += Math.max(0, Number(trade.quoteAmount) || 0); entry.trades24h++;
     if (trade.side === 'buy') entry.buys24h++; else entry.sells24h++;
   }
-  for (const row of db.prepare(`SELECT ${column} AS token, MAX(timestamp) AS last FROM trades WHERE timestamp <= ? GROUP BY ${column}`).all(now)) get(row.token).lastTradeAt = row.last;
-  for (const row of db.prepare(`SELECT ${column} AS token, MAX(timestamp) AS last FROM trades WHERE timestamp <= ? AND json_extract(data, '$.side') = 'buy' GROUP BY ${column}`).all(now)) get(row.token).lastBuyAt = row.last;
+  for (const row of db.prepare(`SELECT ${column} AS token, MAX(timestamp) AS last FROM trades WHERE timestamp <= ? GROUP BY ${column}`).all(upper)) get(row.token).lastTradeAt = row.last;
+  for (const row of db.prepare(`SELECT ${column} AS token, MAX(timestamp) AS last FROM trades WHERE timestamp <= ? AND json_extract(data, '$.side') = 'buy' GROUP BY ${column}`).all(upper)) get(row.token).lastBuyAt = row.last;
   return map;
 }
 /** The activity fields for one token (zeros when it has never traded). */
