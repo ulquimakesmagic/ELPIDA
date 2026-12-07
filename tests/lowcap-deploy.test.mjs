@@ -80,12 +80,14 @@ test('a deployment is refused without an approval for exactly this plan, and a c
     const other = planHash(JSON.stringify(lowCapPlanFrom(read('base-mainnet-v23.json'), { [LOWCAP_ENV.start]: '4000', [LOWCAP_ENV.graduation]: '40000' }), null, 1) + '\n');
     assert.throws(() => approvalFor(plan.key, other, dir), /No approval for this plan/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
-  // Nothing is approved until Malik merges an approval. Only Base is (7 December 2026); every committed low-cap approval
-  // names the exact plan file in the repository, so a changed plan has none.
+  // Nothing is approved until Malik merges an approval: Base, then BNB, Robinhood, HyperEVM, Elysium and Ethereum
+  // (7 December 2026). Every committed low-cap approval names the exact plan file in the repository.
   const approvals = readdirSync(new URL('../deployments/approvals/', import.meta.url));
-  assert.deepEqual(approvals.filter(f => f.includes('lowcap')), ['base-mainnet-lowcap-d2e352396811a449.json']);
-  const base = readPlan(new URL('base-mainnet-lowcap.json', plansDir).pathname);
-  assert.equal(approvalFor(base.plan.key, base.hash).planSha256, base.hash, 'the Base approval names the committed Base plan');
+  assert.deepEqual(approvals.filter(f => f.includes('lowcap')).map(f => f.split('-mainnet-')[0]).sort(), ['base', 'bnb', 'elysium', 'ethereum', 'hyperevm', 'robinhood']);
+  for (const chain of ['base', 'bnb', 'robinhood', 'hyperevm', 'elysium', 'ethereum']) {
+    const { plan, hash } = readPlan(new URL(`${chain}-mainnet-lowcap.json`, plansDir).pathname);
+    assert.equal(approvalFor(plan.key, hash).planSha256, hash, `the ${chain} approval names the committed plan`);
+  }
 });
 
 test('the preflight judges a low-cap plan by its own terms and still holds V2.3 to $20,000', async () => {
