@@ -5,7 +5,7 @@ import { snipeLabel } from '/curve-model.mjs';
 import { assetIcon, chainIcon, pairAssetIcon } from './chain-ui.mjs';
 // Token detail page: market figures with plain definitions, bonding-curve progress, trade panel,
 // graduation actions, creator-fee summary and technical details.
-import { h, icon, short, number, compact, avatar, tokenBanner, fmtValue, progressOf, lifecycle, copyButton, errorText, toast, usdRate, formatPrice, bar } from './ui.mjs';
+import { h, icon, short, number, compact, avatar, tokenBanner, fmtValue, progressOf, lifecycle, copyButton, closeOnBackdrop, errorText, toast, usdRate, formatPrice, bar } from './ui.mjs';
 import { withWalletTimeout, walletErrorText } from './wallet.mjs';
 import { compactTradeAmount, exceedsRemaining } from './amounts.mjs';
 import { workspaceChart } from './token-workspace-chart.mjs';
@@ -42,6 +42,83 @@ export function ago(seconds) {
   return `${Math.floor(s / 86400 / 30)}mo`;
 }
 const toSeconds = value => { const n = Number(value); return !Number.isFinite(n) || n <= 0 ? null : n > 1e12 ? Math.floor(n / 1000) : n; };
+
+function tokenMenu() {
+  const links = document.querySelector('.tabbar')?.cloneNode(true);
+  if (!links) return null;
+  links.className = 'tk-menu-links';
+  const menu = h('details.tk-token-menu',
+    h('summary', { 'aria-label': 'Main navigation' }, icon('menu', 'icon-sm'), 'Menu'), links);
+  menu.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !menu.open) return;
+    menu.open = false;
+    menu.querySelector('summary').focus();
+  });
+  links.addEventListener('click', event => { if (event.target.closest('a')) menu.open = false; });
+  return menu;
+}
+
+function bindTokenWorkspace(page, sheet, order, details) {
+  const layout = page.querySelector('.tk-layout');
+  const ticket = sheet.querySelector('.tk-sheet-ticket');
+  const close = sheet.querySelector('button');
+  const viewport = globalThis.visualViewport;
+  let trigger;
+
+  function fitSheet() {
+    if (!viewport) return;
+    sheet.style.setProperty('--tk-visual-height', `${viewport.height}px`);
+    sheet.style.setProperty('--tk-keyboard-inset', `${Math.max(0, innerHeight - viewport.height - viewport.offsetTop)}px`);
+  }
+  function stopViewport() {
+    viewport?.removeEventListener('resize', fitSheet);
+    viewport?.removeEventListener('scroll', fitSheet);
+  }
+  function sync() {
+    const mode = getComputedStyle(layout).getPropertyValue('--tk-layout').trim();
+    const market = page.marketDetails;
+    const destination = mode === 'wide' ? page.querySelector('.tk-summary') : details;
+    if (market.parentNode !== destination) destination.append(market);
+    if (sheet.open && mode !== 'compact') sheet.close();
+    const trade = page.trade;
+    const home = sheet.open ? ticket : order;
+    if (trade.parentNode !== home) home.replaceChildren(trade);
+  }
+
+  page.openTrade = (side, button) => {
+    if (sheet.open || !page.trade.selectSide || getComputedStyle(order).display !== 'none') return;
+    trigger = button;
+    ticket.replaceChildren(page.trade);
+    fitSheet();
+    sheet.showModal();
+    viewport?.addEventListener('resize', fitSheet);
+    viewport?.addEventListener('scroll', fitSheet);
+    page.trade.selectSide(side);
+  };
+  page.syncWorkspace = sync;
+  close.addEventListener('click', () => sheet.close());
+  closeOnBackdrop(sheet);
+  sheet.addEventListener('close', () => {
+    // A data refresh can outlive the token route. An old sheet must not refocus another page.
+    stopViewport();
+    if (!page.isConnected || sheet.open) return;
+    sync();
+    if (trigger?.getClientRects().length) trigger.focus({ preventScroll: true });
+    else if (page.trade.getClientRects().length) {
+      page.trade.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
+    }
+  });
+
+  const observer = new ResizeObserver(() => {
+    if (page.isConnected) sync();
+    else {
+      observer.disconnect();
+      stopViewport();
+    }
+  });
+  observer.observe(layout);
+  queueMicrotask(() => { if (page.isConnected) sync(); });
+}
 
 // Token trading workspace: token information, chart and activity, and wallet trading.
 export function renderToken(ctx, address, { previousPage } = {}) {
@@ -96,20 +173,6 @@ export function renderToken(ctx, address, { previousPage } = {}) {
   const chartIdentity = `${chainKey}:${token.address}`;
   const sameToken = previousPage?.dataset.chartIdentity === chartIdentity;
   const market = tokenMarket(token, q, { priceSource, liquidityNote, previous: sameToken ? previousPage.querySelector('.tk-market') : null });
-  // The desktop top bar is hidden on token pages (token.css) so the chart fits on first view; its wallet button is
-  // mirrored here. The mirror only forwards clicks, so connect and account settings behave exactly as in the bar.
-  const accountButton = document.getElementById('account-button'), accountLabel = document.getElementById('account-label');
-  const walletText = h('span', accountLabel?.textContent?.trim() || 'Connect wallet');
-  const walletMirror = accountButton ? h('button.btn-accent.btn-wallet.tk-wallet', { type: 'button', on: { click: () => accountButton.click() } }, icon('wallet', 'icon-sm'), walletText) : null;
-  if (walletMirror && accountLabel && typeof MutationObserver === 'function') {
-    const follow = new MutationObserver(() => { if (!walletMirror.isConnected) { follow.disconnect(); return; } walletText.textContent = accountLabel.textContent.trim() || 'Connect wallet'; });
-    follow.observe(accountLabel, { childList: true, characterData: true, subtree: true });
-  }
-  const head = h('header.tk-head',
-    h('nav.tk-crumb', { 'aria-label': 'Breadcrumb' },
-      h('a', { href: '#/' }, icon('arrow-left', 'icon-sm'), 'Explore'),
-      h('span', { 'aria-hidden': 'true' }, '/'), h('span.tk-crumb-now', token.symbol),
-      h('span.tk-crumb-end', walletMirror)));
   const brand = h('header.tk-profile',
     h('div.tk-id', h('span.tk-avatar', avatar(token, 'avatar-lg', { priority: true })),
       h('div.tk-id-copy', h('h1#tk-token-name', { title: token.name }, token.name),
@@ -125,15 +188,14 @@ export function renderToken(ctx, address, { previousPage } = {}) {
     (token.antiSnipeActive && isV2Token(token) && Number(token.feeBps) > ownFeeBps(token)) ?
       h('p.hint.tk-launch-protection', `Launch protection active. The fee returns to ${(ownFeeBps(token) / 100).toFixed(2)}% within a minute.`) : null);
   const summary = h('section.tk-card.tk-summary', { 'aria-labelledby': 'tk-token-name' },
-    brand,
-    tokenBanner(token, { priority: true }),
+    h('div.tk-identity', h('div.tk-identity-main', brand, market.snapshot), tokenBanner(token, { priority: true })));
+  const marketDetails = h('div.tk-market-details',
     linkPills.length ? h('nav.tk-token-links', { 'aria-label': 'Token links' }, linkPills) : null,
     market.panel,
     identityAllocationCard(ctx, token), solanaCreatorVaultCard(ctx, token),
     creatorSplitCard(ctx, token), creatorWalletCard(ctx, token));
-  // Keep the embedded chart in place while indexed trades update the surrounding panels.
-  const oldChart = sameToken && previousPage.querySelector('.tk-gmgn')
-    ? previousPage.querySelector('.tk-pricecard') : null;
+  // Keep the existing chart mounted when market data, wallet state or the layout changes.
+  const oldChart = sameToken ? previousPage.querySelector('.tk-pricecard') : null;
   const chart = oldChart ?? workspaceChart(ctx, token, q, chainKey, priceSource);
   oldChart?.updateMarket(token, priceSource);
 
@@ -195,35 +257,70 @@ export function renderToken(ctx, address, { previousPage } = {}) {
   // background refresh). The server indexes each block within a few seconds; a trade of this token re-reads the listing,
   // at most once every 3 seconds.
   let statsAt = 0, statsTimer = null;
-  const liveStats = () => { if (statsTimer) return; const wait = Math.max(0, statsAt + 3000 - Date.now()); statsTimer = setTimeout(() => { statsTimer = null; statsAt = Date.now(); if (location.hash.toLowerCase().includes(String(token.address).toLowerCase())) ctx.refresh?.({ preserveInput: true }).catch?.(() => {}); }, wait); };
+  const liveStats = () => { if (statsTimer) return; const wait = Math.max(0, statsAt + 3000 - Date.now()); statsTimer = setTimeout(() => { statsTimer = null; statsAt = Date.now(); if (!ctx.busy && location.hash.toLowerCase().includes(String(token.address).toLowerCase())) ctx.refresh?.({ preserveInput: true }).catch?.(() => {}); }, wait); };
   const activity = marketActivity(ctx, token, q, { addressUrl, isCreator, me, info,
     onCounts: ({ holders }) => market.setHolders(holders),
     onHolders: rows => drawSafety(rows), onLiveTrade: () => { chart.refresh?.(); document.dispatchEvent(new CustomEvent('elpida:trade', { detail: { token: token.address } })); liveStats(); } });
   const desk=holderTerminal(ctx, token, { onMarket: market.setActivity });
   const trade = tradePanel(ctx, token, { dex, solana });
-  const sideButton = s => h(`button.btn.btn-lg.${s === 'buy' ? 'btn-buy' : 'btn-sell'}`, { type: 'button', on: { click: () => { trade.selectSide?.(s); trade.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' }); } } }, s === 'buy' ? `Buy ${token.symbol}` : 'Sell');
-  const mobileBar = trade.selectSide ? h('div.tk-mobilebar', { role: 'group', 'aria-label': 'Quick trade' }, sideButton('buy'), sideButton('sell')) : null;
-  // Hidden while the trade panel itself is on screen, so the bar never covers the panel's own button.
-  if (mobileBar && typeof IntersectionObserver === 'function') {
-    const seen = new IntersectionObserver(([entry]) => { if (!mobileBar.isConnected && !trade.isConnected) { seen.disconnect(); return; } mobileBar.dataset.hidden = String(entry.isIntersecting); }, { threshold: 0.15 });
-    seen.observe(trade);
-  }
   const project = h('div.tk-project.stack',
     description ? h('section.tk-card.tk-description', h('h2.tk-h', 'Token description'), h('p', description)) : null,
     creatorStrategyCard(ctx, token), v2Allocations ? null : creatorFeesStat, curve, safety);
-  const overview = h('aside.tk-overview', { 'aria-label': 'Token overview' }, summary, project);
-  const rail = h('aside.tk-rail', { 'aria-label': 'Trading and position' }, trade, desk.position);
+
   let page = previousPage;
-  if (oldChart) {
-    page.querySelector('.tk-head').replaceWith(head);
-    page.querySelector('.tk-overview').replaceWith(overview);
-    page.querySelector('.tk-rail').replaceWith(rail);
+  if (sameToken) {
+    const oldTrade = page.trade;
+    const sheet = page.querySelector('.tk-trade-sheet');
+    const side = oldTrade.querySelector('[data-side][aria-selected="true"]')?.dataset.side;
+    if (side && sheet.open) trade.selectSide?.(side, { focus: false });
+    if (oldTrade.querySelector('.trade-settings')?.open && trade.selectSide) trade.querySelector('.trade-settings').open = true;
+    page.querySelector('.tk-summary').replaceWith(summary);
+    page.querySelector('.tk-project').replaceWith(project);
     page.querySelector('.tk-records').replaceWith(activity);
-    page.querySelector('.tk-mobilebar')?.remove();
-    if (mobileBar) page.append(mobileBar);
+    page.querySelector('.tk-position-slot').replaceChildren(desk.position);
+    page.marketDetails.remove();
+    page.marketDetails = marketDetails;
+    page.trade = trade;
+    page.querySelector('.tk-mobilebar').hidden = !trade.selectSide;
+    page.querySelector('.tk-order').toggleAttribute('data-sheet-available', !!trade.selectSide);
+    if (sheet.open && !trade.selectSide) sheet.close();
+    page.syncWorkspace();
   } else {
+    // The desktop top bar is hidden on token pages (token.css) so the chart fits on first view; its wallet button is
+    // mirrored here. The mirror only forwards clicks, so connect and account settings behave exactly as in the bar.
+    const accountButton = document.getElementById('account-button'), accountLabel = document.getElementById('account-label');
+    const walletText = h('span', accountLabel?.textContent?.trim() || 'Connect wallet');
+    const walletMirror = accountButton ? h('button.btn-accent.btn-wallet.tk-wallet', { type: 'button', on: { click: () => accountButton.click() } }, icon('wallet', 'icon-sm'), walletText) : null;
+    if (walletMirror && accountLabel && typeof MutationObserver === 'function') {
+      const follow = new MutationObserver(() => { if (!walletMirror.isConnected) { follow.disconnect(); return; } walletText.textContent = accountLabel.textContent.trim() || 'Connect wallet'; });
+      follow.observe(accountLabel, { childList: true, characterData: true, subtree: true });
+    }
+    const head = h('header.tk-head',
+      h('nav.tk-crumb', { 'aria-label': 'Breadcrumb' },
+        h('a', { href: '#/' }, icon('arrow-left', 'icon-sm'), 'Explore'),
+        h('span', { 'aria-hidden': 'true' }, '/'), h('span.tk-crumb-now', token.symbol),
+        h('span.tk-crumb-end', tokenMenu(), walletMirror)));
+    const sideButton = (side, label) => h(`button.btn.btn-lg.${side === 'buy' ? 'btn-buy' : 'btn-sell'}`, {
+      type: 'button', 'aria-haspopup': 'dialog', 'data-busy-disable': '',
+      on: { click: event => page.openTrade(side, event.currentTarget) }
+    }, label);
+    const mobileBar = h('div.tk-mobilebar', { role: 'group', 'aria-label': 'Quick trade', hidden: !trade.selectSide },
+      sideButton('buy', `Buy ${token.symbol}`), sideButton('sell', 'Sell'));
+    const sheet = h('dialog.tk-trade-sheet', { 'aria-labelledby': 'tk-sheet-title' },
+      h('div.tk-sheet-head',
+        h('h2#tk-sheet-title', `Trade ${token.symbol}`),
+        h('button.round-button', { type: 'button', 'aria-label': 'Close trade' }, icon('x', 'icon-sm'))),
+      h('div.tk-sheet-ticket'));
+    const order = h('div.tk-order', { 'data-sheet-available': trade.selectSide ? '' : null }, trade);
+    const details = h('div.tk-detail-slot');
+    const overview = h('aside.tk-overview', { 'aria-label': 'Token overview' }, summary, project);
+    const rail = h('aside.tk-rail', { 'aria-label': 'Trading and position' }, order, h('div.tk-position-slot', desk.position));
     page = h('div.tk-page', { 'data-chart-identity': chartIdentity }, head,
-      h('div.tk-workspace', h('div.tk-layout', overview, h('div.tk-center', chart, activity), rail)), mobileBar);
+      h('div.tk-workspace', h('div.tk-layout', overview, h('div.tk-center', chart, activity), rail, details), mobileBar, sheet));
+    page.marketDetails = marketDetails;
+    page.trade = trade;
+    summary.append(marketDetails);
+    bindTokenWorkspace(page, sheet, order, details);
   }
   async function loadCreatorFees(){if(!creatorFeesStat.isConnected)return;try{const result=await ctx.api(`creator-fees?network=${encodeURIComponent(token.network??ctx.currentChain())}&token=${encodeURIComponent(token.address)}`);if(!creatorFeesStat.isConnected)return;if(result.status==='ready'){creatorFeesTotal.textContent=result.assets.filter(a=>Number(a.amount)>0).map(a=>`${number(a.amount,6)} ${a.symbol}`).join(' + ')||`0 ${q}`;creatorFeesStat.title=`Lifetime creator fees through indexed block ${result.indexedBlock}, including claimed amounts. Token and quote assets are shown separately.`;}else{creatorFeesTotal.textContent=result.status==='loading'?'Loading…':'Unavailable';}}catch{creatorFeesTotal.textContent='Unavailable';}if(creatorFeesStat.isConnected)setTimeout(loadCreatorFees,15000);}
   queueMicrotask(loadCreatorFees);
@@ -496,7 +593,8 @@ export function tradePanel(ctx, token, { dex, solana }) {
     // Issuer eligibility: a visitor in a blocked region may sell but not buy into a stock-paired token.
     if (side === 'buy' && token.pair === 'xstock' && stockRegionOff()) { error.textContent = `${stockRegionOff()} Selling stays open.`; return; }
     submitting = true; updateSubmit();
-    try { if(routed()){if(!nativeQuote)throw new Error('Get a fresh native quote.');await ctx.run('trade-native-pair',nativeQuote);}else await ctx.run(side, { token: token.address, amount: amount.value, slippage: slippage.value }); }
+    const sheet = form.closest('.tk-trade-sheet');
+    try { if(routed()){if(!nativeQuote)throw new Error('Get a fresh native quote.');await ctx.run('trade-native-pair',nativeQuote);}else await ctx.run(side, { token: token.address, amount: amount.value, slippage: slippage.value }); if (sheet?.open) sheet.close(); }
     catch (e) { error.textContent = errorText(e); }
     finally { submitting = false; updateSubmit(); }
   } } },
@@ -520,8 +618,8 @@ export function tradePanel(ctx, token, { dex, solana }) {
   });
   setSide('buy');
   tickFeeWindow();
-  const section = h('section.panel.trade-panel.tk-trade', { 'aria-labelledby': 'trade-title' }, h('div.swap-heading',h('h2#trade-title','Swap'),h('button.icon-btn',{type:'button','aria-label':'Toggle slippage settings',on:{click:()=>{const d=form.querySelector('.trade-settings');d.open=!d.open;}}},icon('sliders-horizontal','icon-sm'))),
-    form,!connected?h('p.hint','Connect your wallet using the button above.'):null,ondoNotice(token, q),
+  const section = h('section.panel.trade-panel.tk-trade', { 'aria-labelledby': 'trade-title', 'data-disconnected': connected ? null : '' }, h('div.swap-heading',h('h2#trade-title','Swap'),h('button.icon-btn',{type:'button','aria-label':'Toggle slippage settings',on:{click:()=>{const d=form.querySelector('.trade-settings');d.open=!d.open;}}},icon('sliders-horizontal','icon-sm'))),
+    form,!connected?h('button.btn.btn-accent.btn-block.tk-trade-connect', { type: 'button', on: { click: () => document.getElementById('account-button')?.click() } }, 'Connect wallet'):null,ondoNotice(token, q),
     // EVM V2 tokens show no fee note under the swap (Malik, 20 Nov): the fee and its split are in the header tag and Info.
     isV2Token(token) && !token.solanaV2 ? null : h('p.small.muted.tk-trade-note', token.solanaV2 ? `ELPIDA V2 test on Solana (not audited). Every trade pays this token's ${((token.v2FeeBps ?? token.feeBps ?? 125) / 100).toFixed(2)}% fee, on the curve and ${token.lockedPool ? 'in Elpida\u2019s locked pool' : 'after graduation'} (higher in the first minute, which locks extra liquidity). Each fee is shared: 30% creator, 30% traders' monthly airdrop, 10% flywheel buy-and-burn, 10% holder rewards, 20% treasury.` : isV2Token(token) ? `ELPIDA V2 ${ctx.wallet?.net?.mainnet ? 'mainnet beta' : 'test'} (Uniswap v4, not audited). Every trade pays this token's ${(ownFeeBps(token) / 100).toFixed(2)}% fee, before and after graduation (higher in the first minute, which locks extra liquidity). Each fee is shared: ${v2DeploymentOf(ctx.wallet?.net, token)?.model === 'v2.3-hook' ? "50% traders' monthly airdrop, 30% creator, 20% Elpida" : "30% creator, 30% traders' monthly airdrop, 10% flywheel buy-and-burn, 10% holder rewards, 20% treasury"}. Liquidity is locked from launch.` : isV4Token(token) ? (token.graduated ? 'Model 11 test (Uniswap v4, not audited). Past the milestone: a 1% fee in the pair asset on every trade, split as before. The liquidity has been locked since launch.' : 'Model 11 test (Uniswap v4, not audited). The curve runs inside its v4 pool and the liquidity is locked from launch: there is no graduation step. 1.25% fee (higher in the first minute, which locks extra liquidity), split 50/50.') : token.tax ? `Buy tax ${token.tax.buyBps/100}% / sell tax ${token.tax.sellBps/100}%, fixed at launch. Tax revenue: 30% Elpida / 70% creator allocations. ${token.graduated?'The V2 pool fee is additional; the curve fee has stopped. LP fees compound in locked liquidity. Creator tax claims are paid in this token.':'The 1.25% curve fee remains additional, split 50/50. First-minute protection adds locked liquidity.'}` : token.graduated ? `Trading on ${dex === 'test' ? 'the locked test pool' : dex}. Liquidity is locked permanently. The curve fee has stopped; the DEX pool fee applies.${token.venue === 'PumpSwap' ? ' Pool trading fees pay the creator share and any buyback when they are harvested.' : ''}` : 'Trades on the bonding curve. Each trade pays 1.25%, plus a higher launch-protection fee during the first minute.'));
   // Lets the phone buy bar open the panel on the right side.

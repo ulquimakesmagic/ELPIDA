@@ -4,7 +4,7 @@
 .tk-crumb { display: flex; align-items: center; gap: 8px; font: 500 13px/1 var(--font-sans); color: var(--muted); min-width: 0; }
 .tk-crumb a { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); text-decoration: none; }
 .tk-crumb a:hover { color: var(--ink); }
-.tk-crumb-now { color: var(--ink); font-weight: 600; }
+.tk-crumb-now { color: var(--ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tk-chain { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; }
 .tk-chain span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tk-id { display: flex; gap: 16px; align-items: center; min-width: 0; }
@@ -35,23 +35,49 @@
 .tk-lock { margin: 0; display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
 
 .tk-workspace { container: token-workspace / inline-size; min-width: 0; }
-.tk-layout { display: grid; grid-template-columns: minmax(288px, 26%) minmax(0, 1fr) minmax(272px, 22%); gap: 12px; align-items: start; }
+.tk-layout { --tk-layout: wide; display: grid; grid-template-columns: minmax(288px, 26%) minmax(0, 1fr) minmax(272px, 22%); gap: 12px; align-items: start; }
 .tk-overview, .tk-center, .tk-rail { display: grid; gap: 12px; min-width: 0; }
 .tk-rail { position: sticky; top: 14px; }
-.tk-project { min-width: 0; }
+.tk-project, .tk-position-slot, .tk-detail-slot { min-width: 0; }
+.tk-position-slot:empty, .tk-detail-slot:empty, .tk-snapshot, .tk-token-menu { display: none; }
 
-@container token-workspace (max-width: 1099px) {
-  .tk-layout { grid-template-columns: minmax(0, 1fr) minmax(260px, 34%); grid-template-areas: "summary rail" "chart rail" "activity rail" "project rail"; }
+@container token-workspace (width < 1100px) {
+  .tk-layout { --tk-layout: tablet; grid-template-columns: minmax(0, 1fr) clamp(280px, 34%, 356px);
+    grid-template-areas: "summary summary" "chart rail" "activity rail" "details rail" "project rail"; }
   .tk-overview, .tk-center { display: contents; }
   .tk-summary { grid-area: summary; }
   .tk-project { grid-area: project; }
   .tk-pricecard { grid-area: chart; }
   .tk-records { grid-area: activity; }
   .tk-rail { grid-area: rail; }
+  .tk-detail-slot { grid-area: details; container-type: inline-size; }
+  .tk-summary > .tk-market-details { display: none; }
+  .tk-snapshot { display: grid; grid-template-columns: minmax(0, 1.3fr) repeat(2, minmax(0, 1fr)); padding: 0 8px 8px; }
+  .tk-identity { display: flex; align-items: center; }
+  .tk-identity-main { flex: 1; min-width: 0; }
+  .tk-summary .tk-identity > .token-banner { flex: none; width: min(38%, 360px); object-fit: contain; border: 0; }
 }
-@container token-workspace (max-width: 735px) {
-  .tk-layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: "summary" "chart" "rail" "activity" "project"; }
+@container token-workspace (width < 728px) {
+  .tk-layout { --tk-layout: compact; grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "summary" "chart" "activity" "details" "rail" "project"; }
   .tk-rail { position: static; }
+  .tk-order[data-sheet-available] { display: none; }
+  .tk-layout:has(+ .tk-mobilebar:not([hidden])) { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
+  .tk-mobilebar:not([hidden]) { display: grid; }
+}
+
+@container token-workspace (width < 500px) {
+  .tk-identity { display: block; }
+  .tk-summary .tk-identity > .token-banner { width: 100%; border-top: 1px solid var(--line-soft); }
+}
+@media (max-height: 820px) {
+  @container token-workspace (728px <= width < 1100px) {
+    .tk-rail { position: static; }
+    .tk-order .tk-trade .stack > * + * { margin-top: 7px; }
+    .tk-order .tk-trade .swap-route { display: none; }
+    .tk-order .tk-trade :is(.pay-box, .receive) { row-gap: 8px; padding-block: 10px; }
+    .tk-order .tk-trade .swap-heading { margin-bottom: 8px; }
+  }
 }
 
 .tk-card { background: linear-gradient(180deg, var(--panel-hi), var(--panel-lo)); border: .67px solid var(--line-soft); border-radius: var(--r-card); box-shadow: var(--shadow-card); padding: 20px; min-width: 0; }
@@ -75,6 +101,7 @@
 /* One row of controls above the plot: value basis on the left, markers/style/range on the right. */
 .price-history .chart-toolbar { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-start; align-items: center; }
 .price-history .chart-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.chart-interval-select { display: none; }
 .chart-seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: var(--r-pill); background: var(--panel-2); border: .67px solid var(--line-soft); }
 .chart-seg-btn { border: 0; background: transparent; border-radius: var(--r-pill); min-height: 26px; padding: 0 10px; font: 500 12px/1 var(--font-sans); color: var(--muted); cursor: pointer; transition: background .15s, color .15s; }
 .chart-seg-btn:hover { color: var(--ink); }
@@ -263,18 +290,37 @@
 .marker-dev { background: var(--accent); }
 .marker-mine { background: linear-gradient(90deg, var(--up) 50%, var(--down) 50%); }
 
-/* Phone buy bar: sits above the tab bar, only where the trade panel scrolls out of view. */
-.tk-mobilebar { display: none; }
+/* Compact layouts use the same order form in a modal sheet. */
+.tk-mobilebar { display: none; grid-template-columns: 1fr 1fr; gap: 8px; position: fixed; z-index: 39;
+  inset-inline: max(8px, env(safe-area-inset-left)) max(8px, env(safe-area-inset-right));
+  bottom: max(8px, env(safe-area-inset-bottom)); width: min(480px, calc(100% - 24px)); margin-inline: auto; padding: 6px;
+  border-radius: 20px; background: var(--topbar-bg); border: .67px solid var(--line); box-shadow: var(--shadow-pop); }
+.tk-mobilebar .btn { min-height: 46px; min-width: 0; overflow-wrap: anywhere; }
+.tk-mobilebar .btn-buy { background: linear-gradient(180deg, var(--accent-hi), var(--accent)); color: var(--accent-ink); border-color: transparent; }
+.tk-trade-sheet { position: fixed; inset: auto 0 var(--tk-keyboard-inset, 0px); width: min(100%, 480px);
+  margin: 0 auto; padding: 0 0 env(safe-area-inset-bottom); max-height: calc(var(--tk-visual-height, 100dvh) - 12px);
+  overflow: auto; overscroll-behavior: contain; border-radius: 20px 20px 0 0; }
+.tk-sheet-head { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; padding: 4px 12px; background: var(--panel-hi); border-bottom: 1px solid var(--line-soft); }
+.tk-sheet-head h2 { font-size: 16px; margin: 0; overflow-wrap: anywhere; }
+.tk-sheet-head button, .tk-trade-sheet .swap-heading button { min-width: 44px; min-height: 44px; }
+.tk-trade-sheet .tk-trade { padding: 12px; margin: 0; border: 0; border-radius: 0; box-shadow: none; }
+.tk-trade-sheet .tk-trade :is(.segmented button, .btn-lg) { min-height: 44px; }
+.tk-trade-sheet input { font-size: max(16px, 1em); }
+.tk-trade-sheet #trade-amount { font-size: clamp(24px, 7vw, 32px); }
+.tk-trade[data-disconnected] button[type="submit"] { display: none; }
+.tk-trade-connect { min-height: 46px; }
+.tk-token-menu { position: relative; }
+.tk-token-menu summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 5px; padding: 0 10px;
+  min-height: 44px; border-radius: 10px; border: 1px solid var(--line-soft); color: var(--ink); }
+.tk-token-menu summary::-webkit-details-marker { display: none; }
+.tk-menu-links { position: absolute; z-index: 42; top: calc(100% + 4px); right: 0; display: grid; min-width: 160px;
+  padding: 5px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel-hi); box-shadow: var(--shadow-pop); }
+.tk-menu-links a { display: flex; align-items: center; gap: 8px; padding: 0 10px; min-height: 44px; border-radius: 8px; color: var(--ink); }
+.tk-menu-links a:hover, .tk-menu-links a:focus-visible { background: var(--hover); }
+.tk-menu-links .icon { width: 18px; height: 18px; }
 @media (max-width: 1000px) {
   .tk-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-}
-@media (max-width: 780px) {
-  .tk-page { padding-bottom: 76px; }
-  .tk-mobilebar { display: grid; grid-template-columns: 2fr 1fr; gap: 8px; position: fixed; z-index: 39; left: 50%; transform: translateX(-50%);
-    bottom: calc(104px + env(safe-area-inset-bottom)); width: min(480px, calc(100% - 24px)); padding: 8px; border-radius: 20px;
-    background: var(--topbar-bg); border: .67px solid var(--line); box-shadow: var(--shadow-pop); }
-  .tk-mobilebar .btn { min-height: 46px; }
-  .tk-mobilebar .btn-buy { background: linear-gradient(180deg, var(--accent-hi), var(--accent)); color: var(--accent-ink); border-color: transparent; }
 }
 @media (max-width: 640px) {
   .tk-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
@@ -297,23 +343,28 @@ a#tv-attr-logo { --fill: #D1D4DC; --stroke: #131722; position: absolute; left: 1
 a#tv-attr-logo[data-dark] { --fill: #D1D4DC; --stroke: #131722; }
 [data-theme="light"] a#tv-attr-logo { --fill: #131722; --stroke: #fff; }
 a#tv-attr-logo svg { display: block; width: 100%; height: 100%; }
-.tk-mobilebar[data-hidden="true"] { opacity: 0; pointer-events: none; transform: translate(-50%, 12px); }
-@media (max-width: 780px) { .tk-mobilebar { transition: opacity .18s, transform .18s; } }
-@media (prefers-reduced-motion: reduce) { .tk-mobilebar { transition: none; } }
-
-/* ---------- Compact header: chart and trade panel on first view ---------- */
-/* Desktop token pages drop the shared top bar; the wallet button is mirrored into the breadcrumb row. Phones keep
-   the bar, which holds the chain and wallet buttons there. */
-@media (min-width: 781px) {
+/* Small devices keep the shared chain and wallet controls at the top of the page. */
+@media (width > 900px) {
   body[data-route="token"] .topbar { display: none; }
   body[data-route="token"] #main { max-width: 1920px; padding: 14px clamp(12px, 1.4vw, 24px) 48px; }
+}
+@media (width <= 900px) {
+  body[data-route="token"] .app-shell { grid-template-columns: minmax(0, 1fr); }
+  body[data-route="token"] .dock { display: none; }
+  body[data-route="token"] .topbar { position: relative; top: auto; margin-inline: max(8px, env(safe-area-inset-left)) max(8px, env(safe-area-inset-right)); }
+  body[data-route="token"] :is(.topbar-brand, .mobile-chain, .mobile-only, .tk-token-menu) { display: flex; }
+  body[data-route="token"] :is(.top-search, .tk-wallet) { display: none; }
+  body[data-route="token"]:has(.tk-token-menu) .tabbar { display: none; }
+  body[data-route="token"] #main { padding-block: 8px 16px; }
+  body[data-route="token"] :is(.btn-wallet, .top-icon) { min-height: 44px; }
+  body[data-route="token"] .mobile-chain .env-button { min-width: 44px; }
+  body[data-route="token"] .toasts { bottom: calc(76px + env(safe-area-inset-bottom)); }
 }
 .tk-page { gap: 12px; }
 .tk-head { gap: 10px; }
 .tk-crumb-end { margin-left: auto; display: inline-flex; align-items: center; gap: 12px; min-width: 0; }
 .tk-crumb-end .tk-chain { margin-left: 0; }
 .tk-wallet { min-height: 36px; padding: 0 14px; font-size: 13px; }
-@media (max-width: 780px) { .tk-wallet { display: none; } }
 .tk-id { align-items: flex-start; gap: 14px; }
 .tk-id .avatar-lg { width: 52px; height: 52px; min-width: 52px; }
 .tk-id-copy { flex: 1 1 auto; gap: 8px; }
@@ -471,7 +522,7 @@ a#tv-attr-logo svg { display: block; width: 100%; height: 100%; }
 .claim-steps p { margin: 2px 0 0; }
 /* Recipient information follows the market data inside the token panel. */
 .tk-alloc { border-color: var(--accent-line); }
-.tk-summary > .tk-alloc { padding: 13px 14px; border: 0; border-top: 1px solid var(--line); border-radius: 0; box-shadow: none; background: var(--panel-lo); }
+.tk-market-details > .tk-alloc { padding: 13px 14px; border: 0; border-top: 1px solid var(--line); border-radius: 0; box-shadow: none; background: var(--panel-lo); }
 .tk-alloc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .tk-alloc-head .tk-h { display: inline-flex; align-items: center; gap: 6px; }
 /* Blue tick on a verified allocation (X blue, readable on both themes). */
@@ -503,7 +554,10 @@ a#tv-attr-logo svg { display: block; width: 100%; height: 100%; }
 .tk-stock-status { display: flex; align-items: center; gap: 5px; font: 550 12px/1.25 var(--font-sans); color: var(--up); }
 .tk-stock-status[data-ok="false"] { color: var(--down); }
 .tk-launch-protection { margin: 0; }
-.tk-summary > .token-banner { width: 100%; border-block: 1px solid var(--line-soft); }
+.tk-identity > .token-banner { width: 100%; border-block: 1px solid var(--line-soft); }
+.tk-detail-slot .tk-market-details { background: var(--panel-hi); border: 1px solid var(--line-soft); border-radius: var(--r-card); overflow: hidden; }
+.tk-snapshot .tk-market-tile { padding-block: 3px; }
+.tk-snapshot .tk-price-value { font-size: clamp(16px, 4.4vw, 21px); color: var(--accent-text); }
 .tk-token-links { display: flex; flex-wrap: wrap; column-gap: 5px; align-items: center; padding: 0 10px; border-bottom: 1px solid var(--line-soft); }
 .tk-token-links .tk-pill { min-height: 40px; border: 0; border-radius: 8px; padding: 0 7px; font-weight: 600; }
 .tk-token-links .tk-pill:hover { color: var(--accent-text); }
@@ -550,9 +604,31 @@ a#tv-attr-logo svg { display: block; width: 100%; height: 100%; }
 .tk-chart-loading { display: grid; place-items: center; margin: 0; color: var(--muted); font-size: 13px; }
 .tk-chart-stage { min-width: 0; }
 .tk-pricecard .tk-foot { margin: 9px 0 0; }
-@container token-workspace (max-width: 735px) {
-  .tk-pricecard { --tk-chart-height: 320px; padding: 12px; }
-  .tk-chart-actions .tk-pill { min-height: 40px; }
+@container token-workspace (width < 1100px) {
+  .tk-pricecard { --tk-chart-height: clamp(240px, 47svh, 460px); padding: 12px; }
+  .tk-chart-header { gap: 4px 10px; margin-bottom: 6px; }
+  .tk-chart-actions .tk-pill, .tk-pricecard :is(.chart-seg-btn, .chart-marker-toggle, .chart-menu-summary) { min-height: 44px; }
+  .tk-pricecard .chart-menu { height: auto; }
+  .tk-pricecard .chart-seg { flex-wrap: wrap; border-radius: 14px; }
+  .tk-profile .copy { min-width: 44px; min-height: 44px; }
+  .tk-tabs { flex-wrap: wrap; gap: 0 14px; }
+}
+@container token-workspace (width < 728px) {
+  .tk-pricecard { --tk-chart-height: clamp(210px, 44svh, 350px); }
+  .tk-pricecard .chart-seg[aria-label="Candle size"] { display: none; }
+  .tk-pricecard .chart-interval-select { display: block; min-height: 44px; width: auto; padding: 0 8px; font-size: 16px; }
+  .tk-pricecard .chart-seg-btn { min-width: 44px; padding-inline: 6px; }
+  .tk-chart-header:not(:has(.tk-chart-actions > :not([hidden]))) {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
 }
 .tk-pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 12px 20px 4px; }
 .tk-pager .btn { display: inline-flex; align-items: center; gap: 4px; }
+
+/* On short phones, put the candle and value controls just below the plot. */
+@media (max-height: 650px) {
+  @container token-workspace (width < 728px) {
+    .tk-pricecard .chart-stage { grid-row: 1; margin-top: 0; }
+    .tk-pricecard .chart-toolbar { grid-row: 2; }
+  }
+}

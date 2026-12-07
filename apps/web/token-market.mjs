@@ -7,6 +7,11 @@ const WALLET_COUNT_SOURCE = 'Distinct accounts recorded by the indexer. Pool rec
 export function tokenMarket(token, quote, { priceSource, liquidityNote, previous } = {}) {
   const price = pricing(token), floatCap = price.price * price.circulating;
   const metric = (label, value, title) => h('div.tk-market-tile', { title }, h('span', label), value);
+  const dayChange = h('strong', '—');
+  const snapshot = h('section.tk-snapshot', { 'aria-label': 'Price summary' },
+    metric('Price USD', h('strong.tk-price-value', fmtPrice(token)), priceSource),
+    metric('24h change', dayChange),
+    metric('FDV', h('strong', Number.isFinite(price.fdv) ? fmtValue(price.fdv, token) : '—'), 'Price × total supply'));
   const holders = h('strong', '—');
   const summary = h('div.tk-market-activity', { 'aria-live': 'polite' });
   const buttons = new Map();
@@ -56,6 +61,10 @@ export function tokenMarket(token, quote, { priceSource, liquidityNote, previous
       change.textContent = hasChange ? `${pct > 0 ? '+' : ''}${number(pct, 2)}%` : '—';
       button.setAttribute('aria-label', `${label}, ${hasChange ? change.textContent : 'price change unavailable'}`);
       button.setAttribute('aria-pressed', String(selected === key));
+      if (key === '24h') {
+        dayChange.textContent = change.textContent;
+        dayChange.className = change.className;
+      }
     }
     const data = panel.activity?.[selected], day = selected === '24h' ? token : null;
     const buys = data?.buys ?? day?.buys24h, sells = data?.sells ?? day?.sells24h;
@@ -69,7 +78,7 @@ export function tokenMarket(token, quote, { priceSource, liquidityNote, previous
   panel.activity = previous?.activity;
   draw();
   return {
-    panel,
+    panel, snapshot,
     setHolders: value => { holders.textContent = value ?? '—'; },
     setActivity: data => { panel.activity = data; draw(); }
   };
