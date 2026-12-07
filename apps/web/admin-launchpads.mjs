@@ -1,7 +1,7 @@
 import { h, short, errorText } from './ui.mjs';
 import { chainIcon } from './chain-ui.mjs';
 import { downloadSafeBatch } from './admin-pairs.mjs';
-import { v4Available, v4Deployment, v4PoolManager, savedTestPoolManager, v4StockPairs, v2Deployment } from './v4-launchpad.mjs';
+import { v4Available, v4Deployment, v4PoolManager, savedTestPoolManager, v4StockPairs, v2Deployment, v2LaunchDeployment } from './v4-launchpad.mjs';
 import { v2Available, v2StockPairs, v2StockListState, v2UsdcDistributors, payoutStableFor } from './v2-launchpad.mjs';
 import { payoutTicker } from '/payout-stable.mjs';
 
@@ -84,16 +84,17 @@ export function renderLaunchpads(ctx, { connect }) {
   }
 
   /** The verified stock list (config/stocks/<network>.json): how many are approved, and the approvals still to sign. */
-  function v2VerifiedStocks() {
+  function v2VerifiedStocks(tier = 'standard') {
+    const title = tier === 'lowcap' ? 'Verified stock list · $3K launchpad' : 'Verified stock list';
     const box = h('div.stack', h('p.small.muted', 'Checking the verified stock list…'));
-    v2StockListState(ctx.wallet).then(s => {
-      if (!s?.listed) { box.replaceChildren(h('h3.small', 'Verified stock list'), h('p.small.muted', 'No verified stock list for this network yet. It is built from the issuer\'s and the oracle\'s published lists with scripts/stock-list.mjs, which checks every stock on chain.')); return; }
+    v2StockListState(ctx.wallet, tier).then(s => {
+      if (!s?.listed) { box.replaceChildren(h('h3.small', title), h('p.small.muted', 'No verified stock list for this network yet. It is built from the issuer\'s and the oracle\'s published lists with scripts/stock-list.mjs, which checks every stock on chain.')); return; }
       const left = s.groups.flat().length;
-      box.replaceChildren(h('h3.small', 'Verified stock list'),
+      box.replaceChildren(h('h3.small', title),
         h('p.small.muted', `${s.listed} stocks checked on chain (${new Date(s.checkedAt).toLocaleDateString()}); ${s.approved} approved on this launchpad.`),
         !s.feeds ? h('p.small.muted', 'This launchpad was deployed before stocks were priced at launch from their feeds; a new V2 deployment can take the list.')
-          : left ? button(`Approve ${left} more ${left === 1 ? 'stock' : 'stocks'} (${s.groups.length} ${s.groups.length === 1 ? 'batch' : 'batches'} of up to 25)`, 'approve-v2-stock-list', {}) : h('p.small.muted', 'Every listed stock is approved.'));
-    }).catch(e => { box.replaceChildren(h('h3.small', 'Verified stock list'), h('p.small.muted', errorText(e))); });
+          : left ? button(`Approve ${left} more ${left === 1 ? 'stock' : 'stocks'} (${s.groups.length} ${s.groups.length === 1 ? 'batch' : 'batches'} of up to 25)`, 'approve-v2-stock-list', { tier }) : h('p.small.muted', 'Every listed stock is approved.'));
+    }).catch(e => { box.replaceChildren(h('h3.small', title), h('p.small.muted', errorText(e))); });
     return box;
   }
 
@@ -119,7 +120,8 @@ export function renderLaunchpads(ctx, { connect }) {
     if (!v2) return card('ELPIDA V2', h('p.small.muted', `${net.name} has no ready V2 deployment record.`));
     return card(`ELPIDA V2 · ${net.name}`,
       h('p.small.muted', 'Deployed from the approved plan: factory ', h('a.mono', { href: `${net.explorer}/address/${v2.factory}`, target: '_blank', rel: 'noopener noreferrer' }, short(v2.factory)), ', router ', h('span.mono', short(v2.router)), ', treasury ', h('span.mono', short(v2.treasury ?? '')), '.'),
-      v2VerifiedStocks());
+      v2VerifiedStocks(),
+      v2LaunchDeployment(net, 'lowcap') ? v2VerifiedStocks('lowcap') : null);
   }
 
   function v2Card(net) {

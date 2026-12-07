@@ -261,11 +261,11 @@ export class TestnetWallet {
     if (tier === 'lowcap' && this.net.mainnet && !this.deployment) {
       const low = this.lowcapPairs, lowFee = { feeAmount: low ? low.launchFee : null, feeSymbol: native };
       const wait = this.v2PairsFor !== this.net.chainId ? 'Loading the approved pairs…' : this.v2PairsError ?? null;
-      const later = 'Stock pairs launch from the $20K start for now.';
+      const stockOff = stockPairsBlocked(this.net.chainId);
       return {
         native: { assets: [{ id: 'native', symbol: native, name: this.net.nativeCurrency.name, decimals: 18, ...lowFee, ...(low?.nativeVq ? { curve: { v2vq: low.nativeVq } } : {}) }] },
         usdc: low?.quotes?.length ? { assets: low.quotes.map(a => ({ ...a, ...lowFee, curve: { v2vq: a.v2Vq } })) } : { assets: [], unavailable: wait ?? `USDC is not a pair on the $3K launchpad on ${this.net.name} yet.` },
-        xstock: { assets: [], unavailable: later },
+        xstock: stockOff ? { assets: [], unavailable: stockOff } : low?.stocks?.length ? { assets: low.stocks.map(a => ({ ...a, ...lowFee, curve: { v2vq: a.v2Vq } })) } : { assets: [], unavailable: wait ?? `No stock is approved on the $3K launchpad on ${this.net.name} yet.` },
         token: { assets: [], unavailable: 'ELPIDA V2 pairs with the native coin or USDC. Pairing with another token is not offered.' },
       };
     }
@@ -1151,7 +1151,7 @@ export class TestnetWallet {
     if(action==='deploy-v2-usdc')return deployV2UsdcDistributors(this);
     if(action==='setup-test-payout-stable')return setupTestPayoutStable(this,body??{});
     if(action==='approve-v2-stock')return approveV2Stock(this,body??{});
-    if(action==='approve-v2-stock-list')return approveV2StockList(this);
+    if(action==='approve-v2-stock-list')return approveV2StockList(this,body??{});
     if(action==='launch'&&body?.model===V2_MODEL)return launchV2(this,body);
     if(action==='claim-creator-split')return claimCreatorSplit(this,body??{});
     if(action==='claim-v2-creator')return claimV2CreatorFees(this,body??{});
