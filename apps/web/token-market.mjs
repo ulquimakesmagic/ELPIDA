@@ -4,13 +4,10 @@ import { odometer } from './odometer.mjs';
 const WINDOWS = [['5m', '5 minutes'], ['1h', '1 hour'], ['6h', '6 hours'], ['24h', '24 hours']];
 const WALLET_COUNT_SOURCE = 'Distinct accounts recorded by the indexer. Pool recipients can be routers.';
 
-export function tokenMarket(token, quote, { priceSource, liquidityNote, previous } = {}) {
+export function tokenMarket(token, quote, { priceSource, liquidityNote, graduation = null, previous } = {}) {
   const price = pricing(token), floatCap = price.price * price.circulating;
-  // A V2 pool holds the pair asset buyers paid in plus the token supply not yet bought; both are locked for good.
-  const poolTokens = Number(token.poolTokens ?? 0) > 0 && Number.isFinite(price.price) ? Number(token.poolTokens) : 0;
-  const poolValue = token.reserve == null ? null : Number(token.reserve) + poolTokens * price.price;
   const metric = (label, value, title) => h('div.tk-market-tile', { title }, h('span', label), value);
-  const holders = h('strong', '—'), holderNote = h('small.tk-market-holder-note');
+  const holders = h('strong', '—');
   const summary = h('div.tk-market-activity', { 'aria-live': 'polite' });
   const buttons = new Map();
   let selected = previous?.dataset.period ?? '24h';
@@ -21,16 +18,17 @@ export function tokenMarket(token, quote, { priceSource, liquidityNote, previous
       metric('Price USD', odometer(fmtPrice(token), 'tk-price-value'), priceSource),
       metric(`Price ${quote}`, h('strong.tk-price-value', formatPrice(price.price, '')), 'Spot price in the trading pair')),
     h('div.tk-market-key-values',
-      metric('Liquidity', h('strong.tk-market-liquidity', poolValue === null ? '—' : fmtValue(poolValue, token),
-        token.liquidityLocked === true ? h('span', { role: 'img', 'aria-label': 'Liquidity locked', title: 'Liquidity locked' }, icon('lock', 'icon-xs')) : null,
-        // The whole locked pool at today's price (Malik, 7 December 2026), and under it what buyers have actually paid in.
-        poolTokens > 0 && token.reserve != null ? h('small.tk-market-paid', `${fmtValue(token.reserve, token)} paid in`) : null), liquidityNote),
+      // The pair asset actually in the pool, $0 on a new token (Malik, 7 December 2026: the token side at today's price misled).
+      metric('Liquidity', h('strong.tk-market-liquidity', token.reserve == null ? '—' : fmtValue(token.reserve, token),
+        token.liquidityLocked === true ? h('span', { role: 'img', 'aria-label': 'Liquidity locked', title: 'Liquidity locked' }, icon('lock', 'icon-xs')) : null), liquidityNote),
       metric('FDV', h('strong', Number.isFinite(price.fdv) ? fmtValue(price.fdv, token) : '—'), 'Price × total supply'),
       // No Float cap tile until there is a circulating figure (Malik, 7 December 2026): "$0" read like a broken page.
       Number.isFinite(floatCap) && floatCap > 0 ? metric('Float cap', h('strong', fmtValue(floatCap, token)),
         'Price × indexed circulating supply, excluding curve or pool inventory and known dead balances') : null),
     periods, summary,
-    h('div.tk-market-holders', h('span', 'Holders', holderNote), holders));
+    h('div.tk-market-holders', h('span', 'Holders'), holders),
+    // Where the token graduates, by market cap, from its launchpad's terms (moved here from the swap, 7 December 2026).
+    graduation ? h('div.tk-market-holders.tk-market-graduation', { title: 'Market cap at which the curve completes and the token graduates' }, h('span', 'Graduates at'), h('strong', `${graduation} market cap`)) : null);
 
   for (const [key, label] of WINDOWS) {
     const change = h('strong');
@@ -76,8 +74,7 @@ export function tokenMarket(token, quote, { priceSource, liquidityNote, previous
   draw();
   return {
     panel,
-    // 0 holders after trades is right when every buyer sold, but reads like a bug without a word (7 December 2026).
-    setHolders: (value, trades) => { holders.textContent = value ?? '—'; holderNote.textContent = String(value) === '0' && parseInt(trades, 10) > 0 ? ' · every buyer has sold' : ''; },
+    setHolders: value => { holders.textContent = value ?? '—'; },
     setActivity: data => { panel.activity = data; draw(); }
   };
 }

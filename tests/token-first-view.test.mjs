@@ -15,7 +15,7 @@ test('token page pages trades and holders, keeps the allocation card on a failed
   const page = readFileSync(new URL('../apps/web/token-page.mjs', import.meta.url), 'utf8');
   assert.doesNotMatch(page, /Show more trades|Show more holders/);
   assert.match(page, /const PAGE_SIZE = 20;/);
-  assert.match(page, /pager\(all\.length,'trades'\)/); assert.match(page, /pager\(fetched\.length,'holders'\)/);
+  assert.match(page, /pager\(all\.length,'trades'\)/); assert.match(page, /pager\(listed\.length,'holders'\)/);
   assert.match(page, /Page \$\{pageNo\+1\} of \$\{pages\}/);
   const split = readFileSync(new URL('../apps/web/creator-split.mjs', import.meta.url), 'utf8');
   assert.match(split, /export const ALLOCATION_RETRIES = 4, ALLOCATION_RETRY_MS = 2500;/);

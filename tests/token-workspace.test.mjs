@@ -101,7 +101,6 @@ test('GMGN chart switches to indexed candles and back, keeping the latest price 
   const { dom, ctx } = chartFixture(t, token.network, { embed, page });
   const chart = workspaceChart(ctx, token, 'ETH', token.network, 'First price reference');
   dom.body.replaceChildren(chart);
-  chart.setTradeCount('100+');
   await setImmediate();
   const frame = chart.querySelector('iframe.tk-gmgn');
   assert.equal(new URL(frame.getAttribute('src')).searchParams.get('theme'), 'light');
@@ -134,55 +133,23 @@ test('an unsupported chart network falls back to Elpida and unpriced totals stay
   assert.equal(value(panel, 'Trades'), '8');
 });
 
-test('Liquidity is the whole locked pool at today\'s price, with what buyers paid in under it (7 December 2026)', t => {
-  const dom = installFakeDom();
-  t.after(() => dom.body.replaceChildren());
-  // 2 ETH paid in, 600M tokens still in the pool at 0.000001 ETH: 2 + 600 = 602 ETH, at $2,000.
-  const { panel } = tokenMarket({ ...token, spotPrice: '0.000001', poolTokens: '600000000' }, 'ETH');
-  const cell = panel.querySelector('.tk-market-liquidity');
-  assert.match(cell.textContent, /^\$1\.2M/);
-  assert.equal(cell.querySelector('.tk-market-paid').textContent, '$4K paid in');
-  // Nothing bought yet: 1B tokens at 0.000001 ETH = 1,000 ETH, all on the token side; paid in is $0.
-  const fresh = tokenMarket({ ...token, spotPrice: '0.000001', poolTokens: '1000000000', reserve: '0' }, 'ETH').panel.querySelector('.tk-market-liquidity');
-  assert.match(fresh.textContent, /^\$2M/); assert.equal(fresh.querySelector('.tk-market-paid').textContent, '$0 paid in');
-});
-
 test('the swap button connects the wallet when none is connected, and the curve uses plain words', async () => {
   const src = (await import('node:fs')).readFileSync(new URL('../apps/web/token-page.mjs', import.meta.url), 'utf8');
   assert.match(src, /submit\.textContent = connected \? `\$\{side === 'buy' \? 'Buy' : 'Sell'\} \$\$\{token\.symbol\}` : 'Connect wallet';/);
   assert.match(src, /if \(!connected\) submit\.addEventListener\('click', event => \{ event\.preventDefault\(\); document\.getElementById\('account-button'\)\?\.click\(\); \}\);/);
   assert.doesNotMatch(src, /Connect your wallet using the button above/);
-  assert.match(src, /Left until graduation: /); assert.match(src, /'Buy all remaining'/);
-  assert.doesNotMatch(src, /Curve remaining: |'Complete curve'/);
+  assert.match(src, /Curve remaining: /); assert.match(src, /'Complete curve'/);
+  assert.doesNotMatch(src, /Left until graduation|'Buy all remaining'/);
 });
 
-test('a quiet token opens on the Elpida chart, with GMGN one click away (7 December 2026)', async t => {
-  const quiet = { ...token, address: '0x2222222222222222222222222222222222222222' };
-  const embed = `https://www.gmgn.cc/kline/base/${quiet.address}?theme=dark&interval=15`;
-  const { dom, ctx } = chartFixture(t, quiet.network, { embed, page: `https://gmgn.ai/base/token/${quiet.address}` }, quiet);
-  const chart = workspaceChart(ctx, quiet, 'ETH', quiet.network, 'Price reference');
-  dom.body.replaceChildren(chart);
-  chart.setTradeCount('13');
-  await setImmediate();
-  assert.equal(chart.querySelector('iframe.tk-gmgn'), null);
-  assert.ok(chart.querySelector('.terminal-chart'));
-  const actions = chart.querySelector('.tk-chart-actions');
-  button(actions, 'GMGN chart').click();
-  assert.ok(chart.querySelector('iframe.tk-gmgn'));
-});
-
-test('Float cap hides without a circulating figure; 0 holders after trades says every buyer sold', t => {
+test('Float cap hides without a circulating figure', t => {
   const dom = installFakeDom();
   t.after(() => dom.body.replaceChildren());
-  const { panel, setHolders } = tokenMarket({ ...token }, 'ETH');
+  const { panel } = tokenMarket({ ...token }, 'ETH');
   assert.equal(panel.querySelector('.tk-market-key-values').querySelectorAll('.tk-market-tile').length, 2);
-  setHolders('0', '13');
-  assert.match(panel.querySelector('.tk-market-holders').textContent, /every buyer has sold/);
-  setHolders('4', '13');
-  assert.doesNotMatch(panel.querySelector('.tk-market-holders').textContent, /every buyer/);
 });
 
-test('the swap shows where a V2 token graduates, from its own launchpad terms (7 December 2026)', async () => {
+test('the market panel shows where a V2 token graduates, from its own launchpad terms (7 December 2026)', async () => {
   await import('./helpers/browser-modules.mjs');
   const { graduationCap } = await import('../apps/web/token-page.mjs');
   const low = { factory: '0x84B5af2d2fa874833838Ad0BF7bAEaDA075A129A', hook: '0x00000000000000000000000000000000000000aa', model: 'lowcap-hook',
@@ -195,5 +162,26 @@ test('the swap shows where a V2 token graduates, from its own launchpad terms (7
   assert.equal(graduationCap(ctx, { ...v2, graduated: true }), null);
   assert.equal(graduationCap(ctx, { ...v2, factory: '0x0000000000000000000000000000000000000001' }), null);
   const src = (await import('node:fs')).readFileSync(new URL('../apps/web/token-page.mjs', import.meta.url), 'utf8');
-  assert.match(src, /`Market cap \$\$\{compact\(capUsd\)\} · graduates at \$\{grad\.label\}`/);
+  assert.doesNotMatch(src, /graduates at \$\{grad\.label\}|swap-graduation/, 'not in the swap');
+  assert.match(src, /graduation: graduationCap\(ctx, token\)\?\.label \?\? null/);
+});
+
+test('Liquidity is the pair asset in the pool, and the Uniswap v4 pool counts as a holder (7 December 2026)', async t => {
+  const dom = installFakeDom();
+  t.after(() => dom.body.replaceChildren());
+  const { panel } = tokenMarket({ ...token, spotPrice: '0.000001', poolTokens: '600000000' }, 'ETH');
+  assert.match(panel.querySelector('.tk-market-liquidity').textContent, /^\$4K/, '2 ETH in the pool at $2,000; the token side is not added');
+  assert.equal(panel.querySelector('.tk-market-paid'), null);
+  const src = (await import('node:fs')).readFileSync(new URL('../apps/web/token-page.mjs', import.meta.url), 'utf8');
+  assert.match(src, /const holderCount=rows=>walletHolders\(rows,token\)\.length\+\(poolRow\(\)\?1:0\);/);
+  assert.match(src, /const listed=withPool\(fetched\),nav=pager\(listed\.length,'holders'\)/);
+  assert.doesNotMatch(src, /walletHolders\(fetched,token\)\.length/);
+});
+
+test('the market panel has a Graduates at row only when the launchpad is known', t => {
+  const dom = installFakeDom();
+  t.after(() => dom.body.replaceChildren());
+  const row = tokenMarket(token, 'ETH', { graduation: '$100K' }).panel.querySelector('.tk-market-graduation');
+  assert.equal(row.textContent, 'Graduates at$100K market cap');
+  assert.equal(tokenMarket(token, 'ETH').panel.querySelector('.tk-market-graduation'), null);
 });
