@@ -53,6 +53,14 @@ function contracts(ctx) {
       if (v2.router) cards.push(contractCard(net, 'Router', 'Buys and sells through the pool from the Elpida site.', v2.router));
       if (v2.usdcAirdrop) cards.push(contractCard(net, 'Trader airdrop', `Pays the traders\u2019 monthly airdrop in ${net.payoutStable?.symbol ?? 'USDC'}.`, v2.usdcAirdrop));
       if (v2.treasury) cards.push(contractCard(net, 'Treasury', 'The Elpida treasury, a multi-signature Safe. It receives Elpida\u2019s share of fees.', v2.treasury));
+      // The $3K start launchpad (7 December 2026): its own factory, hook, router and trader airdrop on the same chain.
+      const low = net.v2?.lowcap;
+      if (low?.factory) {
+        cards.push(contractCard(net, 'Factory · $3K start', 'Creates tokens that start at a $3K market cap and graduate at $30K, with their Uniswap v4 pool and metadata.', low.factory));
+        if (low.hook) cards.push(contractCard(net, 'Hook · $3K start', 'The Uniswap v4 hook on every $3K-start pool.', low.hook));
+        if (low.router) cards.push(contractCard(net, 'Router · $3K start', 'Buys and sells through $3K-start pools from the Elpida site.', low.router));
+        if (low.usdcAirdrop) cards.push(contractCard(net, 'Trader airdrop · $3K start', `Pays the monthly trader airdrop for $3K-start tokens in ${net.payoutStable?.symbol ?? 'USDC'}.`, low.usdcAirdrop));
+      }
       continue;
     }
     if (net.shared?.factory) cards.push(contractCard(net, 'Factory', `Creates new tokens and their bonding curves (${net.shared.model}). Current launchpad on this network.`, net.shared.factory));

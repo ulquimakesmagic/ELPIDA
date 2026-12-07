@@ -102,3 +102,19 @@ test('the docs carry a Developers section and the footer links to it', () => {
   assert.match(html, /href="#\/docs\/developers"/);
   assert.match(readFileSync(new URL('../apps/web/assets/icons.svg', import.meta.url), 'utf8'), /id="i-code"/);
 });
+
+test('/api/v1/chains lists every launchpad on a chain, the $3K start one included (7 December 2026)', async () => {
+  const low = { model: 'lowcap-hook', factory: '0x84b5af2d2fa874833838ad0bf7baeada075a129a', hook: '0x9b8f011e073c28b114435b7be6144e71cb6be8cc', router: '0x6bcf848322fa77a37582283f48b09c2d06565af9', usdcAirdrop: '0x5a7b3931ede7a23d5ab115d8458431038edec096', block: 123,
+    terms: { startMcapUsd: 3000, graduationMcapUsd: 30000, launchFeeUsd: 10, virtualToken: '1111111111111111111111111111' } };
+  const withLow = { ...rh, v2: { ...rh.v2, lowcap: low } };
+  const handle = publicApiV1({ networks: () => [withLow], index: { listings: () => [], listing: () => null }, origin: () => origin, clientIp: () => '1.1.1.1', now: () => 1 });
+  let body = null;
+  await handle({ method: 'GET' }, { setHeader() {}, writeHead() {}, end() {} }, new URL('/api/v1/chains', 'http://local'), (s, b) => { body = b; });
+  const [chain] = body.chains;
+  assert.equal(chain.contracts.factory, '0x29f0D2A8F2DD5B2dF872222f10bE35D6B27aFD71', '`contracts` is unchanged');
+  const ids = chain.launchpads.map(l => l.id);
+  assert.deepEqual(ids, ['lowcap', 'standard']);
+  const lc = chain.launchpads[0];
+  assert.deepEqual([lc.startMarketCapUsd, lc.graduationMarketCapUsd, lc.factory, lc.hook, lc.traderAirdrop, lc.startBlock], [3000, 30000, '0x84B5af2d2fa874833838Ad0BF7bAEaDA075A129A', '0x9B8f011E073c28B114435b7be6144E71CB6bE8Cc', '0x5a7B3931EdE7a23d5ab115d8458431038EDeC096', 123]);
+  assert.equal(chain.launchpads[1].factory, '0x29f0D2A8F2DD5B2dF872222f10bE35D6B27aFD71');
+});

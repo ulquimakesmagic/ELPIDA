@@ -15,7 +15,7 @@ Read-only JSON for builders: bots, terminals, trackers, scanners and aggregators
 | Endpoint | Returns |
 |---|---|
 | `GET /api/v1` | The endpoint list and rate limit. |
-| `GET /api/v1/chains` | Each chain: `chainId`, `chain`, `name`, `explorer`, `nativeSymbol`, `payoutToken`, `contracts` (`factory`, `hook`, `router`, `traderAirdrop`, `treasury`, `poolManager`), `feeSplitBps` (`traders`, `creator`, `elpida`). |
+| `GET /api/v1/chains` | Each chain: `chainId`, `chain`, `name`, `explorer`, `nativeSymbol`, `payoutToken`, `contracts` (`factory`, `hook`, `router`, `traderAirdrop`, `treasury`, `poolManager`), `launchpads` (every launchpad on the chain: `id` `standard` or `lowcap`, `startMarketCapUsd`, `graduationMarketCapUsd`, `launchFeeUsd`, `factory`, `hook`, `router`, `traderAirdrop`, `startBlock`; index every factory listed here, not only `contracts.factory`), `feeSplitBps` (`traders`, `creator`, `elpida`). |
 | `GET /api/v1/tokens?chain=&since=&limit=` | Launches, newest first. `since`: unix seconds. `limit`: 1 to 500 (default 100). Each token: `chainId`, `chain`, `address`, `name`, `symbol`, `decimals`, `totalSupply`, `image`, `description`, `links`, `creator`, `createdAt`, `launchBlock`, `launchTx`, `metadataURI`, `pool` (`poolManager`, `poolId`, `hook`, `quote`, `quoteSymbol`, `pairKind`), `feeBps`, `graduated`, `launchpad` (`url`, `factory`), `explorer`. |
 | `GET /api/v1/tokens/{chain}/{address}` | One launch, the same fields, plus `indexedAt` and `stale`. `404` when the address is not an Elpida launch on that chain. |
 | `GET /api/v1/tokens/{chain}/{address}/trades?limit=` | `trades`: the latest trades, newest first (limit 1 to 500). |
