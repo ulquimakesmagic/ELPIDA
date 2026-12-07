@@ -31,9 +31,18 @@ export const CONTRACTS = {
   flywheel: 'contracts/evm/v2/ElpidaV2FlywheelVault.sol:ElpidaV2FlywheelVault',
   hook: 'contracts/evm/v2/ElpidaV2Hook.sol:ElpidaV2Hook',
   router: 'contracts/evm/v4/ElpidaV4Router.sol:ElpidaV4Router',
+  usdcAirdrop: 'contracts/evm/v2/ElpidaV2UsdcDistributor.sol:ElpidaV2UsdcDistributor',
+};
+/**
+ * Contracts that differ by launchpad model: V2.3's hook (23 November 2026) and the $3K launchpad's factory and hook
+ * (7 December 2026). Their creation code is built from this checkout rather than taken from the V2 artifacts.
+ */
+export const MODEL_CONTRACTS = {
+  'v2.3-hook': { hook: 'contracts/evm/v2/ElpidaV23Hook.sol:ElpidaV23Hook' },
+  'lowcap-hook': { factory: 'contracts/evm/v2/ElpidaLowCapFactory.sol:ElpidaLowCapFactory', hook: 'contracts/evm/v2/ElpidaLowCapHook.sol:ElpidaLowCapHook' },
 };
 const ART_KEY = { create2: 'create2', factory: 'factory', airdrop: 'distributor', holder: 'distributor', flywheel: 'flywheel', hook: 'hook', router: 'router' };
-export const EXPLORERS = { 8453: 'https://basescan.org', 84532: 'https://sepolia.basescan.org', 1: 'https://etherscan.io', 11155111: 'https://sepolia.etherscan.io', 56: 'https://bscscan.com', 97: 'https://testnet.bscscan.com', 4663: 'https://robinhoodchain.blockscout.com', 42161: 'https://arbiscan.io' };
+export const EXPLORERS = { 999: 'https://hyperevmscan.io', 8453: 'https://basescan.org', 84532: 'https://sepolia.basescan.org', 1: 'https://etherscan.io', 11155111: 'https://sepolia.etherscan.io', 56: 'https://bscscan.com', 97: 'https://testnet.bscscan.com', 4663: 'https://robinhoodchain.blockscout.com', 42161: 'https://arbiscan.io' };
 /**
  * Chains whose explorer is a Blockscout (Robinhood Chain, 23 November 2026): Etherscan API V2 does not cover them, so
  * the same calls go to the explorer's own Etherscan-compatible API, which needs no key.
@@ -102,10 +111,10 @@ export async function creationTx(provider, hash) {
 export async function explorerJobs({ provider, record, art = artifacts(), build = buildBytecode }) {
   const jobs = [], built = new Map(), build1 = build;
   build = (cn, eol) => { const k = `${cn}|${eol}`; if (!built.has(k)) built.set(k, build1(cn, eol)); return built.get(k); };
-  // A V2.3 launchpad's hook is ElpidaV23Hook (23 November 2026); it has no holder or flywheel contract.
-  const v23 = record.model === 'v2.3-hook';
+  // V2.3 and the $3K launchpad name their own factory or hook (MODEL_CONTRACTS); neither has a holder or flywheel contract.
+  const own = MODEL_CONTRACTS[record.model] ?? {};
   for (const [key, name] of Object.entries(CONTRACTS)) {
-    const contractName = v23 && key === 'hook' ? 'contracts/evm/v2/ElpidaV23Hook.sol:ElpidaV23Hook' : name;
+    const contractName = own[key] ?? name;
     const address = record.contracts?.[key], hash = record.txs?.[key]?.hash;
     if (!address) continue;
     if (!hash) { jobs.push({ key, address, contractName, ok: false, detail: 'no creation transaction in the record' }); continue; }
@@ -113,7 +122,9 @@ export async function explorerJobs({ provider, record, art = artifacts(), build 
     if (!tx) { jobs.push({ key, address, contractName, ok: false, detail: `creation transaction ${hash} not found on this RPC` }); continue; }
     let initCode = tx.data.toLowerCase();
     if (key === 'hook') { try { initCode = CREATE2.decodeFunctionData('deploy', tx.data)[0].toLowerCase(); } catch { /* not a CREATE2 deployment: use the data as is */ } }
-    let eol = 'disk', bytecode = '0x' + art[v23 && key === 'hook' ? 'hookV23' : ART_KEY[key]].bytecode.replace(/^0x/, '').toLowerCase();
+    // The V2 artifacts cover the shared contracts; a model's own contract and the USDC distributor are built here.
+    const shared = !own[key] && art[ART_KEY[key]]?.bytecode;
+    let eol = 'disk', bytecode = '0x' + (shared ? art[ART_KEY[key]].bytecode.replace(/^0x/, '') : build(contractName, 'disk')).toLowerCase();
     for (const other of ['crlf', 'lf']) {
       if (initCode.startsWith(bytecode)) break;
       const built = '0x' + build(contractName, other);

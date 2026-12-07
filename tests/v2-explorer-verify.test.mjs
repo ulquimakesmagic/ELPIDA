@@ -100,7 +100,7 @@ test('verifyOnExplorer refuses the wrong chain or an unknown explorer, and repor
   const provider = { getNetwork: async () => ({ chainId: 8453n }), getTransaction: async () => ({ data: art.factory.bytecode + enc(['address', 'uint256', 'bool'], [addr(), 20_000, true]) }) };
   const record = { contracts: { factory: '0x167bff77A4Ed0054784186B89Cf8A33D83e2213D' }, txs: { factory: { hash: '0x1' } } };
   await assert.rejects(verifyOnExplorer({ provider, plan: { chainId: 84532 }, record, apiKey: KEY }), /RPC is chain 8453/);
-  await assert.rejects(verifyOnExplorer({ provider, plan: { chainId: 999 }, record, apiKey: KEY }), /No explorer/);
+  await assert.rejects(verifyOnExplorer({ provider, plan: { chainId: 99901 }, record, apiKey: KEY }), /No explorer/);
   const e = explorer(p => (p.action === 'getsourcecode' ? { status: '1', result: [{ SourceCode: 'x' }] } : assert.fail()));
   const out = await verifyOnExplorer({ provider, plan: { chainId: 8453 }, record, apiKey: KEY, fetch: e.fetch, sleep });
   assert.deepEqual(out, [{ check: 'factory', ok: true, detail: 'already verified: https://basescan.org/address/0x167bff77A4Ed0054784186B89Cf8A33D83e2213D#code' }]);
@@ -154,4 +154,21 @@ test('a refused or rate-limited explorer is reported, with the manual route on B
   assert.match(JSON.stringify(rh), /HTTP 403.*Verify & Publish/);
   assert.match(JSON.stringify(base), /HTTP 403/); assert.doesNotMatch(JSON.stringify(base), /Verify & Publish/);
   assert.match(JSON.stringify(busy), /HTTP 429/, 'after the retries run out, the 429 is reported');
+});
+
+test('a $3K launchpad record verifies its own factory and hook, and the USDC distributor; HyperEVM has an explorer (7 Dec 2026)', async () => {
+  const { MODEL_CONTRACTS, EXPLORERS } = await import('../scripts/v2-explorer-verify.mjs');
+  const low = MODEL_CONTRACTS['lowcap-hook'];
+  assert.match(low.factory, /ElpidaLowCapFactory$/); assert.match(low.hook, /ElpidaLowCapHook$/);
+  assert.match(CONTRACTS.usdcAirdrop, /ElpidaV2UsdcDistributor$/);
+  assert.equal(EXPLORERS[999], 'https://hyperevmscan.io');
+  const factoryArgs = enc(['address', 'uint256'], [addr(), 3000]), usdcArgs = enc(['address'], [addr()]);
+  const built = { [low.factory]: 'aa11', [CONTRACTS.usdcAirdrop]: 'cc33' };
+  const build = (name, eol) => (eol === 'disk' ? built[name] ?? 'ff' : 'ee');
+  const txs = { '0xf': '0xaa11' + factoryArgs, '0xu': '0xcc33' + usdcArgs };
+  const provider = { getTransaction: async h => (txs[h] ? { data: txs[h] } : null) };
+  const record = { model: 'lowcap-hook', contracts: { factory: addr(), usdcAirdrop: addr() }, txs: { factory: { hash: '0xf' }, usdcAirdrop: { hash: '0xu' } } };
+  const jobs = Object.fromEntries((await explorerJobs({ provider, record, art, build })).map(j => [j.key, j]));
+  assert.deepEqual([jobs.factory.ok, jobs.factory.contractName, jobs.factory.args], [true, low.factory, factoryArgs], 'built from ElpidaLowCapFactory, not the V2 factory artifact');
+  assert.deepEqual([jobs.usdcAirdrop.ok, jobs.usdcAirdrop.args], [true, usdcArgs]);
 });
