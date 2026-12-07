@@ -152,8 +152,9 @@ test('operator deploys V2 with its reward contracts from the browser; a creator 
   assert.equal(plain.rows.length, 1); assert.equal(plain.rows[0].bps, 10000); assert.equal(plain.rows[0].wallet, cw.address);
   assert.ok(plain.rows[0].claimable > 0n, 'the creator\'s share shows straight after the trades, before any payout');
   const creatorBefore = await f.provider.getBalance(cw.address), owedBefore = plain.rows[0].claimable;
-  await claimV2CreatorFees(bw, { token: item.address });
-  assert.equal(await f.provider.getBalance(cw.address) - creatorBefore, owedBefore, 'collecting pays exactly what the card showed');
+  await assert.rejects(claimV2CreatorFees(bw, { token: item.address }), /allocated wallet/);
+  const receipt = await f.provider.getTransactionReceipt((await claimV2CreatorFees(cw, { token: item.address })).hash);
+  assert.equal(await f.provider.getBalance(cw.address) - creatorBefore + receipt.fee, owedBefore, 'collecting pays exactly what the card showed');
   assert.equal((await creatorWalletState({ provider: f.provider, net, token: item.address })).rows[0].claimable, 0n);
   // Lifetime creator fees (the header tag) are what was paid out plus what is waiting; the card shows what was claimed.
   const earned = await creatorEarnings({ provider: f.provider, net, token: item.address });
@@ -168,7 +169,8 @@ test('operator deploys V2 with its reward contracts from the browser; a creator 
   const { art } = await import('./helpers/dex-fixture.mjs'), { Wallet } = await import('ethers');
   const alloc = art('ElpidaCreatorAllocation');
   cw.config.contracts = { creatorAllocation: { abi: alloc.abi, bytecode: '0x' + alloc.evm.bytecode.object } };
-  const third = Wallet.createRandom().address, rewardSplit = [{ wallet: cw.address, bps: 5000 }, { wallet: bw.address, bps: 3000 }, { wallet: third, bps: 2000 }];
+  const tw = await walletFor(f, owner, net), third = tw.address;
+  const rewardSplit = [{ wallet: cw.address, bps: 5000 }, { wallet: bw.address, bps: 3000 }, { wallet: third, bps: 2000 }];
   await assert.rejects(launchV2(cw, { name: 'Split', symbol: 'SPLIT', feeBps: 300, rewardSplit: [{ wallet: cw.address, bps: 5000 }, { wallet: third, bps: 4000 }] }), /exactly 100%/);
   await assert.rejects(launchV2(cw, { name: 'Split', symbol: 'SPLIT', feeBps: 300, rewardSplit: [{ wallet: cw.address, bps: 5000 }, { wallet: cw.address, bps: 5000 }] }), /appear once/);
   const splitLaunch = await launchV2(cw, { name: 'Split', symbol: 'SPLIT', feeBps: 300, rewardSplit, description: '', image: '' });
@@ -179,11 +181,11 @@ test('operator deploys V2 with its reward contracts from the browser; a creator 
   await v4Trade(bw, splitItem, 'buy', { amount: '0.05', slippage: '1' });
   const owedFirst = await creatorSplitState({ provider: f.provider, net, token: splitItem.address });
   assert.ok(owedFirst.rows[2].claimable > 0n, 'a split wallet sees its share before anyone collects');
-  const before3 = await f.provider.getBalance(third);
-  await claimCreatorSplit(bw, { token: splitItem.address, wallet: third });
-  const paid3 = await f.provider.getBalance(third) - before3;
-  assert.ok(paid3 > 0n, 'the third wallet was paid by someone else pressing the button');
+  await assert.rejects(claimCreatorSplit(bw, { token: splitItem.address, wallet: third }), /allocated wallet/);
+  await claimCreatorSplit(tw, { token: splitItem.address, wallet: third });
   const state = await creatorSplitState({ provider: f.provider, net, token: splitItem.address });
+  const paid3 = state.rows[2].claimed;
+  assert.equal(paid3, owedFirst.rows[2].claimable, 'the third wallet collected its own share');
   assert.deepEqual(state.rows.map(r => r.bps), [5000, 3000, 2000]);
   assert.equal(state.rows[2].claimable, 0n, 'paid out');
   const [a, b] = state.rows.map(r => r.claimable);
@@ -207,7 +209,7 @@ test('operator deploys V2 with its reward contracts from the browser; a creator 
   assert.equal(await allocationKind({ provider: f.provider, net, token: strat.token }), null);
 
   // Wallet, X and website allocations: X and website shares are held until the owner proves control and the keeper
-  // (the verifier) binds the wallet they signed for; then anyone can pay them out.
+  // (the verifier) binds the wallet they signed for, which can then claim.
   const { V2Identities } = await import('../apps/api/v2-identities.mjs');
   const verifierSigner = f.signers[3], idOwner = f.signers[1], ownerAddr = await idOwner.getAddress();
   await assert.rejects(launchV2(cw, { name: 'Ids', symbol: 'IDS', feeBps: 300, rewardIdentities: [{ kind: 'wallet', target: '', bps: 5000 }, { kind: 'domain', target: 'not a domain', bps: 5000 }] }), /website domain/);
@@ -224,7 +226,8 @@ test('operator deploys V2 with its reward contracts from the browser; a creator 
   assert.ok(st.rows[0].claimable * 3000n / 5000n - st.rows[1].claimable <= 1n, 'in proportion to the shares');
   assert.deepEqual(st.rows.map(r => [r.kind, r.target, r.bps, r.wallet]), [['wallet', null, 5000, cw.address], ['domain', 'community.org', 3000, null], ['x', 'elpida_fun', 1000, null], ['github', 'elpida-labs/launchpad', 500, null], ['github', 'elpida-dev', 500, null]]);
   await assert.rejects(claimIdentityRow(bw, { token: ids.token, index: 1 }), /held until its owner verifies/);
-  await claimIdentityRow(bw, { token: ids.token, index: 0 });
+  await assert.rejects(claimIdentityRow(bw, { token: ids.token, index: 0 }), /allocated wallet/);
+  await claimIdentityRow(cw, { token: ids.token, index: 0 });
   // The website owner: a signed claim plus the TXT record.
   let dns = [];
   const xSessions = new Map();
@@ -277,14 +280,13 @@ test('operator deploys V2 with its reward contracts from the browser; a creator 
   st = await identityAllocationState({ provider: f.provider, net, token: ids.token });
   assert.deepEqual(st.rows.map(r => r.wallet), [cw.address, ownerAddr, ownerAddr, ownerAddr, ownerAddr]);
   assert.equal(await allocationKind({ provider: f.provider, net, token: ids.token }), 'identity');
-  const beforeOwner = await f.provider.getBalance(ownerAddr);
-  await claimIdentityRow(cw, { token: ids.token, index: 1 });
-  assert.ok(await f.provider.getBalance(ownerAddr) > beforeOwner, 'the verified website owner was paid');
+  await assert.rejects(claimIdentityRow(cw, { token: ids.token, index: 1 }), /allocated wallet/);
+  await claimIdentityRow(bw, { token: ids.token, index: 1 });
   // Each row shows what it has already been paid: the wallet and website rows were paid out, the X row was not.
   const paidRows = await identityAllocationState({ provider: f.provider, net, token: ids.token });
   assert.ok(paidRows.rows[0].claimed > 0n && paidRows.rows[1].claimed > 0n, 'paid rows show what they received');
   assert.equal(paidRows.rows[2].claimed, 0n, 'an unpaid row shows nothing claimed');
-  assert.ok(paidRows.rows[1].claimed >= (await f.provider.getBalance(ownerAddr)) - beforeOwner - 2n, 'the website row\'s claimed amount is what its owner received');
+  assert.equal(paidRows.rows[1].claimed, st.rows[1].claimable, 'the verified website owner collected their own share');
   const e2 = await creatorEarnings({ provider: f.provider, net, token: ids.token });
   const total = paidRows.rows.reduce((a, r) => a + r.claimed + r.claimable, 0n);
   assert.ok(total <= e2.earned && e2.earned - total <= 10n, `claimed plus claimable adds up to the lifetime total (${total} of ${e2.earned})`);

@@ -4,7 +4,7 @@
 // Every figure comes from the indexers; a module with nothing to show is hidden, never filled in.
 import { h, icon, short, number, avatar, tokenBanner, pricing, fmtMarketCap, fmtValue, progressOf, toast } from './ui.mjs';
 import { odometer, setOdometer, changeDirection } from './odometer.mjs';
-import { assetIcon, chainIcon } from './chain-ui.mjs';
+import { assetIcon, chainIcon, pairAssetIcon } from './chain-ui.mjs';
 import { nowSeconds } from './clock.mjs';
 import { devLabel } from '/curve-model.mjs';
 import { PAIR_LIMITS } from '/pairs.mjs';
@@ -36,15 +36,8 @@ function timeNode(spec, at, format) {
 function tickTimes(root) { for (const node of root.querySelectorAll('time[data-at]')) { const text = TIME_FORMATS[node.dataset.format]?.(Number(node.dataset.at)); if (text && node.textContent !== text) node.textContent = text; } }
 
 /* ---------- Small pieces ---------- */
-function pairIcon(token, nativeSymbol) {
-  const pair = token.pair ?? 'native';
-  if (pair === 'native') return assetIcon(token.quoteSymbol ?? nativeSymbol);
-  if (pair === 'usdc') return assetIcon('USDC');
-  if (pair === 'xstock' && token.quoteSymbol) return assetIcon(token.quoteSymbol, true, { provider: token.stock?.provider ?? null, name: token.quoteName ?? null, address: token.quoteAddress ?? null });
-  return icon(pair === 'xstock' ? 'chart-candlestick' : 'layers', 'icon-sm');
-}
 function pairStack(token, nativeSymbol, networkName) {
-  return h('span.pair-stack', { title: `${token.quoteSymbol ?? nativeSymbol} pair on ${networkName}` }, pairIcon(token, nativeSymbol), chainIcon(token.network ?? 'local'));
+  return h('span.pair-stack', { title: `${token.quoteSymbol ?? nativeSymbol} pair on ${networkName}` }, pairAssetIcon(token, nativeSymbol), chainIcon(token.network ?? 'local'));
 }
 function changePill(token) {
   const change = token.priceChange24h;

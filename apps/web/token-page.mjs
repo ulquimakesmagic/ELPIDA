@@ -2,7 +2,7 @@ import { isKothContender, kingOfTheHill, curveProgress } from './discovery.mjs';
 import { isV4Token, isV2Token, v2DeploymentOf } from './v4-launchpad.mjs';
 import { nowSeconds } from './clock.mjs';
 import { snipeLabel } from '/curve-model.mjs';
-import { assetIcon, chainIcon } from './chain-ui.mjs';
+import { assetIcon, chainIcon, pairAssetIcon } from './chain-ui.mjs';
 // Token detail page: market figures with plain definitions, bonding-curve progress, trade panel,
 // graduation actions, creator-fee summary and technical details.
 import { h, icon, short, number, compact, avatar, tokenBanner, fmtValue, progressOf, lifecycle, copyButton, errorText, toast, usdRate, formatPrice, bar } from './ui.mjs';
@@ -114,7 +114,7 @@ export function renderToken(ctx, address, { previousPage } = {}) {
     h('div.tk-id', h('span.tk-avatar', avatar(token, 'avatar-lg', { priority: true })),
       h('div.tk-id-copy', h('h1#tk-token-name', { title: token.name }, token.name),
         h('div.tk-pair-line', h('span.tk-pair-symbol', { title: `${token.symbol} / ${q}` }, token.symbol),
-          h('span', { 'aria-hidden': 'true' }, '/'), assetIcon(q), h('span.tk-pair-quote', { title: q }, q),
+          h('span', { 'aria-hidden': 'true' }, '/'), pairAssetIcon(token, q), h('span.tk-pair-quote', { title: q }, q),
           created ? h('time', { dateTime: new Date(created * 1000).toISOString(), title: new Date(created * 1000).toLocaleString() }, ago(created)) : null)),
       copyButton(token.address, '')),
     h('div.tk-market-context',
@@ -370,12 +370,13 @@ export function tradePanel(ctx, token, { dex, solana }) {
   let side = 'buy', revision = 0, timer, quoteReady = false, submitting = false;
   const amount = h('input.input#trade-amount', { type: 'number', min: '0', step: 'any', inputmode: 'decimal', placeholder: '0.00', required: true, 'aria-describedby': 'trade-balance' });
   const unit=h('div.swap-asset-slot'),receiveUnit=h('div.swap-asset-slot'),routeLabel=h('p.swap-route');
-  const chip=(symbol,isToken=false)=>h('span.swap-asset',isToken?avatar(token,'',{size:128}):assetIcon(symbol),h('span',symbol));
+  const currencyIcon = symbol => symbol === q ? pairAssetIcon(token, q) : assetIcon(symbol);
+  const chip=(symbol,isToken=false)=>h('span.swap-asset',isToken?avatar(token,'',{size:128}):currencyIcon(symbol),h('span',symbol));
   function picker(){
     if(token.pair==='native')return chip(q);
     const menu=h('div.swap-asset-menu',{hidden:true});
-    const button=h('button.swap-asset',{type:'button','aria-label':'Choose trading currency','aria-expanded':'false',on:{click:()=>{menu.hidden=!menu.hidden;button.setAttribute('aria-expanded',String(!menu.hidden));}}},assetIcon(currency()),currency(),icon('chevron-down','icon-sm'));
-    for(const [value,symbol,label] of [['pair',q,'Paired token'],['native',native,'Native coin']])menu.append(h('button.swap-asset-option',{type:'button','aria-pressed':String(settlement===value),on:{click:()=>{if(submitting)return;settlement=value;setSide(side);}}},assetIcon(symbol),h('span',h('strong',symbol),h('small',label)),settlement===value?icon('check','icon-sm'):null));
+    const button=h('button.swap-asset',{type:'button','aria-label':'Choose trading currency','aria-expanded':'false',on:{click:()=>{menu.hidden=!menu.hidden;button.setAttribute('aria-expanded',String(!menu.hidden));}}},currencyIcon(currency()),currency(),icon('chevron-down','icon-sm'));
+    for(const [value,symbol,label] of [['pair',q,'Paired token'],['native',native,'Native coin']])menu.append(h('button.swap-asset-option',{type:'button','aria-pressed':String(settlement===value),on:{click:()=>{if(submitting)return;settlement=value;setSide(side);}}},currencyIcon(symbol),h('span',h('strong',symbol),h('small',label)),settlement===value?icon('check','icon-sm'):null));
     menu.addEventListener('keydown',e=>{if(e.key==='Escape'){menu.hidden=true;button.setAttribute('aria-expanded','false');button.focus();}});
     return h('div.swap-picker',button,menu);
   }

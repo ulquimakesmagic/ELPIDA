@@ -6,18 +6,28 @@ const ASSET_ICONS={ETH:'/assets/chains/ethereum.png',WETH:'/assets/chains/ethere
  * A tokenized stock's tile: its ticker on a colour of its own (or an operator-supplied logo), with a small issuer mark
  * (Ondo "on", xStocks "x", a flask for a test stand-in). `size` is 'sm' (inline, 20px), 'md' (32px) or 'lg' (44px).
  */
-export function stockTile(symbol,{size='sm',provider=null,name=null,catalog=null,address=null}={}){
+export function stockTile(symbol,{size='sm',provider=null,name=null,catalog=null,address=null,iconOnly=false}={}){
   const id=stockIdentity(symbol,{provider,name,catalog,address});
   // Ondo's own icons already carry Ondo's mark, so only a test stand-in gets a corner badge (a flask); a ticker tile
   // keeps a small issuer mark so it still reads as a tokenized stock.
-  const ticker=()=>h('span.stock-tile-ticker',id.ticker);
+  const fallback=()=>iconOnly?icon('chart-candlestick','stock-tile-fallback'):h('span.stock-tile-ticker',id.ticker);
   const mark=id.test?icon('flask-conical','stock-tile-mark-icon'):!id.logo&&id.issuer==='Ondo'?'on':!id.logo&&id.issuer==='xStocks'?'x':null;
   const tile=h('span.stock-tile',{'aria-hidden':'true','data-asset':id.symbol,'data-tone':String(id.tone),'data-size':size,'data-letters':String(Math.min(id.ticker.length,5)),'data-test':id.test?'true':undefined,'data-logo':id.logo?'true':undefined},
-    id.logo?h('img.stock-tile-logo',{src:id.logo,alt:'',width:44,height:44,loading:'lazy',decoding:'async',on:{error:e=>{const t=e.currentTarget.closest('.stock-tile');t?.removeAttribute('data-logo');e.currentTarget.replaceWith(ticker());}}}):ticker(),
+    id.logo?h('img.stock-tile-logo',{src:id.logo,alt:'',width:44,height:44,loading:'lazy',decoding:'async',on:{error:e=>{const t=e.currentTarget.closest('.stock-tile');t?.removeAttribute('data-logo');e.currentTarget.replaceWith(fallback());}}}):fallback(),
     mark?h('span.stock-tile-mark',{title:id.issuer??''},mark):null);
   return tile;
 }
 export function assetIcon(symbol,stock=false,options={}){if(stock||looksLikeStock(symbol))return stockTile(symbol,options);const src=ASSET_ICONS[symbol];return src?h('img.asset-icon',{src,alt:'',width:20,height:20,'data-asset':String(symbol).toLowerCase()}):icon('coins','icon-sm');}
+
+/** Quote asset icons on token cards also work with older listings that omit the stock issuer. */
+export function pairAssetIcon(token, nativeSymbol) {
+  const { pair = 'native', quoteSymbol, network } = token;
+  if (pair === 'native') return assetIcon(quoteSymbol ?? nativeSymbol);
+  if (pair === 'usdc') return assetIcon(quoteSymbol ?? 'USDC');
+  if (pair !== 'xstock') return icon('layers', 'icon-sm');
+  const provider = token.stock?.provider ?? (network === 'robinhood-mainnet' ? 'robinhood' : network === 'base-mainnet' ? 'coinbase' : null);
+  return stockTile(quoteSymbol, { provider, name: token.quoteName, address: token.quoteAddress, iconOnly: true });
+}
 const CHAIN_ICONS = new Map([
   ['solana', 'solana.svg'],
   ['bnb', 'bnb.svg'],

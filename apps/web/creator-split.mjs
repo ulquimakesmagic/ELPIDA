@@ -1,6 +1,5 @@
 // V2 creator splits on the token page: when a V2 token's creator share goes to a split contract (chosen at launch, up
-// to 8 wallets, no owner), this card lists each wallet, its fixed share and what it can claim, with a button that
-// collects the token's fees from the pool and pays that wallet. Anyone may press it; the money only goes to the wallet.
+// to 8 wallets, no owner), this card lists each wallet, its fixed share and a claim button for that wallet.
 import { JsonRpcProvider, formatUnits } from '/vendor/ethers.js';
 import { h, short, number, errorText, copyButton, icon, usdRate } from './ui.mjs';
 import { creatorSplitState, creatorStrategyState, identityAllocationState, allocationKind, creatorWalletState, creatorEarnings } from './v2-launchpad.mjs';
@@ -12,6 +11,18 @@ export const ALLOCATION_REFRESH_MS = 12_000;
  * back, so a recipient's amount follows each trade (Malik, 14 Nov). Stops by itself once the card leaves the page.
  */
 export const ALLOCATION_RETRIES = 4, ALLOCATION_RETRY_MS = 2500;
+
+export function allocationClaimButton(ctx, network, wallet, claimable, onClaim) {
+  const address = ctx.wallet?.address;
+  const matches = String(network).startsWith('solana-') ? address === wallet : address?.toLowerCase() === wallet.toLowerCase();
+  const recipient = ctx.mode === 'testnet' && ctx.wallet?.net?.key === network && matches;
+  const empty = BigInt(claimable ?? 0) === 0n;
+  return h('button.btn.btn-secondary.btn-sm', {
+    type: 'button', disabled: !recipient || empty,
+    title: !recipient ? 'Connect the allocated wallet on this network to claim.' : empty ? 'Nothing to collect yet.' : undefined,
+    on: { click: onClaim }
+  }, 'Claim share');
+}
 export function keepFresh(card, load, every = ALLOCATION_REFRESH_MS) {
   let timer = null, running = false;
   const tick = async () => {
@@ -49,10 +60,10 @@ export function creatorSplitCard(ctx, token) {
       h('ul.split-list', state.rows.map(r => h('li',
         h('span.mono', { title: r.wallet }, short(r.wallet)), h('span.split-share', `${number(r.bps / 100, 2)}%`),
         amountCell(token, r, decimals, symbol),
-        h('button.btn.btn-secondary.btn-sm', { type: 'button', disabled: ctx.mode !== 'testnet', title: ctx.mode !== 'testnet' ? 'Connect a wallet on this network to pay out.' : undefined, on: { click: async () => {
+        allocationClaimButton(ctx, net.key, r.wallet, r.claimable, async () => {
           if (busy) return; busy = true; error.textContent = '';
           try { await ctx.run('claim-creator-split', { token: token.address, wallet: r.wallet }); await load(); } catch (e) { error.textContent = errorText(e); } finally { busy = false; }
-        } } }, 'Collect and pay out')))));
+        })))));
   }
   load().then(() => { if (!card.hidden) keepFresh(card, load); });
   return card;
@@ -90,7 +101,7 @@ export function creatorStrategyCard(ctx, token) {
 
 /**
  * Wallet, X and website allocations: each row's share and what it can claim. A wallet row (or a verified X account or
- * website) is paid with "Collect and pay out". An unverified X or website row shows "Verify ownership": the owner signs
+ * website) can claim from its payout wallet. An unverified X or website row shows "Verify ownership": the owner signs
  * for a payout wallet, then proves control (a DNS TXT record, or X sign-in), and the Elpida keeper binds that wallet.
  */
 export function identityAllocationCard(ctx, token) {
@@ -144,7 +155,7 @@ export function identityAllocationCard(ctx, token) {
           r.kind !== 'wallet' ? h('small.muted', r.wallet ? ` · pays ${short(r.wallet)}` : ' · not verified') : null),
         h('span.split-share', `${number(r.bps / 100, 2)}%`),
         amountCell(token, r, decimals, symbol),
-        r.wallet ? h('button.btn.btn-secondary.btn-sm', { type: 'button', disabled: ctx.mode !== 'testnet', on: { click: () => act(async () => { await ctx.run('claim-identity-row', { token: token.address, index: r.index }); await load(); }) } }, 'Collect and pay out')
+        r.wallet ? allocationClaimButton(ctx, net.key, r.wallet, r.claimable, () => act(async () => { await ctx.run('claim-identity-row', { token: token.address, index: r.index }); await load(); }))
           : h('button.btn.btn-secondary.btn-sm', { type: 'button', disabled: r.kind === 'x' && !ctx.config?.v2Identities?.x, title: r.kind === 'x' && !ctx.config?.v2Identities?.x ? 'X sign-in is not set up on this server yet.' : undefined, on: { click: () => verify(r) } }, 'Verify ownership')))));
   }
   load().then(() => { if (!card.hidden) keepFresh(card, load); });
@@ -177,15 +188,15 @@ export function creatorWalletCard(ctx, token) {
     if (!fresh) { fresh = true; keepFresh(card, load); }
     const r = state.rows[0];
     body.replaceChildren(
-      h('p.small.muted', "The creator's 30% share of every fee goes to this wallet. Anyone can collect it; it is only ever paid to this wallet."),
+      h('p.small.muted', "The creator's 30% share of every fee goes to this wallet. Connect this wallet to claim."),
       h('ul.split-list', h('li',
         h('span', { title: r.wallet }, h('span.mono', short(r.wallet)), h('span.verified-tick', { title: 'Wallet fixed at launch', 'aria-label': 'Verified' }, icon('badge-check', 'icon-xs'))),
         h('span.split-share', '100%'),
         amountCell(token, r, decimals, symbol),
-        h('button.btn.btn-secondary.btn-sm', { type: 'button', disabled: ctx.mode !== 'testnet' || r.claimable === 0n, title: ctx.mode !== 'testnet' ? 'Connect a wallet on this network to pay out.' : r.claimable === 0n ? 'Nothing to collect yet.' : undefined, on: { click: async () => {
+        allocationClaimButton(ctx, net.key, r.wallet, r.claimable, async () => {
           if (busy) return; busy = true; error.textContent = '';
           try { await ctx.run('claim-v2-creator', { token: token.address }); await load(); } catch (e) { error.textContent = errorText(e); } finally { busy = false; }
-        } } }, 'Collect and pay out'))));
+        }))));
   }
   load();
   return card;
@@ -227,7 +238,7 @@ export function claimFeesTag(ctx, token) {
 /**
  * The claim page in Rewards (#/rewards?claim=<token>&network=<key>): who shares this token's creator fees and how each
  * recipient claims. A wallet recipient connects that wallet and collects; an X account or website owner connects the
- * wallet to be paid, signs, and proves ownership (X sign-in, or a DNS TXT record); after that anyone can pay it out.
+ * wallet to be paid, signs, and proves ownership (X sign-in, or a DNS TXT record). That wallet can then claim.
  */
 export function allocationClaimView(ctx, { address, network, xResult = null }) {
   const token = (ctx.state?.tokens ?? []).find(t => t.address.toLowerCase() === String(address).toLowerCase() && (!network || !t.network || t.network === network));
@@ -235,7 +246,7 @@ export function allocationClaimView(ctx, { address, network, xResult = null }) {
   const net = v2Evm(ctx, token);
   const connected = ctx.mode === 'testnet' && ctx.wallet?.address && ctx.wallet?.net?.key === token.network;
   const steps = [
-    ['wallet', 'A wallet', 'Connect that wallet and press Collect and pay out. Anyone may press it; the money only goes to the wallet named in the allocation.'],
+    ['wallet', 'A wallet', 'Connect the wallet named in the allocation and press Claim share.'],
     ['brand-x', 'An X account', 'Connect the wallet you want paid, press Verify ownership, sign, then sign in to X as that account. Once verified, the share pays that wallet for good.'],
     ['globe', 'A website', 'Connect the wallet you want paid, press Verify ownership, and add the TXT record it shows to the website\'s DNS. Once verified, the share pays that wallet for good.'],
   ];
@@ -276,7 +287,7 @@ export function xResultBanner(r) {
     ? h('div.x-result.x-result-ok', { role: 'status' },
       h('span.x-result-icon', icon('brand-x', 'icon-sm')),
       h('div', h('strong', `@${r.handle} verified`, h('span.verified-tick', { 'aria-label': 'Verified' }, icon('badge-check', 'icon-xs'))),
-        h('p.small.muted', r.wallet ? `Its share of the creator fees now pays ${short(r.wallet)}, for good. Press Collect and pay out below to send what it has earned so far.` : 'Its share now pays the wallet you signed with.')))
+        h('p.small.muted', r.wallet ? `Its share of the creator fees now pays ${short(r.wallet)}. Connect that wallet to claim its share.` : 'Its share now pays the wallet you signed with.')))
     : h('div.x-result.x-result-failed', { role: 'alert' },
       h('span.x-result-icon', icon('brand-x', 'icon-sm')),
       h('div', h('strong', 'X verification did not finish'), h('p.small.muted', r.reason || 'X did not confirm the account.'),

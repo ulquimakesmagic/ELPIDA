@@ -2,6 +2,7 @@ import { nowSeconds } from './clock.mjs';
 // Rewards: creator-fee distribution for the tokens you created, plus the local reward treasuries
 // (threshold progress, completed holder distributions, claims, identity verification, vesting).
 import { $, h, icon, short, number, avatar, callout, errorText, toast, copyButton } from './ui.mjs';
+import { isV2Token } from './v4-launchpad.mjs';
 
 /** Removed 16 November 2026: still named for tokens that chose it before. */
 const RETIRED_STRATEGIES = { buyback: { name: 'Buy back and vest to holders (retired)', glyph: 'hourglass' } };
@@ -51,15 +52,18 @@ function feesSection(ctx, mine) {
   const table = h('div.activity');
   for (const token of mine) {
     const q = token.quoteSymbol ?? ctx.state?.nativeSymbol ?? 'ETH';
+    const tokenUrl = `#/token/${token.address}${token.network ? `?network=${encodeURIComponent(token.network)}` : ''}`;
+    const allocations = isV2Token(token) || token.solanaV2 || token.v2;
     const harvest = Number(token.harvestableQuote) > 0;
     const nothing = token.tax ? Number(token.protocolFees)+Number(token.creatorAllocationFees)+Number(token.creatorTokenFees)===0 : !token.rewardVault && !token.feeSplitter && Number(token.protocolFees) + Number(token.creatorFees) === 0 && !harvest;
     const error = h('p.error-text', { role: 'alert' });
     table.append(h('div.fee-row',
-      h('a.token-card-head', { href: `#/token/${token.address}` }, avatar(token), h('div', h('h3', token.name), h('span.sym.muted.small', token.tax?'Fixed creator allocations':token.rewardVault ? 'Reward treasury' : `Creator wallet ${short(token.reward)}`))),
+      h('a.token-card-head', { href: tokenUrl }, avatar(token), h('div', h('h3', token.name), h('span.sym.muted.small', token.tax?'Fixed creator allocations':token.rewardVault ? 'Reward treasury' : `Creator wallet ${short(token.reward)}`))),
       h('div.figure', h('span', token.tax?'Your creator allocation':'Creator share'), h('strong', token.tax?`${amount(token.creatorAllocationFees,q)} + ${amount(token.creatorTokenFees,token.symbol)}`:amount(token.creatorFees, q))),
       harvest ? (token.v2 ? h('div.figure', h('span', `${token.venue ?? 'DEX'} LP fees ready (your 30%; token side is burned)`), h('strong', `${number(Number(token.harvestableQuote) * 0.3, 4)} ${q}`))
         : h('div.figure', h('span', `Your ${token.venue ?? 'DEX'} LP fees ready`), h('strong', `${number(Number(token.harvestableQuote) / 2, 4)} ${q} + ${number(Number(token.harvestableTokens) / 2, 0)} ${token.symbol}`))) : null,
-      h('div', h('button.btn.btn-secondary.btn-sm', { type: 'button', 'data-busy-disable': '', disabled: nothing, on: { click: async () => { error.textContent = ''; try { await ctx.run('withdraw', { token: token.address }); } catch (e) { error.textContent = errorText(e); } } } }, 'Claim fees'), error)));
+      allocations ? h('a.btn.btn-secondary.btn-sm', { href: tokenUrl }, 'View allocations')
+        : h('div', h('button.btn.btn-secondary.btn-sm', { type: 'button', 'data-busy-disable': '', disabled: nothing, on: { click: async () => { error.textContent = ''; try { await ctx.run('withdraw', { token: token.address }); } catch (e) { error.textContent = errorText(e); } } } }, 'Claim fees'), error)));
   }
   section.append(table);
   return section;

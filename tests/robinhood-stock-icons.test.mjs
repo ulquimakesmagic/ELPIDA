@@ -2,6 +2,26 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRobinhoodStockIcons, robinhoodLogoUrl } from '../apps/api/robinhood-stock-icons.mjs';
 import { stockIdentity } from '../packages/core/stock-catalog.mjs';
+import './helpers/browser-modules.mjs';
+import { installFakeDom } from './helpers/fake-dom.mjs';
+
+test('token cards use a quote logo or graphic even if the listing omits its issuer', async () => {
+  installFakeDom();
+  const { pairAssetIcon } = await import('../apps/web/chain-ui.mjs');
+  const address = '0x4a0e65a3eccec6dbe60ae065f2e7bb85fae35eea';
+  const spcx = pairAssetIcon({ pair: 'xstock', quoteSymbol: 'SPCX', quoteAddress: address, network: 'robinhood-mainnet' });
+  assert.equal(spcx.querySelector('img').getAttribute('src'), `/api/public/robinhood-stock-icon/${address}.png?v=2`);
+  const equity = pairAssetIcon({ pair: 'xstock', quoteSymbol: 'NVDAon', network: 'bnb-mainnet' });
+  assert.equal(equity.querySelector('img').getAttribute('src'), '/api/public/stock-icon/NVDAon.png');
+  assert.equal(pairAssetIcon({ pair: 'xstock', quoteSymbol: 'AAPLc', network: 'base-mainnet' }).querySelector('img').getAttribute('src'), '/api/public/coinbase-stock-icon/AAPLc.png?v=2');
+  assert.equal(pairAssetIcon({ pair: 'usdc', quoteSymbol: 'USDG' }).getAttribute('src'), '/assets/tokens/usdg.png');
+  for (const [symbol, file] of [['ETH', 'ethereum.png'], ['BNB', 'bnb.svg'], ['SOL', 'solana.svg'], ['HYPE', 'hyperevm.svg']]) {
+    assert.equal(pairAssetIcon({ pair: 'native', quoteSymbol: symbol }).getAttribute('src'), `/assets/chains/${file}`);
+  }
+  const fallback = pairAssetIcon({ pair: 'xstock', quoteSymbol: 'UNKNOWNx' });
+  assert.ok(fallback.querySelector('svg'));
+  assert.equal(fallback.textContent, '');
+});
 
 const TSLA = '0x322F0929c4625eD5bAd873c95208D54E1c003b2d';
 const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new Array(100).fill(1)]);

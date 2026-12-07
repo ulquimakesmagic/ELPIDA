@@ -4,6 +4,8 @@ The desktop token page puts the market panel to the left of the chart and activi
 
 The market panel uses indexed executions for price change, trade counts, quote volume and distinct indexed accounts over 5 minutes, 1 hour, 6 hours and 24 hours. Price change compares the latest execution with the last price at or before the window, or the first execution available within it. Pool recipient addresses can represent routers. The liquidity figure displays actual quote reserves. USD figures use the current reference.
 
+To claim a V2 creator allocation through Elpida, connect the wallet named in the allocation on the token's network. For a verified X, website, or GitHub allocation, use the wallet bound during verification. Existing on-chain payout calls still allow third parties to trigger payments to the fixed recipient.
+
 ## Wallet position
 
 The API uses confirmed indexed trades and balances. Weighted-average entry price is remaining trading-pair cost divided by remaining token holdings; entry market cap multiplies that average by total supply. Partial sales remove proportional cost and contribute to realized P&L. Unrealized P&L is marked position value minus remaining cost. Trading fees are included in indexed execution amounts; network gas is excluded. Marked values do not promise liquidation proceeds or account for sale price impact.

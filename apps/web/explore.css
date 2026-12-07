@@ -78,7 +78,8 @@
 
 /* Pair asset + chain icons, overlapped */
 .pair-stack { display: inline-flex; align-items: center; flex: none; }
-.pair-stack > .asset-icon, .pair-stack > .icon { width: 16px; height: 16px; border-radius: 50%; background: var(--panel-2); box-shadow: 0 0 0 1.5px var(--panel); color: var(--ink-2); }
+.pair-stack > .asset-icon, .pair-stack > .icon, .pair-stack > .stock-tile { width: 16px; height: 16px; border-radius: 50%; box-shadow: 0 0 0 1.5px var(--panel); }
+.pair-stack > .asset-icon, .pair-stack > .icon { background: var(--panel-2); color: var(--ink-2); }
 .pair-stack > * + * { margin-left: -4px; }
 
 /* ---------- Top creators ---------- */
