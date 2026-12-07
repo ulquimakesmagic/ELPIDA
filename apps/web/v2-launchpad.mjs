@@ -672,12 +672,20 @@ export async function creatorWalletState({ provider, net, token }) {
   return { vault: l.creatorVault, asset: l.quote, rows: [{ kind: 'wallet', wallet: l.creatorVault, bps: 10000, claimable: ledger.owed, claimed: ledger.paid }], earned: ledger.earned };
 }
 
-/** Collects the token's fees from the pool (permissionless): the creator's share goes straight to its wallet. */
+function requireAllocationRecipient(w, recipient) {
+  if (recipient === ZeroAddress || w.address?.toLowerCase() !== recipient.toLowerCase()) {
+    throw new Error('Connect the allocated wallet to claim this share.');
+  }
+}
+
+/** Prepares a claim for the configured creator wallet through Elpida. */
 export async function claimV2CreatorFees(w, { token } = {}) {
   await w.checkNetwork();
   const d = await v2DeploymentFor(w.provider, w.net, token); if (!d?.hook) throw new Error(`There is no V2 launchpad on ${w.net.name}.`);
   if (!isAddress(token)) throw new Error('Choose a token.');
   const hook = new Contract(d.hook, V2_HOOK_FEES_ABI, w.signer ?? w.provider);
+  const launch = await hook.launchOf(token);
+  requireAllocationRecipient(w, launch.creatorVault);
   const r = await w.sendCalls([{ to: d.hook, data: hook.interface.encodeFunctionData('withdrawFees', [token]), label: 'Collect the token\'s fees from the pool…' }], 'Collect fees and pay the creator.');
   return { hash: r.tx.hash, message: 'Collected. The creator\'s share went to its wallet; the other shares went to their pools.' };
 }
@@ -744,13 +752,14 @@ export async function claimIdentityRow(w, { token, index } = {}) {
   const hook = new Contract(d.hook, V2_HOOK_FEES_ABI, w.provider), l = await hook.launchOf(token), c = new Contract(l.creatorVault, IDENTITY_ABI, w.provider);
   const r = await c.row(Number(index));
   if (r.wallet === ZeroAddress) throw new Error('This share is held until its owner verifies. Nothing was sent.');
+  requireAllocationRecipient(w, r.wallet);
   const calls = [{ to: d.hook, data: hook.interface.encodeFunctionData('withdrawFees', [token]), label: 'Collect the token\'s fees from the pool…' },
     { to: l.creatorVault, data: c.interface.encodeFunctionData('claim', [l.quote, Number(index)]), label: 'Pay this allocation its share…' }];
   const res = await w.sendCalls(calls, 'Collect fees and pay out this allocation.');
   return { hash: res.tx.hash, message: `Paid out to ${r.wallet.slice(0, 6)}…${r.wallet.slice(-4)}.` };
 }
 
-/** Collects the token's fees from the pool (permissionless) and pays one split wallet its share, in one go when the wallet batches. */
+/** Collects the token's fees and pays the connected split wallet its share. */
 export async function claimCreatorSplit(w, { token, wallet } = {}) {
   await w.checkNetwork();
   const d = await v2DeploymentFor(w.provider, w.net, token); if (!d?.hook) throw new Error(`There is no V2 launchpad on ${w.net.name}.`);
@@ -758,6 +767,7 @@ export async function claimCreatorSplit(w, { token, wallet } = {}) {
   const hook = new Contract(d.hook, V2_HOOK_FEES_ABI, w.provider), l = await hook.launchOf(token);
   const rows = await readSplit(w.provider, l.creatorVault);
   if (!rows?.some(r => r.wallet.toLowerCase() === wallet.toLowerCase())) throw new Error('That wallet is not in this token\'s creator split.');
+  requireAllocationRecipient(w, wallet);
   const split = new Contract(l.creatorVault, SPLIT_ABI, w.provider);
   const calls = [{ to: d.hook, data: hook.interface.encodeFunctionData('withdrawFees', [token]), label: 'Collect the token\'s fees from the pool…' },
     { to: l.creatorVault, data: split.interface.encodeFunctionData('claim', [l.quote, getAddress(wallet)]), label: `Pay ${wallet.slice(0, 6)}…${wallet.slice(-4)} its share…` }];

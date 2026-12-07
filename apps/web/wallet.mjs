@@ -2,7 +2,7 @@ import {prepareTestLiquidity,testLiquidityCalls,testLiquidityChain,TEST_MANAGER_
 import {verifyNativeRouter,findCurveNonce} from './native-trade-router.mjs';
 import { nowSeconds } from './clock.mjs';
 import {launchPublicTax,readTaxMarket,quoteTaxMarket,transactTaxMarket} from './tax-wallet.mjs';
-import { isV4Token, v4Available, v4Deployment, deployTestPoolManager, v4Quote, v4Trade, v4WithdrawFees, v4TokenState, v4RouterFor, v2Deployment } from './v4-launchpad.mjs';
+import { isV4Token, isV2Token, v4Available, v4Deployment, deployTestPoolManager, v4Quote, v4Trade, v4WithdrawFees, v4TokenState, v4RouterFor, v2Deployment } from './v4-launchpad.mjs';
 import { V4_MODEL } from '/v4-model.mjs';
 import { V2_MODEL } from '/v2-economics.mjs';
 import { deployV2, deployV2UsdcDistributors, setupTestPayoutStable, approveV2StockList, launchV2, approveV2Stock, loadV2Pairs, claimCreatorSplit, claimIdentityRow, claimV2CreatorFees, kyberFirstBuyQuote, kyberPairQuote, kyberPairCall, KYBER_NATIVE, KYBER_ROUTER } from './v2-launchpad.mjs';
@@ -1147,7 +1147,10 @@ export class TestnetWallet {
     {const v4item=body?.token?this.launches.get(String(body.token).toLowerCase()):null;
       if(v4item&&isV4Token(v4item)){
         if(action==='buy'||action==='sell'){const r=await v4Trade(this,v4item,action,body);return {hash:r.tx.hash,message:`Trade confirmed on ${this.net.name} (Uniswap v4).`};}
-        if(action==='withdraw'){const r=await v4WithdrawFees(this,v4item);return {hash:r.tx.hash,message:'Fees distributed to their recipient wallets.'};}
+        if(action==='withdraw'){
+          if(isV2Token(v4item))return claimV2CreatorFees(this,body);
+          const r=await v4WithdrawFees(this,v4item);return {hash:r.tx.hash,message:'Fees distributed to their recipient wallets.'};
+        }
         // Paying or receiving the native coin on a pair-asset V2 or Model 11 token (v4NativeTrade).
         if(action==='trade-native-pair')return this.tradeNativePair(body);
         throw new Error('This action is not available for ELPIDA V2 or Model 11 tokens.');

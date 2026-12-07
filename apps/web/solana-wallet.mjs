@@ -834,12 +834,13 @@ export class SolanaWallet {
       return { hash: signature, token: mint.publicKey.toBase58(), metadataPublished: withMetadata, metadataStorage: published.storage,
         message: `Your token is live on ${this.net.name}.${vanityNote} ${!withMetadata ? 'Its details are saved in this browser (this network\'s program does not write token metadata yet).' : published.storage === 'public-ipfs' ? 'Its details are pinned to public IPFS and written into immutable token metadata.' : 'Its details are hosted by Elpida and written into immutable token metadata; public IPFS pinning is not configured.'}` };
     }
-    // Creator vault allocation row (16 November 2026): pays the row's wallet what it is owed (anyone may press it).
+    // Creator vault allocation row: the allocated wallet initiates the claim in Elpida.
     if (action === 'creator-row-claim') {
       const mint = new web3.PublicKey(String(body.token)), v = this.client.decodeCreatorVault((await this.connection.getAccountInfo(this.client.creatorVaultFor(mint)))?.data);
       const row = v?.rows.find(r => r.index === Number(body.row));
       if (!row) throw new Error('That allocation was not found.');
       if (!row.wallet) throw new Error('This share is held until its owner verifies the X account or website.');
+      if (!this.publicKey || !row.wallet.equals(this.publicKey)) throw new Error('Connect the allocated wallet to claim this share.');
       const quoteProgram = (await this.connection.getAccountInfo(v.quoteMint))?.owner ?? new web3.PublicKey(this.client.tokenProgram);
       // Fees still in the pool are paid into the vault first, so the row gets everything it is owed so far.
       const { pool } = await this.freshPool(body.token), config = this.configOf(pool), refs = config ? this.refsOf(config) : null;
@@ -870,7 +871,8 @@ export class SolanaWallet {
       return { hash: signature, message: `Migrated to ${dex}. The liquidity is locked for good; LP trading fees can be harvested from Rewards.` };
     }
     if (action === 'withdraw') {
-      // Curve fees and PumpSwap LP fee growth (both permissionless). When both are due they go in ONE transaction if it
+      if (pool.v2 && (!this.publicKey || !pool.reward.equals(this.publicKey))) throw new Error('Connect the allocated wallet to claim this share.');
+      // Curve fees and PumpSwap LP fee growth. When both are due they go in ONE transaction if it
       // fits and simulates; otherwise two, exactly as before. The check signs nothing.
       const hashes = [];
       // ELPIDA V2 pools: the five-way ledger (withdraw_v2_fees) and the V2 harvest (token side burned, SOL side shared).

@@ -1,11 +1,11 @@
 // Solana creator vaults on the token page (16 November 2026): what the token's creator chose for their 30% at launch.
 //  - Allocations: each row's share and what it is owed. A wallet row (or a verified X account or website) is paid with
-//    "Collect and pay out" (anyone may press it; the money only goes to that wallet). An unverified X or website row
+//    "Claim share" from its payout wallet. An unverified X or website row
 //    shows "Verify ownership": the owner signs for a payout wallet with their Solana wallet, proves control (a DNS TXT
 //    record or X sign-in), and the Elpida keeper binds that wallet, once.
 //  - Share fees with holders / buy a reward token: the threshold, what has gathered and the latest rounds the keeper paid.
 import { h, short, number, errorText, copyButton, icon } from './ui.mjs';
-import { keepFresh } from './creator-split.mjs';
+import { allocationClaimButton, keepFresh } from './creator-split.mjs';
 
 const MODE_NAMES = { allocation: 'Wallet, X and website allocations', holders: 'Share fees with holders', paired: 'Buy a reward token for holders' };
 
@@ -55,12 +55,12 @@ export function solanaCreatorVaultCard(ctx, token) {
       // One creator wallet: the whole 30%, collected into that wallet by anyone.
       title.replaceChildren(icon('coins', 'icon-sm'), 'Allocations');
       body.replaceChildren(
-        h('p.small.muted', 'The creator\'s 30% share of every fee goes to this wallet. Anyone can collect it; it is only ever paid to this wallet.'),
+        h('p.small.muted', 'The creator\'s 30% share of every fee goes to this wallet. Connect this wallet to claim.'),
         h('ul.split-list', h('li',
           h('span', { title: s.creatorWallet }, short(s.creatorWallet), h('span.verified-tick', { title: 'Wallet fixed at launch', 'aria-label': 'Verified' }, icon('badge-check', 'icon-xs'))),
           h('span.split-share', '100%'),
           h('span.split-amount', ...both(s.pending), h('small.muted', ` · paid ${value(s.paid)}`)),
-          h('button.btn.btn-secondary.btn-sm', { type: 'button', disabled: !connected() || BigInt(s.pending ?? 0) === 0n, title: connected() ? undefined : 'Connect a Solana wallet to pay out.', on: { click: () => act(async () => { await ctx.run('withdraw', { token: token.address }); await load(); }) } }, 'Collect and pay out'))),
+          allocationClaimButton(ctx, network, s.creatorWallet, s.pending, () => act(async () => { await ctx.run('withdraw', { token: token.address }); await load(); })))),
         h('p.small.muted', 'Updated with every trade. Test network; not audited.'));
       return;
     }
@@ -73,9 +73,9 @@ export function solanaCreatorVaultCard(ctx, token) {
             r.kind !== 'wallet' ? h('small.muted', r.wallet ? ` · pays ${short(r.wallet)}` : ' · not verified') : null),
           h('span.split-share', `${number(r.bps / 100, 2)}%`),
           h('span.split-amount', ...both(r.due), h('small.muted', ` · paid ${value(r.claimed)}`)),
-          r.wallet ? h('button.btn.btn-secondary.btn-sm', { type: 'button', disabled: !connected(), title: connected() ? undefined : 'Connect a Solana wallet to pay out.', on: { click: () => act(async () => { await ctx.run('creator-row-claim', { token: token.address, row: r.index }); await load(); }) } }, 'Collect and pay out')
+          r.wallet ? allocationClaimButton(ctx, network, r.wallet, r.due, () => act(async () => { await ctx.run('creator-row-claim', { token: token.address, row: r.index }); await load(); }))
             : h('button.btn.btn-secondary.btn-sm', { type: 'button', disabled: r.kind === 'x' && !ctx.config?.v2Identities?.x, title: r.kind === 'x' && !ctx.config?.v2Identities?.x ? 'X sign-in is not set up on this server yet.' : undefined, on: { click: () => verify(r) } }, 'Verify ownership')))),
-        h('p.small.muted', 'What each recipient is owed, updated with every trade (including fees the pool still holds for the creator, which "Collect and pay out" collects first). Test network; not audited.'));
+        h('p.small.muted', 'Amounts include fees still held in the pool. Each recipient can claim from their allocated wallet. Test network; not audited.'));
       return;
     }
     title.replaceChildren(icon('users', 'icon-sm'), 'Creator rewards');
