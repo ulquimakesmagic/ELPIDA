@@ -57,7 +57,7 @@ credentials, request bodies and signature payloads are never logged.
 ## Market-page definitions
 
 Explore uses price times current total supply for its market-cap ranking and cards. The token page
-shows this value as **FDV** and shows **Float cap** separately when the index has a circulating-supply
+shows this value as **FDV** and shows **Market cap** (circulating supply, formerly labelled Float cap) separately when the index has a circulating-supply
 estimate. The estimate excludes curve or pool inventory and known dead-address balances. Burns can
 reduce the total supply. Execution prices include trader fees and differ from marginal spot prices.
 Historical USD charts apply the current reference rate and label that conversion.

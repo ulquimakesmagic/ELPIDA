@@ -22,8 +22,9 @@ export function tokenMarket(token, quote, { priceSource, liquidityNote, graduati
       metric('Liquidity', h('strong.tk-market-liquidity', token.reserve == null ? '—' : fmtValue(token.reserve, token),
         token.liquidityLocked === true ? h('span', { role: 'img', 'aria-label': 'Liquidity locked', title: 'Liquidity locked' }, icon('lock', 'icon-xs')) : null), liquidityNote),
       metric('FDV', h('strong', Number.isFinite(price.fdv) ? fmtValue(price.fdv, token) : '—'), 'Price × total supply'),
-      // No Float cap tile until there is a circulating figure (Malik, 7 December 2026): "$0" read like a broken page.
-      Number.isFinite(floatCap) && floatCap > 0 ? metric('Float cap', h('strong', fmtValue(floatCap, token)),
+      // No circulating market cap tile until there is a circulating figure (Malik, 7 December 2026): "$0" read like a broken
+      // page. Labelled "Market cap" (Malik, 8 December 2026: "Float cap" read as jargon); FDV stays the total-supply figure.
+      Number.isFinite(floatCap) && floatCap > 0 ? metric('Market cap', h('strong', fmtValue(floatCap, token)),
         'Price × indexed circulating supply, excluding curve or pool inventory and known dead balances') : null),
     periods, summary,
     h('div.tk-market-holders', h('span', 'Holders'), holders),
