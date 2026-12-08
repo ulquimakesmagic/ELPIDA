@@ -5,7 +5,7 @@ const WINDOWS = [['5m', '5 minutes'], ['1h', '1 hour'], ['6h', '6 hours'], ['24h
 const WALLET_COUNT_SOURCE = 'Distinct accounts recorded by the indexer. Pool recipients can be routers.';
 
 export function tokenMarket(token, quote, { priceSource, liquidityNote, graduation = null, previous } = {}) {
-  const price = pricing(token), circulatingCap = price.price * price.circulating;
+  const price = pricing(token);
   const metric = (label, value, title) => h('div.tk-market-tile', { title }, h('span', label), value);
   const holders = h('strong', '—');
   const summary = h('div.tk-market-activity', { 'aria-live': 'polite' });
@@ -21,12 +21,10 @@ export function tokenMarket(token, quote, { priceSource, liquidityNote, graduati
       // The pair asset actually in the pool, $0 on a new token (Malik, 7 December 2026: the token side at today's price misled).
       metric('Liquidity', h('strong.tk-market-liquidity', token.reserve == null ? '—' : fmtValue(token.reserve, token),
         token.liquidityLocked === true ? h('span', { role: 'img', 'aria-label': 'Liquidity locked', title: 'Liquidity locked' }, icon('lock', 'icon-xs')) : null), liquidityNote),
-      // Liquidity, Market cap, FDV (Malik, 8 December 2026). Market cap is price × the indexer's circulating supply (pool
-      // inventory and dead balances left out) and stays hidden until there is a circulating figure, so it never reads "$0";
-      // FDV is price × total supply, the figure Explore ranks by.
-      Number.isFinite(circulatingCap) && circulatingCap > 0 ? metric('Market cap', h('strong', fmtValue(circulatingCap, token)),
-        'Price × circulating supply, excluding pool inventory and known dead balances') : null,
-      metric('FDV', h('strong', Number.isFinite(price.fdv) ? fmtValue(price.fdv, token) : '—'), 'Price × total supply')),
+      // Liquidity, Market cap, FDV (Malik, 8 December 2026). Market cap and FDV are the same figure, price × total supply:
+      // the supply is fixed and fully minted at launch, so nothing is locked away from the market (as on Explore).
+      metric('Market cap', h('strong', Number.isFinite(price.fdv) ? fmtValue(price.fdv, token) : '—'), 'Price × total supply'),
+      metric('FDV', h('strong', Number.isFinite(price.fdv) ? fmtValue(price.fdv, token) : '—'), 'Price × total supply (fully diluted value)')),
     periods, summary,
     h('div.tk-market-holders', h('span', 'Holders'), holders),
     // Where the token graduates, by market cap, from its launchpad's terms (moved here from the swap, 7 December 2026).

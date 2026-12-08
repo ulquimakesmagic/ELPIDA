@@ -183,7 +183,7 @@ export function renderToken(ctx, address, { previousPage } = {}) {
     h('dt', 'Creator'), h('dd', token.creator ?? '—'), h('dt', 'Creator fee wallet'), h('dd', token.reward ?? '—'),
     h('dt', 'Trading reserve'), h('dd', fmtValue(Number(token.reserve ?? 0), token)),
     h('dt', 'Fees not yet distributed'), h('dd', `${number(token.creatorFees, 6)} ${q} to the creator`),
-    h('dt','Market cap convention'),h('dd','Explore market cap uses price × current total supply (FDV). The token page shows it as FDV, next to Market cap: price × the smaller circulating supply estimated by the indexer.'),
+    h('dt','Market cap convention'),h('dd','Explore market cap uses price × current total supply (FDV). The token page shows the same figure as both Market cap and FDV: the supply is fixed and fully minted at launch.'),
     token.metadataURI ? [h('dt', 'Metadata URI'), h('dd', token.metadataURI)] : null));
 
   // Safety: facts the contracts guarantee, plus dev and top-10 holdings once the holder list arrives.

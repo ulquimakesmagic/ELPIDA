@@ -57,8 +57,8 @@ credentials, request bodies and signature payloads are never logged.
 ## Market-page definitions
 
 Explore uses price times current total supply for its market-cap ranking and cards, and the token page
-shows it as **FDV**, next to **Market cap**: price times the circulating supply the index estimates, which
-leaves out pool inventory and known dead-address balances (shown once that estimate exists; 8 December 2026). Burns can
+shows that figure as both **Market cap** and **FDV**: the supply is fixed and fully minted at launch
+(8 December 2026). Burns can
 reduce the total supply. Execution prices include trader fees and differ from marginal spot prices.
 Historical USD charts apply the current reference rate and label that conversion.
 
