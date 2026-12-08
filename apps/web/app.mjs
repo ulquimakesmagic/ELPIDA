@@ -298,7 +298,8 @@ let launchView = null, analyticsView = null, exploreView = null;
 const freshPrice = p => !!p && p.status === 'fresh' && Number.isFinite(p.usd) && nowSeconds() - p.updatedAt <= (p.maxAge ?? 180);
 /** What the Explore view reads from the app; it never touches wallets or routing directly. */
 const exploreSource = {
-  tokens: () => (mode === 'local' ? state?.tokens ?? [] : allTokens),
+  // Hidden tokens (packages/core/hidden-tokens.mjs) stay reachable at their own page but are left off every list.
+  tokens: () => (mode === 'local' ? state?.tokens ?? [] : allTokens.filter(t => !t.hidden)),
   networks: () => (mode === 'local' ? [] : networks()),
   mode: () => mode,
   errors: () => (mode === 'local' ? [] : discoveryErrors),
@@ -497,7 +498,10 @@ function applyLiveTrades(trades) {
   try{window.dispatchEvent(new CustomEvent('elpida:trades',{detail:{trades}}));}catch{}
   // Market caps on Explore and Portfolio follow trades too (23 Nov 2026), re-read at most every 5 seconds.
   if(['explore','portfolio'].includes(currentRoute.name)&&!liveListTimer)liveListTimer=setTimeout(()=>{liveListTimer=null;if(document.visibilityState==='visible'&&!busy)refresh({preserveInput:true}).catch(()=>{});},5000);
-  const merged=mergeTrades(recentBuys,trades);
+  // Hidden tokens' trades still reach their own page (above) but stay out of the strip and the live feed.
+  const hidden=new Set(allTokens.filter(t=>t.hidden).map(t=>`${t.network??''}:${String(t.address).toLowerCase()}`));
+  const shown=hidden.size?trades.filter(t=>!hidden.has(`${t.network??''}:${String(t.address).toLowerCase()}`)):trades;
+  const merged=mergeTrades(recentBuys,shown);
   if(!merged.added)return;
   recentBuys=merged.trades;
   renderLastSale(launchLocked() ? [] : recentBuys, saleLinks);

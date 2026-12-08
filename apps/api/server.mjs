@@ -86,6 +86,7 @@ import { configuredSolanaV2Keeper } from './v2-keeper-solana.mjs';
 import { V2Identities, xResultLink } from './v2-identities.mjs';
 import { SolanaV2Rewards } from './v2-rewards-solana.mjs';
 import { toJson } from '../../packages/indexer/v2-rewards.mjs';
+import { isHiddenToken } from '../../packages/core/hidden-tokens.mjs';
 
 const webRoot = fileURLToPath(new URL('../web/', import.meta.url));
 const ethersFile = fileURLToPath(new URL('../../node_modules/ethers/dist/ethers.min.js', import.meta.url));
@@ -463,7 +464,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   function homePage(page){return withFirstScreen(withPreloads(page,homeCards.slice(0,2).map(c=>c.src).filter(Boolean)),homeCards);}
   function refreshHomeCards(){
     try{
-      const sources=evmNetworks.map(net=>{const activity=new Map();return {network:net.key,tokens:publicIndex.listings(net.key,(e,t)=>{if(!activity.has(e))activity.set(e,indexedActivity(e.index.db));return activityOf(activity.get(e),t.address);})};});
+      const sources=evmNetworks.map(net=>{const activity=new Map();return {network:net.key,tokens:publicIndex.listings(net.key,(e,t)=>{if(!activity.has(e))activity.set(e,indexedActivity(e.index.db));return activityOf(activity.get(e),t.address);}).filter(t=>!isHiddenToken(net.key,t.address))};});
       if(solanaIndex){const activity=indexedActivity(solanaIndex.db);sources.push({network:solanaIndex.network.key,solana:true,tokens:solanaIndex.listings().map(t=>({...t,...activityOf(activity,t.address)}))});}
       homeCards=trendingCards({sources,prices:priceSnapshot(),limit:5,imageOf:t=>storedMetadataImage(metadataStore,t)});
     }catch(error){console.error(JSON.stringify({event:'home_preload_failed',message:String(error?.message??error).slice(0,200)}));}
@@ -683,7 +684,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
           // Newest trades across every public index, for the "Last sale" strip: token identity, side and time only.
           const limit=Math.max(1,Math.min(50,Number(url.searchParams.get('limit'))||20)),list=publicIndex.recentTrades(limit);
           if(solanaIndex){const tokens=new Map(solanaIndex.listings().map(t=>[t.address,t]));for(const trade of solanaIndex.recentTrades(limit)){const t=tokens.get(trade.token);if(t)list.push(recentTrade(solanaIndex.network.key,t,trade));}}
-          return send(200,list.sort((a,b)=>b.timestamp-a.timestamp).slice(0,limit));
+          return send(200,list.filter(t=>!isHiddenToken(t.network,t.address)).sort((a,b)=>b.timestamp-a.timestamp).slice(0,limit));
         }
         if(url.pathname==='/api/public/quotes'){const data=publicIndex.quotes(url.searchParams.get('network')??evmNetworks[0]?.key??'base-sepolia');return data?send(200,data):send(503,{error:'Trading pair index is catching up. Retry shortly.'});}
         // Solana creator vaults (16 November 2026): a token's vault as the token page shows it (rows and what each is owed,
@@ -728,7 +729,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
             const key=url.searchParams.get('network')??evmNetworks[0]?.key??'base-sepolia';
             if(!evmNetworks.some(n=>n.key===key))return send(400,{error:'Unknown public network.'});
             const nativeReference=priceSnapshot()[key],now=Math.floor(Date.now()/1000);
-            const withUsdReference=token=>({...token,usdReference:usdReferenceFor(token,nativeReference,now)});
+            const withUsdReference=token=>({...token,usdReference:usdReferenceFor(token,nativeReference,now),...(isHiddenToken(key,token.address)?{hidden:true}:{})});
             if(!publicMatch[1]){
                 const activity=new Map(),burns=flywheelBurns(key);
                 const listings=publicIndex.listings(key,(e,t)=>{
