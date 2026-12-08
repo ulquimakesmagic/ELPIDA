@@ -1,4 +1,8 @@
 import { nowSeconds } from './clock.mjs';
+import { isOfficialToken, OFFICIAL_LABEL } from './official-tokens.mjs';
+/** Elpida's own token (packages/core/official-tokens.mjs, Malik, 8 December 2026). */
+export const isOfficial = t => isOfficialToken(t?.network, t?.address);
+export { OFFICIAL_LABEL };
 /** Kept for callers that read it; display no longer drops an old reference (6 November 2026). */
 export const DISPLAY_MAX_AGE = 3600;
 /**
@@ -156,8 +160,11 @@ export function exploreModel(tokens, { tab = 'trending', pair = 'all', chain = '
     if (inPair(t)) { chains.all++; const key = t.network ?? 'local'; chains[key] = (chains[key] ?? 0) + 1; }
   }
   const order = (ORDERS[tab] ?? ORDERS.trending)(now);
+  // The official $ELPIDA is pinned first on every tab it appears in (Malik, 8 December 2026); King of the Hill keeps its
+  // own rule, closest to graduating first.
+  const pin = (a, b) => tab === 'koth' ? 0 : Number(isOfficial(b)) - Number(isOfficial(a));
   const items = searched.filter(t => inChain(t) && inPair(t) && (tab !== 'koth' || isKothContender(t)))
-    .sort((a, b) => order(a, b) || identityOf(a).localeCompare(identityOf(b)));
+    .sort((a, b) => pin(a, b) || order(a, b) || identityOf(a).localeCompare(identityOf(b)));
   return { items, counts: { pair: pairs, chain: chains } };
 }
 /** One page of a list: page is clamped into range. */

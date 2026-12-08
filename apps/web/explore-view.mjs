@@ -6,6 +6,9 @@ import { h, icon, short, number, avatar, tokenBanner, pricing, fmtMarketCap, fmt
 import { odometer, setOdometer, changeDirection } from './odometer.mjs';
 import { assetIcon, chainIcon, pairAssetIcon } from './chain-ui.mjs';
 import { nowSeconds } from './clock.mjs';
+import { isOfficial, OFFICIAL_LABEL } from './discovery.mjs';
+/** Verification checkmark for Elpida's official token (8 December 2026). */
+const officialTick = token => isOfficial(token) ? h('span.official-tick', { role: 'img', title: OFFICIAL_LABEL, 'aria-label': OFFICIAL_LABEL }, icon('badge-check', 'icon-xs')) : null;
 import { devLabel } from '/curve-model.mjs';
 import { PAIR_LIMITS } from '/pairs.mjs';
 import { exploreModel, pageOf, pageButtons, trendingTokens, exploreStateFromHash, exploreHash, PER_PAGE_WIDE, isKothContender, kingOfTheHill, curveProgress, KOTH_PROGRESS } from './discovery.mjs';
@@ -110,7 +113,7 @@ function listCard(token, ctx) {
   const card = h('article.list-card', { 'data-key': keyOf(token) },
     h('div.lc-media', avatar(token, 'lc-avatar'), isNew ? h('span.new-chip', 'New') : null, kothBadge(token, ctx.king?.())),
     h('div.lc-body',
-      h('div.lc-top', h('h3.lc-name', h('a.lc-link', { href }, name)), icon('arrow-up-right', 'icon-sm lc-go')),
+      h('div.lc-top', h('h3.lc-name', h('a.lc-link', { href }, name), officialTick(token)), icon('arrow-up-right', 'icon-sm lc-go')),
       h('div.lc-meta', h('span.lc-pair', h('span.lc-ticker', `$${symbol}`), pairStack(token, ctx.nativeSymbol(token), ctx.networkName(token))), token.created ? [h('span.sep', { 'aria-hidden': 'true' }, '·'), timeNode('time.lc-age', Math.floor(token.created / 1000), 'age')] : null, devBadge(token), burnBadge(token)),
       h('div.lc-figures',
         h('div', h('span.lc-label', { title: 'Price × current total supply (FDV)' }, 'Market cap'), h('span.lc-cap-row', cap, change)),
@@ -147,7 +150,7 @@ function trendCard(token, rank, ctx) {
     // The first trending logos are the home page's largest image on most screens: fetch them first, not lazily.
     artwork,
     h('div.tc-band',
-      h('div.tc-heading', rankChip, h('h3.tc-name', h('a.tc-link', { href }, name)), pill),
+      h('div.tc-heading', rankChip, h('h3.tc-name', h('a.tc-link', { href }, name), officialTick(token)), pill),
       h('span.tc-ticker', `$${symbol}`, pairStack(token, ctx.nativeSymbol(token), ctx.networkName(token)), kothBadge(token, ctx.king?.())),
       curveLine(token)),
     h('div.tc-stats', h('div', h('span.label-xs', { title: 'Price × current total supply (FDV)' }, 'Market cap'), cap), h('div', h('span.label-xs', '24h volume'), volume)),
