@@ -26,8 +26,8 @@ test('market window data uses indexed totals and retains the selected window thr
   const { panel, setActivity, setHolders } = tokenMarket({ ...token, circulatingSupply: '2000000', stale: true }, 'ETH');
   const metrics = panel.querySelector('.tk-market-key-values').querySelectorAll('.tk-market-tile');
   assert.deepEqual([...metrics].map(m => m.firstChild.textContent), ['Liquidity', 'Market cap', 'FDV']);
-  assert.equal(metrics[1].textContent, 'Market cap$20M', 'circulating supply');
-  assert.equal(metrics[2].textContent, 'FDV$10B', 'total supply');
+  assert.equal(metrics[1].textContent, 'Market cap$10B', 'price × total supply');
+  assert.equal(metrics[2].textContent, 'FDV$10B', 'the same figure');
   assert.match(panel.textContent, /Indexed market data is delayed/);
   assert.equal(panel.dataset.period, '24h');
   assert.equal(value(panel, 'Volume'), '$14K');
@@ -143,11 +143,11 @@ test('the swap button connects the wallet when none is connected, and the curve 
   assert.doesNotMatch(src, /Left until graduation|'Buy all remaining'/);
 });
 
-test('Market cap hides without a circulating figure, leaving Liquidity and FDV', t => {
+test('Liquidity, Market cap and FDV show even without a circulating figure', t => {
   const dom = installFakeDom();
   t.after(() => dom.body.replaceChildren());
   const { panel } = tokenMarket({ ...token }, 'ETH');
-  assert.equal(panel.querySelector('.tk-market-key-values').querySelectorAll('.tk-market-tile').length, 2);
+  assert.equal(panel.querySelector('.tk-market-key-values').querySelectorAll('.tk-market-tile').length, 3);
 });
 
 test('the market panel shows where a V2 token graduates, from its own launchpad terms (7 December 2026)', async () => {
