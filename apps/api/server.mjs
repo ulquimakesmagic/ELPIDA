@@ -128,6 +128,7 @@ resources.set('/tax-allocation.mjs',['tax-allocation.mjs','text/javascript']);
 resources.set('/wallet-discovery.mjs', ['wallet-discovery.mjs','text/javascript']);
 resources.set('/wallet-token.mjs', ['wallet-token.mjs','text/javascript']);
 resources.set('/discovery.mjs', ['discovery.mjs','text/javascript']);
+resources.set('/official-tokens.mjs', ['official-tokens.mjs','text/javascript']);
 resources.set('/chain-ui.mjs', ['chain-ui.mjs','text/javascript']);
 resources.set('/stock-picker.mjs', ['stock-picker.mjs','text/javascript']);
 resources.set('/usdc-conversion.mjs', ['usdc-conversion.mjs','text/javascript']);

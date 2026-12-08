@@ -407,3 +407,8 @@
 .trend-skeleton-line { min-height: 0; height: 104px; margin: 12px 10px 12px; border-radius: 12px; }
 .explore-controls-skeleton { height: 94px; border-radius: 20px; margin-bottom: 16px; }
 @media (max-width: 720px) { .explore-controls-skeleton { height: 140px; } }
+
+/* Verification checkmark for Elpida's official token (8 December 2026): cards, trending and the token page heading. */
+.official-tick { display: inline-flex; align-items: center; margin-left: 5px; vertical-align: -2px; color: var(--accent); flex: none; }
+.official-tick .icon { width: 1em; height: 1em; }
+h1 .official-tick { vertical-align: -1px; }

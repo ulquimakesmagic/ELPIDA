@@ -1,4 +1,4 @@
-import { isKothContender, kingOfTheHill, curveProgress } from './discovery.mjs';
+import { isKothContender, kingOfTheHill, curveProgress, isOfficial, OFFICIAL_LABEL } from './discovery.mjs';
 import { isV4Token, isV2Token, v2DeploymentOf } from './v4-launchpad.mjs';
 import { nowSeconds } from './clock.mjs';
 import { snipeLabel } from '/curve-model.mjs';
@@ -114,7 +114,8 @@ export function renderToken(ctx, address, { previousPage } = {}) {
     h('p.tk-device-note', 'For the best experience, view this page on a PC or iPad.'));
   const brand = h('header.tk-profile',
     h('div.tk-id', h('span.tk-avatar', avatar(token, 'avatar-lg', { priority: true })),
-      h('div.tk-id-copy', h('h1#tk-token-name', { title: token.name }, token.name),
+      h('div.tk-id-copy', h('h1#tk-token-name', { title: token.name }, token.name,
+        isOfficial({ ...token, network: token.network ?? ctx.wallet?.net?.key }) ? h('span.official-tick', { role: 'img', title: OFFICIAL_LABEL, 'aria-label': OFFICIAL_LABEL }, icon('badge-check', 'icon-sm')) : null),
         h('div.tk-pair-line', h('span.tk-pair-symbol', { title: `${token.symbol} / ${q}` }, token.symbol),
           h('span', { 'aria-hidden': 'true' }, '/'), pairAssetIcon(token, q), h('span.tk-pair-quote', { title: q }, q),
           created ? h('time', { dateTime: new Date(created * 1000).toISOString(), title: new Date(created * 1000).toLocaleString() }, ago(created)) : null)),
@@ -182,7 +183,7 @@ export function renderToken(ctx, address, { previousPage } = {}) {
     h('dt', 'Creator'), h('dd', token.creator ?? '—'), h('dt', 'Creator fee wallet'), h('dd', token.reward ?? '—'),
     h('dt', 'Trading reserve'), h('dd', fmtValue(Number(token.reserve ?? 0), token)),
     h('dt', 'Fees not yet distributed'), h('dd', `${number(token.creatorFees, 6)} ${q} to the creator`),
-    h('dt','Market cap convention'),h('dd','Explore market cap uses price × current total supply (FDV). Float cap uses the smaller circulating supply estimated by the indexer.'),
+    h('dt','Market cap convention'),h('dd','Explore market cap uses price × current total supply (FDV). The token page uses the same figure.'),
     token.metadataURI ? [h('dt', 'Metadata URI'), h('dd', token.metadataURI)] : null));
 
   // Safety: facts the contracts guarantee, plus dev and top-10 holdings once the holder list arrives.
