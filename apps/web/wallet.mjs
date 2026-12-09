@@ -7,6 +7,7 @@ import { V4_MODEL } from '/v4-model.mjs';
 import { V2_MODEL } from '/v2-economics.mjs';
 import { deployV2, deployV2UsdcDistributors, setupTestPayoutStable, approveV2StockList, launchV2, approveV2Stock, loadV2Pairs, claimCreatorSplit, claimIdentityRow, claimV2CreatorFees, kyberFirstBuyQuote, kyberPairQuote, kyberPairCall, KYBER_NATIVE, KYBER_ROUTER } from './v2-launchpad.mjs';
 import { PacedJsonRpcProvider } from '/paced-rpc.mjs';
+import { lockTokens, extendLock, withdrawLock } from './token-lock.mjs';
 import { stockPairsBlocked } from '/pairs.mjs';
 import { BrowserProvider, JsonRpcProvider, FetchRequest, Contract, ContractFactory, Interface, parseUnits, formatUnits, isAddress, getAddress, getCreateAddress, ZeroAddress, id as keccakText, hexlify, toUtf8Bytes } from '/vendor/ethers.js';
 import { routerAbi, swapCalldata } from '/dex-router.mjs';
@@ -1154,6 +1155,10 @@ export class TestnetWallet {
     if(action==='approve-v2-stock-list')return approveV2StockList(this,body??{});
     if(action==='launch'&&body?.model===V2_MODEL)return launchV2(this,body);
     if(action==='claim-creator-split')return claimCreatorSplit(this,body??{});
+    // Creator token locks (token-lock.mjs, 9 December 2026).
+    if(action==='lock-tokens')return lockTokens(this,body??{});
+    if(action==='extend-lock')return extendLock(this,body??{});
+    if(action==='withdraw-lock')return withdrawLock(this,body??{});
     if(action==='claim-v2-creator')return claimV2CreatorFees(this,body??{});
     if(action==='claim-identity-row')return claimIdentityRow(this,body??{});
     {const v4item=body?.token?this.launches.get(String(body.token).toLowerCase()):null;
