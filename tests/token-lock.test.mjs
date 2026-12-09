@@ -129,9 +129,15 @@ test('the site reads a chain\'s lock from its record only when it was read back,
   const good = { chainId: 4663, contracts: { tokenLock: address }, block: 140000000, readBack: 'ok' };
   assert.deepEqual(tokenLockOf(rh, good), { address, block: 140000000 });
   for (const bad of [null, { ...good, chainId: 8453 }, { ...good, readBack: 'pending' }, { ...good, block: 0 }, { ...good, contracts: {} }]) assert.equal(tokenLockOf(rh, bad), null);
-  // Today no chain has a lock recorded, so the mainnet site shows no lock card anywhere.
+  // A chain shows the lock card exactly when its record is in deployments/ (Robinhood from 9 Dec 2026).
   const { networks } = loadEvmNetworks({ env: { ELPIDA_MODE: 'mainnet' } });
-  assert.ok(networks.length > 0 && networks.every(n => !n.tokenLock));
+  assert.ok(networks.length > 0);
+  for (const n of networks) {
+    const t = EVM_MAINNETS.find(m => m.key === n.key), file = join(process.cwd(), 'deployments', `${t.planKey}-token-lock.json`);
+    let rec = null; try { rec = JSON.parse(readFileSync(file, 'utf8')); } catch { /* none yet */ }
+    assert.deepEqual(n.tokenLock ?? null, tokenLockOf(t, rec), n.key);
+  }
+  assert.equal(networks.find(n => n.key === 'robinhood-mainnet')?.tokenLock?.address, '0x10A67c9A3e7D0Fb4d0AaB2B35e042aDfF94897bD');
   // With a record beside the launchpad files, that chain (and only it) gets its lock.
   const root = mkdtempSync(join(tmpdir(), 'elpida-lock-'));
   try {
