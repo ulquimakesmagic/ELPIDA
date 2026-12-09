@@ -22,6 +22,7 @@ import {filterByWho,topTraders,safetyChecks,quickAmounts,walletHolders,ownFeeBps
 import { creatorSplitCard, creatorStrategyCard, identityAllocationCard, claimFeesTag, creatorWalletCard } from './creator-split.mjs';
 const PAGE_SIZE = 20;
 import { solanaCreatorVaultCard, solanaClaimTag } from './solana-creator-vault-view.mjs';
+import { tokenLockCard } from './token-lock.mjs';
 export { exceedsRemaining };
 
 const metadataRequests = new Map();
@@ -133,7 +134,7 @@ export function renderToken(ctx, address, { previousPage } = {}) {
     linkPills.length ? h('nav.tk-token-links', { 'aria-label': 'Token links' }, linkPills) : null,
     market.panel,
     identityAllocationCard(ctx, token), solanaCreatorVaultCard(ctx, token),
-    creatorSplitCard(ctx, token), creatorWalletCard(ctx, token));
+    creatorSplitCard(ctx, token), creatorWalletCard(ctx, token), tokenLockCard(ctx, token));
   // Keep the embedded chart in place while indexed trades update the surrounding panels.
   const oldChart = sameToken && previousPage.querySelector('.tk-gmgn')
     ? previousPage.querySelector('.tk-pricecard') : null;

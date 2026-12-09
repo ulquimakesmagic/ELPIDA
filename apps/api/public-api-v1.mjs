@@ -46,7 +46,7 @@ export function publicApiV1(ctx) {
   const chain = key => mainnets().find(n => n.key === key) ?? null;
   const contractsOf = net => {
     const v2 = net.v2?.shared ?? {};
-    const pick = { factory: v2.factory, hook: v2.hook, router: v2.router, traderAirdrop: v2.usdcAirdrop, treasury: v2.treasury, poolManager: net.v4?.poolManager ?? v2.poolManager };
+    const pick = { factory: v2.factory, hook: v2.hook, router: v2.router, traderAirdrop: v2.usdcAirdrop, treasury: v2.treasury, poolManager: net.v4?.poolManager ?? v2.poolManager, tokenLock: net.tokenLock?.address };
     return Object.fromEntries(Object.entries(pick).filter(([, a]) => typeof a === 'string' && ADDRESS.test(a)).map(([k, a]) => [k, getAddress(a)]));
   };
   const v23 = net => (net.v2?.shared?.model ?? '') === 'v2.3-hook';

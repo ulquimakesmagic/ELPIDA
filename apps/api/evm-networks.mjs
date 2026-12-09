@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { evmTestnets } from '../../packages/core/networks.mjs';
 import { EVM_MAINNETS, mainnetNetwork } from '../../packages/core/mainnets.mjs';
+import { tokenLockOf } from '../../packages/core/token-lock.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const readJson = path => (existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null);
@@ -30,6 +31,9 @@ export function loadEvmNetworks({ env = process.env, root = ROOT, mainnets = EVM
       const v20 = files(template.planKey), v23 = files(`${template.planKey}-v23`);
       const lowcap = files(`${template.planKey}-lowcap`);
       result = mainnetNetwork(template, v20.record, v20.plan, v23.record ? v23 : null, lowcap.record ? lowcap : null);
+      // The chain's creator token-lock contract (9 December 2026), once deployed and read back; the token page hides its card without it.
+      const lock = result.net ? tokenLockOf(template, readJson(join(root, 'deployments', `${template.planKey}-token-lock.json`))) : null;
+      if (lock) result.net = { ...result.net, tokenLock: lock };
     } catch (error) { result = { net: null, reason: `${template.name}: the deployment files could not be read (${String(error.message).slice(0, 80)}).` }; }
     if (result.net) networks.push(result.net); else skipped.push({ key: template.key, reason: result.reason });
   }
