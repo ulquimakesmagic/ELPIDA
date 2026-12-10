@@ -1,0 +1,22 @@
+{
+  "network": "robinhood-mainnet",
+  "name": "Robinhood Chain",
+  "chainId": 4663,
+  "model": "token-lock",
+  "version": 1,
+  "contracts": {
+    "tokenLock": "0x10A67c9A3e7D0Fb4d0AaB2B35e042aDfF94897bD"
+  },
+  "txs": {
+    "tokenLock": {
+      "hash": "0x454eb697745a649dff1b5bd2bdaad99fbf66a05350f9429c8a4ce64cca1ad8bc",
+      "block": 134109918
+    }
+  },
+  "block": 134109918,
+  "deployedAt": "2026-12-09T18:44:45.000Z",
+  "deployer": "0x9c99387c63A5d893D3bDe9c71CF2fe2b1191F08E",
+  "readBack": "ok",
+  "runtimeSha256": "185965aa5d4dc7049f6b060442f6b06ceb5d15718a74b17009d4d54803437896",
+  "note": "Fork rehearsal passed on Malik's PC (anvil fork of Robinhood Chain) before deploy; read-back by the deploy script all ok; runtime bytecode checked equal to the build (sha256 of the hex) via Blockscout."
+}
