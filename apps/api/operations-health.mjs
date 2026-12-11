@@ -21,7 +21,13 @@ export function evaluateOperations({now=Date.now(),startedAt=now,storage={},netw
   if(r.balance!=null&&Number(r.balance)<0.001)add('price_relay_'+name+'_gas','warning','The testnet price relay wallet on '+name+' is low on gas.');
  }
  for(const [name,n] of Object.entries(networks))if(n.enabled){
-  if(!warm&&(n.error||!Number.isFinite(Date.parse(n.lastSuccess))||now-Date.parse(n.lastSuccess)>180000||Number(n.lag)>100))add('indexer_'+name,'critical','Public indexing is behind or unavailable on '+name+'.');
+  // A failed tick or a lag spike (a few hundred blocks is about a minute on fast chains) is a short catch-up, not an
+  // outage: the RPC rotation and batched sync recover on their own. Critical only when indexing has had no success
+  // for 3 minutes or the indexed chain data is 10 minutes old; until then a warning, so the public status stays 200.
+  const lastOk=Date.parse(n.lastSuccess),through=Date.parse(n.indexedThrough??'');
+  const stalled=!Number.isFinite(lastOk)||now-lastOk>180000,behind=Number(n.lag)>100,dataAge=Number.isFinite(through)?now-through:null;
+  if(!warm&&(stalled||(behind&&(dataAge==null||dataAge>600000))))add('indexer_'+name,'critical','Public indexing is behind or unavailable on '+name+'.');
+  else if(!warm&&(n.error||behind))add('indexer_'+name,'warning','Public indexing on '+name+' is catching up after a short delay.');
   // Earlier launchpads keep their own index (their tokens stay listed and tradable): a stuck one is a warning.
   if(!warm&&(n.legacy??[]).some(l=>l.error||Number(l.lag)>100))add('indexer_'+name+'_legacy','warning','An earlier launchpad index on '+name+' is behind or unavailable; its tokens may show stale state.');
   const p=prices[name];if(!warm&&(!p||p.status!=='fresh'||!Number.isFinite(p.usd)||p.usd<=0||now/1000-p.updatedAt>(p.maxAge??180)))add('price_'+name,'warning','A fresh display price is unavailable on '+name+'. On-chain launch pricing is checked separately.');
