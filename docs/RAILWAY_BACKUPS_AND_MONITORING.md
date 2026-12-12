@@ -78,7 +78,7 @@ For an explicit one-off backup after configuration: `npm run backup:offsite -- r
 
 Checks run each minute, with a three-minute warmup for price/indexer synchronization. Incident transitions are logged once as `operations_incident` active/resolved events. Monitor these in Railway logs; an external uptime/log alert service still needs configuration. No email, Slack or other third-party messaging was enabled.
 
-Conditions include 80% metadata/provisional capacity (warning), full capacity (critical), old pending uploads (review), enabled indexers more than 100 blocks behind or three minutes without sync (critical), stale/missing display prices (warning), failed configuration/backups (critical), and backups more than two scheduled intervals overdue (critical). A recent first backup in progress is reported as initializing. Display-price monitoring does not replace contract oracle freshness checks or independent contract review.
+Conditions include 80% metadata/provisional capacity (warning), full capacity (critical), old pending uploads (review), enabled indexers with three minutes without a successful sync, or more than 100 blocks behind with indexed chain data over ten minutes old or of unknown age (critical); a single failed sync or a lag spike while syncing still succeeds is a short catch-up (warning), stale/missing display prices (warning), failed configuration/backups (critical), and backups more than two scheduled intervals overdue (critical). A recent first backup in progress is reported as initializing. Display-price monitoring does not replace contract oracle freshness checks or independent contract review.
 
 ## Verification
 

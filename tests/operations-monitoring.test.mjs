@@ -31,6 +31,23 @@ test('monitor separates warnings from liveness, detects outages and logs inciden
  let value=bad;const logs=[],monitor=new OperationsMonitor({read:()=>value,now:()=>now,log:v=>logs.push(JSON.parse(v))});monitor.tick();const count=logs.length;monitor.tick();assert.equal(logs.length,count);value=good;monitor.tick();assert.ok(logs.slice(count).every(l=>l.state==='resolved'));
  assert.equal(configuredBackup({env:{ELPIDA_BACKUP_ENABLED:'true'}}).status().lastError,'BACKUP_CONFIGURATION');assert.equal(configuredBackup({env:{}}).status().enabled,false);
 });
+test('short indexer catch-ups are warnings; a stalled or long-behind index stays critical',()=>{
+ const now=2000000000000,iso=ms=>new Date(now-ms).toISOString();
+ const base={now,startedAt:now-300000,durable:true,storage:{bytes:1,maxBytes:100,pendingBytes:0,maxPendingBytes:100},prices:{bsc:{status:'fresh',usd:600,updatedAt:now/1000,maxAge:180}},backup:{enabled:true,lastSuccess:iso(0),intervalMs:86400000}};
+ const check=n=>{const r=evaluateOperations({...base,networks:{bsc:{enabled:true,...n}}});return {status:r.status,severity:r.incidents.find(i=>i.code==='indexer_bsc')?.severity??null};};
+ // One failed tick after a recent success (RPC rotation in progress).
+ assert.deepEqual(check({error:'Indexing unavailable; retrying.',lastSuccess:iso(30000),indexedThrough:iso(35000),lag:40}),{status:'degraded',severity:'warning'});
+ // Catching up in batches: hundreds of blocks behind, but chain data only two minutes old.
+ assert.deepEqual(check({lastSuccess:iso(2000),indexedThrough:iso(120000),lag:250}),{status:'degraded',severity:'warning'});
+ // No success for over three minutes.
+ assert.deepEqual(check({error:'Indexing unavailable; retrying.',lastSuccess:iso(240000),indexedThrough:iso(245000),lag:300}),{status:'critical',severity:'critical'});
+ // Still syncing, but the indexed chain data is fifteen minutes old.
+ assert.deepEqual(check({lastSuccess:iso(2000),indexedThrough:iso(900000),lag:1200}),{status:'critical',severity:'critical'});
+ // Behind with no known chain time keeps the old rule.
+ assert.deepEqual(check({lastSuccess:iso(2000),lag:250}),{status:'critical',severity:'critical'});
+ // Healthy.
+ assert.deepEqual(check({lastSuccess:iso(2000),indexedThrough:iso(5000),lag:3}),{status:'ok',severity:null});
+});
 test('S3 adapter verifies uploaded bytes by readback and rejects corruption or oversized downloads',async t=>{
  const dir=mkdtempSync(join(tmpdir(),'elpida-store-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));const file=join(dir,'sealed');writeFileSync(file,'encrypted fixture');let object,tamper=false;
  const client={send:async command=>{if(command.constructor.name==='PutObjectCommand'){const chunks=[];for await(const chunk of command.input.Body)chunks.push(chunk);object=Buffer.concat(chunks);assert.equal(command.input.ContentLength,object.length);return {};}const bytes=Buffer.from(object);if(tamper)bytes[0]^=1;return {Body:Readable.from([bytes]),ContentLength:bytes.length};}};
