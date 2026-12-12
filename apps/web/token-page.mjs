@@ -1,3 +1,4 @@
+import { traderLink, canonical } from './wallet-label.mjs';
 import { isKothContender, kingOfTheHill, curveProgress, isOfficial, OFFICIAL_LABEL } from './discovery.mjs';
 import { isV4Token, isV2Token, v2DeploymentOf } from './v4-launchpad.mjs';
 import { nowSeconds } from './clock.mjs';
@@ -68,7 +69,7 @@ export function renderToken(ctx, address, { previousPage } = {}) {
   const launchHash = token.launchHash ?? token.hash ?? null;
   const txUrl = hash => explorer && hash ? `${explorer}/tx/${hash}${solana && ctx.wallet.net.cluster !== 'mainnet' ? `?cluster=${ctx.wallet.net.cluster}` : ''}` : null;
   const created = toSeconds(token.created);
-  const isCreator = a => a && token.creator && a.toLowerCase() === token.creator.toLowerCase();
+  const isCreator = a => a && token.creator && canonical(a) === canonical(token.creator);
   const social = token.metadata ?? {};
 
   const priceSource=usdRate(token)===null?`No dollar price reference for ${q} yet.`:`USD estimate · ${token.usdReference.source??'Price reference'} · updated ${new Date(token.usdReference.updatedAt*1000).toLocaleString()}`;
@@ -271,8 +272,8 @@ function marketActivity(ctx,token,q,{addressUrl,isCreator,me,info,onCounts,onHol
   const priceCell=row=>{const price=Number(row.quoteAmount)/Number(row.tokenAmount);return Number.isFinite(price)&&price>0&&usd!==null?formatPrice(price*usd):'—';};
   const money=v=>{v=Number(v);if(!Number.isFinite(v)||usd===null)return '—';const d=v*usd;return d!==0&&Math.abs(d)<0.01?(d<0?'-<$0.01':'<$0.01'):(d<0?'-$':'$')+number(Math.abs(d),2);};
   const amountCell=row=>money(row.quoteAmount);
-  const isMe=a=>me&&a&&String(a).toLowerCase()===String(me).toLowerCase();
-  const trader=a=>h('span.trader',h('a.tk-trader',{href:addressUrl(a)??'#',target:'_blank',rel:'noopener noreferrer'},short(a),icon('arrow-up-right','icon-xs')),isCreator(a)?h('span.badge-dev',{title:'The creator of this token'},'Dev'):null,isMe(a)?h('span.badge-you',{title:'Your connected wallet'},'You'):null);
+  const isMe=a=>me&&a&&canonical(a)===canonical(me);
+  const trader=a=>h('span.trader',traderLink(ctx,tokenNetwork,a,addressUrl(a)),isCreator(a)?h('span.badge-dev',{title:'The creator of this token'},'Dev'):null,isMe(a)?h('span.badge-you',{title:'Your connected wallet'},'You'):null);
   const role=a=>{const x=String(a??'').toLowerCase();if(isCreator(a))return 'Creator';if(token.curve&&x===token.curve.toLowerCase())return 'Curve';if(token.pool&&x===String(token.pool).toLowerCase())return 'Liquidity pool';if(/^0x0{40}$|^0x0{36}dead$/.test(x))return 'Burn';return null;};
   const kinds=['trades','holders','traders','info','chat'];
   function drawTabs(){tabs.replaceChildren(...kinds.map(kind=>h('button',{type:'button',role:'tab','aria-selected':String(selected===kind),on:{click:()=>{selected=kind;pageNo=0;load();}}},TAB_LABELS[kind],counts[kind]!=null?h('span.tk-count',String(counts[kind])):null)));}

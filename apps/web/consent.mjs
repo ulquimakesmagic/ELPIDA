@@ -70,7 +70,7 @@ const randomId = () => { const bytes = new Uint8Array(16); crypto.getRandomValue
 
 /** Starts the Terms dialog, the banner and page-view tracking. Call once the app has its config. */
 export function initConsent({ config, local = globalThis.localStorage, session = globalThis.sessionStorage } = {}) {
-  const mainnet = !!config?.solana?.mainnet;
+  const mainnet = config?.siteMode === 'mainnet' || !!config?.solana?.mainnet;
   const gpc = !!globalThis.navigator?.globalPrivacyControl;
   let lastView = { key: '', at: 0 }, sentSource = false, banner = null;
 
@@ -136,7 +136,7 @@ export function initConsent({ config, local = globalThis.localStorage, session =
   function openTerms() {
     const doc = termsDocument({ mainnet, restricted: config?.consent?.restricted });
     const agree = h('input', { type: 'checkbox', id: 'tm-agree' });
-    const accept = h('button.btn-accent.tm-accept', { type: 'button', disabled: true }, 'Accept');
+    const accept = h('button.btn-accent.tm-accept', { type: 'button', disabled: true }, 'Continue browsing');
     const decline = h('button.btn.btn-secondary.tm-decline', { type: 'button' }, 'Decline');
     agree.addEventListener('change', () => { accept.disabled = !agree.checked; });
     const body = h('div.tm-body', { tabindex: '0', 'aria-label': 'Terms of Use text' }, renderTermsBody(doc));
@@ -144,12 +144,12 @@ export function initConsent({ config, local = globalThis.localStorage, session =
       h('header.tm-head', h('h2', { id: 'tm-title' }, doc.title), h('p', `Last updated: ${doc.updated}`)),
       body,
       h('footer.tm-foot',
-        h('label.tm-check', { for: 'tm-agree' }, agree, h('span', 'I have read and agree to the Elpida Terms of Use, and I am not a Restricted Person (section 4).')),
+        h('label.tm-check', { for: 'tm-agree' }, agree, h('span', 'I have read the Terms and I am not a Restricted Person (section 4). Wallet use requires a separate signed agreement.')),
         h('div.tm-buttons', decline, accept)));
     const declined = h('div.tm-declined', { hidden: true },
       h('span.dl-mark', icon('lock')),
-      h('h2', 'You need to accept the Terms to use Elpida'),
-      h('p', 'Elpida cannot be used without agreeing to its Terms of Use. If you change your mind, review them again.'),
+      h('h2', 'Review the Terms to continue'),
+      h('p', 'You can review the Terms again at any time.'),
       h('button.btn-accent', { type: 'button', on: { click: () => { declined.hidden = true; terms.hidden = false; body.scrollTop = 0; } } }, 'Review the Terms'));
     const dialog = h('dialog.tm-dialog', { 'aria-labelledby': 'tm-title' }, terms, declined);
     let done = false;

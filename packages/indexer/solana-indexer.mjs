@@ -139,6 +139,7 @@ export class SolanaIndexer {
       CREATE TABLE IF NOT EXISTS trades (signature TEXT NOT NULL, idx INTEGER NOT NULL, mint TEXT NOT NULL, slot INTEGER NOT NULL, timestamp INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(signature, idx));
       CREATE INDEX IF NOT EXISTS trades_mint ON trades(mint, slot);
       CREATE INDEX IF NOT EXISTS trades_mint_time ON trades(mint,timestamp,slot,idx);
+      CREATE INDEX IF NOT EXISTS trades_wallet_time ON trades(json_extract(data,'$.account'),timestamp,slot,idx);
       CREATE TABLE IF NOT EXISTS pump_cursor (pool TEXT PRIMARY KEY, signature TEXT NOT NULL, slot INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS token_meta (mint TEXT PRIMARY KEY, uri TEXT NOT NULL, data TEXT);`);
     const identity = json({ cluster: network.cluster, programId: deployment.programId });
@@ -468,6 +469,10 @@ export class SolanaIndexer {
   }
   token(mint) { return this.listings().find(t => t.address === mint) ?? null; }
   /** Latest trades across every pool of this index, newest first (the "Last sale" strip). */
+  walletTrades(wallet) {
+    return this.db.prepare("SELECT timestamp,data FROM trades WHERE json_extract(data,'$.account')=? ORDER BY timestamp DESC,slot DESC,idx DESC LIMIT 100")
+      .all(wallet).map(row=>({...JSON.parse(row.data),timestamp:row.timestamp}));
+  }
   recentTrades(limit = 20) { return this.db.prepare('SELECT timestamp, idx, data FROM trades ORDER BY timestamp DESC, slot DESC, idx DESC LIMIT ?').all(Math.max(1, Math.min(100, limit))).map(r => ({ ...JSON.parse(r.data), timestamp: r.timestamp, idx: r.idx })); }
   trades(mint, limit = 100) { return this.db.prepare('SELECT data FROM trades WHERE mint=? ORDER BY slot DESC, idx DESC LIMIT ?').all(mint, Math.max(1, Math.min(500, limit))).map(r => JSON.parse(r.data)); }
   /** OHLC and volume per bucket (1s to 1D), oldest first, the last `limit` buckets that had trades. */

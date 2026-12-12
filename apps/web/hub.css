@@ -123,3 +123,34 @@ body:has(.hub-expanded) { overflow: hidden; }
   .studio-settings { grid-template-columns: minmax(0,1fr); gap: 0; }
   .studio-settings .hub-field { margin: 6px 0; }
 }
+
+.wallet-hero { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 18px; }
+.wallet-hero > .wallet-glyph { width: 90px; height: 90px; border-radius: 22px; }
+.wallet-hero .wallet-title h2 { font-size: clamp(23px,3vw,36px); line-height: 1.2; margin-block: 5px 10px; }
+.wallet-hero > .error-text { grid-column: 1 / -1; margin: 0; }
+.wallet-hero > .error-text:empty { display: none; }
+.wallet-links, .wallet-counts, .wallet-tabs { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+.wallet-links { margin-top: 12px; }
+.wallet-links .copy { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
+.wallet-links .copy svg { flex: none; }
+.wallet-counts { color: var(--muted); }
+.wallet-counts b { color: var(--ink); }
+.wallet-actions form { display: grid; gap: 10px; max-width: 270px; margin-top: 10px; }
+.wallet-actions summary, .wallet-identity summary { padding-block: 12px; cursor: pointer; font-weight: 600; color: var(--accent-text); }
+.wallet-tabs { margin-block: 18px; gap: 5px; }
+.wallet-tabs button { border: 1px solid transparent; background: none; padding: 10px 14px; min-height: 44px; border-radius: var(--r-chip); font-weight: 600; color: var(--muted); }
+.wallet-tabs button:hover { background: var(--hover); }
+.wallet-tabs button[aria-pressed="true"] { color: var(--accent-text); border-color: var(--glass-edge-hi); background: var(--accent-tint); }
+.wallet-value { display: block; margin-top: 12px; font-size: clamp(26px,3vw,42px); letter-spacing: -.04em; }
+.wallet-row-link { display: grid; grid-template-columns: 32px 1fr 1fr 1fr; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); color: var(--ink); font-variant-numeric: tabular-nums; }
+.wallet-row-link .avatar { width: 32px; height: 32px; }
+.wallet-row-link > :nth-last-child(-n+2) { text-align: right; }
+.wallet-row-link:hover { color: var(--accent-text); }
+@media(max-width: 820px){
+  .wallet-hero { grid-template-columns: minmax(0,1fr); gap: 10px; }
+  .wallet-hero > .wallet-glyph { width: 60px; height: 60px; border-radius: 14px; }
+  .wallet-actions form { max-width: none; }
+  .wallet-tabs button { flex: 1; padding-inline: 6px; font-size: 13px; }
+  .wallet-row-link { grid-template-columns: 32px 1fr 1fr; gap: 6px; }
+  .wallet-row-link > :last-child { grid-column: 2 / -1; }
+}

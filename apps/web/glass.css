@@ -2,21 +2,21 @@
    Subtle glass groups supporting content, elevated surfaces frame controls, and liquid glass
    distinguishes floating dialogs. Backdrop filtering is limited to desktop chrome and dialogs. */
 :root, [data-theme="dark"] {
-  --glass-blur-elevated: 12px;
-  --glass-fill-subtle: rgba(19, 21, 23, .89);
-  --glass-fill-elevated: rgba(27, 31, 31, .91);
-  --glass-fill-liquid: rgba(26, 30, 30, .94);
-  --glass-solid: #171a1b;
-  --glass-edge: rgba(255, 255, 255, .11);
-  --glass-edge-hi: rgba(255, 255, 255, .2);
-  --glass-sheen: rgba(255, 255, 255, .07);
-  --glass-specular: rgba(255, 255, 255, .13);
+  --glass-blur-elevated: 18px;
+  --glass-fill-subtle: rgba(8, 10, 13, .78);
+  --glass-fill-elevated: rgba(13, 16, 18, .78);
+  --glass-fill-liquid: rgba(12, 15, 17, .87);
+  --glass-solid: #0f1214;
+  --glass-edge: rgba(255, 255, 255, .14);
+  --glass-edge-hi: rgba(255, 255, 255, .24);
+  --glass-sheen: rgba(255, 255, 255, .065);
+  --glass-specular: rgba(255, 255, 255, .17);
   --glass-shadow-subtle: 0 10px 26px -14px rgba(0, 0, 0, .75);
   --glass-shadow-elevated: 0 16px 44px -12px rgba(0, 0, 0, .7), 0 2px 6px rgba(0, 0, 0, .35);
   --glass-shadow-liquid: 0 30px 80px -18px rgba(0, 0, 0, .8), 0 4px 14px rgba(0, 0, 0, .4);
-  --glass-input: #101214;
-  --glass-ambient-a: #172016;
-  --glass-ambient-b: #1a1d22;
+  --glass-input: #07090b;
+  --glass-ambient-a: #101c0c;
+  --glass-ambient-b: #10151b;
   --t-fast: 150ms; --t-base: 220ms; --t-slow: 300ms;
   --ease-glass: cubic-bezier(.2, .7, .2, 1);
 }

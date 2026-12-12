@@ -1,4 +1,5 @@
 import { h } from './ui.mjs';
+import { walletProfile } from './wallet-profile.mjs';
 import { pulse, profile } from './pulse.mjs';
 import { academy } from './practice.mjs';
 import { studio } from './studio.mjs';
@@ -6,6 +7,7 @@ import { transparency } from './proof.mjs';
 import { rewardsSection } from './v2-rewards-view.mjs';
 
 const pages = {
+  profile: ['Wallet profile', 'Generated names can repeat. Check the address to identify a wallet.'],
   pulse: ['Pulse', 'Find new launches, follow the curve and watch your favorites.'],
   traders: ['Trader rewards', 'Check eligibility, monthly estimates and payments to a public wallet.'],
   studio: ['Launch Studio', 'Design a matching icon, banner and description. Preview every change before using it in Create.'],
@@ -23,9 +25,9 @@ function traderHub(ctx) {
 
 export function renderHub(route, ctx, source) {
   const [title, lead] = pages[route.name];
-  const panel = { pulse, creator:profile, studio, practice:academy, traders:traderHub, transparency }[route.name](ctx,source,route);
+  const panel = { pulse, profile:walletProfile, creator:profile, studio, practice:academy, traders:traderHub, transparency }[route.name](ctx,source,route);
   const nav = h('nav.hub-nav', { 'aria-label':'Elpida tools' }, h('a',{href:'#/'},'Explore'),
-    ...Object.entries(pages).filter(([key])=>key!=='creator').map(([key,[label]]) =>
+    ...Object.entries(pages).filter(([key])=>key!=='creator'&&key!=='profile').map(([key,[label]]) =>
       h('a',{ href:'#/'+key,'aria-current':route.name===key?'page':null },label)));
   return { ...panel, root:h('div.hub', nav, h('header.hub-heading', h('h1',title),h('p.muted',lead)),panel.root) };
 }

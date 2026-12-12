@@ -10,7 +10,8 @@ import { renderTermsPage } from './terms.mjs';
 // Elpida web app shell: environment (local simulation or public testnet), wallets, routing, discovery,
 // portfolio and the network/test-funds panel. Views live in launch-flow.mjs, token-page.mjs and
 // rewards-view.mjs and receive the shared `ctx` object below.
-import { TestnetWallet, evmWallets, chosenEvmWallet, requestEvmWallets } from './wallet.mjs';
+import { walletHref } from './wallet-label.mjs';
+import { withWalletTimeout, TestnetWallet, evmWallets, chosenEvmWallet, requestEvmWallets } from './wallet.mjs';
 import { SolanaWallet, solanaWallets, chosenSolanaWallet, ensureSolanaWeb3 } from './solana-wallet.mjs';
 import { browserWalletCatalog, walletIcon, onWalletsChanged } from './wallet-discovery.mjs';
 import { storage, $, $$, h, icon, short, number, compact, avatar, bar, pricing, fmtPrice, fmtValue, progressOf, lifecycle, usdRate, toast, errorText, closeOnBackdrop, callout } from './ui.mjs';
@@ -124,7 +125,7 @@ async function refreshNow({ preserveInput = false,walletRead=false } = {}) {
     const merged=new Map(indexed.map(t=>[tokenKey(t.network,t.address),t]));
     for(const t of next.tokens??[]){const key=tokenKey(currentChain(),t.address);merged.set(key,{...overlayToken(merged.get(key),t),network:currentChain()});}
     allTokens=pairTokenReferences([...merged.values()]);discoveryReady=true;
-    if(['explore','portfolio','pulse','creator','transparency'].includes(currentRoute.name))rerender('background');
+    if(['explore','portfolio','pulse','creator','profile','transparency'].includes(currentRoute.name))rerender('background');
     refreshLastSale();
   }else{allTokens=next.tokens;discoveryReady=true;refreshLastSale();}
   return state;
@@ -146,9 +147,21 @@ async function connect(key, walletId, {silent=false}={}) {
   let connected = false;
   try {
     if (key === config.solana.key) await ensureSolanaWeb3();
-    wallet = key === config.solana.key ? solWallet : evmWallet;
-    wallet.select(key);
-    await wallet.connect(walletId,{silent}); connected = true; mode = 'testnet';
+    // Keep the new account out of the trading context until the server confirms consent.
+    const sol=key===config.solana.key;
+    const candidate=sol?new SolanaWallet(config,onWalletProgress):new TestnetWallet(config,onWalletProgress);
+    candidate.select(key);
+    await withWalletTimeout(candidate.connect(walletId,{silent}),candidate.walletName,60000);
+    const {authorizeWallet}=await import('./wallet-identity.mjs');
+    await authorizeWallet({config,api,wallet:candidate,solWallet:sol?candidate:null},silent);
+    if(sol){
+      if(String(candidate.provider.publicKey)!==candidate.address)throw Error('Wallet changed. Reconnect to continue.');
+      solWallet=candidate;
+    }else{
+      await candidate.checkNetwork();
+      evmWallet=candidate;
+    }
+    wallet=candidate; connected = true; mode = 'testnet';
     try { localStorage.setItem('elpida:network', key); } catch {}
     state = { ...(previousWallet === wallet && previousKey === key ? state : null), wallet: wallet.address, balance: previousWallet === wallet && previousKey === key ? state?.balance ?? '0' : '0', tokens: previousWallet === wallet && previousKey === key ? state?.tokens ?? [] : [], activity: [] };
     await refresh({walletRead:true});
@@ -189,16 +202,14 @@ function walletChoices(net, { onDone = () => {}, onError = () => {} } = {}) {
   const sorted = [...list].sort((a, b) => Number(b.id === chosen) - Number(a.id === chosen));
   return h('div.wallet-choices',h('p.small.muted','Connecting lets you interact—it does not give us access to your funds.'), sorted.map((w, i) => h(`button.btn.${i === 0 ? 'btn-primary' : 'btn-secondary'}`, { type: 'button', 'data-busy-disable': '', on: { click: async event => {
     const button = event.currentTarget, text = button.lastChild, label = text.textContent; button.disabled = true; text.textContent = `Waiting for ${w.name}…`;
-    // A wallet that never shows its prompt (a queued request, a locked extension) must not leave the button stuck.
-    let timer; const quiet = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${w.name} has not answered for a minute. Open the ${w.name} extension: approve or reject any pending request (connect or switch to ${net.name}), then try again. Reloading the page also clears it.`)), 60000); });
-    try { await Promise.race([connect(net.key, w.id), quiet]); toast(`Connected to ${net.name} with ${w.name}.`, { kind: 'success' }); onDone(); }
+    try { await connect(net.key, w.id); toast(`Connected to ${net.name} with ${w.name}.`, { kind: 'success' }); onDone(); }
     catch (e) { onError(e); }
-    finally { clearTimeout(timer); button.disabled = false; text.textContent = label; }
+    finally { button.disabled = false; text.textContent = label; }
   } } }, w.icon && (/^data:image\//.test(w.icon)||/^\/assets\/wallets\//.test(w.icon)) ? h('img.wallet-icon', { src: w.icon, alt: '', width: 18, height: 18 }) : icon('wallet', 'icon-sm'), h('span', list.length > 1 ? w.name : `Connect ${w.name}`))));
 }
 const ctx = {
   get config() { return config; }, get state() { return state; }, get mode() { return mode; }, get wallet() { return wallet; }, get account() { return account; },
-  get busy() { return busy; }, get solWallet() { return solWallet; }, api, run, act, refresh, connect, useLocal, chooseChain, currentChain, networks, networkByKey, txLink, walletButtons,
+  get busy() { return busy; }, get solWallet() { return solWallet; }, api, run, act, refresh, connect, useLocal, chooseChain, currentChain, networks, networkByKey, txLink, walletButtons, openWalletDialog,
   /** The EVM provider for signatures outside a launch (ownership verification): the chosen wallet. */
   evmProvider: () => evmWallet.eth,
   navigate: hash => { if (location.hash === hash) route(); else location.hash = hash; },
@@ -218,7 +229,7 @@ function updateChrome() {
   $$('[data-busy-disable]').forEach(button => { button.disabled = busy; });
 }
 /* ---------- Routing ---------- */
-const toolTitles = { pulse: 'Pulse', creator: 'Creator profile', studio: 'Launch Studio', practice: 'Academy', transparency: 'Transparency', traders: 'Trader rewards' };
+const toolTitles = { profile: 'Wallet profile', pulse: 'Pulse', creator: 'Creator profile', studio: 'Launch Studio', practice: 'Academy', transparency: 'Transparency', traders: 'Trader rewards' };
 let toolView;
 let currentRoute = { name: 'explore' }, pendingSearchReveal=false;
 function parseRoute() {
@@ -551,6 +562,7 @@ async function openTools() {
     const net = wallet.net;
     if (!wallet.address) walletSection.append(h('p.small.muted', 'Connect a wallet'), walletButtons(net, { onDone: () => openTools(), onError: fail }));
     else walletSection.append(h('p.small.muted', `Connected${/^your/i.test(wallet.walletName ?? 'your') ? '' : ' with ' + wallet.walletName}: ${wallet.address}`), h('details.small', h('summary', 'Use a different wallet'), walletButtons(net, { onDone: () => openTools(), onError: fail })));
+    if(wallet.address)walletSection.append(h('a.btn.btn-secondary',{href:walletHref(net.key,wallet.address),on:{click:()=>$('#tools-dialog').close()}},'My wallet profile'));
   }
   body.replaceChildren(envSection, walletSection, error);
   $('#tools-intro').textContent = local ? 'You are using the local simulation. Choose a network when you create a token, or switch here.' : `You are connected to ${wallet.net.name}.`;

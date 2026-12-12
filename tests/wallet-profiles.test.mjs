@@ -1,0 +1,127 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {generateKeyPairSync,sign} from 'node:crypto';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
+import {Wallet} from 'ethers';
+import {PublicKey} from '@solana/web3.js';
+import {WalletProfiles,normalizeName} from '../apps/api/wallet-profiles.mjs';
+import {alias,canonical,walletHref} from '../apps/web/wallet-label.mjs';
+import {walletData} from '../apps/api/wallet-data.mjs';
+import {EvmIndexer} from '../packages/indexer/evm-indexer.mjs';
+import {SolanaIndexer} from '../packages/indexer/solana-indexer.mjs';
+import {startServer} from '../apps/api/server.mjs';
+
+const network='base-sepolia',origin='https://test.example';
+const networks=[{key:network,chainId:84532},{key:'solana-devnet'}];
+const a=Wallet.createRandom(),b=Wallet.createRandom();
+const request=(db,op,w,body={})=>db.handle(op,{network,wallet:w.address,...body},origin);
+const prepare=(db,w,action='agree',value='')=>request(db,'prepare',w,{action,value});
+async function save(db,w,c){
+  const signature=await w.signMessage(c.message);
+  return request(db,'save',w,{nonce:c.nonce,signature});
+}
+
+test('wallet labels keep EVM case variants together and Solana case distinct',()=>{
+  assert.equal(alias(a.address),alias(a.address.toLowerCase()));
+  assert.match(alias(a.address),/^([A-Z][a-z]+){3}$/);
+  assert.notEqual(canonical('A'.repeat(43)),canonical('a'.repeat(43)));
+  assert.equal(walletHref(network,a.address),'#/profile?chain=base-sepolia&wallet='+a.address.toLowerCase());
+  for(const invalid of ['elpida_team','1word','dev','hello world','x','abc\n','a'.repeat(19),null])
+    assert.throws(()=>normalizeName(invalid));
+});
+
+test('receipts bind wallet, action, origin, chain and documents and survive restarts',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'elpida-identity-')),path=join(dir,'proofs.sqlite');
+  let now=1000;
+  let db=new WalletProfiles({networks,path,now:()=>now});
+  t.after(()=>{db.close();rmSync(dir,{recursive:true,force:true});});
+  assert.throws(()=>prepare(db,a,'username','artist'),/documents/);
+  const c=prepare(db,a);
+  assert.match(c.message,/Terms of Use and Privacy Policy/);
+  assert.match(c.message,/84532/);
+  assert.ok(c.message.includes(c.digest));
+  await assert.rejects(save(db,a,{...c,message:c.message+'!'}),/did not match/);
+  await assert.rejects(save(db,b,c),/expired/);
+  const proof={wallet:a.address,network,nonce:c.nonce,signature:await a.signMessage(c.message)};
+  assert.throws(()=>db.handle('save',proof,'https://other.example'),/expired/);
+  assert.throws(()=>db.handle('save',{...proof,network:'solana-devnet'},origin));
+  db.handle('save',proof,origin);
+  assert.throws(()=>db.handle('save',proof,origin),/already used/);
+  const rename=prepare(db,a,'username','Alice_1');
+  now=rename.expires;
+  await assert.rejects(save(db,a,rename),/expired/);
+  db.close();
+  db=new WalletProfiles({networks,path});
+  const state=request(db,'status',a);
+  assert.equal(state.accepted,true);
+  assert.equal(state.username,'');
+  assert.equal('signature' in state,false);
+  assert.equal(db.db.prepare('SELECT message FROM proofs').get().message,c.message);
+  assert.equal(db.handle('status',proof,'https://other.example').accepted,false);
+  db.close();
+  db=new WalletProfiles({networks,path,restricted:['Example']});
+  assert.equal(request(db,'status',a).accepted,false);
+});
+
+test('signed names remain unique on concurrent saves, can be removed, and follows are signed',async t=>{
+  const db=new WalletProfiles({networks});t.after(()=>db.close());
+  for(const w of [a,b])await save(db,w,prepare(db,w));
+  const ca=prepare(db,a,'username','Lion_1'),cb=prepare(db,b,'username','lion_1');
+  assert.match(ca.message,/@lion_1/);
+  assert.equal((await save(db,a,ca)).username,'lion_1');
+  await assert.rejects(save(db,b,cb),/taken/);
+  assert.throws(()=>prepare(db,b,'username','LION_1'),/taken/);
+  assert.equal(request(db,'names',a,{wallets:[a.address]}).names[canonical(a.address)],'lion_1');
+  assert.throws(()=>prepare(db,a,'follow',a.address));
+  await save(db,b,prepare(db,b,'follow',a.address));
+  assert.equal(request(db,'status',a,{viewer:b.address}).followed,true);
+  assert.equal(request(db,'status',b).following,1);
+  await save(db,b,prepare(db,b,'unfollow',a.address));
+  assert.equal(request(db,'status',a).followers,0);
+  await save(db,a,prepare(db,a,'username',''));
+  assert.equal(request(db,'status',a).username,'');
+});
+
+test('Solana proofs require the matching Ed25519 signature',t=>{
+  const db=new WalletProfiles({networks});t.after(()=>db.close());
+  const {privateKey,publicKey}=generateKeyPairSync('ed25519');
+  const wallet=new PublicKey(publicKey.export({format:'der',type:'spki'}).subarray(-32)).toBase58();
+  const params={network:'solana-devnet',wallet};
+  for(const [action,value] of [['agree',''],['username','lion']]){
+    const c=db.handle('prepare',{...params,action,value},origin);
+    assert.throws(()=>db.handle('save',{...params,nonce:c.nonce,signature:'no'},origin));
+    const signature=sign(null,Buffer.from(c.message),privateKey).toString('base64');
+    assert.equal(db.handle('save',{...params,nonce:c.nonce,signature},origin).username,value);
+  }
+});
+
+test('activity reads only that wallet, orders by time, and caps results on both ledgers',async t=>{
+  for(const [klass,key,owner] of [[EvmIndexer,network,canonical(a.address)],[SolanaIndexer,'solana-devnet','A'.repeat(43)]]){
+    const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+    db.exec('CREATE TABLE trades(timestamp INTEGER, height INTEGER, slot INTEGER, idx INTEGER, data TEXT)');
+    for(let i=0;i<105;i++)db.prepare('INSERT INTO trades VALUES(?,?,?,?,?)').run(i,i,i,i,JSON.stringify({
+      account:i===104?b.address:klass===EvmIndexer?a.address:owner,token:b.address,tokenAmount:'22',side:'buy'}));
+    const index={db,walletTrades:klass.prototype.walletTrades};
+    const publicIndex={all:()=>[{index,validated:true,lastSuccess:new Date().toISOString()}]};
+    const {rows,partial}=await walletData({op:'activity',network:key,owner,publicIndex,solanaIndex:index});
+    assert.equal(rows.length,100);
+    assert.equal(rows[0].timestamp,103);
+    assert.equal(partial,false);
+  }
+});
+
+test('public profile endpoints reject missing CSRF and record a real off-chain test signature',async t=>{
+  const app=await startServer({port:0,seed:false});t.after(()=>app.close());
+  const config=await (await fetch(app.url+'/api/config')).json();
+  const params={network:config.testnets[0].key,wallet:a.address};
+  const post=(op,body,csrf=config.csrf)=>fetch(app.url+'/api/identity/'+op,{method:'POST',
+    headers:{'Content-Type':'application/json',Origin:app.url,'X-Elpida-Token':csrf},body:JSON.stringify({...params,...body})});
+  assert.equal((await post('prepare',{action:'agree'},'')).status,403);
+  const c=await (await post('prepare',{action:'agree'})).json();
+  const signature=await a.signMessage(c.message);
+  assert.equal((await post('save',{nonce:c.nonce,signature})).status,200);
+  assert.equal((await (await post('status')).json()).accepted,true);
+});

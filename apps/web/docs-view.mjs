@@ -1,3 +1,4 @@
+import {privacySections,PRIVACY_VERSION} from './wallet-policy.mjs';
 // Docs (#/docs): guidance in plain language. Figures come from packages/core/v2-economics.mjs (the V2 launchpad every
 // network launches with) and the network registry, so this page cannot drift from the contracts (audit WEB-02,
 // 11 November 2026). Nothing here promises mainnet availability.
@@ -169,13 +170,8 @@ export function renderDocs(ctx, section) {
     card(6, SECTIONS[6], ...developers(location.origin)),
     card(7, SECTIONS[7], h('div.dc-faq', ...FAQ(mainnet, mainnetNames).map(([q, a]) => h('details.dc-q', h('summary', q, icon('chevron-down', 'icon-sm')), h('p', a))))),
     card(8, SECTIONS[8],
-      h('p', 'Elpida keeps as little about you as it can. It has no accounts, no advertising and no third-party trackers.'),
-      h('div.dc-options',
-        tile('Essential storage', 'Your browser remembers your network, theme, wallet choice, the disclaimer and your cookie choice. A short-lived cookie protects token uploads, and operators get a sign-in cookie. Always on.'),
-        tile('Analytics, only if you allow it', 'Which pages are visited, the token and network viewed, where the visit came from, the country and the device type (phone, tablet or computer), linked by a random id kept in your browser. Stored for 90 days.'),
-        tile('Never collected', 'Elpida does not store your IP address, wallet address, browser details or search text with analytics. Our hosting and network providers see IP addresses to deliver the site. Nothing is sold or shared with advertisers.'),
-        tile('Public by nature', 'Transactions you make are public on the blockchain. Elpida reads and shows that public data, as any explorer does.')),
-      h('p', 'Turning analytics off deletes the random id from your browser. After that only your choice itself is counted, with no id. Clearing your site data also removes the id and brings back the disclaimer and the cookie banner.'),
+      h('p', 'Privacy Policy · version '+PRIVACY_VERSION),
+      h('div.dc-options',privacySections.map(([title,body])=>tile(title,body))),
       h('p', h('button.btn.btn-secondary', { type: 'button', 'data-cookie-settings': '' }, icon('sliders-horizontal', 'icon-sm'), 'Cookie settings'))),
     h('section.dc-cta', h('div', h('strong', 'Your idea is next.'), h('p.muted', mainnet ? `Launch in one transaction on ${mainnetNames}.` : 'Launch on a test network first and see every step.')), h('a.btn.btn-primary', { href: '#/launch' }, 'Create a token', icon('arrow-right', 'icon-sm'))));
 
