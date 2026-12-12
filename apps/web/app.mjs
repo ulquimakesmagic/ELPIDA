@@ -124,7 +124,7 @@ async function refreshNow({ preserveInput = false,walletRead=false } = {}) {
     const merged=new Map(indexed.map(t=>[tokenKey(t.network,t.address),t]));
     for(const t of next.tokens??[]){const key=tokenKey(currentChain(),t.address);merged.set(key,{...overlayToken(merged.get(key),t),network:currentChain()});}
     allTokens=pairTokenReferences([...merged.values()]);discoveryReady=true;
-    if(currentRoute.name==='explore'||currentRoute.name==='portfolio')rerender('background');
+    if(['explore','portfolio','pulse','creator','transparency'].includes(currentRoute.name))rerender('background');
     refreshLastSale();
   }else{allTokens=next.tokens;discoveryReady=true;refreshLastSale();}
   return state;
@@ -218,10 +218,17 @@ function updateChrome() {
   $$('[data-busy-disable]').forEach(button => { button.disabled = busy; });
 }
 /* ---------- Routing ---------- */
+const toolTitles = { pulse: 'Pulse', creator: 'Creator profile', studio: 'Launch Studio', practice: 'Academy', transparency: 'Transparency', traders: 'Trader rewards' };
+let toolView;
 let currentRoute = { name: 'explore' }, pendingSearchReveal=false;
 function parseRoute() {
   const [hash,query] = (location.hash.replace(/^#/, '') || '/').split('?');
   if (hash === '/swap' && new URLSearchParams(query).get('tab') === 'bridge') return { name: 'swap', bridge: true };
+  const tool = hash.slice(1);
+  if (hash.startsWith('/') && Object.hasOwn(toolTitles, tool)) {
+    const params = new URLSearchParams(query);
+    return { name: tool, address: params.get('wallet'), chain: params.get('chain') };
+  }
   const doc = hash.match(/^\/docs\/([a-z-]+)$/);
   if (doc) return { name: 'docs', section: doc[1] };
   const token = hash.match(/^\/token\/([A-Za-z0-9]{32,64})$/);
@@ -263,7 +270,7 @@ function route() {
   document.body.dataset.route = next.name; // lets token pages drop the desktop top bar (token.css)
   // Title and navigation first, so a deep link that also switches network still names its page (audit WEB-06).
   $$('[data-nav]').forEach(link => { if (link.dataset.nav === next.name) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current'); });
-  document.title = ROUTE_TITLES[next.name];
+  document.title = toolTitles[next.name] ? toolTitles[next.name] + ' | Elpida' : ROUTE_TITLES[next.name];
 
   if(next.network&&networkByKey(next.network)&&next.network!==currentChain()){switchForRoute(next, previous);return;}
   rerender('route');
@@ -278,6 +285,7 @@ function route() {
 // also fetched in the background once the home page is idle, or as soon as a visitor points at a link, so opening a
 // page stays instant.
 const PAGES = {
+  hub: () => import('./hub.mjs'),
   analytics: () => import('./analytics-view.mjs'), launch: () => import('./launch-flow.mjs'), docs: () => import('./docs-view.mjs'),
   token: () => import('./token-page.mjs'), rewards: () => import('./rewards-view.mjs'), split: () => import('./creator-split.mjs'),
   portfolio: () => import('./portfolio-view.mjs'), admin: () => import('./admin-view.mjs'), swap: () => import('./swap-view.mjs'),
@@ -320,7 +328,11 @@ function rerender(reason) {
   const r = currentRoute;
   // Before the launch (Malik, 1 Dec 2026): tokens, token pages, portfolios and analytics stay hidden from the public;
   // early-access wallets see everything.
-  if (PRELAUNCH_HIDDEN.has(r.name) && launchLocked()) {
+  const tool = Object.hasOwn(toolTitles, r.name);
+  if (toolView && (toolView.route !== r || !view.contains(toolView.root) || launchLocked())) {
+    toolView.dispose?.(); toolView = null;
+  }
+  if ((PRELAUNCH_HIDDEN.has(r.name) && launchLocked()) || (tool && launchLocked())) {
     analyticsView?.dispose(); analyticsView = null; closeExplore(); view.setAttribute('aria-busy', 'false');
     const key = `hidden:${r.name}:${wallet?.address ?? ''}`;
     if (view.dataset.lockKey !== key) { view.dataset.lockKey = key; view.replaceChildren(prelaunchHiddenView(config.launchAt, { page: r.name, now: nowSeconds, onDone: () => { config.launchAt = null; rerender('route'); }, wallet: wallet?.address ?? null, connect: connectCurrent })); }
@@ -334,6 +346,17 @@ function rerender(reason) {
   }
   analyticsView?.dispose();analyticsView=null;
   if (r.name !== 'explore') closeExplore();
+  if (tool) {
+    const m = page('hub');
+    if (!m) { view.replaceChildren(loadingView()); return; }
+    if (!toolView) {
+      toolView = { route: r, ...m.renderHub(r, ctx, exploreSource) };
+      view.replaceChildren(toolView.root);
+    }
+    toolView.update?.();
+    view.setAttribute('aria-busy','false');
+    return;
+  }
   if(r.name==='notfound'){view.setAttribute('aria-busy','false');view.replaceChildren(notFoundView());return;}
   // The operator panel loads its own data; a background refresh must not reset it mid-read.
   if(r.name==='admin'){view.setAttribute('aria-busy','false');if(reason==='route'||!view.querySelector('.op')||view.querySelector('.op-signin')){const m=page('admin');view.replaceChildren(m?m.renderAdmin(ctx,{connect:connectCurrent}):loadingView());}return;}
@@ -353,7 +376,7 @@ function rerender(reason) {
     return;
   }
   launchView = null;
-  if(r.name==='rewards'&&!r.claim&&!r.xResult&&(mode!=='testnet'||!wallet.address)){view.replaceChildren(h('div.empty',h('h1',r.name==='rewards'?'Rewards':'Portfolio'),h('p','Connect your wallet to see your '+r.name+'.'),h('p.small.muted','Connecting lets you interact—it does not give us access to your funds.'),h('button.btn.btn-primary',{type:'button',on:{click:connectCurrent}},'Connect wallet')));return;}
+  if(r.name==='rewards'&&!r.claim&&!r.xResult&&(mode!=='testnet'||!wallet.address)){view.replaceChildren(h('div.empty',h('h1',r.name==='rewards'?'Rewards':'Portfolio'),h('p','Connect your wallet to see your '+r.name+'.'),h('a.btn.btn-secondary',{href:'#/traders'},'Trader rewards hub'),h('p.small.muted','Connecting lets you interact—it does not give us access to your funds.'),h('button.btn.btn-primary',{type:'button',on:{click:connectCurrent}},'Connect wallet')));return;}
   // The server may have drawn the Explore skeleton with the first trending logos already in it: keep it until data arrives.
   if (!state) { closeExplore(); if (!(currentRoute.name === 'explore' && view.querySelector('.explore[aria-busy]'))) view.replaceChildren(loadingView()); return; }
   const needs = r.name === 'token' ? 'token' : r.name === 'portfolio' ? 'portfolio' : r.name === 'rewards' ? (r.claim || r.xResult ? 'split' : 'rewards') : r.name === 'docs' ? 'docs' : null;
@@ -497,7 +520,7 @@ function applyLiveTrades(trades) {
   // The token page listens for trades of its own token (trades table and chart).
   try{window.dispatchEvent(new CustomEvent('elpida:trades',{detail:{trades}}));}catch{}
   // Market caps on Explore and Portfolio follow trades too (23 Nov 2026), re-read at most every 5 seconds.
-  if(['explore','portfolio'].includes(currentRoute.name)&&!liveListTimer)liveListTimer=setTimeout(()=>{liveListTimer=null;if(document.visibilityState==='visible'&&!busy)refresh({preserveInput:true}).catch(()=>{});},5000);
+  if(['explore','portfolio','pulse','creator'].includes(currentRoute.name)&&!liveListTimer)liveListTimer=setTimeout(()=>{liveListTimer=null;if(document.visibilityState==='visible'&&!busy)refresh({preserveInput:true}).catch(()=>{});},5000);
   // Hidden tokens' trades still reach their own page (above) but stay out of the strip and the live feed.
   const hidden=new Set(allTokens.filter(t=>t.hidden).map(t=>`${t.network??''}:${String(t.address).toLowerCase()}`));
   const shown=hidden.size?trades.filter(t=>!hidden.has(`${t.network??''}:${String(t.address).toLowerCase()}`)):trades;
@@ -588,6 +611,7 @@ async function init() {
   chainControls=[['#env-button','chain-options'],['#env-button-mobile','chain-options-mobile']].filter(([id])=>$(id)).map(([id,listId])=>chainSelector({button:$(id),listId,networks,simulation:()=>!mainnetSite(),current:()=>mode==='local'?'local':currentChain(),onSelect:selectChain}));
   $('#account-button').addEventListener('click', () => (mode === 'testnet' && !wallet.address ? connectCurrent() : openTools()));
   startResilience();
+  import('./install.mjs').then(m => m.setupInstall()).catch(() => {});
   initShell({ onHow: () => { location.hash = '#/docs'; }, onSearch: (query,{submit=false}={}) => { if(currentRoute.name==='explore'&&exploreView)exploreView.setQuery(query,{reveal:submit});else if(query||submit||currentRoute.name==='explore'){pendingSearchReveal=submit;location.hash=exploreHash({query});} } });
   window.addEventListener('hashchange', route);
   updateChrome(); route();

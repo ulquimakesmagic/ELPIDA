@@ -1,3 +1,4 @@
+import { sameAuthor, repliesTo } from './community.mjs';
 import {signChatText} from './chat-signature.mjs';
 import {h,short,errorText} from './ui.mjs';
 import {withWalletTimeout} from './wallet.mjs';
@@ -14,15 +15,35 @@ export function holderChat(ctx,token){
  const refresh=h('button.btn.btn-secondary.btn-sm',{type:'button',on:{click:()=>load()}},'Refresh');
  const older=h('button.btn.btn-secondary.btn-sm',{type:'button',hidden:true,on:{click:()=>load(nextBefore)}},'Load older messages');
  const box=h('div.holder-chat',h('p.small.muted','Public chat. Current token holders can post and reply with a wallet signature. No gas fee or token transfer. Messages remain visible if the author later sells.'),h('div.chat-toolbar',refresh,older),list,h('div.chat-composer',reply,input,h('div.chat-compose-actions',count,send),hint,status));
+ const creator=sameAuthor(author,token.creator);
+ const choose=h('select.input',{'aria-label':'Post type'},
+   ...['Message','Poll',...(creator?['Update','Roadmap','Theme','Live']:[])].map(t=>h('option',t)));
+ const guide=h('p.hint');
+ const templates={Poll:'Poll: ',Update:'Update: ',Roadmap:'Roadmap: ',Theme:'Theme: ',Live:'Live: '};
+ choose.onchange=()=>{
+   guide.textContent=({Poll:'Ask a yes/no question. Counts use the latest signed vote per wallet in loaded messages.',
+     Theme:'Choose Lime, Tide, Iris or Ember. The latest signed theme appears after refresh.',
+     Live:'Paste a YouTube watch URL or Twitch channel URL. Use Clear to unpin.',
+     Update:'Pins your latest update on the token page. Use Clear to unpin.',
+     Roadmap:'List your milestones. Use Clear to unpin.'})[choose.value]||'';
+   draft.replyTo=null;drawComposer();
+ };
+ input.before(choose,guide);
+ const prepareReply=(m,text)=>{draft.replyTo=m.id;draft.text=text;input.value=text;choose.value='Message';guide.textContent='';drawComposer();input.focus();};
+ function reaction(m,label,count) {
+   return h('button.link-button',{type:'button',disabled:!canPost||draft.pending,on:{click:()=>prepareReply(m,label)}},label+' '+count(label));
+ }
  function drawComposer(){
-  input.disabled=draft.pending||!canPost;send.disabled=draft.pending||!canPost||!draft.text.trim();send.textContent=draft.pending?'Waiting for signature…':'Send message';count.textContent=`${draft.text.length}/1,000`;
+  choose.disabled=draft.pending||!canPost;input.disabled=draft.pending||!canPost;send.disabled=draft.pending||!canPost||!draft.text.trim()||draft.text.trim().length+(templates[choose.value]?.length||0)>1000;send.textContent=draft.pending?'Waiting for signature…':'Send message';count.textContent=`${draft.text.length}/1,000`;
   hint.textContent=!author?'Connect a wallet holding this token to chat.':canPost?'Sign each message in your selected wallet. Allow 15 seconds between messages.':'Hold this token in the connected wallet to post. Reading is public.';
   reply.replaceChildren(...(draft.replyTo?[h('span',`Replying to message #${draft.replyTo}`),h('button.link-button',{type:'button',disabled:draft.pending,on:{click:()=>{draft.replyTo=null;drawComposer();}}},'Cancel reply')]:[]));
  }
  function drawMessages(){
   const height=list.scrollHeight,atBottom=height-list.scrollTop-list.clientHeight<48;
   const sorted=[...messages.values()].sort((a,b)=>a.id-b.id);
-  list.replaceChildren(...(sorted.length?sorted.map(m=>h('article.chat-message',h('div.chat-byline',h('strong',{title:m.author},short(m.author)),h('time',{dateTime:new Date(m.created).toISOString()},new Date(m.created).toLocaleString())),m.reply?h('blockquote',`${short(m.reply.author)} · ${m.reply.text}`):null,h('p.chat-text',m.text),h('button.link-button',{type:'button',disabled:m.hidden||!canPost||draft.pending,on:{click:()=>{draft.replyTo=m.id;drawComposer();input.focus();}}},'Reply'),reportControl(m))):[h('p.muted','No messages yet. Hold this token and start the conversation.')]));
+  list.replaceChildren(...(sorted.length?sorted.map(m=>{
+    const count=repliesTo(sorted,m.id);
+    return h('article.chat-message',h('div.chat-byline',h('strong',{title:m.author},short(m.author)),sameAuthor(m.author,token.creator)?h('b.hub-positive','Creator'):null,h('time',{dateTime:new Date(m.created).toISOString()},new Date(m.created).toLocaleString())),m.reply?h('blockquote',`${short(m.reply.author)} · ${m.reply.text}`):null,h('p.chat-text',m.text),h('button.link-button',{type:'button',disabled:m.hidden||!canPost||draft.pending,on:{click:()=>{prepareReply(m,draft.text);}}},'Reply'),!m.hidden ? reaction(m,'♥',count):null,!m.hidden && m.text.startsWith('Poll: ') ? ['Yes','No'].map(x=>reaction(m,x,count)):null,reportControl(m));}):[h('p.muted','No messages yet. Hold this token and start the conversation.')]));
   older.hidden=!nextBefore;
   if(browsingHistory)list.scrollTop+=list.scrollHeight-height;
   else if(atBottom)list.scrollTop=list.scrollHeight;
@@ -44,11 +65,11 @@ export function holderChat(ctx,token){
   if(draft.pending||!canPost||!draft.text.trim())return;
   draft.pending=true;status.textContent='Preparing your public message…';drawComposer();drawMessages();
   try{
-   const body={network,token:token.address,author,text:draft.text,replyTo:draft.replyTo},prepared=await ctx.api('chat/prepare',body);
+   const body={network,token:token.address,author,text:(templates[choose.value]||'')+draft.text.trim(),replyTo:draft.replyTo},prepared=await ctx.api('chat/prepare',body);
    status.textContent='Confirm “Elpida holder chat” in your selected wallet. This posts text publicly; it does not move funds.';let signature;
    signature=await signChatText(ctx,prepared.message,withWalletTimeout);
    if(ctx.wallet.address!==author||ctx.currentChain()!==network)throw new Error('Wallet or network changed. Reopen this token before sending.');
-   await ctx.api('chat/save',{...body,nonce:prepared.nonce,signature});draft.text='';draft.replyTo=null;input.value='';status.textContent='Message posted.';await load();
+   await ctx.api('chat/save',{...body,nonce:prepared.nonce,signature});draft.text='';draft.replyTo=null;input.value='';choose.value='Message';guide.textContent='';status.textContent='Message posted.';await load();
   }catch(error){status.textContent=errorText(error);}finally{draft.pending=false;if(alive){drawComposer();drawMessages();}if(!box.isConnected)ctx.refresh();}
  });
  async function reportMessage(m,reason){

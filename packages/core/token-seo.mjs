@@ -34,13 +34,13 @@ export function tokenMeta(token, networkName, testnet = true) {
 }
 
 /** HTML for a token that exists. `origin` is the canonical https origin. */
-export function renderTokenPage({ token, network, networkName, origin, testnet = true }) {
+export function renderTokenPage({ token, network, networkName, origin, testnet = true, graphic = false }) {
   const address = token.address, here = `${origin}/token/${network}/${address}`;
   const meta = tokenMeta(token, networkName, testnet);
   const own = tokenWalletImage({ ...token, network }, origin);
   const banner = walletImageURL(token.metadata?.banner, origin);
-  const image = banner ?? own ?? `${origin}${OG_IMAGE_PATH}`;
-  const imageAlt = banner ? `${meta.name} banner` : own ? `${meta.name} logo` : 'Elpida logo';
+  const image = graphic ? here + '/card.png' : banner ?? own ?? `${origin}${OG_IMAGE_PATH}`;
+  const imageAlt = graphic ? meta.title + (token.graduated ? ' · Graduated' : '') : banner ? `${meta.name} banner` : own ? `${meta.name} logo` : 'Elpida logo';
   const app = `/#/token/${address}?network=${encodeURIComponent(network)}`;
   const robots = testnet ? 'noindex, follow' : 'index, follow, max-image-preview:large';
   const facts = tokenFacts(token).map(f => `<li>${esc(f)}</li>`).join('');
@@ -61,8 +61,9 @@ export function renderTokenPage({ token, network, networkName, origin, testnet =
 <meta property="og:description" content="${esc(meta.description)}">
 <meta property="og:url" content="${esc(here)}">
 <meta property="og:image" content="${esc(image)}">
+${graphic ? '<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:type" content="image/png">' : ''}
 <meta property="og:image:alt" content="${esc(imageAlt)}">
-<meta name="twitter:card" content="${own && !banner ? 'summary' : 'summary_large_image'}">
+<meta name="twitter:card" content="${!graphic && own && !banner ? 'summary' : 'summary_large_image'}">
 <meta name="twitter:title" content="${esc(meta.title)}">
 <meta name="twitter:description" content="${esc(meta.description)}">
 <meta name="twitter:image" content="${esc(image)}">

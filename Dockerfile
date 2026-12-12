@@ -1,5 +1,7 @@
 FROM node:24-bookworm-slim
 WORKDIR /app
+# Sharp uses system fonts to rasterize token preview cards in the slim image.
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json ./
 # Every package is a runtime dependency (simulated chain, Solidity compiler, Uniswap artifacts, Solana client),
 # so a production install (dev dependencies omitted) still includes everything the server needs.

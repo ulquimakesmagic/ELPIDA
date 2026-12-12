@@ -314,7 +314,10 @@ export function createExplore(source) {
     h('div.explore-body', { 'data-feed': 'false' }, h('div.explore-layout',
       h('div.explore-list', meta, grid, empty, pager))),
     prices);
-  const root = h('div.explore', h('h1.visually-hidden', 'Explore tokens'), kothSection, trending, listSection);
+  const tools = h('nav.hub-nav', { 'aria-label': 'Elpida tools' },
+    ...[['pulse','Pulse','chart-candlestick'],['traders','Trader rewards','gift'],['studio','Launch Studio','sparkles'],['practice','Academy','book-open'],['transparency','Transparency','shield-check']]
+      .map(([slug,title,glyph]) => h('a', { href: '#/'+slug }, icon(glyph,'icon-sm'), title)));
+  const root = h('div.explore', h('h1.visually-hidden', 'Explore tokens'), tools, kothSection, trending, listSection);
 
   function jumpToList() { listSection.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'start' }); }
   function writeUrl() { const next = exploreHash(state); if (location.hash !== next && (location.hash || '#/') !== next) history.replaceState(history.state, '', next); }

@@ -59,6 +59,21 @@ export class HolderChat {
    this.db.prepare('DELETE FROM chat_challenges WHERE nonce=?').run(c.nonce);this.db.exec('COMMIT');return {saved:true,id:Number(result.lastInsertRowid)};
   }catch(error){this.db.exec('ROLLBACK');throw error;}
  }
+ // Scope pins to the indexed creator. Never trust an author supplied by the viewer.
+ pins(network,token,creator) {
+  if (!creator) return {};
+  const i=thesisIdentity(network,token,creator);
+  const statement=this.db.prepare(`SELECT id,author,text,created FROM chat_messages
+    WHERE network=? AND token=? AND author=? AND reply_to IS NULL
+    AND substr(text,1,?)=? ORDER BY id DESC LIMIT 1`);
+  const result={};
+  for(const tag of ['Update','Roadmap','Theme','Live']){
+    const prefix=tag+': ';
+    const row=statement.get(i.network,i.token,i.author,prefix.length,prefix);
+    if(row&&!this.hidden(row.id)&&row.text!==prefix+'Clear') result[tag]=row;
+  }
+  return result;
+ }
  list(network,token,{before=null,limit=50}={}){
   const i=thesisIdentity(network,token,token);
   if(before!==null&&(!Number.isSafeInteger(before)||before<1)||!Number.isInteger(limit)||limit<1||limit>100)throw new Error('Invalid chat page.');
