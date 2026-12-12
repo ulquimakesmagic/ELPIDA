@@ -8,7 +8,7 @@ import { rewardsSection } from './v2-rewards-view.mjs';
 const pages = {
   pulse: ['Pulse', 'Find new launches, follow the curve and watch your favorites.'],
   traders: ['Trader rewards', 'Check eligibility, monthly estimates and payments to a public wallet.'],
-  studio: ['Launch Studio', 'Create a matching icon and banner. Your artwork stays in this tab until you submit a launch.'],
+  studio: ['Launch Studio', 'Design a matching icon, banner and description. Preview every change before using it in Create.'],
   practice: ['Academy', 'Practice launching and trading with virtual dollars. No wallet, real tokens or rewards.'],
   transparency: ['Transparency', 'Inspect indexed activity, service health and the contracts behind each market.'],
   creator: ['Creator profile', 'Public launches by wallet. A shared address does not verify a real-world identity.'],
