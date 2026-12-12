@@ -14,6 +14,7 @@ import { stockRegionOff } from '/pairs.mjs';
 const STOCK_LABELS = { fresh: 'Price fresh', 'market-closed': 'Market closed', stale: 'Price stale', 'corporate-action': 'Corporate action', paused: 'Issuer paused', outage: 'No price' };
 import {holderTerminal} from './holder-terminal.mjs';
 import {tokenWalletImage,watchEvmToken} from './wallet-token.mjs';
+import { projectLinks, mobileTrade } from './community.mjs';
 import {holderChat} from './holder-chat.mjs';
 import {filterTrades} from './trade-filter.mjs';
 import { tokenMarket } from './token-market.mjs';
@@ -85,7 +86,7 @@ export function renderToken(ctx, address, { previousPage } = {}) {
     h('div.curve-line', h('span', token.graduated ? `Graduated to ${dex === 'test' ? 'a locked test pool' : dex}` : token.complete ? 'Curve complete · ready to graduate' : 'Curve'),
       h('span.meta', token.graduated ? 'Liquidity locked permanently' : target > 0 ? `${number(raisedPct, raisedPct < 1 ? 2 : 1)}% of ${fmtValue(target, token)}` : `${number(pct, 1)}% sold`)),
     bar(raisedPct, token.complete || token.graduated, 'Bonding curve progress'),
-    !token.graduated ? h('p.small.muted', token.complete ? `Anyone can graduate it: the ${fmtValue(reserve, token)} reserve and the remaining tokens open a ${dex} pool with permanently locked liquidity.` : `Virtual bonding curve: purchases build the reserve. About ${fmtValue(Number(remainingDisplay || 0), token)} more completes it, then the liquidity moves into a locked ${dex} pool.`) : null);
+    !token.graduated ? h('p.small.muted', isV2Token(token) ? 'Liquidity stays in the same locked pool at graduation.' : token.complete ? `Anyone can graduate it: the ${fmtValue(reserve, token)} reserve and the remaining tokens open a ${dex} pool with permanently locked liquidity.` : `Virtual bonding curve: purchases build the reserve. About ${fmtValue(Number(remainingDisplay || 0), token)} more completes it, then the liquidity moves into a locked ${dex} pool.`) : null);
 
   const creatorFeesTotal=h('strong','Loading…');
   // V2 EVM tokens show the creator's 30% in the Allocations card (one wallet, a split, or X/website rows), read live from
@@ -135,6 +136,7 @@ export function renderToken(ctx, address, { previousPage } = {}) {
     market.panel,
     identityAllocationCard(ctx, token), solanaCreatorVaultCard(ctx, token),
     creatorSplitCard(ctx, token), creatorWalletCard(ctx, token), tokenLockCard(ctx, token));
+  summary.append(projectLinks(ctx,token,chainKey,summary));
   // Keep the embedded chart in place while indexed trades update the surrounding panels.
   const oldChart = sameToken && previousPage.querySelector('.tk-gmgn')
     ? previousPage.querySelector('.tk-pricecard') : null;
@@ -220,6 +222,8 @@ export function renderToken(ctx, address, { previousPage } = {}) {
     page = h('div.tk-page', { 'data-chart-identity': chartIdentity }, head,
       h('div.tk-workspace', h('div.tk-layout', overview, h('div.tk-center', chart, activity), rail)));
   }
+  page.querySelector('.hub-trade')?.remove();
+  page.append(mobileTrade(trade,chart));
   async function loadCreatorFees(){if(!creatorFeesStat.isConnected)return;try{const result=await ctx.api(`creator-fees?network=${encodeURIComponent(token.network??ctx.currentChain())}&token=${encodeURIComponent(token.address)}`);if(!creatorFeesStat.isConnected)return;if(result.status==='ready'){creatorFeesTotal.textContent=result.assets.filter(a=>Number(a.amount)>0).map(a=>`${number(a.amount,6)} ${a.symbol}`).join(' + ')||`0 ${q}`;creatorFeesStat.title=`Lifetime creator fees through indexed block ${result.indexedBlock}, including claimed amounts. Token and quote assets are shown separately.`;}else{creatorFeesTotal.textContent=result.status==='loading'?'Loading…':'Unavailable';}}catch{creatorFeesTotal.textContent='Unavailable';}if(creatorFeesStat.isConnected)setTimeout(loadCreatorFees,15000);}
   queueMicrotask(loadCreatorFees);
   return page;

@@ -19,6 +19,7 @@ export function renderRewards(ctx) {
   const root = h('div');
   const mine = ctx.state.tokens.filter(t => ctx.isCreatorOf(t)||t.creatorRecipients?.some(r=>r.address.toLowerCase()===String(ctx.state.wallet).toLowerCase()));
   root.append(h('div.page-head', h('div', h('h1', 'Rewards'), h('p', 'Claim creator fees, follow holder distributions and claim rewards allocated to you.'))));
+  root.append(h('a.btn.btn-secondary',{href:'#/traders'},'Trader rewards hub'));
   root.append(feesSection(ctx, mine));
   const treasuries = h('section.section', { 'aria-labelledby': 'treasury-title' });
   root.append(treasuries);

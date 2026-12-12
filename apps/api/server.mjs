@@ -59,6 +59,7 @@ import {HolderTheses,thesisIdentity} from './holder-theses.mjs';
 import {HolderChat} from './holder-chat.mjs';
 import {positionSummary} from '../../packages/core/position.mjs';
 import { publicOrigin, acceptsRequest } from './network-policy.mjs';
+import { graphicCache, artworkRecord } from './token-graphic.mjs';
 import { TOKEN_PATH, renderTokenPage, renderTokenNotFound, renderTokenUnavailable } from '../../packages/core/token-seo.mjs';
 import { memoryReport } from './memory-report.mjs';
 import { Thumbnails, thumbWidth } from './thumbnails.mjs';
@@ -161,6 +162,9 @@ resources.set('/theme.css', ['theme.css', 'text/css']);
 resources.set('/search.mjs',['search.mjs','text/javascript']);
 resources.set('/shell.mjs', ['shell.mjs', 'text/javascript']);
 resources.set('/theme-boot.js', ['theme-boot.js', 'text/javascript']);
+for (const name of ['hub','pulse','practice','studio','community','proof','install']) resources.set('/'+name+'.mjs',[name+'.mjs','text/javascript']);
+resources.set('/hub.css',['hub.css','text/css']);
+resources.set('/sw.js',['sw.js','text/javascript']);
 resources.set('/explore-view.mjs', ['explore-view.mjs', 'text/javascript']);
 resources.set('/odometer.mjs', ['odometer.mjs', 'text/javascript']);
 resources.set('/explore.css', ['explore.css', 'text/css']);
@@ -297,6 +301,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   const dataDir=resolve(process.env.ELPIDA_DATA_DIR??process.env.RAILWAY_VOLUME_MOUNT_PATH??fileURLToPath(new URL('../../local-data/',import.meta.url)));
   const dataFile=name=>resolve(dataDir,dataPrefix+name);
   const circle = circleFunding ?? createCircleFunding({ path: port === 0 ? null : dataFile('circle-test-wallets.json') });
+  const graphic=graphicCache();
   const thumbnails=new Thumbnails({dir:port===0?null:dataFile('thumbnails')});
   const metadataStore=new MetadataStore({path:port===0?null:dataFile('ipfs-content'),publicOrigin:publicUrl,chainBound:Boolean(publicUrl),...(process.env.ELPIDA_METADATA_MAX_BYTES?{maxBytes:Number(process.env.ELPIDA_METADATA_MAX_BYTES)}:{}),...(process.env.ELPIDA_METADATA_MAX_PENDING_BYTES?{maxPendingBytes:Number(process.env.ELPIDA_METADATA_MAX_PENDING_BYTES)}:{})});
   const walletTokenLists=new WalletTokenLists({path:port===0?null:dataFile('wallet-tokenlists.json')});
@@ -550,7 +555,9 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
         if(url.pathname==='/api/chat'){
           if(chatLimit(false))return send(429,{error:'Chat is busy. Retry shortly.'});
           const network=url.searchParams.get('network'),token=url.searchParams.get('token'),author=url.searchParams.get('author');
-          const i=thesisIdentity(network,token,author??token);indexedMarket(i.network,i.token);
+          const i=thesisIdentity(network,token,author??token);
+          const market=indexedMarket(i.network,i.token);
+          if(url.searchParams.get('pins')==='1')return send(200,{pins:chat.pins(i.network,i.token,market.token.creator)});
           const data=chat.list(i.network,i.token,{before:url.searchParams.has('before')?Number(url.searchParams.get('before')):null});
           const canPost=author?Number(await heldBalance(i,true))>0:false;
           return send(200,{...data,canPost});
@@ -793,7 +800,8 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
         const seoOrigin = canonicalOrigin(), seoPage = PAGES.find(p => p.path === url.pathname);
         const seoBody = url.pathname === '/robots.txt' ? [renderRobots(seoOrigin), 'text/plain'] : url.pathname === '/sitemap.xml' ? [renderSitemap(seoOrigin), 'application/xml'] : url.pathname === '/llms.txt' ? [renderLlms(seoOrigin), 'text/plain'] : seoPage ? [renderPage(seoPage, seoOrigin), 'text/html'] : null;
         if (seoBody) { res.setHeader('Cache-Control', 'public, max-age=3600'); res.writeHead(200, { 'Content-Type': `${seoBody[1]}; charset=utf-8` }); return res.end(seoText(seoBody[0], { mode: evm.mode, names: evmNetworks.map(n => n.name) })); }
-        const tokenRoute = url.pathname.match(TOKEN_PATH);
+        const wantsGraphic = url.pathname.startsWith('/token/') && url.pathname.endsWith('/card.png');
+        const tokenRoute = (wantsGraphic ? url.pathname.slice(0,-9) : url.pathname).match(TOKEN_PATH);
         if (tokenRoute) {
           const [, key, addr] = tokenRoute, nets = new Map([['local', 'Local simulation'], ...evmNetworks.map(n => [n.key, n.name]), ...[solanaDevnet, solanaLocalnet, solanaMainnet].map(n => [n.key, n.name])]);
           const found = async () => {
@@ -809,8 +817,18 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
           const stale = token && /^0x/.test(addr) && !key.startsWith('solana-') && key !== 'local' ? publicIndex.freshness(key, addr)?.stale : false;
           res.setHeader('Cache-Control', token && !stale ? 'public, max-age=60' : 'no-store');
           if (failure) res.setHeader('Retry-After', '30');
+          const testnet = key !== 'solana-mainnet' && !evmNetworks.some(n => n.key === key && n.mainnet);
+          if (wantsGraphic) {
+            if (!token) return send(failure?503:404,{error:'Graphic unavailable.'});
+            const artwork = artworkRecord(token.metadata?.image,metadataStore,canonicalOrigin(),validCid);
+            const cacheKey=JSON.stringify([key,token.address,token.symbol,token.name,token.quoteSymbol,token.complete,token.graduated,!!artwork,token.metadataURI]);
+            const bytes=await graphic(cacheKey,{token,networkName:nets.get(key),testnet,artwork});
+            if (!bytes) { res.setHeader('Cache-Control','no-store'); return send(503,{error:'Graphic busy. Retry shortly.'}); }
+            res.writeHead(200,{'Content-Type':'image/png','Content-Length':bytes.length});
+            return res.end(bytes);
+          }
           res.writeHead(token ? 200 : failure ? 503 : 404, { 'Content-Type': 'text/html; charset=utf-8' });
-          return res.end(token ? renderTokenPage({ token, network: key, networkName: nets.get(key), origin: canonicalOrigin(), testnet: key !== 'solana-mainnet' && !evmNetworks.some(n => n.key === key && n.mainnet) })
+          return res.end(token ? renderTokenPage({ token, network: key, networkName: nets.get(key), origin: canonicalOrigin(), testnet, graphic: true })
             : failure ? renderTokenUnavailable({ origin: canonicalOrigin(), networkName: nets.get(key) }) : renderTokenNotFound({ origin: canonicalOrigin(), unknownNetwork: !nets.has(key) }));
         }
         function publicErrorCode(error){return String(error?.code??error?.name??'LOOKUP_FAILED').replace(/[^a-zA-Z0-9_]/g,'').slice(0,64)||'LOOKUP_FAILED';}

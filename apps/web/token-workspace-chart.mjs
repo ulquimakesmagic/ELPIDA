@@ -12,6 +12,18 @@ export function workspaceChart(ctx, token, quote, network, priceSource) {
     h('div.tk-chart-header',
       h('div', h('h2#tk-chart-title', 'Price chart'), h('span.small.muted', `${token.symbol} / ${quote}`)),
       h('div.tk-chart-actions', toggle, sourceLink)), stage, caption);
+  const expand = h('button.tk-pill',{type:'button','aria-pressed':'false',on:{click:()=>{
+    if (card.classList.contains('hub-expanded')) collapse();
+    else {
+      card.classList.add('hub-expanded'); expand.textContent='Exit fullscreen';
+      expand.setAttribute('aria-pressed','true');
+    }
+  }}},'Fullscreen');
+  function collapse(){
+    card.classList.remove('hub-expanded'); expand.textContent='Fullscreen';expand.setAttribute('aria-pressed','false');
+  }
+  card.addEventListener('keydown',e=>{if(e.key==='Escape')collapse();});
+  card.querySelector('.tk-chart-header').append(expand);
   const key = `${network}:${token.address}`;
   let localChart, chartSource;
 

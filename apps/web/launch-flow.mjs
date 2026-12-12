@@ -45,7 +45,13 @@ export function renderLaunch(ctx) {
     const chain = ctx.currentChain();
     return chain === 'local' && !simulationAllowed ? '' : chain;
   };
-  const draft = { ...blankDraft(), ...(storage.get(DRAFT_KEY) ?? {}) };
+  const artworkDraft = storage.get('elpida:studio');
+  const draft = { ...blankDraft(), ...(artworkDraft ? {} : storage.get(DRAFT_KEY) ?? {}) };
+  if (artworkDraft) {
+    for (const k of ['name','symbol','description','image','banner']) if (typeof artworkDraft[k]==='string') draft[k]=artworkDraft[k];
+    storage.remove(DRAFT_KEY);
+    storage.remove('elpida:studio');
+  }
   if (!STRATEGIES[draft.rewardMode]) draft.rewardMode = 'creator'; // a saved draft from before a strategy was removed
   if (draft.quoteToken && !draft.quoteAsset) draft.quoteAsset = draft.quoteToken; // drafts saved before pair kinds
   if (draft.launchModel === 'v11') draft.launchModel = 'v10'; // Model 11 drafts, from before it was retired (9 Nov 2026)
@@ -288,6 +294,7 @@ export function renderLaunch(ctx) {
     return { body: [
       h('div.row-2', field({ label: 'Token name', control: name, hint: `Up to ${profile().maxNameBytes} characters.` }), field({ label: 'Symbol', control: symbol, hint: '1–10 letters or numbers, shown in capitals.' })),
       h('div.field', h('label', { for: description.id = 'f-description' }, 'Description ', h('span.opt', 'Optional'), counter), description, h('p.error-text#f-description-error', { role: 'alert' })),
+      h('a.hub-link',{href:'#/studio'},'Design an icon and banner in Launch Studio →'),
       iconEditor, edit('banner'),
       h('p.hint', 'Keep this tab open to retain large uploads.'),
       h('fieldset', { class: 'stack' }, h('legend.field-label', 'Community links ', h('span.opt', 'Optional')),

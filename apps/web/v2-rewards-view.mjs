@@ -65,7 +65,7 @@ export function combine(items) {
 }
 
 /** `onData(summary | null)`: called after each load, for the page headline. */
-export function rewardsSection({ api, onData = () => {}, mainnetSite = false }) {
+export function rewardsSection({ walletLookup = false, api, onData = () => {}, mainnetSite = false }) {
   const root = h('section.panel.rw-section', { hidden: true, 'aria-labelledby': 'rw-title' });
   let data = null, ticker = null, timer = null, ewpr = null, mine = null;
   const ewprOut = h('div.rw-ewpr-you', { 'aria-live': 'polite' });
@@ -237,20 +237,32 @@ export function rewardsSection({ api, onData = () => {}, mainnetSite = false }) 
           h('td', x.expired ? 'Returned to the pool' : holding(x.chain, x.asset, x.unclaimed).text), h('td', x.chain.explorer ? h('a.mono', { href: `${x.chain.explorer}/tx/${x.postTx}`, target: '_blank', rel: 'noopener noreferrer' }, dateOf(x.postedAt)) : dateOf(x.postedAt))))))));
   }
 
+  let lookupRevision = 0;
   function lookup() {
     const input = h('input.input', { placeholder: '0x… your wallet', spellcheck: false, autocomplete: 'off', 'aria-label': 'Wallet address' });
     const out = h('div.rw-lookup-out', { 'aria-live': 'polite' });
     const go = async () => {
+      const rev = ++lookupRevision;
+      mine = null;
+      ewprOut.replaceChildren();
+      if (!/^0x[0-9a-fA-F]{40}$/.test(input.value.trim())) {
+        out.replaceChildren(h('p.error-text','Enter a valid public EVM wallet address.')); return;
+      }
       out.replaceChildren(h('p.small.muted', 'Checking…'));
       loadMine(input.value.trim());
       try {
         const r = await api(`public/v2-rewards/payouts?wallet=${encodeURIComponent(input.value.trim())}`);
+        if (rev !== lookupRevision) return;
         const rows = r.chains.flatMap(c => c.payouts.map(p => ({ ...p, chain: chainOf(c.key) }))).sort((a, b) => (b.time ?? 0) - (a.time ?? 0));
         out.replaceChildren(rows.length ? h('div.analytics-table-scroll', h('table.analytics-table', h('thead', h('tr', ...['Received', 'Chain', 'Reward', 'Round', 'Transaction'].map(t => h('th', { scope: 'col' }, t)))),
           h('tbody', ...rows.map(p => h('tr', h('td', money(p.chain, p.asset, p.amount)), h('td', chainTag(p.chain)), h('td', 'Trader airdrop'), h('td', `Round ${p.round + 1}`),
-            h('td', p.chain.explorer ? h('a.mono', { href: `${p.chain.explorer}/tx/${p.tx}`, target: '_blank', rel: 'noopener noreferrer' }, short(p.tx)) : h('span.mono', short(p.tx)))))))) : h('p.small.muted', 'No payouts to this wallet yet. Your progress towards this month\'s airdrop is shown above.'));
-      } catch (e) { out.replaceChildren(h('p.error-text', { role: 'alert' }, e.message)); }
+            h('td', p.chain.explorer ? h('a.mono', { href: `${p.chain.explorer}/tx/${p.tx}`, target: '_blank', rel: 'noopener noreferrer' }, short(p.tx)) : h('span.mono', short(p.tx)))))))) : h('p.small.muted', 'No indexed payments for this wallet yet.'));
+      } catch (e) { if (rev !== lookupRevision) return; out.replaceChildren(h('p.error-text', { role: 'alert' }, e.message)); }
     };
+    input.addEventListener('input',()=>{
+      ++lookupRevision;
+      mine=null;ewprOut.replaceChildren();out.replaceChildren();
+    });
     return h('div.rw-lookup', h('form.rw-lookup-form', { on: { submit: e => { e.preventDefault(); go(); } } }, input, h('button.btn.btn-secondary', { type: 'submit' }, 'Check wallet')), out);
   }
 
@@ -267,14 +279,15 @@ export function rewardsSection({ api, onData = () => {}, mainnetSite = false }) 
         tile('Score', 'fees^0.8 × C', 'C = 0.8 + 0.2 × min(active days, 12) ÷ 12', 'percent'),
         tile('Your reward', 'pool × your score ÷ all scores', 'Pushed to your wallet in USDC · no claim needed', 'gift')),
       h('p.small.muted', `To qualify in a month: ${reqs.join(', ')}. An active day is a UTC day with at least $${number(r.minDayFeesUsd, 2)} in fees. Buys and sells count the same. Linked wallets count as one trader; wallets linked to a token's creator, and Elpida's own contracts, are excluded.`),
-      ewprOut);
+      walletLookup ? null : ewprOut);
   }
 
   async function loadMine(wallet) {
     if (!/^0x[0-9a-fA-F]{40}$/.test(wallet)) { ewprOut.replaceChildren(); return; }
     ewprOut.replaceChildren(h('p.small.muted', 'Checking this month\'s progress…'));
-    try { mine = await api(`public/v2-rewards/ewpr?wallet=${encodeURIComponent(wallet)}`); ewprOut.replaceChildren(...mineView(mine)); }
-    catch (e) { ewprOut.replaceChildren(h('p.small.muted', e.message)); }
+    const rev = lookupRevision;
+    try { const result = await api(`public/v2-rewards/ewpr?wallet=${encodeURIComponent(wallet)}`); if (rev !== lookupRevision) return; mine = result; ewprOut.replaceChildren(...mineView(mine)); }
+    catch (e) { if (rev !== lookupRevision) return; ewprOut.replaceChildren(h('p.small.muted', e.message)); }
   }
 
   /** One chain's progress for the checked wallet: the requirement checklist, consistency, score share, history. */
@@ -282,12 +295,12 @@ export function rewardsSection({ api, onData = () => {}, mainnetSite = false }) 
     const max = m.rules.maxDays, rows = [];
     for (const c of m.chains.filter(x => x.available)) {
       const chain = chainOf(c.chain), y = c.you;
-      if (!y) { rows.push(h('div.rw-ewpr-chain', h('h4', chainTag(chain)), h('p.small.muted', 'No Elpida V2 trades from this wallet this month yet.'))); continue; }
+      if (!y) { rows.push(h('div.rw-ewpr-chain', h('h4', chainTag(chain)), h('p.small.muted', 'No scored activity for this wallet this month. Creator-linked trades may be excluded.'))); continue; }
       const k = y.checks, done = x => (x.ok ? 'Complete' : null);
       const line = (label, x, fmt = v => number(v, 0)) => h('li', { 'data-ok': String(!!x.ok) }, h('span', label), h('strong', done(x) ?? `${fmt(x.have)} / ${fmt(x.need)}`));
       const days = Math.min(y.days, max), fill = h('span.rw-progress-fill'); fill.style.width = `${(days / max * 100).toFixed(1)}%`;
       const pool = combine((chainOf(c.chain).airdrop?.assets ?? []).map(a => holding(chain, a.asset, a.size)));
-      const est = y.eligible && pool.usd !== null ? usdText(pool.usd * y.share) : '—';
+      const est = y.eligible && pool.usd !== null && !pool.extra.length ? usdText(pool.usd * y.share) : '—';
       rows.push(h('div.rw-ewpr-chain',
         h('h4', chainTag(chain), h('span.badge', y.eligible ? 'Qualified' : 'Not yet qualified')),
         h('ul.rw-checks', line('Qualified volume', k.volume, v => usdText(v)), line('Qualified trades', k.trades), line('Active days', k.days), line('Distinct weeks', k.weeks), line('Minimum fees', k.fees, v => usdText(v)),
@@ -303,9 +316,10 @@ export function rewardsSection({ api, onData = () => {}, mainnetSite = false }) 
         c.history?.length ? h('div.analytics-table-scroll', h('table.analytics-table', h('thead', h('tr', ...['Month', 'Scoring', 'Your score', 'Fees', 'Days'].map(t => h('th', { scope: 'col' }, t)))),
           h('tbody', ...c.history.map(x => h('tr', h('td', `${dateOf(x.start)}–${dateOf(x.end - 1)}`), h('td', x.model), h('td', x.you ? x.you.score : 'Not qualified'), h('td', x.you ? usdText(x.you.feesUsd) : '—'), h('td', x.you ? String(x.you.days) : '—')))))) : null));
     }
-    return [h('h3', 'Your progress this month'), h('p.small.muted', 'An estimate from confirmed trades so far. What you receive is set when the month is scored and posted on chain; payouts are listed below.'), ...rows];
+    return [h('h3', 'Your progress this month'), h('p.small.muted', 'An estimate from confirmed trades so far. What you receive is set when the month is scored and posted on chain; wallet receipts appear with the lookup.'), ...rows];
   }
 
+  const walletForm = walletLookup ? lookup() : null;
   const shareText = v => v.share;
 
   const tile = (title, value, note, glyph) => h('div.tile.analytics-metric', h('p.an-tile-label', icon(glyph, 'icon-sm'), title), h('strong', value), h('p.small.muted', note));
@@ -316,10 +330,10 @@ export function rewardsSection({ api, onData = () => {}, mainnetSite = false }) 
       h('div.analytics-section-head', h('div', h('h2', { id: 'rw-title' }, 'Rewards'), h('p.small.muted', `Where every fee goes, on ${names(on)} together: 50% to traders, 30% to the token's creator, 20% to Elpida. Read from the contracts.${mainnetSite ? ' The traders\' half is paid monthly in USDC.' : ''}`)), h('div.analytics-controls', h('span.badge', mainnetSite ? 'Mainnet' : 'Test networks · no monetary value'))),
       h('div.rw-countdowns', ...countdownCards('airdrop', 'Trader airdrop')),
       vaultTiles(),
+      walletForm ? h('div.rw-block', h('h3', 'Wallet progress and payouts'),h('p.small.muted','Enter a public EVM address. No signature needed. Check again to refresh your estimate.'), walletForm, ewprOut) : null,
       h('div.rw-block', h('h3', 'Reward pool by chain'), h('p.small.muted', 'One pool across every chain. Each chain\'s share of what the trader airdrop vault holds now, in dollars at today\'s prices.'), breakdown()),
       h('div.rw-block', h('h3', 'Vault sizes by day'), h('p.small.muted', 'Earned from fees so far on every chain, less what has been paid out, in dollars at today\'s prices. Updated as trades confirm.'), sizeChart()),
       ewpr ? h('div.rw-block', { id: 'rw-ewpr' }, h('h3', 'Trader rewards'), h('p.small.muted', 'Every month the trader airdrop vault is shared among qualifying traders by score: fees paid count with diminishing returns, and trading on more days counts more. Every qualifying trader gets a share; there is no leaderboard cut-off.'), ewprBlock()) : null,
-      // No wallet check on the analytics page (Malik, 23 November 2026).
       h('div.rw-block', { id: 'rw-distribution' }, h('h3', 'How the last airdrop was shared'), h('p.small.muted', 'Shared by score (see Trader rewards).'), distribution(), keeperGas())
     );
     root.hidden = false;
@@ -328,6 +342,7 @@ export function rewardsSection({ api, onData = () => {}, mainnetSite = false }) 
 
   async function load() {
     try {
+      if (walletForm && (walletForm.contains(document.activeElement) || walletForm.querySelector('input').value)) return;
       const next = await api('public/v2-rewards');
       if (!next?.deployed || !next.chains?.length) { root.hidden = true; root.replaceChildren(); onData(null); return; }
       data = next;
