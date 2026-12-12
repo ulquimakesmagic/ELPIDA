@@ -643,3 +643,16 @@ a#tv-attr-logo svg { display: block; width: 100%; height: 100%; }
   .price-history .chart-legend { font-size:10px; gap:3px 7px; }
 }
 @media (pointer: coarse) { .price-history .chart-seg-btn { min-height: 42px; } }
+
+.chart-studies, .chart-study-controls {
+  display:flex; align-items:center; flex-wrap:wrap; gap:3px; min-width:0;
+}
+.chart-study-controls[hidden], .chart-studies :is(.chart-study-hint,.chart-study-values):empty { display:none; }
+.chart-studies { border-top:1px solid var(--line-soft); padding-block:3px; }
+.chart-studies .chart-seg-btn[aria-expanded="true"] { color:var(--accent-text); }
+.chart-studies .chart-seg-btn:disabled { opacity:.4; cursor:default; }
+.chart-oscillator { font:600 12px var(--font-sans); min-height:32px; color:var(--ink); background:var(--panel-2); border:1px solid var(--line); border-radius:6px; padding:0 6px; }
+.chart-oscillator option { background:var(--paper); }
+.chart-study-hint, .chart-study-values { font-size:12px; padding:4px; color:var(--muted); }
+.chart-study-hint { color:var(--accent-text); }
+@media (pointer:coarse) { .chart-oscillator { min-height:42px; } }
