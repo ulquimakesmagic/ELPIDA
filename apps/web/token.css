@@ -595,3 +595,51 @@ a#tv-attr-logo svg { display: block; width: 100%; height: 100%; }
 .tk-lock-new { display: grid; gap: 8px; margin-top: 8px; }
 .tk-lock-fields { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .tk-lock-fields .input { flex: 1 1 140px; min-width: 0; }
+
+/* Native chart controls follow the width of the trading column, including on tablets. */
+.tk-pricecard .price-history {
+  container: market-plot / inline-size;
+  gap: 0;
+  --chart-ma: #e8ac50;
+}
+[data-theme="light"] .tk-pricecard .price-history { --chart-ma: #89510a; }
+.price-history :is(.chart-toolbar,.chart-strip,.chart-options-row) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.price-history :is(.chart-toolbar,.chart-strip) { padding-block: 4px; }
+.price-history .chart-toolbar { border-top: 1px solid var(--line-soft); }
+.price-history .chart-strip { border-bottom: 1px solid var(--line-soft); }
+.price-history .chart-seg, .price-history .chart-options-row {
+  background: none; border: 0; padding: 0; gap: 2px;
+}
+.price-history .chart-seg-btn {
+  font-size: 12px;
+  font-weight: 600;
+  min-height: 32px;
+  border-radius: 6px;
+  padding-inline: 8px;
+}
+.price-history .chart-seg-btn[aria-pressed="true"] {
+  color: var(--accent);
+  background: color-mix(in srgb,var(--accent) 10%,transparent);
+}
+.price-history .chart-toolbar > :last-child, .price-history .chart-options-row { margin-left: auto; }
+.price-history .chart-stage { margin: 0; border-radius: 8px; background: var(--paper); display:flex; flex-direction:column; }
+.price-history .chart-stage > .terminal-chart { position: relative; order: 1; min-height: 0; flex: 1; }
+.price-history .chart-legend { position: static; flex: none; padding: 7px 9px 3px; gap: 3px 9px; font-variant-numeric: tabular-nums; }
+.chart-legend-cell[data-dir="up"] { color: var(--candle-up); }
+.chart-legend-cell[data-dir="down"] { color: var(--candle-down); }
+.chart-legend .chart-ma { color: var(--chart-ma); }
+.chart-meta { display:flex; justify-content:space-between; flex-wrap:wrap; gap: 2px 8px; margin-top: 6px; }
+.chart-meta :is(.chart-note,.chart-credit) { margin:0; font-size:11px; }
+@container market-plot (width < 520px) {
+  .price-history .chart-options-row { margin:0; }
+  .price-history .chart-toolbar > :first-child { width:100%; flex-wrap:nowrap; }
+  .price-history .chart-toolbar > :last-child { margin:0; }
+  .price-history .chart-toolbar > :first-child button { flex:1; padding:0; min-width:0; }
+  .price-history .chart-legend { font-size:10px; gap:3px 7px; }
+}
+@media (pointer: coarse) { .price-history .chart-seg-btn { min-height: 42px; } }

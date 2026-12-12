@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { priceText, pctText, tipPosition, tipFields, INTERVALS, fillGaps, defaultInterval, tradeMarkers, spacedLabels } from '../apps/web/chart-format.mjs';
+import { priceText, pctText, tipPosition, tipFields, INTERVALS, marketSeries, marketRange, fillGaps, defaultInterval, tradeMarkers, spacedLabels } from '../apps/web/chart-format.mjs';
 import { startServer } from '../apps/api/server.mjs';
 
 test('prices keep enough digits to tell a sub-cent token from zero', () => {
@@ -132,4 +132,35 @@ test('creator labels are spaced so zoomed-out charts do not stack them', () => {
   assert.deepEqual(at(3), [true, false, true, true, true, false], 'above and below the candles are spaced separately');
   assert.deepEqual(at(5), [true, false, true, false, true, false]);
   assert.deepEqual(at(Infinity), [true, false, true, false, false, false], 'only the first on each side');
+});
+
+test('active spacing retains real OHLC, including one-trade candles, without idle copies', () => {
+  const rows = Array.from({length:8},(_,i)=>({timestamp:i===7?900*261:i*900,open:String(i+1),high:String(i+1),low:String(i+1),close:String(i+1),trades:1}));
+  const active = marketSeries([...rows].reverse(),900);
+  assert.deepEqual(active.slots,rows);
+  assert.equal(active.averages.get(900*5),undefined);
+  assert.equal(active.averages.get(900*6),4);
+  assert.equal(active.averages.get(900*261),5);
+  const time = marketSeries(rows,900,true);
+  assert.deepEqual(time.bars,rows);
+  assert.equal(time.slots.length,262);
+  assert.deepEqual(time.slots[7],{timestamp:6300,empty:true});
+  assert.deepEqual(time.averages,active.averages);
+});
+
+test('clock spacing stays bounded and filters invalid or duplicate ticks', () => {
+  const bar={timestamp:1,open:'1',low:'1',high:'1',close:'1'};
+  const last={...bar,timestamp:99999999};
+  const input=[bar,{...bar,timestamp:2,close:NaN},bar,last];
+  assert.equal(marketSeries(input,1).bars.length,2);
+  const time=marketSeries(input,1,true);
+  assert.equal(time.trimmed,true);
+  assert.deepEqual(time.slots,[last]);
+  assert.throws(()=>marketSeries(input,0,true),RangeError);
+});
+
+test('initial zoom leaves space around short histories and limits dense views', () => {
+  const sparse=marketRange(20,650),dense=marketRange(500,320);
+  assert.ok(sparse.from<0 && sparse.to>20);
+  assert.ok(dense.from>440 && dense.to>500);
 });

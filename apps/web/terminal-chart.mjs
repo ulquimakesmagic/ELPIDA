@@ -1,6 +1,6 @@
 import { ensureChartLibrary } from './vendor-loader.mjs';
 import {h,icon,usdRate} from './ui.mjs';
-import {axisLabel,priceText,pctText,tipPosition,INTERVALS,fillGaps,defaultInterval,tradeMarkers,spacedLabels} from './chart-format.mjs';
+import {axisLabel,priceText,pctText,tipPosition,INTERVALS,marketSeries,marketRange,tradeMarkers,spacedLabels} from './chart-format.mjs';
 
 // Token page chart, the way trading terminals draw one: candles of executed trades with volume bars underneath,
 // 1s to 1D candles, price or market cap, live updates (the token page calls refresh() when a trade of this token
@@ -26,7 +26,7 @@ function localTick(time,type){
 export function terminalChart(ctx,token,q){
   const network=token.network??ctx.currentChain();
   const key=`${network}:${token.address}`;
-  const pref=preferences.get(key)??{basis:'price',interval:null};
+  const pref=preferences.get(key)??{basis:'cap',interval:900,mode:'candles',spacing:'active',marks:false,ma:false,log:false};
   if(preferences.size>100)preferences.delete(preferences.keys().next().value);
   preferences.set(key,pref);
 
@@ -35,12 +35,12 @@ export function terminalChart(ctx,token,q){
   const legend=h('div.chart-legend',{'aria-hidden':'true'});
   const tip=h('div.chart-tip',{'aria-hidden':'true',hidden:true});
   const overlay=h('div.chart-overlay',{'aria-hidden':'true'});
-  const toolbar=h('div.chart-toolbar');
+  const toolbar=h('div.chart-toolbar'), tools=h('div.chart-strip');
   const status=h('p.chart-note',{role:'status'});
   stage.append(plot,legend,tip,overlay);
-  const panel=h('div.price-history',toolbar,stage,status,h('p.chart-credit',h('a',{href:'https://www.tradingview.com/',target:'_blank',rel:'noopener noreferrer'},'Charts by TradingView'),' · Lightweight Charts™ · Copyright © 2026 TradingView, Inc.'));
+  const panel=h('div.price-history',toolbar,stage,tools,h('div.chart-meta',status,h('p.chart-credit',h('a',{href:'https://www.tradingview.com/',target:'_blank',rel:'noopener noreferrer'},'Charts by TradingView'),' · Lightweight Charts™ · Copyright © 2026 TradingView, Inc.')));
 
-  let chart,candles,volume,markers,rate,scale,unit,revision=0,timer,lastSignature='',live=null;
+  let chart,candles,line,average,volume,markers,rate,scale,revision=0,timer,lastSignature='',live=null;
   let current={bars:[],byTime:new Map()};
   let markRows=[],labelGap=0;
   let lastCrosshair=null;
@@ -52,7 +52,7 @@ export function terminalChart(ctx,token,q){
   const me=()=>ctx.mode==='testnet'?ctx.wallet?.address:ctx.state?.wallet;
 
   function cleanup(){
-    chart?.remove();chart=candles=volume=markers=null;
+    chart?.remove();chart=candles=line=average=volume=markers=null;hideTip();
   }
 
   const lifecycle=new MutationObserver(()=>{if(!panel.isConnected){cleanup();clearInterval(timer);lifecycle.disconnect();}});
@@ -68,10 +68,55 @@ export function terminalChart(ctx,token,q){
     return h('div.chart-seg',{role:'group','aria-label':label},items.map(([v,text])=>
       h('button.chart-seg-btn',{type:'button','data-value':String(v),'aria-pressed':String(String(v)===String(value)),on:{click:pick}},text)));
   }
+  function reset(){
+    if(!chart || !current.slots?.length)return;
+    chart.priceScale('right').applyOptions({autoScale:true});
+    chart.timeScale().setVisibleLogicalRange(marketRange(current.slots.length,chart.timeScale().width()));
+  }
   function draw(){
+    const option=(key,text,title,action)=>h('button.chart-seg-btn',{
+      type:'button',title,'aria-label':title,'aria-pressed':String(pref[key]),
+      on:{click:e=>{
+        pref[key]=!pref[key];
+        e.currentTarget.setAttribute('aria-pressed',String(pref[key]));
+        action();
+      }}
+    },text);
     toolbar.replaceChildren(
-      segment('Candle size',INTERVALS,pref.interval??60,v=>{pref.interval=Number(v);pref.chosen=true;lastSignature='';load({fit:true});}),
-      segment('Chart value',[['price','Price'],['cap','MCap']],pref.basis,v=>{pref.basis=v;lastSignature='';load({fit:false});}));
+      segment('Candle size',INTERVALS,pref.interval,v=>{pref.interval=Number(v);load();}),
+      segment('Chart value',[['price','Price'],['cap','MCap']],pref.basis,v=>{pref.basis=v;redraw(false);}));
+    tools.replaceChildren(
+      segment('Series',[['candles','Candles'],['line','Line']],pref.mode,v=>{pref.mode=v;styleSeries();}),
+      segment('Spacing',[['active','Active'],['time','Time']],pref.spacing,v=>{pref.spacing=v;redraw(true);}),
+      h('div.chart-options-row',
+        option('ma','MA 7','Moving average of seven active closes',styleSeries),
+        option('marks','Trades','Show creator and own trades',()=>{labelGap=0;applyMarkers();}),
+        option('log','Log','Logarithmic scale',setScale),
+        h('button.chart-seg-btn',{type:'button',title:'Reset chart zoom',on:{click:reset}},'Reset')));
+  }
+  function setScale(){
+    if (!chart)return;
+    const modes=window.LightweightCharts.PriceScaleMode;
+    chart.priceScale('right').applyOptions({mode:pref.log?modes.Logarithmic:modes.Normal,autoScale:true});
+  }
+  function styleSeries(){
+    if(!chart)return;
+    const useLine=pref.mode==='line';
+    candles.applyOptions({visible:!useLine});
+    // A faint close trace links isolated single-price ticks in sparse, compressed views.
+    const trace=pref.spacing==='active' && current.bars.length>=3 &&
+      current.bars.filter(b=>Number(b.high)===Number(b.low)).length>=current.bars.length/4;
+    line.applyOptions({
+      visible:useLine||trace, color:useLine?tone('--accent','#b5ff42'):tone('--ink-3','#9AAA9E'),
+      lineWidth:useLine?2:1,lineStyle:useLine?0:2,pointMarkersVisible:true,
+      pointMarkersRadius:useLine?2:1.5,priceLineVisible:useLine,lastValueVisible:useLine,crosshairMarkerVisible:useLine
+    });
+    average.applyOptions({visible:pref.ma});
+    markers?.detach();
+    markers=window.LightweightCharts.createSeriesMarkers?.(useLine?line:candles,[]);
+    labelGap=0;
+    applyMarkers();
+    showLegend(current.bars.at(-1));
   }
 
   /* ---------- chart ---------- */
@@ -80,6 +125,7 @@ export function terminalChart(ctx,token,q){
   // and never on a phone-width plot (the tooltip and the trades table still say who traded).
   function applyMarkers(){
     if(!markers||!chart)return;
+    if(!pref.marks){markers.setMarkers([]);return;}
     const narrow=plot.clientWidth<480;
     const ts=chart.timeScale(),range=ts.getVisibleLogicalRange();
     const spacing=range&&range.to>range.from?ts.width()/(range.to-range.from):8;
@@ -103,8 +149,8 @@ export function terminalChart(ctx,token,q){
       autoSize:true,
       layout:{background:{type:'solid',color:tone('--paper','#080B09')},textColor:tone('--ink-3','#9AAA9E'),fontFamily:getComputedStyle(document.body).fontFamily,fontSize:11,attributionLogo:false},
       grid:{vertLines:{color:grid,style:lib.LineStyle.Dotted},horzLines:{color:grid,style:lib.LineStyle.Dotted}},
-      rightPriceScale:{borderVisible:false,entireTextOnly:true,minimumWidth:64,scaleMargins:{top:.1,bottom:.24}},
-      timeScale:{borderVisible:false,timeVisible:true,secondsVisible:(pref.interval??60)<60,rightOffset:4,barSpacing:8,minBarSpacing:1.5,maxBarSpacing:40,tickMarkFormatter:localTick},
+      rightPriceScale:{borderVisible:false,entireTextOnly:true,minimumWidth:64,scaleMargins:{top:.14,bottom:.24}},
+      timeScale:{borderVisible:false,lockVisibleTimeRangeOnResize:true,timeVisible:true,secondsVisible:(pref.interval??60)<60,rightOffset:4,barSpacing:8,minBarSpacing:1.5,maxBarSpacing:40,tickMarkFormatter:localTick},
       crosshair:{mode:lib.CrosshairMode.Normal,vertLine:{color:cross,style:lib.LineStyle.Dashed,labelBackgroundColor:label},horzLine:{color:cross,style:lib.LineStyle.Dashed,labelBackgroundColor:label}},
       // Times in the reader's own zone, like the tooltip (the library defaults to UTC).
       localization:{priceFormatter:axisText,timeFormatter:t=>new Date(Number(t)*1000).toLocaleString(undefined,{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',...((pref.interval??60)<60?{second:'2-digit'}:{})})},
@@ -118,7 +164,12 @@ export function terminalChart(ctx,token,q){
     // Volume underneath, on its own scale in the bottom fifth, coloured by the candle's direction.
     volume=chart.addSeries(lib.HistogramSeries,{priceScaleId:'volume',priceFormat:{type:'volume'},lastValueVisible:false,priceLineVisible:false});
     chart.priceScale('volume').applyOptions({scaleMargins:{top:.8,bottom:0}});
-    markers=typeof lib.createSeriesMarkers==='function'?lib.createSeriesMarkers(candles,[]):null;
+    const priceFormat={type:'custom',formatter:axisText,minMove:0.0001};
+    line=chart.addSeries(lib.LineSeries,{priceFormat,color:tone('--accent','#b5ff42'),lineWidth:2,
+      pointMarkersVisible:true,pointMarkersRadius:2,priceLineStyle:lib.LineStyle.Dashed,visible:false});
+    average=chart.addSeries(lib.LineSeries,{priceFormat,color:tone('--chart-ma','#dc9e45'),lineWidth:2,
+      lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,visible:false});
+    setScale();
     // Re-space the labels as the reader zooms (bar spacing changes).
     chart.timeScale().subscribeVisibleLogicalRangeChange(()=>applyMarkers());
     chart.subscribeCrosshairMove(move=>{
@@ -141,10 +192,11 @@ export function terminalChart(ctx,token,q){
   function showLegend(bar){
     if(!bar){legend.replaceChildren();return;}
     const s=Number(scale),change=pctText(Number(bar.open),Number(bar.close)),dir=Number(bar.close)>=Number(bar.open)?'up':'down';
-    const cell=(k,v)=>h('span.chart-legend-cell',h('em',k),v);
+    const cell=(k,v)=>h('span.chart-legend-cell',{'data-dir':dir},h('em',k),v);
     legend.replaceChildren(
-      cell('O',priceText(Number(bar.open)*s)),cell('H',priceText(Number(bar.high)*s)),cell('L',priceText(Number(bar.low)*s)),cell('C',priceText(Number(bar.close)*s)),
-      change?h('span.chart-legend-chg',{'data-dir':dir},change):null,cell('Vol',volumeText(bar)));
+      cell('O',axisLabel(Number(bar.open)*s)),cell('H',axisLabel(Number(bar.high)*s)),cell('L',axisLabel(Number(bar.low)*s)),cell('C',axisLabel(Number(bar.close)*s)),
+      change?h('span.chart-legend-chg',{'data-dir':dir},change):'',cell('Vol',volumeText(bar)),
+      pref.ma?h('span.chart-ma','MA 7 '+(current.averages.has(bar.timestamp)?axisLabel(current.averages.get(bar.timestamp)*s):'—')):'');
   }
   function showTip(point,bar){
     const s=Number(scale),cell=(k,v)=>h('span.chart-tip-cell',h('em',k),v),change=pctText(Number(bar.open),Number(bar.close));
@@ -154,7 +206,7 @@ export function terminalChart(ctx,token,q){
       h('div.chart-tip-foot',h('span',h('em','Volume '),volumeText(bar)),h('span',h('em','Trades '),String(bar.trades??0))));
     tip.hidden=false;
     const box=stage.getBoundingClientRect();
-    const at=tipPosition(point,{width:tip.offsetWidth||190,height:tip.offsetHeight||96},{width:box.width,height:box.height});
+    const at=tipPosition({x:point.x,y:point.y+plot.offsetTop},{width:tip.offsetWidth||190,height:tip.offsetHeight||96},{width:box.width,height:box.height});
     tip.style.setProperty('transform',`translate(${at.x}px, ${at.y}px)`);
   }
   function hideTip(){if(!tip.hidden)tip.hidden=true;}
@@ -165,18 +217,33 @@ export function terminalChart(ctx,token,q){
     const value=Number(bar.quoteVolumeRaw)/10**Number(token.quoteDecimals??(ctx.wallet===ctx.solWallet?9:18));
     return rate===null?value:value*rate;
   };
-  function shape(rows,interval){
-    const valid=rows.filter(p=>Number.isSafeInteger(p.timestamp)&&Number(p.close)>0&&[p.open,p.high,p.low,p.close].every(v=>Number.isFinite(Number(v)))).sort((a,b)=>a.timestamp-b.timestamp);
-    const bars=fillGaps(valid,interval);
-    rate=usdRate(token);scale=(pref.basis==='cap'?Number(token.supply??1e9):1)*(rate??1);unit=rate===null?q:'USD';
+  function shape(view){
+    const {bars,slots,averages}=view;
+    rate=usdRate(token);scale=(pref.basis==='cap'?Number(token.supply??1e9):1)*(rate??1);
     const lows=bars.map(p=>Number(p.low)*scale).filter(v=>v>0);
     const smallest=lows.length?Math.min(...lows):0;
     magnitude=smallest>0?Math.max(0,Math.min(12,Math.ceil(-Math.log10(smallest))+2)):0;
     const f=scale*10**magnitude;
     const up=tone('--candle-up','#2fd47f'),down=tone('--candle-down','#f6465d');
-    const priceData=bars.map(p=>({time:p.timestamp,open:Number(p.open)*f,high:Number(p.high)*f,low:Number(p.low)*f,close:Number(p.close)*f}));
-    const volumeData=bars.map(p=>({time:p.timestamp,value:quoteVolume(p)??0,color:alpha(Number(p.close)>=Number(p.open)?up:down,p.filled?0:.45)}));
-    return {bars,priceData,volumeData,byTime:new Map(bars.map(b=>[b.timestamp,b]))};
+    const data=project=>slots.map(p=>p.empty?{time:p.timestamp}:{time:p.timestamp,...project(p)});
+    let previous;
+    const priceData=data(p=>{
+      const open=Number(p.open)*f, close=Number(p.close)*f;
+      const bar={open,high:Number(p.high)*f,low:Number(p.low)*f,close};
+      // Use the last trade to color a flat tick. Never change its actual high or low.
+      if(open===close && previous!=null){
+        bar.color=bar.borderColor=bar.wickColor=close<previous?down:up;
+      }
+      previous=close;
+      return bar;
+    });
+    const volumeData=slots.map((p,i)=>p.empty?{time:p.timestamp}:{
+      time:p.timestamp,value:quoteVolume(p)??0,
+      color:alpha(priceData[i].color??(Number(p.close)>=Number(p.open)?up:down),.45)
+    });
+    const lineData=data(p=>({value:Number(p.close)*f}));
+    const averageData=data(p=>averages.has(p.timestamp)?{value:averages.get(p.timestamp)*f}:{});
+    return {...view,priceData,volumeData,lineData,averageData,byTime:new Map(bars.map(b=>[b.timestamp,b]))};
   }
   function empty(message,sub){
     overlay.replaceChildren(h('div.chart-empty',icon('chart-candlestick','icon-lg'),h('strong',message),sub?h('span',sub):null));
@@ -187,50 +254,57 @@ export function terminalChart(ctx,token,q){
     return `${base}/${kind}?${net}`;
   };
 
+  let seriesRows=[], trades=[], currentBasis;
+  function redraw(fit,view=marketSeries(seriesRows,pref.interval,pref.spacing==='time')){
+    if(!chart||chart.__interval!==pref.interval)return;
+    const interval=pref.interval;
+    current=shape(view);
+    hideTip();
+    candles.setData(current.priceData);
+    volume.setData(current.volumeData);
+    line.setData(current.lineData);
+    average.setData(current.averageData);
+    markRows=tradeMarkers(trades,interval,{creator:token.creator,me:me()})
+      .filter(m=>current.byTime.has(m.time)).slice(plot.clientWidth<480?-30:-60);
+    styleSeries();
+    if(fit)reset();
+    else if(currentBasis!==pref.basis)setScale();
+    currentBasis=pref.basis;
+    const label=INTERVALS.find(([s])=>s===interval)[1];
+    const spacing=pref.spacing==='active'?'Idle intervals skipped':current.trimmed?'Time spacing · latest 1,500 intervals':'Time spacing';
+    const basis=pref.basis==='cap'?'market cap':'price';
+    plot.setAttribute('aria-label',token.symbol+' '+label+' '+basis+' in USD. '+spacing);
+    status.textContent=label+' · '+basis+' in USD · '+spacing+' · Current USD rate applied to history.';
+  }
+
   async function load({quiet=false,fit=true}={}){
     const request=++revision;
     if(!quiet){status.textContent='Loading executed trades…';plot.classList.add('is-loading');}
     try{
-      // No choice yet: open on the finest candle size that fits the history in ~300 candles.
-      if(!pref.chosen&&pref.interval==null){
-        const daily=await ctx.api(`${path('candles')}interval=86400&limit=500`).catch(()=>[]);
-        pref.interval=daily.length?defaultInterval(daily[0].timestamp,daily.at(-1).timestamp+86400):60;
-        draw();
-      }
-      const interval=pref.interval??60;
+      const interval=pref.interval;
       const [rows,recent]=await Promise.all([ctx.api(`${path('candles')}interval=${interval}&limit=500`),ctx.api(`${path('trades')}limit=200`).catch(()=>[])]);
       if(request!==revision||!panel.isConnected)return;
-      const signature=JSON.stringify(rows.slice(-2))+rows.length+pref.basis+interval+(recent[0]?.hash??'');
-      if(quiet&&signature===lastSignature&&chart)return;
+      const signature=JSON.stringify([rows,interval,usdRate(token),recent[0]?.hash,me()]);
+      if(quiet&&signature===lastSignature&&chart){plot.classList.remove('is-loading');return;}
       lastSignature=signature;
       plot.classList.remove('is-loading');
-      const shaped=shape(rows,interval);
+      const view=marketSeries(rows,interval,pref.spacing==='time');
       // Price and market cap are only ever charted in dollars (6 November 2026).
       if(usdRate(token)===null){cleanup();plot.replaceChildren();legend.replaceChildren();empty('No dollar price yet',`The chart is in dollars, and ${q} has no dollar price reference yet.`);status.textContent='Price and market cap are shown in USD only.';return;}
-      if(!shaped.bars.length){
+      if(!view.bars.length){
         cleanup();plot.replaceChildren();legend.replaceChildren();empty('No trades yet','Candles start with the first buy or sell.');
         status.textContent='Executed trades only. Nothing is shown until someone trades.';
         return;
       }
       await ensureChartLibrary();
+      if(request!==revision||!panel.isConnected)return;
       if(!window.LightweightCharts)throw new Error('Chart library could not load.');
       overlay.hidden=true;
       const rebuild=!chart||chart.__interval!==interval;
       if(rebuild){build();chart.__interval=interval;}
-      current=shaped;
-      candles.setData(shaped.priceData);volume.setData(shaped.volumeData);
-      // Small dots for the reader's own trades, labelled arrows for the creator's; the newest 60 only. On a phone-width
-      // plot the labels would overlap, so the arrows go unlabelled (the tooltip and trades table still say who traded).
-      markRows=tradeMarkers(recent,interval,{creator:token.creator,me:me()}).filter(m=>shaped.byTime.has(m.time)).slice(plot.clientWidth<480?-30:-60);
-      labelGap=0;applyMarkers();
-      if(rebuild||fit){
-        // Show the latest ~120 candles, or everything when there are fewer.
-        const n=shaped.priceData.length;
-        if(n>120)chart.timeScale().setVisibleLogicalRange({from:n-120,to:n+4});else chart.timeScale().fitContent();
-      }
-      showLegend(shaped.bars.at(-1));
-      const label=INTERVALS.find(([s])=>s===interval)?.[1]??`${interval}s`;
-      status.textContent=`${label} candles of executed trades · ${pref.basis==='cap'?'market cap':'price'} in ${unit}. ${rate===null?'USD reference unavailable.':'USD uses the current reference rate, not historical rates.'}`;
+      seriesRows=rows;
+      trades=recent;
+      redraw(rebuild||fit,view);
     }catch{
       if(request===revision){
         plot.classList.remove('is-loading');
@@ -246,7 +320,7 @@ export function terminalChart(ctx,token,q){
   // A streamed trade of this token: reload quietly (coalesced), keeping the reader's zoom and scroll.
   panel.refresh=()=>{clearTimeout(live);live=setTimeout(()=>{if(panel.isConnected)load({quiet:true,fit:false});},250);};
   panel.screenshot=()=>chart?.takeScreenshot?.()??null;
-  panel.debug=()=>({basis:pref.basis,interval:pref.interval,magnitude,bars:current.bars.length,series:chart?2:0,crosshair:lastCrosshair,tip:!tip.hidden});
+  panel.debug=()=>({basis:pref.basis,interval:pref.interval,magnitude,bars:current.bars.length,series:chart?(2+Number(pref.ma)+Number(pref.mode==='candles'&&line.options().visible)):0,mode:pref.mode,spacing:pref.spacing,slots:current.slots?.length??0,crosshair:lastCrosshair,tip:!tip.hidden});
 
   draw();overlay.hidden=true;load();
   // Only the chart that is actually on screen may keep polling (a replaced view must not keep fetching).
