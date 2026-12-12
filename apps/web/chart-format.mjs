@@ -131,3 +131,35 @@ export function spacedLabels(marks, barTimes, minBars) {
     return { ...m, labelled };
   });
 }
+
+/** Keep exchange OHLC intact. In clock mode insert whitespace only, capped for long-idle markets. */
+export function marketSeries(rows, interval, clock = false, period = 7) {
+  if (!Number.isSafeInteger(interval) || interval < 1) throw new RangeError('Invalid candle interval');
+  const valid = rows.filter(p => Number.isSafeInteger(p.timestamp) &&
+    [p.open,p.high,p.low,p.close].every(v => Number.isFinite(Number(v)) && Number(v) > 0));
+  const sorted = [...new Map(valid.map(bar => [bar.timestamp,bar])).values()].sort((a,b) => a.timestamp-b.timestamp);
+  const first = clock ? (sorted.at(-1)?.timestamp ?? 0) - 1499 * interval : -Infinity;
+  const bars = [], slots = [], averages = new Map();
+  let previous;
+  for (const [i,bar] of sorted.entries()) {
+    if (bar.timestamp < first) continue;
+    if (clock && previous) {
+      for (let t=previous.timestamp+interval; t<bar.timestamp; t+=interval) slots.push({timestamp:t,empty:true});
+    }
+    if (i+1 >= period) {
+      const closes = sorted.slice(i+1-period,i+1);
+      averages.set(bar.timestamp,closes.reduce((sum,b)=>sum+Number(b.close),0)/period);
+    }
+    bars.push(bar);
+    slots.push(bar);
+    previous=bar;
+  }
+  return {bars,slots,averages,trimmed:bars.length<sorted.length};
+}
+
+// Leave breathing room around new listings without stretching a few trades across the whole screen.
+export function marketRange(count,width) {
+  const visible = Math.max(12, Math.floor(width/23));
+  const shown = Math.max(visible, Math.min(count, Math.max(24,Math.floor(width/7))));
+  return {from:count-shown-1, to:count+3};
+}
