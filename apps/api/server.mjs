@@ -56,6 +56,8 @@ import {OperationsMonitor,evaluateOperations} from './operations-health.mjs';
 import {tmpdir} from 'node:os';
 import {Contract,keccak256,formatUnits,parseUnits} from 'ethers';
 import {HolderTheses,thesisIdentity} from './holder-theses.mjs';
+import {walletData} from './wallet-data.mjs';
+import {WalletProfiles} from './wallet-profiles.mjs';
 import {HolderChat} from './holder-chat.mjs';
 import {positionSummary} from '../../packages/core/position.mjs';
 import { publicOrigin, acceptsRequest } from './network-policy.mjs';
@@ -103,6 +105,7 @@ resources.set('/vendor-loader.mjs',['vendor-loader.mjs','text/javascript']);
 resources.set('/holder-terminal.mjs',['holder-terminal.mjs','text/javascript']);
 resources.set('/token-market.mjs',['token-market.mjs','text/javascript']);
 resources.set('/chat-signature.mjs',['chat-signature.mjs','text/javascript']);
+for(const file of ['wallet-policy','wallet-identity','wallet-profile','wallet-label'])resources.set('/'+file+'.mjs',[file+'.mjs','text/javascript']);
 resources.set('/holder-chat.mjs',['holder-chat.mjs','text/javascript']);
 resources.set('/trade-filter.mjs',['trade-filter.mjs','text/javascript']);
 resources.set('/token-insights.mjs',['token-insights.mjs','text/javascript']);
@@ -499,6 +502,9 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   let diagnosticWindow=Date.now(),diagnosticCount=0;
   let metadataWindow=Date.now(),metadataCount=0;
   const solana = solanaConfig();
+  const profiles=new WalletProfiles({path:port===0?':memory:':dataFile('wallet-profiles.sqlite'),
+    networks:[...evmNetworks,...(solana.disabled?[]:[solanaNet])],mainnet:evm.mode==='mainnet'||!!solana.mainnet,restricted:consentConfig.restricted});
+  const profileLimits=new Map();
   const connectSources = [...evmNetworks.flatMap(net => [net.rpcUrl,...(net.rpcFallbacks??[])]), solana.rpcUrl, solana.wsUrl, ...(evmNetworks.some(net => net.key === 'elysium-mainnet') ? ['https://api.relay.link'] : [])].filter(url => /^(https?|wss?):/.test(url ?? '')).join(' ');
   const rpcProxy = solana.mainnet ? createRpcProxy(solanaRpcList(process.env).urls) : null;
   const operationsStartedAt=Date.now();
@@ -874,6 +880,26 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
       try { body = JSON.parse(rawBody.toString()); } catch { return send(400, { error: 'Invalid request.' }); }
       if (!body || typeof body !== 'object' || Array.isArray(body)) return send(400, { error: 'Invalid request.' });
       const action = url.pathname.slice('/api/'.length);
+      if(action.startsWith('identity/')){
+        const origin=publicUrl??('http://'+req.headers.host);
+        if(req.headers.origin!==origin)return send(403,{error:'Unexpected signing origin.'});
+        const op=action.slice(9), minute=Math.floor(Date.now()/60000);
+        const bucket=(op==='names'||op==='status'?'read':op==='activity'||op==='holdings'?'data':'write')+':'+clientAddress(req);
+        if(profileLimits.size>4096)for(const [key,value] of profileLimits)if(value.minute!==minute)profileLimits.delete(key);
+        let counter=profileLimits.get(bucket);
+        if(!counter||counter.minute!==minute){
+          if(profileLimits.size>8192)return send(429,{error:'Please retry shortly.'});
+          counter={minute,count:0};profileLimits.set(bucket,counter);
+        }
+        if(++counter.count>(bucket.startsWith('read')?240:40))return send(429,{error:'Please retry in a minute.'});
+        if(op==='activity'||op==='holdings'){
+          const {network,wallet}=body;
+          if(!profiles.networks.has(network)||typeof wallet!=='string'||wallet.length>48)throw Error('Invalid wallet or network.');
+          const owner=thesisIdentity(network,wallet,wallet).author;
+          return send(200,await walletData({op,network,owner,publicIndex,solanaIndex}));
+        }
+        return send(200,profiles.handle(op,body,origin));
+      }
       if(action==='admin/session'){
         const isAllowed=async signer=>adminAddresses.includes(signer)||operatorAddresses([],await treasuries()).has(signer);
         try{const r=await adminAuth.signIn(body,isAllowed);res.setHeader('Set-Cookie',sessionCookie(r.token,{secure:!!publicUrl}));return send(200,{signedIn:true,address:r.address,expires:r.expires});}
@@ -951,7 +977,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   const rewardTimer=port===0?null:setInterval(()=>runtime.transact('reward-process',{}).catch(()=>{}),30000);rewardTimer?.unref();
   await new Promise((done, reject) => { server.once('error', reject); server.listen(port, host, done); });
   bootPhase('listening');
-  return { url: `http://localhost:${server.address().port}`, runtime, publicIndex, tradeFeed, vanity, async close() {v2Rewards.stop();coinbaseStocks.stop?.();ondoStatus.stop?.();await elysiumRelay.close();await v2Keeper.close();solanaRewards?.stop();await solanaV2Keeper.close();await buybackKeeper.close();await flywheelKeeper.close();stockCatalog.close?.();tradeFeed.close();vanity.stop();clearInterval(priceTimer);clearInterval(rewardTimer);clearInterval(solanaTimer);clearInterval(operationsTimer);clearInterval(memoryTimer);clearTimeout(priceHistoryStart);clearInterval(priceHistoryTimer);clearTimeout(homeCardsStart);clearInterval(homeCardsTimer);try{priceHistory.close();}catch{};try{solanaIndex?.close();}catch{} await new Promise(done => server.close(done));await backupRunner.close();await creatorFeeTotals.close(); await graduationKeeper.close(); await feedRelay.close(); await publicIndex.close();uploadAdmission.close();theses.close();chat.close();siteAnalytics.close();await runtime.close(); } };
+  return { url: `http://localhost:${server.address().port}`, runtime, publicIndex, tradeFeed, vanity, async close() {v2Rewards.stop();coinbaseStocks.stop?.();ondoStatus.stop?.();await elysiumRelay.close();await v2Keeper.close();solanaRewards?.stop();await solanaV2Keeper.close();await buybackKeeper.close();await flywheelKeeper.close();stockCatalog.close?.();tradeFeed.close();vanity.stop();clearInterval(priceTimer);clearInterval(rewardTimer);clearInterval(solanaTimer);clearInterval(operationsTimer);clearInterval(memoryTimer);clearTimeout(priceHistoryStart);clearInterval(priceHistoryTimer);clearTimeout(homeCardsStart);clearInterval(homeCardsTimer);try{priceHistory.close();}catch{};try{solanaIndex?.close();}catch{} await new Promise(done => server.close(done));await backupRunner.close();await creatorFeeTotals.close(); await graduationKeeper.close(); await feedRelay.close(); await publicIndex.close();uploadAdmission.close();theses.close();chat.close();profiles.close();siteAnalytics.close();await runtime.close(); } };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

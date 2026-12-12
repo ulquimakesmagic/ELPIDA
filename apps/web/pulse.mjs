@@ -30,7 +30,7 @@ function saved(key, onChange) {
   }};
 }
 
-function listing(t,source,watch) {
+export function listing(t,source,watch) {
   const volume = volumeUsd(t), pct = Math.min(100, Math.max(0,curveProgress(t)*100));
   const watched = watch?.has(keyOf(t));
   return h('article.pulse-row',
@@ -92,7 +92,7 @@ export function pulse(ctx,source) {
     update,dispose:()=>audio?.close()};
 }
 
-export function profile(ctx,source,route) {
+export function feeCards(ctx,route) {
   const feePanels = new Map();
   function fees(t) {
     const id=keyOf(t);
@@ -111,6 +111,11 @@ export function profile(ctx,source,route) {
     feePanels.set(id,detail);
     return detail;
   }
+  return fees;
+}
+
+export function profile(ctx,source,route) {
+  const fees=feeCards(ctx,route);
   const root = h('div'), follows = saved('elpida:pulse:creators',update);
   function update() {
     const rows = creatorTokens(source.tokens(),route.address,route.chain);

@@ -7,12 +7,12 @@
 
 :root, [data-theme="dark"] {
   color-scheme: dark;
-  --bg: #08090b;
-  --panel: #151517;
-  --panel-2: #1e1e21;
-  --panel-3: #2a2a2e;
-  --panel-hi: #1d1d1f;          /* card gradient start */
-  --panel-lo: #0e0f11;          /* card gradient end */
+  --bg: #030405;
+  --panel: #0c0d10;
+  --panel-2: #15171a;
+  --panel-3: #202327;
+  --panel-hi: #16181b;          /* card gradient start */
+  --panel-lo: #08090b;          /* card gradient end */
   --dock-bg: linear-gradient(155deg, #252525, #111113 78%);
   --topbar-bg: linear-gradient(rgba(38, 38, 39, .91), rgba(23, 23, 25, .91));
   --ink: #f2f1ed;
@@ -525,3 +525,21 @@ main { width: 100%; max-width: 1180px; margin: 0 auto; padding: 28px 24px 48px; 
 @media (max-width: 900px) {
   .mobile-chain .chain-options { position: fixed; left: 12px; right: 12px; top: calc(env(safe-area-inset-top, 0px) + 76px); width: auto; max-width: none; max-height: calc(100dvh - 190px); overflow-y: auto; }
 }
+
+.wallet-glyph { background: #101316; border: 1px solid rgba(255,255,255,.12); border-radius: 7px; flex: none; }
+.wallet-page .hub-box {
+  background: linear-gradient(140deg,var(--glass-sheen),transparent 55%),var(--glass-fill-subtle);
+  border-color: var(--glass-edge);
+  box-shadow: inset 0 1px 0 var(--glass-specular),var(--glass-shadow-subtle);
+}
+dialog.wallet-identity { width: min(460px,calc(100vw - 24px)); max-height: 90dvh; padding: clamp(16px,4vw,26px); overflow: auto; color: var(--ink); overflow-wrap: anywhere; }
+.wallet-identity .identity-header { display: flex; align-items: center; gap: 12px; font-weight: 650; }
+.identity-header small { display: block; color: var(--muted); font-weight: 450; }
+.identity-header img { width: 46px; height: 46px; border-radius: 12px; }
+.wallet-identity h2 { margin: 20px 0 8px; font-size: 25px; letter-spacing: -.035em; }
+.wallet-identity .hint { line-height: 1.55; margin-block: 10px; }
+.wallet-identity details { border-top: 1px solid var(--glass-edge); }
+.wallet-identity summary { cursor: pointer; padding: 12px 0; font-weight: 600; }
+.identity-doc { max-height: 30dvh; overflow: auto; padding: 12px; font-size: 14px; background: var(--glass-input); border-radius: 12px; }
+.identity-actions { display: grid; gap: 8px; margin-top: 16px; }
+.wallet-identity .input { margin-top: 8px; width: 100%; font-size: 16px; }

@@ -78,6 +78,7 @@ export class EvmIndexer {
     this.db.exec(`
       CREATE INDEX IF NOT EXISTS trades_address ON trades(address,height DESC,idx DESC);
       CREATE INDEX IF NOT EXISTS trades_address_time ON trades(address,timestamp,height,idx);
+      CREATE INDEX IF NOT EXISTS trades_wallet_time ON trades(lower(json_extract(data,'$.account')),timestamp,height,idx);
       CREATE INDEX IF NOT EXISTS trades_recent ON trades(timestamp DESC,height DESC,idx DESC);
       CREATE INDEX IF NOT EXISTS trades_height ON trades(height,idx);
       CREATE INDEX IF NOT EXISTS events_address ON events(address,height,idx);
@@ -331,6 +332,10 @@ export class EvmIndexer {
     return {pool,graduated:true,complete,liquidityLocked:locked>0n,locker:dead,feeSplitter:allocation,positionId:'0',venue:'Uniswap v2',feeBps:30,tokenFirst:first,quoteAsset:first?asset1:asset0,liquidity:String(lp),reserve:formatUnits(rq,d),reserveBasis:'V2 reserves',sold:formatUnits(sold,18),supply:formatUnits(supply,18),circulatingSupply:formatUnits(circulating,18),deadSupply:formatUnits(deadBalance,18),saleCap:formatUnits(BigInt(r.saleCapRaw),18),spotPrice:ratio(rq*10n**18n,rt*10n**BigInt(d)),fdvQuote:ratio(rq*supply,rt*10n**BigInt(d)),circulatingMarketCapQuote:ratio(rq*circulating,rt*10n**BigInt(d)),priceUsd:null,usdBasis:null,protocolFees:formatUnits(cp,d),creatorFees:formatUnits(cc,d),dexRewards:[{asset:r.address,symbol:r.symbol,decimals:18,creator:formatUnits(await t.balanceOf(allocation,call),18)}],rewardsBasis:'creator token-tax allocation; V2 LP fees compound in permanently locked liquidity',remainingBuy:'0',indexedBlock:height,indexedBlockHash:block.hash,priceTimestamp:block.timestamp};
   }
   /** Latest trades across every token of this index, newest first (the "Last sale" strip). */
+  walletTrades(wallet) {
+    return this.db.prepare("SELECT timestamp,data FROM trades WHERE lower(json_extract(data,'$.account'))=? ORDER BY timestamp DESC,height DESC,idx DESC LIMIT 100")
+      .all(wallet).map(row=>({...JSON.parse(row.data),timestamp:row.timestamp}));
+  }
   recentTrades(limit=20){return this.db.prepare('SELECT timestamp,data FROM trades ORDER BY timestamp DESC,height DESC,idx DESC LIMIT ?').all(Math.max(1,Math.min(100,limit))).map(r=>({...decode(r.data),timestamp:r.timestamp}));}
   /** Trades above a height, oldest first: what a live feed needs to publish exactly the new ones. */
   tradesSince(height,limit=200){return this.db.prepare('SELECT data FROM trades WHERE height>? ORDER BY height,idx LIMIT ?').all(Number(height)||0,Math.max(1,Math.min(500,limit))).map(r=>decode(r.data));}

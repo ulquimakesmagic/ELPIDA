@@ -85,11 +85,11 @@ export function renderVisitors(ctx, { getJson }) {
       h('div.op-grid',
         card('Networks', ranked(d.networks, r => h('span.op-net', chainIcon(r.key), r.key), { empty: 'No network chosen yet.', total: period.visitors })),
         card('Choices', h('dl.op-kv',
-          h('dt', 'Terms accepted'), h('dd', number(d.terms?.accepted ?? 0, 0)),
-          h('dt', 'Terms declined'), h('dd', number(d.terms?.declined ?? 0, 0)),
+          h('dt', 'Browsing notice acknowledged'), h('dd', number(d.terms?.accepted ?? 0, 0)),
+          h('dt', 'Browsing notice declined'), h('dd', number(d.terms?.declined ?? 0, 0)),
           h('dt', 'Analytics allowed'), h('dd', number(d.consent?.accepted ?? 0, 0)),
           h('dt', 'Essential only'), h('dd', number(d.consent?.declined ?? 0, 0))),
-          h('p.meta', 'Counted per choice, with no id: one person who changes their mind counts twice.'))),
+          h('p.meta', 'Counts anonymous choices. Signed wallet agreements are recorded separately.'))),
     ];
   }
 

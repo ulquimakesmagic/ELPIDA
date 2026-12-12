@@ -1,4 +1,4 @@
-// Elpida Terms of Use: the text the entry dialog asks every visitor to accept, also shown at #/terms.
+// Elpida Terms of Use: the text the entry dialog asks every visitor to review, also shown at #/terms.
 //
 // A draft written for Elpida, to be reviewed by counsel before mainnet (docs/TERMS_AND_RISK_DRAFT.md). Places the
 // operator has not decided yet (the operating entity, governing law, the dispute forum) say so plainly instead of
@@ -6,8 +6,8 @@
 // accept again. The restricted places come from ELPIDA_RESTRICTED_JURISDICTIONS via /api/config.
 import { h } from './ui.mjs';
 
-export const TERMS_VERSION = 4;
-export const TERMS_UPDATED = '23 November 2026';
+export const TERMS_VERSION = 5;
+export const TERMS_UPDATED = '12 December 2026';
 export const CONTACT = { x: '@elpidadotfun', xUrl: 'https://x.com/elpidadotfun', telegram: 't.me/elpidadotfun', telegramUrl: 'https://t.me/elpidadotfun' };
 
 const list = names => names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} or ${names.at(-1)}`;
@@ -24,7 +24,7 @@ export function termsDocument({ mainnet = false, restricted = [] } = {}) {
   const sections = [
     ['About these Terms', [
       `These Terms of Use (the “Terms”) are an agreement between you and the operators of Elpida (“Elpida”, “we”, “us”). They govern your use of the website at elpida.fun, its pages, documentation, interfaces and public API (together, the “Services”). The legal entity that operates Elpida will be named here once it is formed; until then, you can reach the operators ${contact}.`,
-      'By ticking the box and pressing “Accept”, or by using the Services in any other way, you agree to these Terms. If you do not agree, do not use the Services.',
+      'By choosing “Continue browsing” you confirm you have read the risk notice and these Terms. To connect a wallet, sign a message agreeing to these Terms and the Privacy Policy. If you do not agree, do not use the Services.',
     ]],
     ['Changes to these Terms', [
       'We may change these Terms. The date at the top shows when they last changed. When a change matters, the website asks you to read and accept the Terms again before you continue. If you do not accept a change, stop using the Services.',
@@ -145,7 +145,7 @@ export function termsDocument({ mainnet = false, restricted = [] } = {}) {
       'The Elpida name, logo, design and website content belong to Elpida. You may view and share pages of the Services for your own non-commercial use. You may not use our name or logo in a way that suggests we endorse you or your token. Tokens, images and other Submissions belong to the people who made them.',
     ]],
     ['Privacy', [
-      'How we handle information is explained in Docs, under Privacy and cookies. In short: no accounts, no advertising, essential browser storage only unless you allow analytics, and no IP or wallet addresses stored with analytics. Your transactions are public on the blockchain.',
+      'The Privacy Policy in Docs explains what we collect. We record signed wallet agreements and profile changes separately from optional analytics. Wallet addresses, usernames, follows and on-chain activity are public.',
     ]],
     ['General', [
       'If any part of these Terms cannot be enforced, the rest still applies. If we do not enforce a right, we have not given it up. You may not transfer your rights under these Terms; we may transfer ours, for example to the entity that will operate Elpida. These Terms are the whole agreement between you and Elpida about the Services. They are written in English, and the English text prevails over any translation. We are not responsible for delays or failures caused by events outside our reasonable control.',
@@ -175,7 +175,7 @@ export function renderTermsBody(doc) {
 
 /** The #/terms page. */
 export function renderTermsPage(ctx) {
-  const doc = termsDocument({ mainnet: !!ctx.config?.solana?.mainnet, restricted: ctx.config?.consent?.restricted });
+  const doc = termsDocument({ mainnet: ctx.config?.siteMode === 'mainnet' || !!ctx.config?.solana?.mainnet, restricted: ctx.config?.consent?.restricted });
   return h('article.tm-page.tk-card',
     h('header.tm-page-head', h('h1', doc.title), h('p.muted', `Last updated: ${doc.updated}`)),
     h('div.tm-body', renderTermsBody(doc)),

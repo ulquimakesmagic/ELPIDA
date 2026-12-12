@@ -107,7 +107,10 @@ export function tokenLockCard(ctx, token, { now = () => Math.floor(Date.now() / 
   const net = (ctx.config?.testnets ?? []).find(n => n.key === token.network), lock = tokenLockAddress(net);
   if (!lock) return null;
   const head = h('p.tk-lock-head'), list = h('ul.tk-lock-list'), form = h('div.tk-lock-form'), error = h('p.error-text', { role: 'alert' });
-  const card = h('section.tk-card.tk-lock', { 'aria-label': 'Locked supply' }, h('h2.tk-h', icon('lock', 'icon-sm'), 'Locked supply'), head, list, form, error);
+  const total = h('span.tk-lock-total', 'Loading…');
+  const card = h('details.tk-card.tk-lock', { 'aria-label': 'Locked supply' },
+    h('summary', h('span.tk-h', icon('lock', 'icon-sm'), 'Locked supply'), total, icon('chevron-down', 'icon-sm')),
+    head, list, form, error);
   const provider = () => (ctx.wallet?.net?.key === net.key && ctx.wallet?.provider ? ctx.wallet.provider : new JsonRpcProvider(net.rpcUrl, net.chainId, { staticNetwork: true }));
   const me = () => (ctx.wallet?.net?.key === net.key ? ctx.wallet?.address?.toLowerCase() ?? null : null);
   const isCreatorWallet = a => !!a && !!token.creator && a.toLowerCase() === token.creator.toLowerCase();
@@ -140,8 +143,9 @@ export function tokenLockCard(ctx, token, { now = () => Math.floor(Date.now() / 
     try {
       const p = provider(), t = new Contract(token.address, ERC20, p);
       [locks, supply, decimals] = await Promise.all([readTokenLocks({ provider: p, lock, token: token.address }), t.totalSupply(), t.decimals().then(Number)]);
-    } catch { return; }
+    } catch { total.textContent='Unavailable'; head.textContent='Could not refresh locks.'; return; }
     const t = now(), s = lockSummary(locks, supply, t);
+    total.textContent = s.count ? (s.pct < .01 ? '<0.01' : number(s.pct, 2))+'%' : 'None';
     head.replaceChildren(s.count
       ? h('span', h('strong', `${number(s.pct, 2)}% of supply locked`), ` · ${number(formatUnits(s.amount, decimals), 2)} tokens in ${s.count} ${s.count === 1 ? 'lock' : 'locks'}${s.nextUnlock ? ` · next unlock ${dateText(s.nextUnlock)}` : ''}`)
       : h('span.muted', 'No supply locked yet.'));
