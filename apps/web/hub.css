@@ -111,3 +111,15 @@ body:has(.hub-expanded) { overflow: hidden; }
   .hub .rw-section .analytics-section-head { flex-wrap:wrap; }
   .hub .rw-section .rw-chain-name { white-space:normal; }
 }
+
+.studio-main, .studio-settings, .studio-generator .hub-field { min-width: 0; }
+.studio-settings { display: grid; grid-template-columns: 1fr 2fr; gap: 12px; }
+.studio-generator [hidden] { display: none; }
+.studio-generator .input { width: 100%; min-width: 0; max-width: 100%; }
+.studio-result { border-top: 1px solid var(--line); padding-top: 14px; overflow-wrap: anywhere; }
+.studio-result canvas { display: block; width: 100%; max-height: 285px; object-fit: contain; margin-bottom: 14px; }
+.studio-result p { white-space: pre-wrap; }
+@media (max-width: 660px) {
+  .studio-settings { grid-template-columns: minmax(0,1fr); gap: 0; }
+  .studio-settings .hub-field { margin: 6px 0; }
+}

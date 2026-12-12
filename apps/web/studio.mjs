@@ -1,3 +1,4 @@
+import { promptPanel } from './studio-prompts.mjs';
 import { h } from './ui.mjs';
 
 const colors = { Lime:['#b9ff50','#092e25'], Tide:['#76edf2','#14204b'], Ember:['#ffb966','#491630'], Iris:['#d9aeff','#27145a'] };
@@ -40,7 +41,13 @@ export function studio() {
   const theme=h('select.input',{on:{change:draw}},...Object.keys(colors).map(t=>h('option',t)));
   const description=h('textarea.input',{rows:4,maxLength:1000,placeholder:'Who is this project for?'});
   const file=h('input.input',{type:'file',accept:'image/png,image/jpeg,image/webp'});
-  let bitmap, revision=0;
+  let bitmap, revision=0, generatedIcon, generatedBanner;
+  const generator=promptPanel((kind,value)=>{
+    if(kind==='description')description.value=value;
+    else if(kind==='banner')generatedBanner=value;
+    else {revision++;generatedIcon=value;file.value='';bitmap?.close();bitmap=null;}
+    draw();
+  });
   file.onchange=async()=>{
     const f=file.files[0], rev=++revision;
     if (!f) return;
@@ -48,13 +55,20 @@ export function studio() {
       if (!['image/png','image/jpeg','image/webp'].includes(f.type) || f.size>5242880) throw Error();
       const img=await createImageBitmap(f);
       if (rev!==revision) {img.close();return;}
-      bitmap?.close();bitmap=img;draw();
+      bitmap?.close();bitmap=img;generatedIcon=null;draw();
     } catch {status.textContent='Choose a PNG, JPEG or WebP up to 5 MB.';}
   };
   function draw() {
     symbol.value=symbol.value.toUpperCase().replace(/[^A-Z0-9]/g,'');
     const data={name:name.value.trim()||'Your token',symbol:symbol.value||'TOKEN',caption:caption.value,theme:theme.value,image:bitmap};
-    art(image,data,false);art(banner,data,true);status.textContent='';
+    if(generatedIcon){
+      const g=image.getContext('2d');
+      g.clearRect(0,0,image.width,image.height);
+      g.drawImage(generatedIcon,0,0);
+    }else art(image,data,false);
+    if(generatedBanner)banner.getContext('2d').drawImage(generatedBanner,0,0);
+    else art(banner,{...data,image:generatedIcon||bitmap},true);
+    status.textContent='';
   }
   const button=(title,click)=>h('button.btn.btn-secondary',{type:'button',on:{click}},title);
   function download(canvas,kind) {
@@ -73,14 +87,14 @@ export function studio() {
   draw();
   return {root:h('div.hub-pair',h('section.hub-box',h('h2','Identity'),
     field('Token name',name),field('Ticker',symbol),field('Palette',theme),field('Banner caption',caption),field('Custom artwork · optional',file),
-    button('Use initials',()=>{revision++;bitmap?.close();bitmap=null;file.value='';draw();}),
+    button('Use initials',()=>{revision++;bitmap?.close();bitmap=null;generatedIcon=null;file.value='';draw();}),
     field('Description',description),button('Draft from caption',()=>{
       if (!description.value || confirm('Replace the current description?')) description.value=(name.value||'Our community')+' ($'+(symbol.value||'TOKEN')+')'+(caption.value?' — '+caption.value:'.')+' Join the community and follow our project updates.';
     })),
-    h('section.hub-box',h('h2','Token preview'),h('div.studio-art',image,banner),
+    h('div.studio-main',h('section.hub-box',h('h2','Token preview'),h('div.studio-art',image,banner),
       h('p.hint','1024 × 1024 icon · 1500 × 500 banner'),
-      h('div.hub-filters',button('Save icon',()=>download(image,'icon')),button('Save banner',()=>download(banner,'banner'))),
+      h('div.hub-filters',button('Save icon',()=>download(image,'icon')),button('Save banner',()=>download(banner,'banner')),button('Use caption banner',()=>{generatedBanner=null;draw();})),
       h('p.hint','Continue opens a new launch draft with this artwork and clears previous launch settings. Review every field before you launch.'),
-      h('button.btn.btn-accent',{on:{click:apply}},'Use in Create →'),status)),
-    dispose(){ revision++;bitmap?.close(); }};
+      h('button.btn.btn-accent',{on:{click:apply}},'Use in Create →'),status),generator.root)),
+    dispose(){ generator.dispose();revision++;bitmap?.close(); }};
 }

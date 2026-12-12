@@ -162,7 +162,7 @@ resources.set('/theme.css', ['theme.css', 'text/css']);
 resources.set('/search.mjs',['search.mjs','text/javascript']);
 resources.set('/shell.mjs', ['shell.mjs', 'text/javascript']);
 resources.set('/theme-boot.js', ['theme-boot.js', 'text/javascript']);
-for (const name of ['hub','pulse','practice','studio','community','proof','install']) resources.set('/'+name+'.mjs',[name+'.mjs','text/javascript']);
+for (const name of ['hub','pulse','practice','studio','studio-models','studio-prompts','community','proof','install']) resources.set('/'+name+'.mjs',[name+'.mjs','text/javascript']);
 resources.set('/hub.css',['hub.css','text/css']);
 resources.set('/sw.js',['sw.js','text/javascript']);
 resources.set('/explore-view.mjs', ['explore-view.mjs', 'text/javascript']);
@@ -521,7 +521,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
     if (/^\/(api\/|health|ready)/.test(String(req.url))) res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
-    res.setHeader('Content-Security-Policy', `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https:; connect-src 'self' ${connectSources}; frame-src https://www.gmgn.cc; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`);
+    res.setHeader('Content-Security-Policy', `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https:; connect-src 'self' https://openrouter.ai/api/v1/ ${connectSources}; frame-src https://www.gmgn.cc; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`);
     // Crawlers and link checkers probe public pages with HEAD. Node drops the body of a HEAD response itself, so a public
     // non-API path is handled exactly like GET; the API keeps its strict method rules.
     // Uptime monitors on free plans can only send HEAD (UptimeRobot, 1 Dec 2026), so the health probes answer it too.
