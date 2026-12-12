@@ -1,4 +1,4 @@
-// Elpida Terms of Use: the text the entry dialog asks every visitor to accept, also shown at #/terms.
+// Elpida Terms of Use: the text the entry dialog asks every visitor to review, also shown at #/terms.
 //
 // A draft written for Elpida, to be reviewed by counsel before mainnet (docs/TERMS_AND_RISK_DRAFT.md). Places the
 // operator has not decided yet (the operating entity, governing law, the dispute forum) say so plainly instead of
@@ -24,7 +24,7 @@ export function termsDocument({ mainnet = false, restricted = [] } = {}) {
   const sections = [
     ['About these Terms', [
       `These Terms of Use (the “Terms”) are an agreement between you and the operators of Elpida (“Elpida”, “we”, “us”). They govern your use of the website at elpida.fun, its pages, documentation, interfaces and public API (together, the “Services”). The legal entity that operates Elpida will be named here once it is formed; until then, you can reach the operators ${contact}.`,
-      'Continue browsing confirms you have read the risk notice and these Terms. To connect a wallet, sign a message agreeing to these Terms and the Privacy Policy. If you do not agree, do not use the Services.',
+      'By choosing “Continue browsing” you confirm you have read the risk notice and these Terms. To connect a wallet, sign a message agreeing to these Terms and the Privacy Policy. If you do not agree, do not use the Services.',
     ]],
     ['Changes to these Terms', [
       'We may change these Terms. The date at the top shows when they last changed. When a change matters, the website asks you to read and accept the Terms again before you continue. If you do not accept a change, stop using the Services.',

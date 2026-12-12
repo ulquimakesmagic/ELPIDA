@@ -11,7 +11,7 @@ import { renderTermsPage } from './terms.mjs';
 // portfolio and the network/test-funds panel. Views live in launch-flow.mjs, token-page.mjs and
 // rewards-view.mjs and receive the shared `ctx` object below.
 import { walletHref } from './wallet-label.mjs';
-import { withWalletTimeout, TestnetWallet, evmWallets, chosenEvmWallet, requestEvmWallets } from './wallet.mjs';
+import { RETIRE_AFTER_MS, withWalletTimeout, TestnetWallet, evmWallets, chosenEvmWallet, requestEvmWallets } from './wallet.mjs';
 import { SolanaWallet, solanaWallets, chosenSolanaWallet, ensureSolanaWeb3 } from './solana-wallet.mjs';
 import { browserWalletCatalog, walletIcon, onWalletsChanged } from './wallet-discovery.mjs';
 import { storage, $, $$, h, icon, short, number, compact, avatar, bar, pricing, fmtPrice, fmtValue, progressOf, lifecycle, usdRate, toast, errorText, closeOnBackdrop, callout } from './ui.mjs';
@@ -142,34 +142,41 @@ async function chooseChain(key){
   updateChrome();await refresh();
 }
 async function connect(key, walletId, {silent=false}={}) {
+  if(connecting)throw Error('Finish the existing wallet request first.');
   connecting=true;updateChrome();
-  const previousWallet = wallet, previousKey = wallet.net.key;
-  let connected = false;
+  const previousKey = currentChain();
+  let retire;
   try {
     if (key === config.solana.key) await ensureSolanaWeb3();
     // Keep the new account out of the trading context until the server confirms consent.
     const sol=key===config.solana.key;
     const candidate=sol?new SolanaWallet(config,onWalletProgress):new TestnetWallet(config,onWalletProgress);
+    if(!sol)retire=candidate;
     candidate.select(key);
     await withWalletTimeout(candidate.connect(walletId,{silent}),candidate.walletName,60000);
     const {authorizeWallet}=await import('./wallet-identity.mjs');
     await authorizeWallet({config,api,wallet:candidate,solWallet:sol?candidate:null},silent);
+    if(previousKey!==currentChain())throw Error('Network changed. Reconnect to continue.');
     if(sol){
       if(String(candidate.provider.publicKey)!==candidate.address)throw Error('Wallet changed. Reconnect to continue.');
       solWallet=candidate;
     }else{
       await candidate.checkNetwork();
+      retire=evmWallet;
       evmWallet=candidate;
     }
-    wallet=candidate; connected = true; mode = 'testnet';
+    wallet=candidate; mode = 'testnet';
     try { localStorage.setItem('elpida:network', key); } catch {}
-    state = { ...(previousWallet === wallet && previousKey === key ? state : null), wallet: wallet.address, balance: previousWallet === wallet && previousKey === key ? state?.balance ?? '0' : '0', tokens: previousWallet === wallet && previousKey === key ? state?.tokens ?? [] : [], activity: [] };
+    state = {wallet:wallet.address,balance:'0',tokens:previousKey===key?state?.tokens??[]:[],activity:[]};
     await refresh({walletRead:true});
     return true;
-  } catch (error) {
-    if (!connected) { wallet = previousWallet; try { if (wallet.net.key !== previousKey) wallet.select(previousKey); } catch {} }
-    throw error;
-  } finally { connecting=false;updateChrome(); }
+  } finally {
+    // Let in-flight reads finish before releasing a replaced or rejected EVM connection.
+    if(retire)setTimeout(()=>{
+      for(const provider of [retire.signerProvider,retire.provider])try{provider?.destroy();}catch{}
+    },RETIRE_AFTER_MS);
+    connecting=false;updateChrome();
+  }
 }
 async function useLocal() {
   mode = 'local'; state = null; recentBuys = []; refreshLastSale();

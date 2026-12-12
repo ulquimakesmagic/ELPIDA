@@ -20,7 +20,7 @@ export async function signProfile(ctx,action,value=''){
     if(ctx.wallet!==w||w.net.key!==network||canonical(w.address)!==wallet)throw Error('The connected wallet changed. Try again.');
   };
   check();
-  if(c.origin!==location.origin||c.network!==network||c.wallet!==wallet||c.digest!==expected||
+  if(!Number.isSafeInteger(c.issued)||c.expires-c.issued!==300000||c.origin!==location.origin||c.network!==network||c.wallet!==wallet||c.digest!==expected||
     c.action!==action||c.value!==value||String(c.chainId??'')!==String(w.net.chainId??'')||
     !/^[a-f0-9]{48}$/.test(c.nonce)||c.message!==signingText(c))throw Error('The signing request changed. Reload Elpida.');
   let signature;

@@ -1,5 +1,5 @@
-import {h,copyButton,compact,pricing,usdRate,avatar} from './ui.mjs';
-import {alias,canonical,identicon,remember} from './wallet-label.mjs';
+import {h,copyButton,compact,pricing,usdRate,avatar,short} from './ui.mjs';
+import {alias,canonical,identicon,remember,walletHref} from './wallet-label.mjs';
 import {signProfile} from './wallet-identity.mjs';
 import {creatorTokens,launchTime,listing,feeCards} from './pulse.mjs';
 
@@ -14,16 +14,43 @@ export function walletProfile(ctx,source,route){
   const explorer=net.explorer?net.explorer+'/address/'+wallet+(sol&&net.cluster&&net.cluster!=='mainnet'?'?cluster='+net.cluster:''):null;
   header.append(identicon(wallet),h('div.wallet-title',h('small',net.name),name,counts,
     h('div.wallet-links',copyButton(wallet,wallet),explorer?h('a.hub-link',{href:explorer,target:'_blank',rel:'noopener noreferrer'},'Explorer ↗'):null)),actions,error);
-  let revision=0,lastViewer,disposed=false;
+  const connections=h('div.wallet-connections',{hidden:true});
+  header.append(connections);
+  let revision=0,lastViewer,disposed=false,listRequest=0,direction='';
+  async function showConnections(kind,after=''){
+    const id=++listRequest;
+    if(!after&&direction===kind){connections.hidden=true;direction='';return;}
+    direction=kind;
+    connections.hidden=false;
+    if(!after)connections.replaceChildren(h('strong',kind==='following'?'Following':'Followers'));
+    const progress=h('p.hint',{role:'status'},'Loading wallets…');
+    connections.append(progress);
+    try{
+      const result=await ctx.api('identity/connections',{network,wallet,direction:kind,after});
+      if(disposed||id!==listRequest)return;
+      progress.remove();
+      for(const {address,username} of result.rows){
+        connections.append(h('a',{href:walletHref(network,address)},identicon(address),
+          username?'@'+username:alias(address),h('small',{title:address},short(address))));
+      }
+      if(result.more)connections.append(h('button.btn.btn-secondary',{on:{click:e=>{
+        e.currentTarget.remove();showConnections(kind,result.rows.at(-1).address);
+      }}},'More wallets'));
+    }catch{if(id===listRequest)progress.textContent='Could not load profiles. Close and retry.';}
+  }
+  function count(kind,text,n){
+    return n?h('button',{on:{click:()=>showConnections(kind)}},h('b',n),' '+text):h('span',h('b','0'),' '+text);
+  }
   async function identity(){
     const who=viewer(),id=++revision;
+    listRequest++;direction='';connections.hidden=true;
     actions.replaceChildren();counts.replaceChildren();error.textContent='';
     try{
       const profile=await ctx.api('identity/status',{network,wallet,viewer:who});
       if(disposed||id!==revision||viewer()!==who)return;
       remember(wallet,profile.username);
       name.textContent=profile.username?'@'+profile.username:alias(wallet);
-      counts.append(h('span',h('b',profile.following),' Following'),h('span',h('b',profile.followers),' Followers'));
+      counts.append(count('following','Following',profile.following),count('followers','Followers',profile.followers));
       async function submit(action,value){
         if(viewer()!==who)return identity();
         const controls=actions.querySelectorAll('button,input');

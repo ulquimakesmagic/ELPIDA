@@ -66,6 +66,15 @@ export class WalletProfiles{
       return {names:Object.fromEntries([...new Set(body.wallets.map(normalize))].map(w=>[w,this.name(w)]))};
     }
     const wallet=normalize(body.wallet);
+    if(op==='connections'){
+      const following=body.direction==='following';
+      if(!following&&body.direction!=='followers')throw Error('Choose followers or following.');
+      const after=body.after?normalize(body.after):'';
+      const rows=this.db.prepare(following
+        ? 'SELECT target AS address FROM follows WHERE wallet=? AND target>? ORDER BY target LIMIT 21'
+        : 'SELECT wallet AS address FROM follows WHERE target=? AND wallet>? ORDER BY wallet LIMIT 21').all(wallet,after);
+      return {more:rows.length>20,rows:rows.slice(0,20).map(({address})=>({address,username:this.name(address)}))};
+    }
     if(op==='status'){
       const viewer=body.viewer?normalize(body.viewer):null;
       return {username:this.name(wallet),accepted:this.accepted(wallet,origin),digest:this.digest,

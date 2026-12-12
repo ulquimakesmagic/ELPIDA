@@ -2,7 +2,7 @@ import { termsDocument, TERMS_VERSION } from './terms.mjs';
 
 export const PRIVACY_VERSION=1;
 export const privacySections=[
-  ['Wallet signatures','When you connect, Elpida saves the wallet address, network, signed message, signature, acceptance time and document versions to record your agreement. These records are kept separately from analytics.'],
+  ['Wallet signatures','When you connect, Elpida saves the wallet address, network, signed message, signature, acceptance time and document versions to record your agreement. The service can report whether a wallet has signed the current documents. Signed messages and signatures are stored privately, separately from analytics.'],
   ['Public profiles','Anyone can view your wallet’s generated name, public username, follows and indexed activity. The same address has the same name across supported networks. A username can be changed or removed. Signed profile changes are recorded privately.'],
   ['Essential storage','Your browser remembers your network, theme, wallet choice, watchlist, chart settings and cookie preferences. A short-lived cookie protects uploads. Operators use a sign-in cookie.'],
   ['Optional analytics','If allowed, page views, token and network, referral source, country and device type are linked by a random browser ID for 90 days. Wallet addresses and IP addresses are not stored with analytics. Turning analytics off deletes the browser ID.'],

@@ -1,7 +1,7 @@
 // Terms of Use dialog, cookie banner and opt-in page-view analytics (docs/SITE_ANALYTICS.md).
 //
 // 1. Terms of Use: a blocking dialog on first visit (and again whenever TERMS_VERSION changes) with the full Terms
-//    (terms.mjs), one checkbox and Decline / Accept. Nothing else on the page works until the visitor accepts.
+//    (terms.mjs), a risk acknowledgment and Decline / Continue browsing. Wallet agreements are signed separately.
 //    The same Terms are at #/terms.
 // 2. Cookie banner: essential storage only by default. Analytics is off until the visitor allows it, and can be
 //    turned off again from "Cookie settings" in the footer. A browser that sends Global Privacy Control is not asked
@@ -41,7 +41,7 @@ export function readSaved(store, key) { try { return JSON.parse(store?.getItem(k
 function save(store, key, value) { try { store?.setItem(key, typeof value === 'string' ? value : JSON.stringify(value)); return true; } catch { return false; } }
 function drop(store, key) { try { store?.removeItem(key); } catch {} }
 
-/** True when this browser accepted the current version of the Terms. */
+/** True when this browser acknowledged the current notice. */
 export const termsAccepted = saved => !!saved && saved.v === TERMS_VERSION && Number.isFinite(saved.at);
 /** The saved cookie choice for the current version, or null when the visitor has not chosen yet. */
 export const consentChoice = saved => saved && saved.v === CONSENT_VERSION && typeof saved.analytics === 'boolean' ? { analytics: saved.analytics } : null;

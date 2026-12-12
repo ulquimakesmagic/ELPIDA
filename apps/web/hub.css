@@ -145,6 +145,7 @@ body:has(.hub-expanded) { overflow: hidden; }
 .wallet-row-link { display: grid; grid-template-columns: 32px 1fr 1fr 1fr; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); color: var(--ink); font-variant-numeric: tabular-nums; }
 .wallet-row-link .avatar { width: 32px; height: 32px; }
 .wallet-row-link > :nth-last-child(-n+2) { text-align: right; }
+.wallet-row-link { text-decoration: none; }
 .wallet-row-link:hover { color: var(--accent-text); }
 @media(max-width: 820px){
   .wallet-hero { grid-template-columns: minmax(0,1fr); gap: 10px; }
@@ -154,3 +155,15 @@ body:has(.hub-expanded) { overflow: hidden; }
   .wallet-row-link { grid-template-columns: 32px 1fr 1fr; gap: 6px; }
   .wallet-row-link > :last-child { grid-column: 2 / -1; }
 }
+.wallet-counts button { padding: 0; border: 0; background: none; color: var(--muted); cursor: pointer; }
+.wallet-counts button:hover, .wallet-connections a:hover { color: var(--accent-text); }
+.wallet-connections { grid-column: 1 / -1; max-height: 320px; overflow: auto; }
+.wallet-connections a { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-block: 10px; border-bottom: 1px solid var(--line); color: var(--ink); }
+.wallet-connections small { margin-left: auto; }
+.wallet-page .wallet-hero {
+  background: radial-gradient(ellipse 440px 180px at 2% 0%, var(--accent-tint), transparent),
+    linear-gradient(140deg,var(--glass-sheen),transparent 52%),var(--glass-fill-subtle);
+}
+.wallet-history > .hint { margin: 8px 0; line-height: 1.5; }
+.wallet-actions summary { border: 1px solid var(--glass-edge); border-radius: 20px; padding: 10px 16px; }
+.wallet-actions summary:hover { background: var(--hover); }

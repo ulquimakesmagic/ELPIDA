@@ -5,9 +5,7 @@ Added 30 October 2026. Code: `apps/web/consent.mjs` (browser), `apps/web/terms.m
 
 ## What a visitor sees
 
-1. **Terms of Use.** On the first visit a dialog blocks the app until the visitor ticks "I have read and agree to the
-   Elpida Terms of Use, and I am not a Restricted Person (section 4)" and presses Accept. Decline shows a short
-   "you need to accept the Terms" panel with a way back; nothing else works until they accept. The text is in
+1. **Browsing notice.** Visitors confirm they have read the Terms and are not a Restricted Person before choosing Continue browsing. Declining leaves the notice available for review. The text is in
    `apps/web/terms.mjs` and is also at `#/terms` (footer: "Terms of use"). It opens with capitalised notices (experimental,
    unaudited, test networks; not registered with any regulator, not an offer or advice; liability limits and individual
    disputes), then 21 numbered sections. Section 4 always restricts comprehensively sanctioned places and sanctioned
@@ -15,8 +13,7 @@ Added 30 October 2026. Code: `apps/web/consent.mjs` (browser), `apps/web/terms.m
    operating entity, governing law and dispute forum are not invented: the text says they will be stated once
    decided. This is a draft for counsel, see [TERMS_AND_RISK_DRAFT.md](TERMS_AND_RISK_DRAFT.md).
 
-   The acceptance is stored in the browser with a version number; raising `TERMS_VERSION` (and `TERMS_UPDATED`) asks
-   everyone again. Escape does not dismiss it. This is a click-through agreement, not a geo-block.
+   The browser keeps a versioned acknowledgment. Raising `TERMS_VERSION` prompts visitors to read the updated Terms. Connecting a wallet requires a separate signed agreement covering the Terms and Privacy Policy. See [wallet profiles](WALLET_PROFILES.md) for record storage.
 2. **Cookie banner.** After the disclaimer: "Essential only", "Allow analytics" or "Settings". Essential storage
    (network, theme, wallet choice, these answers, the upload and operator cookies) is always on. Analytics is off until
    allowed. A browser that sends Global Privacy Control is not shown the banner and stays essential-only. "Cookie
@@ -35,10 +32,10 @@ Added 30 October 2026. Code: `apps/web/consent.mjs` (browser), `apps/web/terms.m
 | Country | Cloudflare's `CF-IPCountry` header | two letters |
 | Device | phone, tablet or computer, from the user agent | the user agent itself is not stored; bots are dropped |
 
-Not stored: IP addresses, user agents, wallet addresses, search text. The salt lives only in
+Analytics excludes IP addresses, user agents, wallet addresses and search text. The salt lives only in
 `site-analytics.sqlite` on the data volume. Page views are deleted after 90 days.
 
-The Terms and consent choices are counted per day with no id at all ("Terms accepted", "Terms declined",
+The browsing notice and cookie choices are counted per day without an ID ("Browsing notice acknowledged", "Browsing notice declined",
 "analytics allowed", "essential only"), so the Visitors tab can show what share of visitors the numbers cover.
 
 ## Endpoints

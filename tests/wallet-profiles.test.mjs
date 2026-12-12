@@ -79,6 +79,8 @@ test('signed names remain unique on concurrent saves, can be removed, and follow
   await save(db,b,prepare(db,b,'follow',a.address));
   assert.equal(request(db,'status',a,{viewer:b.address}).followed,true);
   assert.equal(request(db,'status',b).following,1);
+  assert.deepEqual(request(db,'connections',b,{direction:'following'}).rows,[{address:canonical(a.address),username:'lion_1'}]);
+  assert.equal(request(db,'connections',a,{direction:'followers'}).rows[0].address,canonical(b.address));
   await save(db,b,prepare(db,b,'unfollow',a.address));
   assert.equal(request(db,'status',a).followers,0);
   await save(db,a,prepare(db,a,'username',''));
@@ -124,4 +126,21 @@ test('public profile endpoints reject missing CSRF and record a real off-chain t
   const signature=await a.signMessage(c.message);
   assert.equal((await post('save',{nonce:c.nonce,signature})).status,200);
   assert.equal((await (await post('status')).json()).accepted,true);
+});
+
+test('holdings flag stale EVM data and sum multiple Solana accounts per listed mint',async()=>{
+  const publicIndex={all:()=>[{index:{},validated:true,lastSuccess:'2020-01-01'}],
+    balancesOf:()=>[{address:b.address,balance:'1'}]};
+  const evm=await walletData({op:'holdings',network,owner:a.address,publicIndex});
+  assert.equal(evm.partial,true);
+  assert.equal(evm.rows[0].balance,'1');
+  const mint=PublicKey.default.toBase58();
+  const account=amount=>({account:{data:{parsed:{info:{mint,tokenAmount:{amount,decimals:6}}}}}});
+  let read=false;
+  const solanaIndex={listings:()=>[{address:mint}],connection:{getParsedTokenAccountsByOwner:async()=>{
+    const value=read?[]:[account('500000'),account('750000')];read=true;return {value};
+  }}};
+  const sol=await walletData({op:'holdings',network:'solana-devnet',owner:mint,solanaIndex});
+  assert.deepEqual(sol.rows,[{address:mint,balance:'1.25'}]);
+  await assert.rejects(walletData({op:'holdings',network,publicIndex:{all:()=>[]}}),/unavailable/);
 });
