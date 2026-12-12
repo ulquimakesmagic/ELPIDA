@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { priceText, pctText, tipPosition, tipFields, INTERVALS, marketSeries, marketRange, fillGaps, defaultInterval, tradeMarkers, spacedLabels } from '../apps/web/chart-format.mjs';
+import { priceText, pctText, tipPosition, tipFields, INTERVALS, chartStudies, chartPreferences, marketSeries, marketRange, fillGaps, defaultInterval, tradeMarkers, spacedLabels } from '../apps/web/chart-format.mjs';
 import { startServer } from '../apps/api/server.mjs';
 
 test('prices keep enough digits to tell a sub-cent token from zero', () => {
@@ -163,4 +163,32 @@ test('initial zoom leaves space around short histories and limits dense views', 
   const sparse=marketRange(20,650),dense=marketRange(500,320);
   assert.ok(sparse.from<0 && sparse.to>20);
   assert.ok(dense.from>440 && dense.to>500);
+});
+
+test('studies warm up on traded closes and match a linear sequence',()=>{
+  const rows=chartStudies(Array.from({length:40},(_,i)=>({timestamp:i*i*60,close:String(i+1)})));
+  assert.equal(rows[13].rsi,null);
+  assert.equal(rows[14].rsi,100);
+  assert.equal(rows[18].upper,null);
+  assert.equal(rows[19].middle,10.5);
+  assert.ok(Math.abs(rows[19].upper-10.5-2*Math.sqrt(33.25))<1e-9);
+  assert.ok(Math.abs(rows[19].lower-10.5+2*Math.sqrt(33.25))<1e-9);
+  assert.equal(rows[24].macd,null);
+  assert.equal(rows[25].macd,7);
+  assert.equal(rows[32].signal,null);
+  assert.equal(rows[33].signal,7);
+  assert.equal(rows[33].histogram,0);
+  const flat=chartStudies(Array.from({length:40},(_,i)=>({timestamp:i,close:1}))).at(-1);
+  assert.equal(flat.rsi,50);
+  assert.equal(flat.histogram,0);
+});
+test('saved chart controls use only known, typed preferences',()=>{
+  const prefs=chartPreferences({mode:'line',oscillator:'rsi',bands:true,interval:37,log:'false',anything:true});
+  assert.equal(prefs.interval,900);
+  assert.equal(prefs.mode,'line');
+  assert.equal(prefs.oscillator,'rsi');
+  assert.equal(prefs.log,false);
+  assert.equal(prefs.bands,true);
+  assert.ok(!('anything' in prefs));
+  assert.deepEqual(chartPreferences(null),chartPreferences({oscillator:'bad'}));
 });

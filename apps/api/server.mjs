@@ -96,6 +96,7 @@ const resources = new Map([['/', ['index.html', 'text/html']], ['/launch', ['ind
 const assetRoot = fileURLToPath(new URL('../web/assets/', import.meta.url));
 resources.set('/branding-editor.mjs',['branding-editor.mjs','text/javascript']);
 resources.set('/branding-spec.mjs',['branding-spec.mjs','text/javascript']);
+resources.set('/chart-studies.mjs',['chart-studies.mjs','text/javascript']);
 resources.set('/terminal-chart.mjs',['terminal-chart.mjs','text/javascript']);
 resources.set('/token-workspace-chart.mjs',['token-workspace-chart.mjs','text/javascript']);
 resources.set('/vendor-loader.mjs',['vendor-loader.mjs','text/javascript']);

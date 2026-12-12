@@ -1,11 +1,17 @@
+import { studyTools } from './chart-studies.mjs';
 import { ensureChartLibrary } from './vendor-loader.mjs';
 import {h,icon,usdRate} from './ui.mjs';
-import {axisLabel,priceText,pctText,tipPosition,INTERVALS,marketSeries,marketRange,tradeMarkers,spacedLabels} from './chart-format.mjs';
+import {axisLabel,priceText,pctText,tipPosition,INTERVALS,marketSeries,marketRange,chartPreferences,tradeMarkers,spacedLabels} from './chart-format.mjs';
 
 // Token page chart, the way trading terminals draw one: candles of executed trades with volume bars underneath,
 // 1s to 1D candles, price or market cap, live updates (the token page calls refresh() when a trade of this token
 // streams in) and markers on the candles where the creator or the reader traded.
-const preferences=new Map();
+const preferenceKey='elpida:native-chart:v1';
+let sessionSettings;
+function readSettings(){
+  try{return chartPreferences(JSON.parse(localStorage.getItem(preferenceKey)));}
+  catch{return chartPreferences(sessionSettings);}
+}
 const tone=(name,fallback)=>getComputedStyle(document.documentElement).getPropertyValue(name).trim()||fallback;
 const alpha=(color,a)=>{
   const c=String(color).trim();
@@ -25,10 +31,12 @@ function localTick(time,type){
 
 export function terminalChart(ctx,token,q){
   const network=token.network??ctx.currentChain();
-  const key=`${network}:${token.address}`;
-  const pref=preferences.get(key)??{basis:'cap',interval:900,mode:'candles',spacing:'active',marks:false,ma:false,log:false};
-  if(preferences.size>100)preferences.delete(preferences.keys().next().value);
-  preferences.set(key,pref);
+  const pref=readSettings();
+  function save(){
+    sessionSettings=chartPreferences(pref);
+    try{localStorage.setItem(preferenceKey,JSON.stringify(sessionSettings));}catch{ /* session only */ }
+  }
+  const studies=studyTools(pref,save);
 
   const stage=h('div.chart-stage');
   const plot=h('div.terminal-chart',{'aria-label':'Price chart of executed trades',role:'img'});
@@ -38,7 +46,7 @@ export function terminalChart(ctx,token,q){
   const toolbar=h('div.chart-toolbar'), tools=h('div.chart-strip');
   const status=h('p.chart-note',{role:'status'});
   stage.append(plot,legend,tip,overlay);
-  const panel=h('div.price-history',toolbar,stage,tools,h('div.chart-meta',status,h('p.chart-credit',h('a',{href:'https://www.tradingview.com/',target:'_blank',rel:'noopener noreferrer'},'Charts by TradingView'),' · Lightweight Charts™ · Copyright © 2026 TradingView, Inc.')));
+  const panel=h('div.price-history',toolbar,studies.root,stage,tools,h('div.chart-meta',status,h('p.chart-credit',h('a',{href:'https://www.tradingview.com/',target:'_blank',rel:'noopener noreferrer'},'Charts by TradingView'),' · Lightweight Charts™ · Copyright © 2026 TradingView, Inc.')));
 
   let chart,candles,line,average,volume,markers,rate,scale,revision=0,timer,lastSignature='',live=null;
   let current={bars:[],byTime:new Map()};
@@ -52,7 +60,7 @@ export function terminalChart(ctx,token,q){
   const me=()=>ctx.mode==='testnet'?ctx.wallet?.address:ctx.state?.wallet;
 
   function cleanup(){
-    chart?.remove();chart=candles=line=average=volume=markers=null;hideTip();
+    studies.detach();chart?.remove();chart=candles=line=average=volume=markers=null;hideTip();
   }
 
   const lifecycle=new MutationObserver(()=>{if(!panel.isConnected){cleanup();clearInterval(timer);lifecycle.disconnect();}});
@@ -62,7 +70,7 @@ export function terminalChart(ctx,token,q){
     const pick=event=>{
       const button=event.currentTarget;
       if(button.getAttribute('aria-pressed')==='true')return;
-      onPick(button.dataset.value);
+      onPick(button.dataset.value);save();
       for(const sibling of button.parentElement.children)sibling.setAttribute('aria-pressed',String(sibling===button));
     };
     return h('div.chart-seg',{role:'group','aria-label':label},items.map(([v,text])=>
@@ -77,7 +85,7 @@ export function terminalChart(ctx,token,q){
     const option=(key,text,title,action)=>h('button.chart-seg-btn',{
       type:'button',title,'aria-label':title,'aria-pressed':String(pref[key]),
       on:{click:e=>{
-        pref[key]=!pref[key];
+        pref[key]=!pref[key];save();
         e.currentTarget.setAttribute('aria-pressed',String(pref[key]));
         action();
       }}
@@ -91,7 +99,7 @@ export function terminalChart(ctx,token,q){
       h('div.chart-options-row',
         option('ma','MA 7','Moving average of seven active closes',styleSeries),
         option('marks','Trades','Show creator and own trades',()=>{labelGap=0;applyMarkers();}),
-        option('log','Log','Logarithmic scale',setScale),
+        option('log','Log','Logarithmic scale',()=>{setScale();styleSeries();}),
         h('button.chart-seg-btn',{type:'button',title:'Reset chart zoom',on:{click:reset}},'Reset')));
   }
   function setScale(){
@@ -112,6 +120,7 @@ export function terminalChart(ctx,token,q){
       pointMarkersRadius:useLine?2:1.5,priceLineVisible:useLine,lastValueVisible:useLine,crosshairMarkerVisible:useLine
     });
     average.applyOptions({visible:pref.ma});
+    studies.update(current,useLine?line:candles,scale*10**magnitude);
     markers?.detach();
     markers=window.LightweightCharts.createSeriesMarkers?.(useLine?line:candles,[]);
     labelGap=0;
@@ -172,11 +181,12 @@ export function terminalChart(ctx,token,q){
     setScale();
     // Re-space the labels as the reader zooms (bar spacing changes).
     chart.timeScale().subscribeVisibleLogicalRangeChange(()=>applyMarkers());
+    studies.attach(chart,lib);
     chart.subscribeCrosshairMove(move=>{
       lastCrosshair=move?{time:move.time??null,point:move.point?{x:Math.round(move.point.x),y:Math.round(move.point.y)}:null}:null;
       const bar=move?.time!==undefined?current.byTime.get(move.time):null;
       showLegend(bar??current.bars.at(-1));
-      if(!move?.point||!bar){hideTip();return;}
+      if(!move?.point||!bar||move.paneIndex>0){hideTip();return;}
       showTip(move.point,bar);
     });
     lifecycle.observe(document.body,{childList:true,subtree:true});
@@ -243,7 +253,7 @@ export function terminalChart(ctx,token,q){
     });
     const lineData=data(p=>({value:Number(p.close)*f}));
     const averageData=data(p=>averages.has(p.timestamp)?{value:averages.get(p.timestamp)*f}:{});
-    return {...view,priceData,volumeData,lineData,averageData,byTime:new Map(bars.map(b=>[b.timestamp,b]))};
+    return {...view,usdScale:scale,priceData,volumeData,lineData,averageData,byTime:new Map(bars.map(b=>[b.timestamp,b]))};
   }
   function empty(message,sub){
     overlay.replaceChildren(h('div.chart-empty',icon('chart-candlestick','icon-lg'),h('strong',message),sub?h('span',sub):null));
@@ -322,6 +332,7 @@ export function terminalChart(ctx,token,q){
   panel.screenshot=()=>chart?.takeScreenshot?.()??null;
   panel.debug=()=>({basis:pref.basis,interval:pref.interval,magnitude,bars:current.bars.length,series:chart?(2+Number(pref.ma)+Number(pref.mode==='candles'&&line.options().visible)):0,mode:pref.mode,spacing:pref.spacing,slots:current.slots?.length??0,crosshair:lastCrosshair,tip:!tip.hidden});
 
+  panel.addEventListener('keydown',e=>{if(e.key==='Escape')studies.cancel();});
   draw();overlay.hidden=true;load();
   // Only the chart that is actually on screen may keep polling (a replaced view must not keep fetching).
   timer=setInterval(()=>{
