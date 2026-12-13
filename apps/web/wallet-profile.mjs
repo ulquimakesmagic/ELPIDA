@@ -1,5 +1,5 @@
 import {chainFilter,dollars,portfolioGraph,holdingLine} from './wallet-portfolio.mjs';
-import {chainLabel} from './chain-ui.mjs';
+import {chainLabel,assetIcon} from './chain-ui.mjs';
 import {h,icon,copyButton,compact,pricing,usdRate,avatar,short} from './ui.mjs';
 import {alias,canonical,identicon,remember,walletHref} from './wallet-label.mjs';
 import {signProfile} from './wallet-identity.mjs';
@@ -19,13 +19,15 @@ export function walletProfile(ctx,source,route){
   const name=h('h1',alias(wallet)),counts=h('div.wallet-counts'),error=h('div.error-text',{role:'alert'});
   const viewer=()=>ctx.mode==='testnet'&&(ctx.wallet.net.kind==='solana')===sol?canonical(ctx.wallet.address):null;
   const explorer=net.explorer?net.explorer+'/address/'+wallet+(sol&&net.cluster&&net.cluster!=='mainnet'?'?cluster='+net.cluster:''):null;
-  const profileUrl=new URL(walletHref(network,wallet),globalThis.location?.href??'https://elpida.fun/').href;
+  const profileUrl=new URL(walletHref(network,wallet),globalThis.location?.href??'https://elpida.fun/');
+  // Crawlers ignore the hash. Give shared profiles a fresh preview key without copying private query parameters.
+  profileUrl.search=net.mainnet?'?v=20261213':'';
   const badge=h('small.profile-badge');
   const address=copyButton(wallet,short(wallet));
   address.title=wallet;
   header.append(identicon(wallet),h('div.wallet-title',badge,name,counts,
     h('div.wallet-links',address,explorer?h('a.hub-link',{href:explorer,target:'_blank',rel:'noopener noreferrer'},chainLabel(network,net.name),icon('arrow-up-right','icon-sm')):null,
-      copyButton(profileUrl,'Share profile'))),actions,error);
+      copyButton(profileUrl.href,'Share profile'))),actions,error);
   const connections=h('div.wallet-connections',{hidden:true});
   header.append(connections);
   let revision=0,lastViewer,disposed=false,listRequest=0,direction='';
@@ -53,6 +55,7 @@ export function walletProfile(ctx,source,route){
   function count(kind,text,n){
     return n?h('button',{on:{click:()=>showConnections(kind)}},h('b',n),' '+text):h('span',h('b','0'),' '+text);
   }
+  let xFailed=new URLSearchParams(globalThis.location?.hash?.split('?')[1]).get('x')==='failed';
   async function identity(){
     const who=viewer(),id=++revision;
     badge.textContent=who===wallet?'My profile':'Wallet profile';
@@ -65,13 +68,25 @@ export function walletProfile(ctx,source,route){
       name.textContent=profile.username?'@'+profile.username:alias(wallet);
       if(!profile.username)badge.textContent+=' · Generated name';
       counts.append(count('following','Following',profile.following),count('followers','Followers',profile.followers));
+      if(profile.xHandle)counts.append(h('span.wallet-x',
+        h('a.hub-link',{href:'https://x.com/'+profile.xHandle,target:'_blank',rel:'noopener noreferrer nofollow'},
+          '𝕏  @'+profile.xHandle,icon('arrow-up-right','icon-sm')),
+        h('small',profile.xVerified?'Confirmed via X':'Unverified link')));
+      if(xFailed){error.textContent='X sign-in failed or expired. Try again with the matching account.';xFailed=false;}
       async function submit(action,value){
         if(viewer()!==who)return identity();
         const controls=actions.querySelectorAll('button,input');
         for(const el of controls)el.disabled=true;
         error.textContent='Confirm the message in your wallet…';
         try{
-          await signProfile(ctx,action,value);
+          const result=await signProfile(ctx,action,value);
+          if(disposed||id!==revision||viewer()!==who)return;
+          if(action==='x'&&result.url){
+            const url=new URL(result.url);
+            if(url.origin!=='https://x.com'||url.pathname!=='/i/oauth2/authorize')throw Error('Invalid X sign-in link.');
+            location.assign(url.href);
+            return;
+          }
           if(!disposed&&id===revision)await identity();
         }catch(e){
           if(id===revision)error.textContent=e.message;
@@ -83,11 +98,24 @@ export function walletProfile(ctx,source,route){
         on:{click:()=>submit(profile.followed?'unfollow':'follow',wallet)}},profile.followed?'Unfollow':'Follow'));
       else{
         const input=h('input.input',{maxLength:18,placeholder:'username',required:true,pattern:'[A-Za-z][A-Za-z0-9_]{2,17}',value:profile.username});
+        const xInput=h('input.input',{maxLength:80,placeholder:'@handle',required:true,autocomplete:'off',
+          autocapitalize:'none',spellcheck:false,value:profile.xHandle??''});
+        const linkX=e=>{
+          e.preventDefault();
+          const value=xInput.value.trim().replace(/^(?:https?:\/\/)?(?:www\.)?(?:x|twitter)\.com\//i,'').replace(/^@/,'').replace(/\/$/,'').toLowerCase();
+          if(!/^[a-z0-9_]{1,15}$/.test(value)){error.textContent='Enter your @handle or X profile URL.';return;}
+          submit('x',value);
+        };
         actions.append(h('details',h('summary',profile.username?'Edit username':'Set username'),
           h('form',{on:{submit:e=>{e.preventDefault();submit('username',input.value.trim().toLowerCase());}}},
             h('label','Public username',input),h('small','3–18 letters, numbers or underscores. Start with a letter.'),
             h('button.btn.btn-primary',{type:'submit'},'Sign username'),
             profile.username?h('button.btn.btn-secondary',{type:'button',on:{click:()=>submit('username','')}},'Sign to remove'):null)));
+        actions.append(h('details',h('summary',profile.xHandle?'Manage X':'Link X'),
+          h('form',{on:{submit:linkX}},h('label','Public X profile',xInput),
+            h('small',profile.xEnabled?'Sign with your wallet, then confirm on X to publish the link.':'Your wallet signature publishes this link. X ownership is unverified.'),
+            h('button.btn.btn-primary',{type:'submit'},profile.xEnabled?'Sign and continue to X':'Sign to publish'),
+            profile.xHandle?h('button.btn.btn-secondary',{type:'button',on:{click:()=>submit('x','')}},'Sign to unlink X'):null)));
       }
     }catch(e){if(id===revision){error.textContent=e.message;actions.append(h('button.btn.btn-secondary',{on:{click:identity}},'Retry'));}}
   }
@@ -136,6 +164,29 @@ export function walletProfile(ctx,source,route){
     };
     entry.paint();nextPosition();
     return cell;
+  }
+  function nativeHoldings(chains){
+    const tiles=[],retry=[];
+    let total=0,partial=false;
+    for(const n of chains){
+      if(!n.nativeCurrency)continue;
+      const entry=cache.get('Native:'+n.key),asset=entry?.native;
+      const amount=asset?Number(asset.balance):null;
+      const value=amount===0?0:asset?.usd>0?amount*asset.usd:null;
+      if(entry?.failed)retry.push(n);
+      if(value==null||entry?.failed||entry?.pending)partial=true;
+      if(value!=null)total+=value;
+      const symbol=n.nativeCurrency.symbol;
+      tiles.push(h('div.native-tile',chainLabel(n.key,n.name),
+        h('strong',{title:asset?asset.balance+' '+symbol:''},assetIcon(symbol),
+          amount==null?(entry?.failed?'Unavailable':'Loading…'):amount.toLocaleString('en-US',{maximumSignificantDigits:8})+' '+symbol),
+        h('small',entry?.failed&&asset?'Last known balance':asset&&value==null?'Price unavailable':dollars(value))));
+    }
+    if(!tiles.length)return null;
+    return {partial,total,root:h('section.native-holdings',
+      h('div.native-head',h('h3','Native assets'),h('small',partial?'Partial estimate':'Estimated value'),h('b',partial&&!total?'—':dollars(total))),
+      h('div.native-grid',tiles),
+      retry.length?h('button.btn.btn-secondary',{on:{click:()=>load('native')}},'Retry native balances'):null)};
   }
   function draw(){
     const chains=selected(),keys=new Set(chains.map(n=>n.key));
@@ -194,17 +245,21 @@ export function walletProfile(ctx,source,route){
     if(delayed.length&&!pending)status.append(h('button.btn.btn-secondary',{on:{click:()=>load('partial')}},'Retry delayed chains'));
     const partial=pending||failed.length||incomplete.size;
     if(holdings){
-      const value=priced?dollars(total):!rows.length&&!partial?'$0.00':'—';
+      const native=nativeHoldings(chains);
+      const combined=total+(native?.total??0);
+      const incompleteTotal=partial||native?.partial||priced<rows.length;
+      const value=incompleteTotal&&!combined?'—':dollars(combined);
       content.append(h('div.profile-summary',
-        h('div',h('small',partial||priced<rows.length?'Estimated holdings · partial':'Estimated holdings'),h('strong.wallet-value',value)),
+        h('div',h('small',incompleteTotal?'Estimated holdings · partial':'Estimated holdings'),h('strong.wallet-value',value)),
         h('div',h('small','Elpida tokens'),h('strong',rows.length|| (partial?'—':'0'))),
         h('div',h('small','Launches'),h('strong',incomplete.size&&!byCreator.length?'—':byCreator.length))));
+      if(native)content.append(native.root);
       if(priced<rows.length)content.append(hint(priced+' of '+rows.length+' tokens priced. Unpriced tokens are excluded from the total.'));
       if(completeHistory&&!partial&&series.length&&priced===rows.length){
         // The latest point uses the same spot prices as the holdings table.
         const last=series.reduce((sum,s)=>sum+(s.points.at(-1)?.[1]??0)*s.rate,0);
         if(Number.isFinite(last))series.push({points:[[Math.floor(Date.now()/1000),total-last]],rate:1});
-        const chart=portfolioGraph(series,days,d=>{days=d;draw();content.querySelector('.profile-periods button[aria-pressed="true"]')?.focus({preventScroll:true});},content.querySelector('.wallet-value'));
+        const chart=portfolioGraph(series,days,d=>{days=d;draw();content.querySelector('.profile-periods button[aria-pressed="true"]')?.focus({preventScroll:true});},native?null:content.querySelector('.wallet-value'));
         if(chart)content.append(chart);
       }
       if(rows.length)content.append(h('div.profile-line.profile-columns',h('span','Token'),h('span','Balance'),h('span.profile-price','Price'),h('span','Value'),h('span','Unrealized P&L'),h('span','Share')));
@@ -238,14 +293,19 @@ export function walletProfile(ctx,source,route){
   const retryDelays=[6000,15000];
   async function readChain(section,network,attempt=0){
     const id=section+':'+network,existing=cache.get(id);
-    const visible=()=>!disposed&&tab===section&&(!scope||scope===network);
+    const visible=()=>!disposed&&tab===(section==='Native'?'Holdings':section)&&(!scope||scope===network);
     clearTimeout(existing?.timer);
     cache.set(id,{...existing,pending:true,timer:null});
     let entry;
     try{
       const result=await ctx.api('identity/'+section.toLowerCase(),{network,wallet});
-      if(!Array.isArray(result?.rows))throw Error('Missing index');
-      entry={rows:result.rows,history:result.history,partial:result.partial,at:Date.now()};
+      if(section==='Native'){
+        if(!result?.balance||!Number.isFinite(Number(result.balance)))throw Error('Missing native balance');
+        entry={native:result,at:Date.now()};
+      }else{
+        if(!Array.isArray(result?.rows))throw Error('Missing index');
+        entry={rows:result.rows,history:result.history,partial:result.partial,at:Date.now()};
+      }
     }catch{
       entry={...existing,pending:false,timer:null,failed:true,at:Date.now()};
     }
@@ -263,6 +323,12 @@ export function walletProfile(ctx,source,route){
   }
   function load(retry){
     if(history())for(const n of selected()){
+      if(tab==='Holdings'&&n.nativeCurrency){
+        const current=cache.get('Native:'+n.key);
+        const due=!current||Date.now()-current.at>=(current.failed?20000:60000);
+        if(!current?.pending&&(retry?retry==='native'&&current?.failed:due))readChain('Native',n.key);
+      }
+      if(retry==='native')continue;
       const existing=cache.get(tab+':'+n.key);
       if(existing?.pending)continue;
       if(retry){

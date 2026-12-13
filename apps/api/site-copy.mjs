@@ -1,30 +1,35 @@
-// The page wording that says which networks Elpida runs on (17 November 2026). index.html is written for the testnet
-// site; the mainnet site (ELPIDA_MODE=mainnet) serves the same file with these sentences replaced before any script
+// The site template has production social cards and testnet safety notices. Give each deployment mode its own
+// metadata. The mainnet site (ELPIDA_MODE=mainnet) replaces the network notices before any script
 // runs, so search engines, link previews and visitors without JavaScript never read "testnet" on the mainnet site.
 // app.mjs sets the same notes again once the page loads.
-import { SPLIT } from '../../packages/core/seo.mjs';
+import { MAINNET_OG_IMAGE_PATH, OG_IMAGE_PATH, SPLIT } from '../../packages/core/seo.mjs';
+
+// Match both the unversioned sitemap URL and fingerprinted Open Graph/Twitter tags.
+function mainnetPreview(html) {
+  return html.replace(/\/assets\/brand\/og-image(?:-mainnet)?\.png(?:\?v=[\w.-]+)?/g, MAINNET_OG_IMAGE_PATH);
+}
 
 /** V2.3, the only launchpad on every mainnet (23 November 2026): 50% traders / 30% creator / 20% Elpida. */
 export const MAINNET_SPLIT = '50% to a monthly USDC airdrop for traders, 30% to the creator and 20% to the Elpida treasury';
 
 /** index.html with the network wording for `mode`. `names`: the mainnet chain names, for example ['Base']. */
 export function siteHtml(html, { mode, names = [] } = {}) {
-  if (mode !== 'mainnet') return html;
-  const where = names.length ? names.join(', ') : 'mainnet';
+  if (mode !== 'mainnet') return html.replaceAll('Trade across chains on Elpida.', 'Live on public testnets.')
+    .replaceAll(MAINNET_OG_IMAGE_PATH, OG_IMAGE_PATH);
+  const where = names.length ? names.join(', ') : 'a supported';
   const swaps = [
     ['Elpida runs on a local simulation and public testnets.', `Elpida is live on ${where} mainnet.`],
+    ['Trade across chains on Elpida.', `Live on ${where} mainnet.`],
     ['Live on public testnets.', `Live on ${where} mainnet.`],
     ['Currently running on public testnets.', `Live on ${where} mainnet.`],
     ['Elpida currently runs on a local simulation and public testnets only. No mainnet launch is available.', `Elpida runs on ${where} mainnet with real funds.`],
     // The mainnet footer carries no notice (Malik, 20 Nov): it is on How it works (#how-network-note).
     ['<span id="footer-note">Prototype on test networks. Test tokens have no monetary value.</span>', '<span id="footer-note" hidden></span>'],
-    // The preview image: the testnet one carries a "Live on public testnets" pill (30 November 2026).
-    ['/assets/brand/og-image.png?v=mark-20261019', '/assets/brand/og-image-mainnet.png?v=20261130'],
     // Mainnet launches are V2 only: liquidity sits in a Uniswap v4 pool from launch and graduates in that same pool.
     ['When the curve sells out, its trading reserve and the remaining tokens open a DEX pool at the final curve price: Uniswap v3 on Base Sepolia and the local DEX simulation. Other EVM testnets use a locked test pool. Existing Solana tokens use PumpSwap. That liquidity is locked permanently.',
       'Every token trades in its own Uniswap v4 pool from the first block. At five times its starting market cap it graduates in that same pool: what the sale raised becomes permanent liquidity that nobody can withdraw.'],
   ];
-  return swaps.reduce((page, [from, to]) => page.split(from).join(to), html);
+  return swaps.reduce((page, [from, to]) => page.split(from).join(to), mainnetPreview(html));
 }
 
 /**
@@ -33,7 +38,7 @@ export function siteHtml(html, { mode, names = [] } = {}) {
  */
 export function seoText(text, { mode, names = [] } = {}) {
   if (mode !== 'mainnet') return text;
-  const where = names.length ? names.join(', ') : 'mainnet';
+  const where = names.length ? names.join(', ') : 'a supported';
   const swaps = [
     ['Elpida currently runs on public testnets: Base Sepolia, Ethereum Sepolia, BNB Chain Testnet, Robinhood Chain Testnet and Solana Devnet. Mainnet is not open to the public.', `Elpida runs on ${where} mainnet. More chains follow as each gets its own deployment and checks.`],
     ['No. Elpida is in testnet. Its contracts have not had an independent audit. Do not treat any testnet token as having value, and do not send funds you cannot afford to lose to any contract that has not been audited.', `Yes, on ${where} mainnet. The contracts are open source. The Docs page links to each chain explorer. Only trade what you can afford to lose.`],
@@ -64,5 +69,5 @@ export function seoText(text, { mode, names = [] } = {}) {
     ['Currently running on public testnets.', `Live on ${where} mainnet.`],
     ['It is in testnet; its contracts are not audited', 'It runs on mainnet with real funds'],
   ];
-  return swaps.reduce((out, [from, to]) => out.split(from).join(to), text);
+  return swaps.reduce((out, [from, to]) => out.split(from).join(to), mainnetPreview(text));
 }

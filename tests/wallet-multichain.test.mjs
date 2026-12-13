@@ -175,3 +175,26 @@ test('an expanded fee panel retries a failed read once and keeps manual recovery
   assert.match(panel.textContent,/5 ETH/);
   profile.dispose();
 });
+
+test('native ETH is counted per network and one failed RPC leaves token rows and other chains visible',async()=>{
+  base.nativeCurrency=rh.nativeCurrency={symbol:'ETH',decimals:18};
+  let profile;
+  try{
+    const view=setup((op,{network})=>{
+      if(op==='identity/native'){
+        if(network===rh.key)throw Error('offline');
+        return {symbol:'ETH',balance:'0.5',usd:3000};
+      }
+      return {rows:[{address:mint,balance:1}]};
+    });
+    profile=view.profile;
+    await settle();
+    assert.equal(view.history.querySelector('.wallet-value').textContent,'$1,512.00');
+    assert.match(view.history.textContent,/0.5 ETH/);
+    assert.match(view.history.textContent,/Retry native balances/);
+    assert.equal(view.history.querySelectorAll('.native-tile').length,2);
+    view.filter(base.key);
+    assert.equal(view.history.querySelector('.wallet-value').textContent,'$1,506.00');
+    assert.doesNotMatch(view.history.textContent,/Retry native balances/);
+  }finally{profile?.dispose();delete base.nativeCurrency;delete rh.nativeCurrency;}
+});

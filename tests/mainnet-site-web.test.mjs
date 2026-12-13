@@ -8,15 +8,19 @@ import { PAGES, renderPage, renderLlms } from '../packages/core/seo.mjs';
 
 const read = p => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 
-test('the mainnet site serves index.html without testnet wording; the testnet site is unchanged', () => {
+test('the mainnet site serves index.html without testnet wording; the testnet site preserves its own labels and image', () => {
   const html = read('apps/web/index.html');
-  assert.equal(siteHtml(html, { mode: 'testnet', names: [] }), html);
+  const testPage=siteHtml(html, { mode: 'testnet', names: [] });
+  assert.doesNotMatch(html, /Live on public testnets\./);
+  assert.equal(testPage.match(/Live on public testnets\./g)?.length,2);
+  assert.equal(testPage.match(/og-image\.png\?v=mark-20261019/g)?.length,2);
+  assert.doesNotMatch(testPage, /og-image-mainnet/);
   const page = siteHtml(html, { mode: 'mainnet', names: ['Base'] });
   assert.deepEqual([...page.matchAll(/.{0,40}test ?net.{0,40}/gi)].map(m => m[0]), [], 'no testnet wording left');
   assert.match(page, /<meta name="description" content="[^"]*Elpida is live on Base mainnet\."/);
   assert.ok((page.match(/Live on Base mainnet\./g) ?? []).length >= 2, 'Open Graph and Twitter previews');
   assert.match(page, /<span id="footer-note" hidden><\/span>/);
-  assert.equal((page.match(/\/assets\/brand\/og-image-mainnet\.png\?v=20261130"/g) ?? []).length, 2, 'Open Graph and Twitter images');
+  assert.equal((page.match(/\/assets\/brand\/og-image-mainnet\.png\?v=20261213"/g) ?? []).length, 2, 'Open Graph and Twitter images');
   assert.doesNotMatch(page, /og-image\.png/);
   assert.ok(existsSync(new URL('../apps/web/assets/brand/og-image-mainnet.png', import.meta.url)));
   assert.match(page, /graduates in that same pool/);
@@ -109,4 +113,14 @@ test('the review step and the wallet prompt show the V2.3 split and no test-laun
   assert.match(flow, /threeWay\(\) \? 'three-way' : 'five-way'/);
   assert.match(v2, /w\.net\.mainnet \? `Confirm the launch on \$\{w\.net\.name\}/);
   assert.doesNotMatch(app, /'mainnet beta' : 'testnet'/);
+});
+
+test('all mainnet preview surfaces replace versioned and legacy testnet images',()=>{
+  const og='/assets/brand/og-image-mainnet.png?v=20261213';
+  for(const path of ['/assets/brand/og-image.png','/assets/brand/og-image.png?v=other-123','/assets/brand/og-image-mainnet.png?v=old']){
+    for(const render of [siteHtml,seoText]){
+      assert.equal(render(path,{mode:'mainnet'}),og);
+      assert.equal(render(path,{mode:'testnet'}),path);
+    }
+  }
 });

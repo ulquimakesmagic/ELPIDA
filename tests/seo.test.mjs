@@ -93,6 +93,7 @@ test('token page: escapes user content, is noindex on testnets, canonical and ab
 });
 
 test('token page: a mainnet token is indexable; metadata stays bounded and plain', () => {
+  assert.match(renderTokenPage({token:sample,network:'base-mainnet',networkName:'Base',origin:'https://elpida.fun',testnet:false}),/og-image-mainnet\.png\?v=20261213/);
   assert.match(renderTokenPage({ token: sample, network: 'solana-mainnet', networkName: 'Solana', origin: 'https://elpida.fun', testnet: false }), /index, follow/);
   assert.ok(cleanText('x'.repeat(500), 50).length <= 50);
   assert.equal(cleanText('a‮b\n\tc', 20), 'a b c');

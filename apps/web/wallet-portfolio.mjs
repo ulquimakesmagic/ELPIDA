@@ -72,7 +72,7 @@ export function portfolioSeries(assets,days,now){
 export function portfolioGraph(series,days,onChange,balance){
   const points=portfolioSeries(series,days,Math.floor(Date.now()/1000));
   if(points.length<2)return null;
-  const chart=performanceChart({points,label:'Estimated holdings',external:balance,format:dollars,
+  const chart=performanceChart({points,label:'Elpida token history',external:balance,format:dollars,
     controls:periods(days,onChange),note:'Trade prices · current USD rates · includes transfers'});
   chart.classList.add('profile-graph');
   return chart;

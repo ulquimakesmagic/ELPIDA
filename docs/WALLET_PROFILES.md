@@ -35,3 +35,11 @@
 ## Scope
 
 Names are public labels. They never select a payment recipient or prove a person's identity. The same address shares a name across networks. Agreements are keyed by wallet, site origin and document digest. Each proof includes the signing network, action, server time, exact signed message and signature. The policies table retains the corresponding document text. Verification supports EVM personal message signatures from externally owned accounts and Solana Ed25519 message signatures. Contract wallet validation is not included. The connection gate applies to Elpida's browser interface. This release makes no changes to contracts or on-chain permissions.
+
+## Native assets and X links
+
+- Holdings adds the current native balance on each selected chain to the estimated total. ETH on Base and ETH on Ethereum are separate balances. The chart covers Elpida token history only. Native assets have no inferred trades, cost basis or historical prices.
+- Native reads use validated EVM providers or the confirmed Solana connection. A missing balance or a missing fresh USD rate makes the estimate partial. Check Retry native balances after interrupting a staging RPC.
+- Link X and Manage X require the owner's wallet signature. The current public handle changes only after signature verification and, when configured, a matching X login. Removing a link hides it from the profile. The private signed action remains in the agreement database.
+- The existing X OAuth client uses ELPIDA_X_CLIENT_ID and ELPIDA_X_REDIRECT_URI with the registered /api/rewards/x/callback endpoint. Confidential clients also use ELPIDA_X_CLIENT_SECRET. The profile flow has separate state and a short-lived browser cookie. It requests read access and saves the confirmed X account ID and handle without storing access tokens. Without OAuth, the public link is marked unverified. Profile links grant no payout rights.
+- On staging, test cancellation, a mismatched handle, a successful login and signed removal. Check that a different visitor sees the current link and cannot edit it. Check the homepage, a guide, a token fallback and a newly copied profile URL for the correct deployment's social preview.
