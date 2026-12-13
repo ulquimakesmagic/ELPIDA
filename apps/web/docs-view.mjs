@@ -152,6 +152,7 @@ export function renderDocs(ctx, section) {
       h('div.dc-options', tile('Native coin', mainnet ? 'Buyers pay with the network’s coin: ETH or BNB.' : 'Buyers pay with the network’s coin, such as ETH or SOL.'),
         tile('USDC', mainnet ? 'A dollar pair: USDC, or USDG on Robinhood Chain.' : 'A dollar-priced pair on networks where USDC is enabled.'),
         tile('Tokenized stocks', mainnet ? 'Approved stocks, each priced by a Chainlink feed: Coinbase-issued stocks on Base, Ondo stocks on BNB Chain and Ethereum, Robinhood stock tokens on Robinhood Chain.' : 'Test assets on public testnets only. Unavailable on Solana.')),
+      mainnet ? h('a', { href: '#/swap' }, 'Browse tokenized stocks on your selected network →') : null,
       mainnet ? note('warn', 'triangle-alert', 'Tokenized stocks are issued by third parties; Elpida is not affiliated with any issuer. An issuer can pause or block its token. Stock pairs are not available to US persons (', h('a', { href: '#/terms' }, 'Terms'), ').') : null),
     card(3, SECTIONS[3],
       h('p', `The creator picks the start: ${usd(V2.startFdvUsdE6)} market cap, with the price following one fixed curve to ${usd(V2.graduationFdvUsdE6)}, where it graduates (${V2.graduationFdvUsdE6 / V2.startFdvUsdE6}×); or, on networks that offer it, a $3K start that graduates at $30K (10×). The choice is fixed at launch.${mainnet ? '' : ' On test networks the sizes are scaled down with the same shape.'}`),

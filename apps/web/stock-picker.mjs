@@ -14,10 +14,43 @@ export function loadStockCatalog() {
 }
 export const stockCatalog = () => catalog;
 
+const companyLabel = (a, id) => {
+  const name = id.company ?? a.name;
+  return id.issuer && !name?.includes('(' + id.issuer + ')') ? [name, id.issuer].filter(Boolean).join(' · ') : name;
+};
 const rowText = (a, id) => [
   h('span.stock-option-head', h('strong', a.symbol), h('span.chip.chip-xs', id.type), a.test ? h('span.chip.chip-xs.chip-test', 'Test') : null),
-  h('span.stock-option-company', id.company ?? a.name),
+  h('span.stock-option-company', companyLabel(a, id)),
 ];
+
+/** Only the network's verified pair list. Additional swap-only assets stay in the regular pickers. */
+export function stockDirectory(tokens, networkName, onPick) {
+  const items = tokens.filter(a => a.kind === 'xstock' && a.launchPair).map(asset => ({
+    ...stockIdentity(asset.symbol, { name: asset.name, address: asset.address, catalog }), asset,
+  }));
+  if (!items.length) return null;
+  const list = h('div.swap-stock-list');
+  const search = h('input.input', { type: 'search', placeholder: 'Search ticker or company', 'aria-label': 'Search tokenized stocks' });
+  const directory = h('details.swap-stocks.tk-card',
+    h('summary', 'Tokenized stocks · ' + items.length),
+    h('p.hint', 'Listed for pairing on ' + networkName + '. Swap routes depend on liquidity.'),
+    search, list);
+  function paint() {
+    const matches = searchStocks(items, search.value);
+    list.replaceChildren(...matches.map(({ asset, ...id }) => {
+      const action = (label, side) => h('button.btn.btn-secondary.btn-sm', {
+        type: 'button', 'aria-label': label + ' ' + asset.symbol,
+        on: { click: () => { directory.open = false; onPick(asset, side); } },
+      }, label);
+      return h('div.swap-stock-row', assetIcon(asset.symbol, true, { size: 'md', name: asset.name, address: asset.address, catalog }),
+        h('div.stock-option-text', { title: asset.address }, ...rowText(asset, id)), action('Buy', 'receive'), action('Sell', 'pay'));
+    }));
+    if (!matches.length) list.append(h('p.hint', { role: 'status' }, 'No matching stock on ' + networkName + '.'));
+  }
+  search.addEventListener('input', paint);
+  directory.addEventListener('toggle', () => { if (directory.open) paint(); });
+  return directory;
+}
 
 /**
  * `assets`: the approved stock quotes ({ id, symbol, name, test, stock }); `selectedId`; `onSelect(asset)`.
@@ -55,8 +88,9 @@ export function stockPicker({ assets, selectedId, onSelect, label = 'Tokenized s
     [...list.children].forEach((li, i) => li.toggleAttribute('data-active', i === active));
     const li = list.children[active]; if (li) { search.setAttribute('aria-activedescendant', li.id); li.scrollIntoView?.({ block: 'nearest' }); }
   };
-  const open = () => { panel.hidden = false; trigger.setAttribute('aria-expanded', 'true'); search.value = ''; shown = items; active = Math.max(0, items.indexOf(selected)); paint(); search.focus(); };
-  const close = () => { panel.hidden = true; trigger.setAttribute('aria-expanded', 'false'); };
+  const outside = e => { if (!root.isConnected || !root.contains(e.target)) close(); };
+  const open = () => { document.addEventListener('click', outside); panel.hidden = false; trigger.setAttribute('aria-expanded', 'true'); search.value = ''; shown = items; active = Math.max(0, items.indexOf(selected)); paint(); search.focus(); };
+  const close = () => { document.removeEventListener('click', outside); panel.hidden = true; trigger.setAttribute('aria-expanded', 'false'); };
   trigger.addEventListener('click', () => panel.hidden ? open() : close());
   search.addEventListener('input', () => { shown = searchStocks(items, search.value); active = 0; paint(); });
   search.addEventListener('keydown', e => {
@@ -64,6 +98,5 @@ export function stockPicker({ assets, selectedId, onSelect, label = 'Tokenized s
     else if (e.key === 'Enter') { e.preventDefault(); if (shown[active]) choose(shown[active]); }
     else if (e.key === 'Escape') { e.preventDefault(); close(); trigger.focus(); }
   });
-  document.addEventListener('click', e => { if (!root.isConnected) return; if (!root.contains(e.target)) close(); });
   return root;
 }

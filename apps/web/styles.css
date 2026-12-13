@@ -819,6 +819,18 @@ dialog{max-height:calc(100dvh - 32px);overflow-y:auto;overscroll-behavior:contai
 
 /* Swap page (20 Nov 2026): one card, the same boxes as the token page's swap panel. */
 .swap-page { max-width: 520px; margin: 0 auto; display: grid; gap: 16px; }
+.swap-stocks { margin-bottom:16px; min-width:0; padding:0 16px; }
+.swap-stocks summary { cursor:pointer; padding:14px 0; color:var(--accent-text); font-weight:600; }
+.swap-stocks .hint { margin:0 0 10px; }
+.swap-stock-list { max-height:min(45vh,380px); overflow:auto; overscroll-behavior:contain; margin-block:10px; }
+.swap-stock-row { display:grid; align-items:center; grid-template-columns:auto minmax(0,1fr) auto auto; gap:8px; padding:8px 0; border-top:1px solid var(--line); }
+.swap-stock-row button { min-height:44px; padding-inline:10px; }
+.swap-stock-row .stock-option-company { white-space:normal; overflow-wrap:anywhere; }
+@media(max-width:420px) {
+  .swap-stock-row { grid-template-columns:1fr 1fr; }
+  .swap-stock-row .stock-option-text { grid-column:1/-1; padding-left:40px; grid-row:1; }
+  .swap-stock-row .stock-tile { grid-column:1; grid-row:1; }
+}
 .swap-mode { display: flex; flex-wrap: wrap; gap: 8px; }
 .swap-mode a[aria-current="page"] { color: var(--accent-text); border-color: var(--accent-line); background: var(--accent-tint); }
 .bridge-links { display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: 13px; }

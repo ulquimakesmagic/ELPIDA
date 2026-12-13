@@ -94,7 +94,7 @@ export function pulse(ctx,source) {
 
 export function feeCards(ctx,route) {
   const feePanels = new Map();
-  function fees(t) {
+  function fees(t,expanded=false) {
     const id=keyOf(t);
     if (feePanels.has(id)) return feePanels.get(id);
     const result=h('p.hint');
@@ -103,11 +103,12 @@ export function feeCards(ctx,route) {
       if (!detail.open) return;
       result.textContent='Reading the fee ledger…';
       try {
-        const r=await ctx.api('creator-fees?'+new URLSearchParams({network:route.chain,token:t.address}));
+        const r=await ctx.api('creator-fees?'+new URLSearchParams({network:t.network??route.chain,token:t.address}));
         result.textContent=r.status==='ready' && r.assets?.length ?
           r.assets.map(a=>a.amount+' '+a.symbol).join(' + ')+' · earned by all recipients, including payouts' : 'Fee history unavailable.';
       } catch {result.textContent='Fee history unavailable.';}
     };
+    if(expanded)detail.open=true;
     feePanels.set(id,detail);
     return detail;
   }

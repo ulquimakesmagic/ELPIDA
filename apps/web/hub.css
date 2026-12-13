@@ -137,7 +137,16 @@ body:has(.hub-expanded) { overflow: hidden; }
 .wallet-counts b { color: var(--ink); }
 .wallet-actions form { display: grid; gap: 10px; max-width: 270px; margin-top: 10px; }
 .wallet-actions summary, .wallet-identity summary { padding-block: 12px; cursor: pointer; font-weight: 600; color: var(--accent-text); }
-.wallet-tabs { margin-block: 18px; gap: 5px; }
+.wallet-toolbar { display:flex; gap:12px; align-items:center; justify-content:space-between; flex-wrap:wrap; margin-block:18px; }
+.wallet-toolbar select { width:auto; max-width:100%; min-height:44px; }
+.wallet-tabs { gap: 5px; }
+.wallet-asset { display:grid; gap:3px; }
+.wallet-asset small { color:var(--muted); }
+.wallet-row-link > * { min-width:0; overflow-wrap:anywhere; }
+.wallet-history [role="status"] .hint { margin-block:8px; }
+@media(max-width:600px) {
+  .wallet-toolbar select,.wallet-toolbar .wallet-tabs { width:100%; }
+}
 .wallet-tabs button { border: 1px solid transparent; background: none; padding: 10px 14px; min-height: 44px; border-radius: var(--r-chip); font-weight: 600; color: var(--muted); }
 .wallet-tabs button:hover { background: var(--hover); }
 .wallet-tabs button[aria-pressed="true"] { color: var(--accent-text); border-color: var(--glass-edge-hi); background: var(--accent-tint); }
