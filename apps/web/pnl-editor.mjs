@@ -37,11 +37,11 @@ export function openStudio(input){
     commit();if(model.background.asset)auto();
   },'Aspect ratio');
   const preview=options({desktop:'Desktop',mobile:'Mobile'},'desktop',v=>{stage.dataset.preview=v;paint();},'Preview size');
-  const quality=options({1600:'1600 px',2400:'2400 px',3840:'3840 px'},2400,()=>{},'Export long edge');
+  const quality=options({1600:'1600 px',2400:'2400 px',3840:'4K · 3840 px'},3840,()=>{},'Export long edge');
   const nameToggle=h('input',{type:'checkbox',on:{change:()=>visibility(['identity'],nameToggle.checked)}});
   const amountToggle=h('input',{type:'checkbox',on:{change:()=>visibility(privateAmounts,amountToggle.checked)}});
   const notice=h('p.pn-note',data.known?'Total return includes realized and open P&L, divided by all indexed buys. Gas excluded.':
-    'Cost basis unavailable. P&L fields show a dash. You can still share the position.');
+    (input.position?.reason||'No matching trade history for this balance.')+(Number(input.balance??input.position?.balance)>0?' Enter your average cost to estimate open P&L.':''));
   function visibility(ids,show){
     for(const l of model.layers)if(ids.includes(l.id))l.show=show;
     commit();
@@ -62,9 +62,21 @@ export function openStudio(input){
       report('Preview link copied. Some apps truncate long links. Use the PNG there.');
     })));
   const reset=()=>{model=preset(model.index,model.ratio,data);selected='';tab='Design';commit();};
+  const manual=h('input',{type:'number',step:'any',min:0,placeholder:'Average cost per token','aria-label':'Average cost per token'});
+  const basis=!data.known&&Number(input.balance??input.position?.balance)>0?
+    group(manual,btn('Apply '+(token.quoteSymbol||network.nativeSymbol||'quote')+' cost',()=>{
+      const cost=manual.valueAsNumber;
+      if(!(cost>0&&Number.isFinite(cost)))return report('Enter a positive average cost in the trading pair currency.');
+      const next=bindPosition({...input,href,identity:data.values.identity,manualCost:cost});
+      if(!next.known)return report('A current token price is required.');
+      Object.assign(data,next);
+      for(const l of model.layers)if(l.id==='entry'||l.id==='percent')l.show=true;
+      notice.textContent='Estimated open P&L from your average cost. Excludes sales and gas. Only used for this card.';
+      commit();
+    })):null;
   dialog.append(h('header.pn-top',h('h2',h('span.pn-mark','✦'),' PnL Studio'),group(undo,redo,btn('Reset',reset),btn('Close',()=>dialog.close()))),
     h('div.pn-body',h('div.pn-left',group(ratio,preview,btn('Preview',()=>{selected='';paint();})),stage,
-    group(h('label',nameToggle,' Show name'),h('label',amountToggle,' Show amounts')),notice,exports,status),
+    group(h('label',nameToggle,' Show name'),h('label',amountToggle,' Show amounts')),notice,basis,exports,status),
     h('aside.pn-inspector',tabs,panel)));
   document.body.append(dialog);dialog.showModal();
   const dismiss=()=>dialog.close();

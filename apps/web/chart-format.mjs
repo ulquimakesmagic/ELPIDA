@@ -70,7 +70,7 @@ export function tipFields(bar, volume, unit) {
 }
 
 /** Candle sizes the chart offers, in seconds, with their toolbar labels. */
-export const INTERVALS = [[1, '1s'], [15, '15s'], [60, '1m'], [300, '5m'], [900, '15m'], [3600, '1h'], [14400, '4h'], [86400, '1D']];
+export const INTERVALS = [[1, '1s'], [15, '15s'], [60, '1m'], [300, '5m'], [900, '15m'], [1800, '30m'], [3600, '1h'], [14400, '4h'], [86400, '1D']];
 
 /**
  * Buckets without trades are filled with a flat candle at the previous close and no volume, the way trading terminals
@@ -167,7 +167,7 @@ export function marketRange(count,width) {
 export function chartPreferences(input) {
   const pick=(key,choices)=>choices.includes(input?.[key])?input[key]:choices[0];
   return {
-    basis:pick('basis',['cap','price']),mode:pick('mode',['candles','line']),
+    basis:pick('basis',['price','cap']),mode:pick('mode',['area','candles','line','ohlc','bars','heikin']),
     interval:INTERVALS.some(([s])=>s===input?.interval)?input.interval:900,
     spacing:pick('spacing',['active','time']), oscillator:pick('oscillator',['off','rsi','macd']),
     marks:input?.marks===true,ma:input?.ma===true,log:input?.log===true,bands:input?.bands===true
@@ -175,7 +175,7 @@ export function chartPreferences(input) {
 }
 
 // Seed each EMA with a simple average. Nulls denote the warm-up period.
-function ema(values,period) {
+export function ema(values,period) {
   let count=0,total=0,previous=null;
   return values.map(value=>{
     if(value==null)return null;
@@ -189,24 +189,24 @@ function ema(values,period) {
 }
 
 // All windows use traded closes, independent of idle spacing and USD display units.
-export function chartStudies(bars) {
+export function chartStudies(bars,{fastPeriod=12,slowPeriod=26,signalPeriod=9,rsiPeriod=14,bandPeriod=20,deviations=2}={}) {
   const values=bars.map(b=>Number(b.close));
-  const fast=ema(values,12), slow=ema(values,26);
+  const fast=ema(values,fastPeriod), slow=ema(values,slowPeriod);
   const macd=slow.map((v,i)=>v==null?null:fast[i]-v);
-  const signal=ema(macd,9);
+  const signal=ema(macd,signalPeriod);
   let gain=0,loss=0;
   return values.map((value,i)=>{
     if(i>0){
       const delta=value-values[i-1];
-      gain=(i<=14?gain:gain*13/14)+Math.max(0,delta)/14;
-      loss=(i<=14?loss:loss*13/14)+Math.max(0,-delta)/14;
+      gain=(i<=rsiPeriod?gain:gain*(rsiPeriod-1)/rsiPeriod)+Math.max(0,delta)/rsiPeriod;
+      loss=(i<=rsiPeriod?loss:loss*(rsiPeriod-1)/rsiPeriod)+Math.max(0,-delta)/rsiPeriod;
     }
-    const rsi=i<14?null:gain+loss===0?50:100*gain/(gain+loss);
+    const rsi=i<rsiPeriod?null:gain+loss===0?50:100*gain/(gain+loss);
     let middle=null,upper=null,lower=null;
-    if(i>=19){
-      const window=values.slice(i-19,i+1);
-      middle=window.reduce((sum,x)=>sum+x,0)/20;
-      const spread=2*Math.sqrt(window.reduce((sum,x)=>sum+(x-middle)**2,0)/20);
+    if(i>=bandPeriod-1){
+      const window=values.slice(i+1-bandPeriod,i+1);
+      middle=window.reduce((sum,x)=>sum+x,0)/bandPeriod;
+      const spread=deviations*Math.sqrt(window.reduce((sum,x)=>sum+(x-middle)**2,0)/bandPeriod);
       upper=middle+spread; lower=middle-spread;
     }
     return {time:bars[i].timestamp,rsi,middle,upper,lower,macd:macd[i],signal:signal[i],

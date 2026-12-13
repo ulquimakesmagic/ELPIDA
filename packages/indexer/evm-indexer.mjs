@@ -25,7 +25,7 @@ export function ratio(numerator, denominator, digits = 24) {
 
 /** Durable Elpida EVM indexer. Protocol adapters currently cover curves and custom test pools only. */
 /** Candle sizes in seconds: 1s, 15s, 1m, 5m, 15m, 1h, 4h, 1D. */
-export const CANDLE_INTERVALS=[1,15,60,300,900,3600,14400,86400];
+export const CANDLE_INTERVALS=[1,15,60,300,900,1800,3600,14400,86400,604800,2592000];
 // Early-partner tiers (docs/DESIGN_PARTNER_TIERS.md): read with minimal ABIs so curves and splitters that predate them
 // simply report no tier.
 const PARTNER_ABI=['function buybackBps() view returns(uint256)','function buybackBurned() view returns(uint256)'];
@@ -437,20 +437,20 @@ export class EvmIndexer {
     return [...balances].filter(([,n])=>n>0n).map(([address,n])=>({address,balance:formatUnits(n,18)}));
   }
 
-  candles(address,interval=60,limit=100) {return this.cached(`candles:${String(address).toLowerCase()}:${interval}:${limit}`,()=>this.computeCandles(address,interval,limit));}
-  computeCandles(address,interval=60,limit=100) {
+  candles(address,interval=60,limit=100,until,since) {if(until||since)return this.computeCandles(address,interval,limit,until,since);return this.cached(`candles:${String(address).toLowerCase()}:${interval}:${limit}`,()=>this.computeCandles(address,interval,limit));}
+  computeCandles(address,interval=60,limit=100,until,since) {
     if(!CANDLE_INTERVALS.includes(interval))throw new Error('Unsupported candle interval.');
     const span=Math.max(1,Math.min(500,limit))*interval;
     // The answer is the last `limit` buckets, so history older than that cannot change it.
     const latest=this.db.prepare('SELECT MAX(timestamp) t FROM trades WHERE address=?').get(address.toLowerCase())?.t;
     if(latest==null)return [];
-    const rows=this.db.prepare('SELECT data FROM trades WHERE address=? AND timestamp>=? ORDER BY height,idx').all(address.toLowerCase(),latest-span*2),buckets=new Map();
+    const rows=this.db.prepare('SELECT data FROM trades WHERE address=? AND timestamp BETWEEN ? AND ? ORDER BY height,idx').iterate(address.toLowerCase(),Math.max(since??0,(until??latest)-span*2),until??latest),buckets=new Map();
     const compare=(a,b)=>{const scale=s=>BigInt(s.split('.')[0]+(s.split('.')[1]??'').padEnd(24,'0'));return scale(a)<scale(b);};
     for(const row of rows){const t=decode(row.data),time=Math.floor(t.timestamp/interval)*interval,p=t.priceQuote;if(p===null)continue;
-      let c=buckets.get(time);if(!c){c={timestamp:time,open:p,high:p,low:p,close:p,quoteVolumeRaw:0n,tokenVolumeRaw:0n,trades:0,priceBasis:t.priceBasis};buckets.set(time,c);}
-      if(compare(c.high,p))c.high=p;if(compare(p,c.low))c.low=p;c.close=p;c.quoteVolumeRaw+=BigInt(t.quoteRaw);c.tokenVolumeRaw+=BigInt(t.tokenRaw);c.trades++;
+      let c=buckets.get(time);if(!c){c={timestamp:time,open:p,high:p,low:p,close:p,quoteVolumeRaw:0n,buyQuoteRaw:0n,sellQuoteRaw:0n,tokenVolumeRaw:0n,trades:0,priceBasis:t.priceBasis};buckets.set(time,c);}
+      if(compare(c.high,p))c.high=p;if(compare(p,c.low))c.low=p;c.close=p;c.quoteVolumeRaw+=BigInt(t.quoteRaw);if(t.side==='buy'||t.side==='sell')c[t.side+'QuoteRaw']+=BigInt(t.quoteRaw);c.tokenVolumeRaw+=BigInt(t.tokenRaw);c.trades++;
     }
-    return [...buckets.values()].slice(-Math.max(1,Math.min(500,limit))).map(c=>({...c,quoteVolumeRaw:c.quoteVolumeRaw.toString(),tokenVolumeRaw:c.tokenVolumeRaw.toString()}));
+    return [...buckets.values()].slice(-Math.max(1,Math.min(500,limit))).map(c=>({...c,buyQuoteRaw:String(c.buyQuoteRaw),sellQuoteRaw:String(c.sellQuoteRaw),quoteVolumeRaw:c.quoteVolumeRaw.toString(),tokenVolumeRaw:c.tokenVolumeRaw.toString()}));
   }
   status(){const tip=this.tip();return {chainId:this.chainId,factory:this.factory,indexedBlock:tip?.height??null,headBlock:this.head??null,lag:tip && this.head!==undefined?this.head-tip.height:null,confirmations:this.confirmations,finality:this.confirmations?'confirmation depth':'local provisional',error:this.lastError,backend:'SQLite WAL',adapters:['Elpida curve',this.contracts.dexPool?'Uniswap v3':'Elpida custom test pool'],tokens:this.db.prepare('SELECT COUNT(*) n FROM tokens').get().n};}
   async close(){await this.queue;this.db.close();}

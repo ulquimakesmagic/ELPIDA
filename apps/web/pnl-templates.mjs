@@ -26,17 +26,15 @@ export function preset(index,ratio,data){
   add('avatar',x,.07,lw,lh,0,{...imageSettings(),asset:null});
   add('title',x+lw+.021,.07,.49,lh*.58,48);
   add('ticker',x+lw+.021,.07+lh*.58,.45,lh*.42,27);
-  add('identity',x,tall?.215:.226,.53,.053,26);
-  const headline=data.values.percent==='—'?'price':'percent';
-  const heroY=tall?.29:.30;
-  add('percent',x,heroY,tall?.87:.665,tall?.14:.19,135,{show:headline==='percent',accent:true});
-  add('total',x,tall?.445:.51,.45,.105,52,{accent:true});
+  add('identity',x,tall?.2:.219,.72,tall?.064:.07,44,{accent:true});
+  const headline='percent';
+  const heroY=tall?.28:.302;
+  add('percent',x,heroY,tall?.89:.765,tall?.15:.19,148,{accent:true});
+  add('total',x,tall?.433:.49,.78,tall?.117:.143,86,{accent:true});
   const fields=['entry','price','realized','unrealized','received','balance','value'];
   fields.forEach((id,i)=>{
-    if(id===headline){add(id,x,heroY,tall?.88:.65,tall?.14:.19,117,{accent:true});return;}
-    const slot=headline==='price'?(i>1?i-1:i):i;
-    add(id,x+(slot%(tall?2:4))*(tall?.46:.227),(tall?.565:.65)+Math.floor(slot/(tall?2:4))*(tall?.085:.119),
-      tall?.42:.208,tall?.077:.107,33,{show:id==='price'||(id==='entry'&&data.values.entry!=='—')});
+    add(id,x+(i%(tall?2:4))*(tall?.46:.227),(tall?.565:.65)+Math.floor(i/(tall?2:4))*(tall?.085:.119),
+      tall?.42:.208,tall?.077:.107,31,{show:id==='price'||(id==='entry'&&data.values.entry!=='—')});
   });
   add('qr',.823,.07,.12,.12*a,0);
   if(art==='poster'||art==='sun'){

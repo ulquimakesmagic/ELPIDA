@@ -5,6 +5,30 @@ const units=v=>parseUnits(typeof v==='number'&&/e|\.\d{19}/i.test(String(v))?v.t
 // event names the trader and recipient): the swap's sender is the factory or router, never the wallet, and that is expected.
 // Before 15 Nov every V2 and Model 11 trade failed the sender check, so every position showed 'Unknown cost basis'.
 const ATTRIBUTED=new Set(['launch first buy (factory buyer)','Elpida router']);
+// Match external router fills only when this wallet's signed raw token movement
+// in the same transaction independently corroborates the recorded side and size.
+export function reconcileFills(trades,events,owner){
+ const moves=new Map(),fills=new Map(),wallet=owner.toLowerCase();
+ for(const {tx,data} of events){
+   const {args:[from,to,amount]}=JSON.parse(data),id=tx.toLowerCase();
+   const direction=Number(to.toLowerCase()===wallet)-Number(from.toLowerCase()===wallet);
+   if(!direction||!BigInt(amount))continue;
+   moves.set(id,(moves.get(id)??0n)+BigInt(direction)*BigInt(amount));
+ }
+ for(const t of trades){
+   const id=t.hash.toLowerCase(),row=fills.get(id)??{net:0n,count:0};
+   row.net+=(t.side==='buy'?1n:-1n)*units(t.tokenAmount);row.count++;fills.set(id,row);
+ }
+ const untrackedTransfers=[...moves].some(([id,delta])=>!fills.has(id)||fills.get(id).net!==delta);
+ return {untrackedTransfers,trades:trades.map(t=>{
+   const id=t.hash.toLowerCase(),row=fills.get(id);
+   if(row.count===1&&row.net===moves.get(id)&&t.account?.toLowerCase()===wallet&&
+     ['transaction sender; trade went through another router','router settlement matched to token transfer'].includes(t.accountBasis)){
+     return {...t,accountBasis:null};
+   }
+   return t;
+ })};
+}
 export function positionSummary({trades,balance,price,supply,untrackedTransfers=false}){
  let held=0n,cost=0n,realized=0n,received=0n,invested=0n,unknown=untrackedTransfers;
  for(const t of trades){const n=units(t.tokenAmount),q=units(t.quoteAmount);if(n<=0n||q<0n||t.accountBasis&&!ATTRIBUTED.has(t.accountBasis)&&String(t.sender).toLowerCase()!==String(t.account).toLowerCase()){unknown=true;continue;}

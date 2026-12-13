@@ -2,6 +2,8 @@ import { h, icon } from './ui.mjs';
 import { terminalChart } from './terminal-chart.mjs';
 
 const localChartPreference = new Set();
+const sourceKey='elpida:chart-provider';
+function provider(value){try{if(value)localStorage.setItem(sourceKey,value);return localStorage.getItem(sourceKey);}catch{return null;}}
 
 export function workspaceChart(ctx, token, quote, network, priceSource) {
   const stage = h('div.tk-chart-stage');
@@ -48,16 +50,16 @@ export function workspaceChart(ctx, token, quote, network, priceSource) {
 
   toggle.addEventListener('click', () => {
     if (localChart) {
-      localChartPreference.delete(key);
+      provider('gmgn');localChartPreference.clear();
       showGmgn();
     } else {
       if (localChartPreference.size >= 100) localChartPreference.delete(localChartPreference.values().next().value);
-      localChartPreference.add(key);
+      provider('elpida');localChartPreference.add(key);
       showElpida();
     }
   });
   card.refresh = () => localChart?.refresh?.();
-  card.updateMarket = (nextToken, nextSource) => { token = nextToken; priceSource = nextSource; };
+  card.updateMarket = (nextToken, nextSource) => { token = nextToken; priceSource = nextSource; if(localChart){localChart.updateMarket?.(token);caption.textContent=nextSource;} };
   if (!/^[a-z0-9-]+-mainnet$/.test(network) || ctx.mode === 'local') {
     showElpida();
   } else {
@@ -73,7 +75,7 @@ export function workspaceChart(ctx, token, quote, network, priceSource) {
           sourceLink.href = source.page;
           sourceLink.hidden = false;
         }
-        if (localChartPreference.has(key)) showElpida(); else showGmgn();
+        if (provider()==='elpida'||localChartPreference.has(key)||globalThis.location?.hash?.includes('chart=')) showElpida(); else showGmgn();
       })
       .catch(() => { if (card.isConnected) showElpida(); });
   }

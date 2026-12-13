@@ -139,7 +139,7 @@ export function renderToken(ctx, address, { previousPage } = {}) {
     creatorSplitCard(ctx, token), creatorWalletCard(ctx, token), tokenLockCard(ctx, token));
   summary.append(projectLinks(ctx,token,chainKey,summary));
   // Keep the embedded chart in place while indexed trades update the surrounding panels.
-  const oldChart = sameToken && previousPage.querySelector('.tk-gmgn')
+  const oldChart = sameToken && (previousPage.querySelector('.tk-gmgn') || previousPage.querySelector('.price-history'))
     ? previousPage.querySelector('.tk-pricecard') : null;
   const chart = oldChart ?? workspaceChart(ctx, token, q, chainKey, priceSource);
   oldChart?.updateMarket(token, priceSource);

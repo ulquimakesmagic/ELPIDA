@@ -59,7 +59,7 @@ import {HolderTheses,thesisIdentity} from './holder-theses.mjs';
 import {walletData} from './wallet-data.mjs';
 import {WalletProfiles} from './wallet-profiles.mjs';
 import {HolderChat} from './holder-chat.mjs';
-import {positionSummary} from '../../packages/core/position.mjs';
+import {positionSummary,reconcileFills} from '../../packages/core/position.mjs';
 import { publicOrigin, acceptsRequest } from './network-policy.mjs';
 import { graphicCache, artworkRecord } from './token-graphic.mjs';
 import { TOKEN_PATH, renderTokenPage, renderTokenNotFound, renderTokenUnavailable } from '../../packages/core/token-seo.mjs';
@@ -98,6 +98,7 @@ const resources = new Map([['/', ['index.html', 'text/html']], ['/launch', ['ind
 const assetRoot = fileURLToPath(new URL('../web/assets/', import.meta.url));
 resources.set('/branding-editor.mjs',['branding-editor.mjs','text/javascript']);
 resources.set('/branding-spec.mjs',['branding-spec.mjs','text/javascript']);
+for(const name of ['chart-draw','chart-model','chart-controls'])resources.set('/'+name+'.mjs',[name+'.mjs','text/javascript']);
 resources.set('/chart-studies.mjs',['chart-studies.mjs','text/javascript']);
 resources.set('/terminal-chart.mjs',['terminal-chart.mjs','text/javascript']);
 resources.set('/token-workspace-chart.mjs',['token-workspace-chart.mjs','text/javascript']);
@@ -225,6 +226,10 @@ function sendCompressed(req, res, headers, body) {
   }
   res.writeHead(200, { ...headers, 'Content-Encoding': encoding, 'Vary': 'Accept-Encoding', 'Content-Length': out.length });
   return res.end(out);
+}
+function chartBoundary(url,key){
+  const end=Number(url.searchParams.get(key));
+  return Number.isSafeInteger(end)&&end>0&&end<1e10?end:undefined;
 }
 /** A list size from ?limit= (trades and candles), 1 to 500. */
 const listLimit = (url, fallback) => Math.max(1, Math.min(500, Number(url.searchParams.get('limit')) || fallback));
@@ -598,10 +603,8 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
           const holders=sol?await index.holders(i.token):index.holders(i.token,Number.MAX_SAFE_INTEGER),balances=new Map();for(const h of holders)balances.set(h.address,formatUnits(parseUnits(balances.get(h.address)??'0',18)+parseUnits(h.balance,18),18));
           let position=null;
           if(author){const balance=await heldBalance(i),rows=sol?index.db.prepare("SELECT data FROM trades WHERE mint=? AND json_extract(data,'$.account')=? ORDER BY slot,idx").iterate(i.token,i.author):index.db.prepare("SELECT data FROM trades WHERE address=? AND lower(json_extract(data,'$.account'))=? ORDER BY height,idx").iterate(i.token,i.author),trades=[];for(const r of rows){if(trades.length>=100000)throw new Error('Position history exceeds review capacity.');trades.push(JSON.parse(r.data));}
-            const tradeHashes=new Set(trades.map(t=>t.hash));// Solana has no transfer index here; the summary still marks the basis unknown when the wallet's balance differs from
-            // what its trades add up to, which is what a transfer in or out does.
-            let untrackedTransfers=false;if(!sol)for(const r of index.db.prepare("SELECT tx,data FROM events WHERE lower(json_extract(data,'$.address'))=? AND json_extract(data,'$.name')='Transfer'").iterate(i.token)){const event=JSON.parse(r.data);if(event.args.slice(0,2).some(a=>String(a).toLowerCase()===i.author)&&!tradeHashes.has(r.tx)){untrackedTransfers=true;break;}}
-            position=positionSummary({trades,balance,price:token.spotPrice??'0',supply:token.supply??'1000000000',untrackedTransfers});balances.set(i.author,balance);
+            const verified=sol?{trades}:reconcileFills(trades,index.db.prepare("SELECT tx,data FROM events WHERE address=? AND (sender=? OR recipient=?) AND json_extract(data,'$.name')='Transfer'").iterate(i.token,i.author,i.author),i.author);
+            position=positionSummary({...verified,balance,price:token.spotPrice??'0',supply:token.supply??'1000000000'});balances.set(i.author,balance);
           }
           const feed=theses.list(network,i.token).map(r=>({...r,balance:balances.get(r.author)??(sol?null:'0')})).filter(r=>r.balance===null||Number(r.balance)>0).sort((a,b)=>Number(b.balance??-1)-Number(a.balance??-1)||a.author.localeCompare(b.author)).slice(0,100);
           const market=marketActivity(index.db,i.token,{solana:sol,now:network==='local'?runtime.marketNow(index):undefined}),day=market['24h'];
@@ -732,7 +735,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
           if(!solanaMatch[1]){const activity=indexedActivity(solanaIndex.db),burns=solanaRewards?.burnedByToken()??new Map();return send(200,solanaIndex.listings().map(t=>({...t,priceChange24h:indexedChange(solanaIndex.db,t),...activityOf(activity,t.address),...solanaBurn(burns,t.address)})));}
           const indexedToken=solanaIndex.token(solanaMatch[1]);if(!indexedToken)return send(404,{error:'Token not indexed yet. Check indexer status and retry.'});
           const token=solanaMatch[2]?indexedToken:{...indexedToken,priceChange24h:indexedChange(solanaIndex.db,indexedToken),...activityOf(indexedActivity(solanaIndex.db),indexedToken.address)};
-          return send(200,solanaMatch[2]==='trades'?solanaIndex.trades(token.address,listLimit(url,100)):solanaMatch[2]==='candles'?solanaIndex.candles(token.address,Number(url.searchParams.get('interval')??60),listLimit(url,100)):solanaMatch[2]==='holders'?await solanaIndex.holders(token.address):token);
+          return send(200,solanaMatch[2]==='trades'?solanaIndex.trades(token.address,listLimit(url,100)):solanaMatch[2]==='candles'?solanaIndex.candles(token.address,Number(url.searchParams.get('interval')??60),listLimit(url,100),chartBoundary(url,'until'),chartBoundary(url,'since')):solanaMatch[2]==='holders'?await solanaIndex.holders(token.address):token);
         }
         // One wallet's indexed balances on every EVM testnet, for the cross-chain Portfolio. Balances come from Transfer
         // events, like holders; `networks` says which ones answered and whether their index is fresh.
@@ -759,7 +762,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
                 return send(200,listings.map(withUsdReference));
             }
             let data=null,failure=null;
-            try{data=publicIndex.detail(key,publicMatch[1],publicMatch[2],Number(url.searchParams.get('interval')??60),listLimit(url,100));}
+            try{data=publicIndex.detail(key,publicMatch[1],publicMatch[2],Number(url.searchParams.get('interval')??60),listLimit(url,100),chartBoundary(url,'until'),chartBoundary(url,'since'));}
             catch(error){failure=publicErrorCode(error);}
             // A missing token and a failed lookup are different problems; say which one this was.
             if(data===null){if(failure)console.error(JSON.stringify({event:'public_token_lookup_failed',requestId,network:key,kind:publicMatch[2]??'token',code:failure}));return send(failure?503:404,{error:failure?'Indexer unavailable for this token. Retry shortly.':'Token not indexed yet. Check indexer status and retry.',...(failure?{code:failure}:{})});}
@@ -803,7 +806,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
         if (url.pathname === '/api/indexer/status') { if(syncLimit())return send(429,{error:'Indexer is busy. Retry shortly.'}); await runtime.indexer.sync(); return send(200,runtime.indexer.status()); }
         if (url.pathname === '/api/tokens') { if(syncLimit())return send(429,{error:'Indexer is busy. Retry shortly.'}); await runtime.indexer.sync(); return send(200,runtime.listings()); }
         const indexed = url.pathname.match(/^\/api\/tokens\/(0x[a-fA-F0-9]{40})(?:\/(trades|candles|holders))?$/);
-        if (indexed) { if(syncLimit())return send(429,{error:'Indexer is busy. Retry shortly.'}); await runtime.indexer.sync(); const token=runtime.listings().find(t=>t.address===indexed[1].toLowerCase()); if(!token)return send(404,{error:'Token not found.'}); return send(200,indexed[2]==='trades'?runtime.indexer.trades(token.address,listLimit(url,100)):indexed[2]==='holders'?runtime.indexer.holders(token.address):indexed[2]==='candles'?runtime.indexer.candles(token.address,Number(url.searchParams.get('interval')??60),listLimit(url,100)):token); }
+        if (indexed) { if(syncLimit())return send(429,{error:'Indexer is busy. Retry shortly.'}); await runtime.indexer.sync(); const token=runtime.listings().find(t=>t.address===indexed[1].toLowerCase()); if(!token)return send(404,{error:'Token not found.'}); return send(200,indexed[2]==='trades'?runtime.indexer.trades(token.address,listLimit(url,100)):indexed[2]==='holders'?runtime.indexer.holders(token.address):indexed[2]==='candles'?runtime.indexer.candles(token.address,Number(url.searchParams.get('interval')??60),listLimit(url,100),chartBoundary(url,'until'),chartBoundary(url,'since')):token); }
         if (url.pathname === '/api/state') return send(200, await runtime.state(url.searchParams.get('account') ?? '0'));
         // Simulation buys for the Explore live feed: the same public shape as /api/public/recent-trades.
         if (url.pathname === '/api/recent-trades') { const limit=Math.max(1,Math.min(50,Number(url.searchParams.get('limit'))||20)),tokens=new Map(runtime.listings().map(t=>[t.address.toLowerCase(),t])); return send(200, runtime.indexer.recentTrades(limit).flatMap(trade=>{const t=tokens.get(String(trade.token).toLowerCase());return t?[recentTrade('local',t,trade)]:[];})); }
