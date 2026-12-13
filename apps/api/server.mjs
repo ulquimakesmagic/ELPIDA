@@ -508,7 +508,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   const connectSources = [...evmNetworks.flatMap(net => [net.rpcUrl,...(net.rpcFallbacks??[])]), solana.rpcUrl, solana.wsUrl, ...(evmNetworks.some(net => net.key === 'elysium-mainnet') ? ['https://api.relay.link'] : [])].filter(url => /^(https?|wss?):/.test(url ?? '')).join(' ');
   const rpcProxy = solana.mainnet ? createRpcProxy(solanaRpcList(process.env).urls) : null;
   const operationsStartedAt=Date.now();
-  const backupRunner=configuredBackup({env:port===0?{}:process.env,dataDir,statePath:port===0?null:dataFile('ops-backup-state.json'),workDir:process.env.ELPIDA_BACKUP_WORK_DIR??resolve(tmpdir(),'elpida-backups-'+dataPrefix.replace(/[^a-z0-9-]/gi,'')),log:console.log});
+  const backupRunner=configuredBackup({env:port===0?{}:process.env,dataDir,walletPath:port===0?undefined:dataFile('wallet-profiles.sqlite'),statePath:port===0?null:dataFile('ops-backup-state.json'),workDir:process.env.ELPIDA_BACKUP_WORK_DIR??resolve(tmpdir(),'elpida-backups-'+dataPrefix.replace(/[^a-z0-9-]/gi,'')),log:console.log});
   // The graduation keeper serves Base Sepolia's Model 10 launchpad only; the mainnet site has no such network.
   const operationsInput=()=>({relay:feedRelay.status(),elysiumRelay:elysiumRelay.status(),graduation:evmNetworks.some(n=>n.key==='base-sepolia')?graduationKeeper.status():undefined,startedAt:operationsStartedAt,durable:durableStorage(),storage:metadataStore.status().storage,networks:Object.fromEntries([...publicIndex.entries.keys()].map(key=>[key,publicIndex.status(key)])),prices:priceSnapshot(),backup:backupRunner.status()});
   const monitor=new OperationsMonitor({read:operationsInput});
