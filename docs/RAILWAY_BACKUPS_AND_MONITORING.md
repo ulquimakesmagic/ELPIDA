@@ -56,11 +56,25 @@ published payout lists, carried balances) are now included. Railway variables (a
 `ELPIDA_BACKUP_KEEP_DAILY` / `_WEEKLY` / `_MONTHLY` (7 / 4 / 3), `ELPIDA_BACKUP_RETENTION=off` (never delete),
 `ELPIDA_BACKUP_CHAIN_INDEXES=true` (include the indexes again). Manual `npm run backup` copies still include them.
 
-Backups include metadata (including provisional drafts), retention state and recognized public index databases. SQLite backup includes committed WAL data. Circle wallet/entity-secret material, private simulation journals and upload-admission state are excluded and require separately reviewed recovery procedures.
+Backups include metadata (including provisional drafts), retention state, keeper databases and the local simulation journal. SQLite backup includes committed WAL data. Circle wallet and entity-secret material and upload-admission state require separate recovery procedures.
 
 The backup format supports up to 50,000 files, a 16 MB manifest and 2 GB per encrypted object. Larger snapshots fail visibly rather than being reported as recoverable. Streaming encryption limits memory use. Local work folders are registered persistently; older registered work copies are removed only after a newer remote copy has been verified, with paths checked against the selected work directory. Unknown folders and symlinks are never deleted. Three unfinished working folders stop further attempts for operator review, preventing uncontrolled local growth.
 
-No bucket objects are automatically deleted. Railway does not currently support bucket lifecycle rules. `npm run backup:offsite -- review` produces a read-only 30-day/seven-snapshot retention proposal for operator review; see OPERATIONS_ALERTS_AND_RETENTION.md. Partial remote uploads can remain without a committed manifest and are never age-based deletion candidates. Bucket upload/download and retained objects incur provider usage; review budgets and access controls.
+The scheduled retention policy applies to whole snapshot sets, including the private object. It can prune incomplete sets after seven days once a newer complete snapshot exists. `npm run backup:offsite -- review` is only a read-only proposal and uses a different policy. Review bucket usage, operator access and retention requirements before rollout.
+
+## Wallet agreement recovery
+
+With off-site backups enabled, the server includes the profile database on the first scheduled run after upgrade, then on the normal interval. Check `/api/operations/status` after deployment. Require `backup.enabled`, `backup.walletProfiles.included`, a new non-null `backup.walletProfiles.lastSuccess` matching `backup.lastSuccess`, and no backup error. Earlier restore drills predate this feature.
+
+The SQLite online snapshot is checked and sealed as a separate AES-256-GCM object using a per-snapshot HKDF subkey. The encrypted manifest commits its ciphertext digest after upload verification. The primary and optional mirror use the same master key. Anyone with bucket read access and that key can recover the records. Restrict both, keep an independent recovery copy of each key for its snapshots, and use private work storage. After an interrupted process, check for abandoned private scratch directories.
+
+For an authorized full restore on an isolated host, set a restrictive umask (077 on Unix), use a new directory under a private parent and run
+
+`npm run backup:offsite -- restore SNAPSHOT_ID NEW_DATA_DIR --with-wallet-profiles`
+
+Add `--from-mirror` for mirror recovery. The default restore skips the private file. The explicit flag and Oracle full restore refuse legacy snapshots without it. For those snapshots, restore public data separately and recover the wallet database from a separately verified source before starting the service. Never start a failed or partial restore.
+
+Confirm the command reports `walletProfiles` as `restored`. Verify SQLite integrity and compare aggregate counts for policies, proofs, names and follows with a known baseline. Never print signatures or wallet rows. Remove the isolated drill data after verification. A successful upload alone does not demonstrate recovery.
 
 ## Restore drill in a separate Railway staging service
 

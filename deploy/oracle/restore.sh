@@ -32,7 +32,7 @@ systemctl stop elpida
 echo "Restoring $id (a few minutes for a large snapshot)."
 # offsite-backup.mjs refuses an existing destination, so it restores into a new folder (in elpida's own work folder,
 # same disk) that is moved into place afterwards.
-result="$(backup restore "$id" "$fresh" "${mirror[@]}")" || { echo "The restore failed; the old data is untouched. Starting the server again."; systemctl start elpida; exit 1; }
+result="$(backup restore "$id" "$fresh" --with-wallet-profiles "${mirror[@]}")" || { echo "The restore failed; the old data is untouched. Starting the server again."; systemctl start elpida; exit 1; }
 # The decrypted working copy is not needed once the files are in place.
 tmp="$(printf '%s' "$result" | jq -r '.temporaryDirectory // empty')"
 case "$tmp" in "$APP"/backups/offsite-work/restore-*) rm -rf -- "$tmp" ;; esac
