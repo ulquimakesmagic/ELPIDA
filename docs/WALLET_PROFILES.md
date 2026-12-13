@@ -24,6 +24,13 @@
 - Compare 7D, 30D, 90D and All with indexed EVM transfers and execution prices. The chart uses current USD rates and the latest spot estimate at the endpoint. Deposits and withdrawals change the total. It does not measure investment returns. Missing prices, incomplete indexes and histories over the query limits suppress the chart.
 - Check unrealized P&L against the indexed position with a known cost basis. Unknown cost or mismatched balances should leave it blank. Save a position image with the default settings and confirm the name and absolute amounts are hidden. The token link should contain no wallet address.
 
+## PnL studio checks
+
+- Open Share PnL from a profile holding and from Your position on the same token. Compare the wallet, network, token, balance and cost basis. Total P&L combines realized gains and losses with the open position. Total return divides this by the cost of all indexed buys, including tokens since sold. USD figures use the current quote rate and exclude gas.
+- Test a transfer with unknown cost. Confirm the card leaves returns unavailable. Hide the wallet and amounts, export the image and scan the QR to check the token and chain.
+- Test portrait and landscape artwork. Automatic layout estimates quiet space and can miss subjects. Adjust the layers before exporting. Saved templates keep artwork and captions in this browser. Reopen a template on a different token and verify the new position supplies its figures.
+- Open a copied card link in a private window. Its fragment contains a flattened preview of all visible content. Anyone with the link can read it. Use PNG sharing if a destination truncates the link. A shared card is a user-created snapshot, never proof of a balance.
+
 ## Scope
 
 Names are public labels. They never select a payment recipient or prove a person's identity. The same address shares a name across networks. Agreements are keyed by wallet, site origin and document digest. Each proof includes the signing network, action, server time, exact signed message and signature. The policies table retains the corresponding document text. Verification supports EVM personal message signatures from externally owned accounts and Solana Ed25519 message signatures. Contract wallet validation is not included. The connection gate applies to Elpida's browser interface. This release makes no changes to contracts or on-chain permissions.

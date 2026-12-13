@@ -22,7 +22,7 @@ import { usdReferenceFor } from '../../packages/core/pairs.mjs';
 export const FEE_SHARES = Object.freeze(['creator', 'traderAirdrop', 'flywheel', 'holderRewards', 'treasury']);
 /** Shares a Model 10 curve fee can go to: the creator, a partner token's buyback burn, and Elpida. */
 const ALL_SHARES = [...FEE_SHARES, 'buybackBurn'];
-const WINDOWS = { '24h': 86400, '7d': 604800, '30d': 2592000, all: Infinity }, BPS = 10_000n;
+const WINDOWS = { '24h': 86400, '7d': 604800, '30d':2592000,'90d':7776000, all: Infinity }, BPS = 10_000n;
 const ZERO = '0x0000000000000000000000000000000000000000';
 
 function emptyGroup() {
@@ -79,7 +79,7 @@ export function timeline(events, period, start, now) {
  * feePayouts: [rows] }]. `priceHistory`: { usdAt(network, asset, ts) } or null. `prices`: the price keeper's snapshot.
  */
 export function feeAnalytics({ sources, priceHistory = null, prices = {}, period = '7d', network = 'all', now = Math.floor(Date.now() / 1000) }) {
-  if (!(period in WINDOWS)) throw new Error('Choose 24h, 7d, 30d or all.');
+  if (!(period in WINDOWS)) throw new Error('Choose 24h, 7d, 30d, 90d or all.');
   if (network !== 'all' && !sources.some(s => s.key === network)) throw new Error('Unknown analytics network.');
   const start = now - WINDOWS[period], groups = { mainnet: emptyGroup(), testnet: emptyGroup() }, networks = [];
   for (const source of sources.filter(s => network === 'all' || s.key === network)) {

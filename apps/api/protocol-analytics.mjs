@@ -1,8 +1,8 @@
 // Public, read-only analytics. Never includes simulation activity or wallet credentials.
 import { usdReferenceFor } from '../../packages/core/pairs.mjs';
 export function protocolAnalytics({sources, prices, period='7d', network='all', now=Math.floor(Date.now()/1000)}) {
-  const windows={'24h':86400,'7d':604800,'30d':2592000,all:Infinity};
-  if (!(period in windows)) throw new Error('Choose 24h, 7d, 30d or all.');
+  const windows={'24h':86400,'7d':604800,'30d':2592000,'90d':7776000,all:Infinity};
+  if (!(period in windows)) throw new Error('Choose 24h, 7d, 30d, 90d or all.');
   if(network!=='all'&&!sources.some(s=>s.key===network))throw new Error('Unknown analytics network.');
   const selected=sources.filter(s=>network==='all'||s.key===network), start=now-windows[period];
   const totals={volumeUsd:0,trades:0,launches:0,addresses:0,unpricedTrades:0,tokens:0,graduated:0,buys:0,sells:0,stockVolumeUsd:0,stockTrades:0,stockLaunches:0,creators:0};

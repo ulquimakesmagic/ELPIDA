@@ -167,6 +167,9 @@ resources.set('/search.mjs',['search.mjs','text/javascript']);
 resources.set('/shell.mjs', ['shell.mjs', 'text/javascript']);
 resources.set('/theme-boot.js', ['theme-boot.js', 'text/javascript']);
 for (const name of ['hub','pulse','practice','studio','studio-models','studio-prompts','community','proof','install']) resources.set('/'+name+'.mjs',[name+'.mjs','text/javascript']);
+for(const file of ['performance','pnl-data','pnl-templates','pnl-images','pnl-layers','pnl-render','pnl-editor','pnl-export','pnl-viewer'])resources.set('/'+file+'.mjs',[file+'.mjs','text/javascript']);
+resources.set('/studio.css',['studio.css','text/css']);
+resources.set('/card',['card.html','text/html']);
 resources.set('/hub.css',['hub.css','text/css']);
 resources.set('/sw.js',['sw.js','text/javascript']);
 resources.set('/explore-view.mjs', ['explore-view.mjs', 'text/javascript']);
@@ -187,6 +190,7 @@ resources.set('/glass.css', ['glass.css', 'text/css']);
 resources.set('/admin-visitors.mjs', ['admin-visitors.mjs', 'text/javascript']);
 const assetTypes = { '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8' };
 const vendorFiles = new Map([
+  ['/vendor/qrcode.mjs',fileURLToPath(new URL('../../node_modules/qrcode-generator/dist/qrcode.mjs',import.meta.url))],
   ['/vendor/lightweight-charts.js', fileURLToPath(new URL('../../node_modules/lightweight-charts/dist/lightweight-charts.standalone.production.js', import.meta.url))],
   ['/vendor/ethers.js', ethersFile],
   ['/vendor/solana-web3.js', fileURLToPath(new URL('../../node_modules/@solana/web3.js/lib/index.iife.min.js', import.meta.url))],

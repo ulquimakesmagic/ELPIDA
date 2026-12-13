@@ -66,6 +66,7 @@
     "ethers": "6.17.0",
     "hardhat": "3.19.0",
     "lightweight-charts": "5.2.1",
+    "qrcode-generator": "2.0.4",
     "sharp": "0.35.5",
     "solc": "0.8.24",
     "solc-0.8.26": "npm:solc@0.8.26"

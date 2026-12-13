@@ -1,3 +1,4 @@
+import {performanceChart} from './performance.mjs';
 import { h, icon, number, compact } from './ui.mjs';
 
 // Analytics page, Fees and revenue section (analytics step 3, 14 Nov 2026), from /api/public/fees. Mainnet and test
@@ -63,6 +64,7 @@ export function feesSection({ api }) {
         tile('Elpida revenue', usd(g.revenueUsd), `${usd(g.launchFeesUsd)} launch fees + ${usd(g.shares.treasury.earnedUsd)} trading-fee share${tag}`, 'circle-dollar-sign', DEFINITIONS.revenue),
         tile('Paid to creators', usd(g.shares.creator.withdrawnUsd), `of ${usd(g.shares.creator.earnedUsd)} earned · selected period${tag}`, 'user-round', DEFINITIONS.creators),
         tile('Launch fees', usd(g.launchFeesUsd), `${number(g.launches)} launches paid · selected period${tag}`, 'sparkles', DEFINITIONS.launch)),
+      g.series?.length ? performanceChart({label:'Fees generated'+tag,utc:true,points:g.series.map(b=>[b.timestamp,b.feesUsd])}) : null,
       h('h3', 'Revenue model'),
       // Malik, 23 November 2026: 50% traders / 30% creators / 20% platform. No flywheel, no holder rewards.
       h('div.analytics-policy',

@@ -1,4 +1,5 @@
-import { h, icon, compact, formatPrice, avatar, copyButton } from './ui.mjs';
+import {performanceChart,periods} from './performance.mjs';
+import { h, icon, compact, formatPrice, avatar } from './ui.mjs';
 import { chainLabel } from './chain-ui.mjs';
 
 export const dollars=value=>value==null||!Number.isFinite(value)?'—':
@@ -68,48 +69,13 @@ export function portfolioSeries(assets,days,now){
   return out;
 }
 
-const svg=(tag,attrs)=>{
-  const el=document.createElementNS('http://www.w3.org/2000/svg',tag);
-  for(const [key,value] of Object.entries(attrs))el.setAttribute(key,String(value));
-  return el;
-};
-const date=time=>new Date(time*1000).toLocaleDateString(undefined,{month:'short',day:'numeric'});
-
-export function portfolioGraph(series,days,onChange){
+export function portfolioGraph(series,days,onChange,balance){
   const points=portfolioSeries(series,days,Math.floor(Date.now()/1000));
   if(points.length<2)return null;
-  const first=points[0][0],duration=points.at(-1)[0]-first;
-  const high=points.reduce((max,p)=>Math.max(max,p[1]),0);
-  if(!duration||!high)return null;
-  const x=p=>Math.round((p[0]-first)*1000/duration),y=p=>Math.round(176-p[1]/high*159);
-  const chart=svg('svg',{viewBox:'0 0 1000 190',preserveAspectRatio:'none',role:'img',
-    'aria-label':'Estimated holdings from '+dollars(points[0][1])+' to '+dollars(points.at(-1)[1])+' at indexed trades, peak '+dollars(high)});
-  const path=points.map((p,i)=>(i?'L':'M')+x(p)+' '+y(p)).join(' ');
-  const gradient=svg('linearGradient',{id:'profile-fill',x2:0,y2:1});
-  gradient.append(svg('stop',{offset:0,'stop-color':'currentColor','stop-opacity':.29}),
-    svg('stop',{offset:1,'stop-color':'currentColor','stop-opacity':0}));
-  const cursor=svg('line',{x1:1000,x2:1000,y1:0,y2:190,stroke:'currentColor','stroke-dasharray':'4 4'});
-  chart.append(gradient,svg('path',{d:path+'L1000 190L0 190Z',fill:'url(#profile-fill)'}),
-    svg('path',{d:path,fill:'none',stroke:'currentColor','stroke-width':2.5,'vector-effect':'non-scaling-stroke','stroke-linejoin':'round'}),cursor);
-  const readout=h('output');
-  function show(i){
-    const p=points[i];
-    cursor.setAttribute('x1',x(p));cursor.setAttribute('x2',x(p));
-    readout.textContent=new Date(p[0]*1000).toLocaleString()+' · '+dollars(p[1]);
-  }
-  show(points.length-1);
-  const range=h('input',{type:'range',min:0,max:1000,value:1000,'aria-label':'Inspect holdings over time'});
-  range.addEventListener('input',()=>{
-    const at=Number(range.value);
-    let i=points.findIndex(p=>x(p)>=at);
-    if(i>0&&at-x(points[i-1])<x(points[i])-at)i--;
-    show(i);
-    range.setAttribute('aria-valuetext',readout.textContent);
-  });
-  const intervals=h('div.profile-periods',{role:'group','aria-label':'Chart period'},
-    [7,30,90,0].map(d=>h('button',{type:'button','aria-pressed':String(days===d),on:{click:()=>onChange(d)}},d?d+'D':'All')));
-  return h('section.profile-graph',h('div.profile-chart-tools',readout,intervals),h('div.profile-plot',chart,range),
-    h('div.profile-axis',date(first),h('span','Last trade prices · current USD rates · includes transfers'),date(points.at(-1)[0])));
+  const chart=performanceChart({points,label:'Estimated holdings',external:balance,format:dollars,
+    controls:periods(days,onChange),note:'Trade prices · current USD rates · includes transfers'});
+  chart.classList.add('profile-graph');
+  return chart;
 }
 
 export function holdingLine({t,row,amount,value,rate,network},source,position,sharePosition){
@@ -120,62 +86,4 @@ export function holdingLine({t,row,amount,value,rate,network},source,position,sh
   return h('div.profile-line',identity,h('span',{title:String(row.balance)},compact(amount)),
     h('span.profile-price',amount>0&&value!=null?formatPrice(value/amount):'—'),
     h('strong',dollars(value)),position(t,rate,amount),share);
-}
-
-/** Render the public position locally. Wallet identifiers and absolute amounts
- * are opt-in, and the copied token URL never contains the wallet. */
-export function positionCard({t,network,amount,value,rate},entry,displayName,href){
-  const canvas=h('canvas',{width:1120,height:560,role:'img','aria-label':'Elpida position for '+t.symbol});
-  const g=canvas.getContext('2d');
-  const name=h('input',{type:'checkbox'}),amounts=h('input',{type:'checkbox'});
-  const status=h('small',{role:'status'});
-  const captured=new Date().toLocaleString();
-  const p=entry?.position;
-  const pct=p?.unrealizedPercent==null?null:Number(p.unrealizedPercent);
-  const pnl=p&&rate>0?Number(p.unrealizedQuote)*rate:null;
-  function paint(){
-    const tint=pct<0?'#ff898f':'#b2ff45';
-    const bg=g.createRadialGradient(900,100,0,900,100,700);
-    bg.addColorStop(0,pct<0?'#451d29':'#233819');bg.addColorStop(1,'#0b0d10');
-    g.fillStyle=bg;g.fillRect(0,0,1120,560);
-    function text(value,x,y,size,color='#f8f9fa',max=920){
-      g.fillStyle=color;g.font='600 '+size+'px system-ui';g.fillText(value,x,y,max);
-    }
-    const subtle='#bcc2c8';
-    text('elpida.fun',875,75,32,'#b2ff45',190);
-    text(t.name||t.symbol,56,80,42,undefined,770);
-    text('$'+t.symbol+'  /  '+network.name,56,126,25,subtle,970);
-    text(name.checked?displayName:'Wallet position',56,205,27,undefined,970);
-    text(Number.isFinite(pct)?(pct>0?'+':'')+pct.toFixed(2)+'%':'—',52,320,94,tint,560);
-    text('Unrealized P&L',56,371,25,subtle);
-    if(amounts.checked){
-      text('Balance',680,220,24,subtle);
-      text(compact(amount),680,273,38,undefined,365);
-      text('Estimated value',680,333,24,subtle);
-      text(dollars(value),680,385,38,undefined,365);
-      if(pnl!=null)text((pnl>0?'+':pnl<0?'−':'')+dollars(Math.abs(pnl)),56,423,32,tint,500);
-    }
-    g.fillStyle='#ffffff22';g.fillRect(56,457,1008,1);
-    text(captured+'   ·   Estimated at current rates, excluding gas',56,511,22,subtle,1008);
-    status.textContent='';
-  }
-  const save=h('button.btn.btn-primary',{on:{click:()=>{
-    const a=h('a',{download:'elpida-position.png',href:canvas.toDataURL('image/png')});a.click();
-  }}},'Save image');
-  const copy=h('button.btn.btn-secondary',{on:{click:async()=>{
-    try{
-      const blob=new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
-      await navigator.clipboard.write([new ClipboardItem({'image/png':blob})]);
-      status.textContent='Image copied.';
-    }catch{status.textContent='Image copy unavailable. Use Save image.';}
-  }}},'Copy image');
-  const dialog=h('dialog.position-dialog',{'aria-label':'Share position'},
-    h('div.dialog-head',h('h2','Share position'),h('button.btn.btn-ghost',{on:{click:()=>dialog.close()}},'Close')),
-    h('div.dialog-body',canvas,h('div.wallet-links',h('label',name,' Show name'),h('label',amounts,' Show amounts')),
-      !p?h('small','Cost basis unavailable. The card leaves P&L blank.'):null,
-      h('div.wallet-links',save,copy,copyButton(new URL(href,location.href).href,'Copy token link')),status));
-  name.addEventListener('change',paint);amounts.addEventListener('change',paint);
-  dialog.addEventListener('close',()=>dialog.remove());
-  paint();
-  return dialog;
 }
