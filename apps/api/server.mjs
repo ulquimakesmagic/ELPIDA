@@ -105,7 +105,7 @@ resources.set('/vendor-loader.mjs',['vendor-loader.mjs','text/javascript']);
 resources.set('/holder-terminal.mjs',['holder-terminal.mjs','text/javascript']);
 resources.set('/token-market.mjs',['token-market.mjs','text/javascript']);
 resources.set('/chat-signature.mjs',['chat-signature.mjs','text/javascript']);
-for(const file of ['wallet-policy','wallet-identity','wallet-profile','wallet-label'])resources.set('/'+file+'.mjs',[file+'.mjs','text/javascript']);
+for(const file of ['wallet-policy','wallet-identity','wallet-profile','wallet-portfolio','wallet-label'])resources.set('/'+file+'.mjs',[file+'.mjs','text/javascript']);
 resources.set('/holder-chat.mjs',['holder-chat.mjs','text/javascript']);
 resources.set('/trade-filter.mjs',['trade-filter.mjs','text/javascript']);
 resources.set('/token-insights.mjs',['token-insights.mjs','text/javascript']);

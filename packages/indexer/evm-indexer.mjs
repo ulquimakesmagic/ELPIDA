@@ -374,6 +374,53 @@ export class EvmIndexer {
     return [...balances].filter(([a,n])=>n>0n&&!excluded.has(a)).sort((a,b)=>a[1]>b[1]?-1:a[1]<b[1]?1:0).slice(0,limit).map(([address,n])=>({address,balance:formatUnits(n,18),supplyShare:ratio(n,supply,12)}));
   }
 
+  /** Changes in indexed holdings, marked at the latest execution in the pair currency.
+   * Keep this optional and bounded. Large wallets still get their exact current balances. */
+  walletHistory(owner){
+    const who=String(owner).toLowerCase();
+    const listed=new Set(this.tokens().map(t=>t.address.toLowerCase()));
+    const changes=new Map();
+    const transfers=this.db.prepare(`SELECT e.address,e.sender,e.recipient,e.data,b.timestamp
+      FROM events e LEFT JOIN blocks b ON b.height=e.height
+      WHERE e.sender=? OR e.recipient=? LIMIT 4097`).all(who,who);
+    if(transfers.length>4096)return null;
+    for(const transfer of transfers){
+      const {address,sender,recipient,timestamp}=transfer;
+      if(!listed.has(address)||sender===recipient)continue;
+      const event=decode(transfer.data);
+      if(event.kind!=='token'||event.name!=='Transfer')continue;
+      if(!timestamp)return null;
+      if(!changes.has(address))changes.set(address,new Map());
+      const ticks=changes.get(address);
+      const delta=BigInt(event.args[2])*(sender===who?-1n:1n);
+      ticks.set(timestamp,{delta:(ticks.get(timestamp)?.delta??0n)+delta});
+    }
+    if(changes.size>40)return null;
+    const prices=this.db.prepare(`SELECT timestamp,json_extract(data,'$.priceQuote') AS price
+      FROM trades WHERE address=? ORDER BY timestamp,height,idx LIMIT ?`);
+    const history=[];
+    let budget=6000;
+    for(const [address,ticks] of changes){
+      for(const {timestamp,price} of prices.iterate(address,budget+1)){
+        if(--budget<0)return null;
+        ticks.set(timestamp,{...ticks.get(timestamp),price:Number(price)});
+      }
+      const points=[];
+      let balance=0n,lastPrice;
+      for(const [time,tick] of [...ticks].sort(([a],[b])=>a-b)){
+        balance+=tick.delta??0n;
+        if(balance<0n)return null;
+        if(tick.price!=null)lastPrice=tick.price;
+        if(!balance&&!points.length)continue;
+        if(balance&&!(Number.isFinite(lastPrice)&&lastPrice>0))return null;
+        const value=balance?Number(formatUnits(balance,18))*lastPrice:0;
+        if(points.at(-1)?.[1]!==value)points.push([time,value]);
+      }
+      if(points.length)history.push({address,points});
+    }
+    return history;
+  }
+
   /** One wallet's balance in every listed token, from a single pass over Transfer events (the same source as holders()). */
   balancesOf(owner){
     const who=String(owner??'').toLowerCase();if(!/^0x[0-9a-f]{40}$/.test(who))throw new Error('Invalid owner address.');

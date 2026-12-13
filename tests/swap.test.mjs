@@ -436,3 +436,15 @@ test('Relay: the quote\'s gas must fit beside the amount; Max then keeps twice t
   assert.doesNotMatch(root.textContent, /Leave about/);
   root.remove();
 });
+
+test('swap reads retry an edge outage once, skipping superseded quotes and rate limits', async () => {
+  const { swapRead } = await import('../apps/web/swap-view.mjs');
+  let calls = 0;
+  const request = async () => ({ status: ++calls === 1 ? 503 : 200 });
+  assert.equal((await swapRead('/quote', () => true, request)).status, 200);
+  assert.equal(calls, 2);
+  calls = 0;
+  assert.equal((await swapRead('/quote', () => false, request)).status, 503);
+  assert.equal(calls, 1);
+  assert.equal((await swapRead('/tokens', () => true, async () => ({ status: ++calls === 2 ? 429 : 200 }))).status, 429);
+});

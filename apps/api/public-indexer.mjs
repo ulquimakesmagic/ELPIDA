@@ -188,7 +188,7 @@ export class PublicIndexer {
   async close(){this.stopping=true;clearInterval(this.timer);while(this.running)await new Promise(r=>setTimeout(r,100));const providers=new Set();for(const e of [...this.entries.keys()].flatMap(key=>this.all(key))){await e.index.close();providers.add(e.provider);}for(const p of providers)p.destroy();}
 }
 
-function indexFreshness(entry) {
+export function indexFreshness(entry) {
   const lastSuccess = Date.parse(entry.lastSuccess ?? '');
   const timestamp = entry.index.tip?.()?.timestamp;
   const indexedThrough = Number.isFinite(timestamp) ? new Date(timestamp * 1000).toISOString() : null;

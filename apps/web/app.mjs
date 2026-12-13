@@ -10,7 +10,6 @@ import { renderTermsPage } from './terms.mjs';
 // Elpida web app shell: environment (local simulation or public testnet), wallets, routing, discovery,
 // portfolio and the network/test-funds panel. Views live in launch-flow.mjs, token-page.mjs and
 // rewards-view.mjs and receive the shared `ctx` object below.
-import { walletHref } from './wallet-label.mjs';
 import { RETIRE_AFTER_MS, withWalletTimeout, TestnetWallet, evmWallets, chosenEvmWallet, requestEvmWallets } from './wallet.mjs';
 import { SolanaWallet, solanaWallets, chosenSolanaWallet, ensureSolanaWeb3 } from './solana-wallet.mjs';
 import { browserWalletCatalog, walletIcon, onWalletsChanged } from './wallet-discovery.mjs';
@@ -367,8 +366,14 @@ function rerender(reason) {
   if (tool) {
     const m = page('hub');
     if (!m) { view.replaceChildren(loadingView()); return; }
+    // The private shortcut follows account switches. Shared profile links stay pinned.
+    const personal = r.name === 'profile' && r.address === null && r.chain === null;
+    const address = mode === 'testnet' ? wallet?.address : null;
+    const profileKey = personal ? currentChain() + ':' + (address ?? '') : null;
+    if (toolView && toolView.profileKey !== profileKey) { toolView.dispose?.(); toolView = null; }
     if (!toolView) {
-      toolView = { route: r, ...m.renderHub(r, ctx, exploreSource) };
+      const target = personal ? { ...r, address, chain: currentChain(), personal } : r;
+      toolView = { route: r, profileKey, ...m.renderHub(target, ctx, exploreSource) };
       view.replaceChildren(toolView.root);
     }
     toolView.update?.();
@@ -569,7 +574,7 @@ async function openTools() {
     const net = wallet.net;
     if (!wallet.address) walletSection.append(h('p.small.muted', 'Connect a wallet'), walletButtons(net, { onDone: () => openTools(), onError: fail }));
     else walletSection.append(h('p.small.muted', `Connected${/^your/i.test(wallet.walletName ?? 'your') ? '' : ' with ' + wallet.walletName}: ${wallet.address}`), h('details.small', h('summary', 'Use a different wallet'), walletButtons(net, { onDone: () => openTools(), onError: fail })));
-    if(wallet.address)walletSection.append(h('a.btn.btn-secondary',{href:walletHref(net.key,wallet.address),on:{click:()=>$('#tools-dialog').close()}},'My wallet profile'));
+    if(wallet.address)walletSection.append(h('a.btn.btn-secondary',{href:'#/profile',on:{click:()=>$('#tools-dialog').close()}},'My profile'));
   }
   body.replaceChildren(envSection, walletSection, error);
   $('#tools-intro').textContent = local ? 'You are using the local simulation. Choose a network when you create a token, or switch here.' : `You are connected to ${wallet.net.name}.`;

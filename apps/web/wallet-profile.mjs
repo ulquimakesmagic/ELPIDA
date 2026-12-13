@@ -1,19 +1,31 @@
-import {h,copyButton,compact,pricing,usdRate,avatar,short} from './ui.mjs';
+import {chainFilter,dollars,portfolioGraph,holdingLine,positionCard} from './wallet-portfolio.mjs';
+import {chainLabel} from './chain-ui.mjs';
+import {h,icon,copyButton,compact,pricing,usdRate,avatar,short} from './ui.mjs';
 import {alias,canonical,identicon,remember,walletHref} from './wallet-label.mjs';
 import {signProfile} from './wallet-identity.mjs';
 import {creatorTokens,launchTime,listing,feeCards} from './pulse.mjs';
 
 export function walletProfile(ctx,source,route){
   const network=route.chain,net=ctx.networkByKey(network),wallet=canonical(route.address);
+  if(route.personal&&!wallet){
+    return {root:h('section.hub-box.profile-connect',icon('user-round'),h('h1','My profile'),
+      h('p','Connect a wallet to view your holdings, activity, launches and creator fees.'),
+      h('button.btn.btn-primary',{on:{click:()=>ctx.openWalletDialog(net??ctx.wallet.net)}},'Connect wallet'))};
+  }
   const sol=net?.kind==='solana';
   if(!net||!(sol?/^[1-9A-HJ-NP-Za-km-z]{32,44}$/:/^0x[0-9a-f]{40}$/).test(wallet))
     return {root:h('p.hint','Invalid profile address or network.')};
   const header=h('section.hub-box.wallet-hero'),actions=h('div.wallet-actions');
-  const name=h('h2',alias(wallet)),counts=h('div.wallet-counts'),error=h('div.error-text',{role:'alert'});
-  const viewer=()=>ctx.mode==='testnet'&&ctx.wallet.net.key===network?canonical(ctx.wallet.address):null;
+  const name=h('h1',alias(wallet)),counts=h('div.wallet-counts'),error=h('div.error-text',{role:'alert'});
+  const viewer=()=>ctx.mode==='testnet'&&(ctx.wallet.net.kind==='solana')===sol?canonical(ctx.wallet.address):null;
   const explorer=net.explorer?net.explorer+'/address/'+wallet+(sol&&net.cluster&&net.cluster!=='mainnet'?'?cluster='+net.cluster:''):null;
-  header.append(identicon(wallet),h('div.wallet-title',h('small','Profile opened on '+net.name),name,counts,
-    h('div.wallet-links',copyButton(wallet,wallet),explorer?h('a.hub-link',{href:explorer,target:'_blank',rel:'noopener noreferrer'},'Explorer ↗'):null)),actions,error);
+  const profileUrl=new URL(walletHref(network,wallet),globalThis.location?.href??'https://elpida.fun/').href;
+  const badge=h('small.profile-badge');
+  const address=copyButton(wallet,short(wallet));
+  address.title=wallet;
+  header.append(identicon(wallet),h('div.wallet-title',badge,name,counts,
+    h('div.wallet-links',address,explorer?h('a.hub-link',{href:explorer,target:'_blank',rel:'noopener noreferrer'},chainLabel(network,net.name),icon('arrow-up-right','icon-sm')):null,
+      copyButton(profileUrl,'Share profile'))),actions,error);
   const connections=h('div.wallet-connections',{hidden:true});
   header.append(connections);
   let revision=0,lastViewer,disposed=false,listRequest=0,direction='';
@@ -43,6 +55,7 @@ export function walletProfile(ctx,source,route){
   }
   async function identity(){
     const who=viewer(),id=++revision;
+    badge.textContent=who===wallet?'My profile':'Wallet profile';
     listRequest++;direction='';connections.hidden=true;
     actions.replaceChildren();counts.replaceChildren();error.textContent='';
     try{
@@ -50,6 +63,7 @@ export function walletProfile(ctx,source,route){
       if(disposed||id!==revision||viewer()!==who)return;
       remember(wallet,profile.username);
       name.textContent=profile.username?'@'+profile.username:alias(wallet);
+      if(!profile.username)badge.textContent+=' · Generated name';
       counts.append(count('following','Following',profile.following),count('followers','Followers',profile.followers));
       async function submit(action,value){
         if(viewer()!==who)return identity();
@@ -64,7 +78,7 @@ export function walletProfile(ctx,source,route){
           for(const el of controls)el.disabled=false;
         }
       }
-      if(!who)actions.append(h('button.btn.btn-primary',{on:{click:()=>ctx.openWalletDialog(net)}},'Connect on '+net.name));
+      if(!who)actions.append(h('button.btn.btn-primary',{on:{click:()=>ctx.openWalletDialog(net)}},'Connect wallet'));
       else if(who!==wallet)actions.append(h('button.btn.btn-secondary',{'aria-pressed':String(profile.followed),
         on:{click:()=>submit(profile.followed?'unfollow':'follow',wallet)}},profile.followed?'Unfollow':'Follow'));
       else{
@@ -78,97 +92,156 @@ export function walletProfile(ctx,source,route){
     }catch(e){if(id===revision){error.textContent=e.message;actions.append(h('button.btn.btn-secondary',{on:{click:identity}},'Retry'));}}
   }
 
-  // The route chain remains the signing and explorer context. Browsing another
-  // index must never switch the connected wallet or infer a Solana/EVM link.
+  // Filtering never switches the connected wallet or links EVM and Solana accounts.
   const networks=source.networks().filter(n=>(n.kind==='solana')===sol);
   if(!networks.length)networks.push(net);
+  let tab='Holdings',limit=12,scope='',days=7;
   const tabs=h('div.wallet-tabs',{role:'group','aria-label':'Profile sections'});
-  const filter=h('select.input',{'aria-label':'Filter profile by chain'},
-    h('option',{value:''},'All chains'),networks.map(n=>h('option',{value:n.key},n.name)));
+  const filter=chainFilter(networks,value=>{scope=value;limit=12;load();});
   const content=h('section.hub-box.wallet-history');
-  const root=h('div.wallet-page',header,h('div.wallet-toolbar',tabs,networks.length>1?filter:null),content);
-  const fees=feeCards(ctx,route), cache=new Map();
+  const root=h('div.wallet-page',header,h('div.wallet-toolbar',tabs,networks.length>1?filter.root:null),content);
+  const fees=feeCards(ctx,route),cache=new Map(),positions=new Map();
   const hint=text=>h('p.hint',text);
   const key=(chain,address)=>chain+':'+canonical(address);
-  let tab='Holdings',limit=12;
-  const selected=()=>networks.filter(n=>!filter.value||n.key===filter.value);
+  const selected=()=>networks.filter(n=>!scope||n.key===scope);
   const history=()=>tab==='Holdings'||tab==='Activity';
-
+  const positionQueue=[];
+  let reading=0;
+  async function nextPosition(){
+    if(disposed||reading>=3||!positionQueue.length)return;
+    const {t,entry}=positionQueue.shift();
+    reading++;
+    try{
+      const params=new URLSearchParams({network:t.network,token:t.address,author:wallet});
+      const {position:p}=await ctx.api('terminal?'+params);
+      if(p?.basisKnown&&p.unrealizedQuote!=null&&Number.isFinite(Number(p.unrealizedQuote)))entry.position=p;
+    }catch{/* Unknown basis and unavailable positions never imply a gain. */}
+    finally{entry.done=true;entry.paint();reading--;nextPosition();}
+  }
+  function position(t,rate,amount){
+    const id=key(t.network,t.address);
+    let entry=positions.get(id);
+    const cell=h('span.profile-pnl',{title:'Unrealized change based on indexed cost'});
+    if(!entry||entry.done&&Date.now()-entry.at>60000){
+      entry={at:Date.now()};
+      positions.set(id,entry);positionQueue.push({t,entry});
+    }
+    entry.paint=()=>{
+      const basis=entry.position;
+      const value=basis&&Number(basis.balance)===amount&&rate>0?Number(basis.unrealizedQuote)*rate:null;
+      cell.textContent=value==null?(entry.done?'—':'…'):(value>0?'+':value<0?'−':'')+dollars(Math.abs(value));
+      if(value)cell.classList.add(value>0?'gain':'loss');
+    };
+    entry.paint();nextPosition();
+    return cell;
+  }
   function draw(){
     const chains=selected(),keys=new Set(chains.map(n=>n.key));
     const visible=source.tokens().filter(t=>keys.has(t.network)&&!t.hidden);
     const incomplete=new Set(chains.filter(n=>source.errors().includes(n.name)).map(n=>n.name));
-    const scope=chains.length===1?chains[0].name:'all '+chains.length+(sol?' Solana networks':' EVM chains');
-    const status=h('div',{role:'status'});
-    const warn=()=>{if(incomplete.size)status.append(hint('Incomplete index or listings on '+[...incomplete].join(', ')+'.'));};
+    const status=h('div.profile-status',{role:'status'});
+    function warn(){
+      if(incomplete.size)status.append(hint('Some data may be delayed on '+[...incomplete].join(', ')+'.'));
+    }
+    const byCreator=chains.flatMap(n=>creatorTokens(visible,wallet,n.key)).sort((a,b)=>launchTime(b)-launchTime(a));
     if(!history()){
-      const byCreator=chains.flatMap(n=>creatorTokens(visible,wallet,n.key)).sort((a,b)=>launchTime(b)-launchTime(a));
       const showFees=tab==='Creator fees';
       const grid=h('div.hub-columns',byCreator.slice(0,limit).map(t=>h('section.hub-box',listing(t,source),showFees?fees(t,true):null)));
-      content.replaceChildren(h('h2',tab),hint(byCreator.length+' public '+(byCreator.length===1?'launch':'launches')+' on '+scope+'.'),status);
+      content.replaceChildren(h('h2',tab+' · '+byCreator.length),status);
       warn();
-      if(showFees)content.append(hint('Lifetime creator fees include all recipients and prior payouts. Claimable balances may differ.'));
+      if(showFees)content.append(hint('Lifetime fees for these launches include all recipients and past payouts.'));
       if(byCreator.length)content.append(grid);
+      else if(!incomplete.size)content.append(hint('No public launches for this wallet on the selected chains.'));
       if(byCreator.length>limit)content.append(h('button.btn.btn-secondary',{on:{click:()=>{limit+=12;draw();}}},'Show more launches'));
       return;
     }
     const holdings=tab==='Holdings',listed=new Map(visible.map(t=>[key(t.network,t.address),t]));
-    const rows=[],failed=[];
-    let total=0,priced=0,pending=0;
+    const rows=[],failed=[],series=[];
+    let total=0,priced=0,pending=0,completeHistory=true;
     for(const n of chains){
       const entry=cache.get(tab+':'+n.key);
-      if(!entry||entry.pending){pending++;continue;}
-      if(entry.failed){failed.push(n);continue;}
+      if(!entry||entry.pending)pending++;
+      if(!entry)continue;
+      if(entry.failed)failed.push(n);
       if(entry.partial)incomplete.add(n.name);
+      if(!entry.rows)continue;
+      if(holdings){
+        if(!entry.history)completeHistory=false;
+        for(const asset of entry.history??[]){
+          const token=listed.get(key(n.key,asset.address));
+          if(!token){completeHistory=false;continue;}
+          series.push({points:asset.points,rate:usdRate(token)});
+        }
+      }
       for(const row of entry.rows){
         const t=listed.get(key(n.key,row.address??row.token));
         if(!t){incomplete.add(n.name);continue;}
-        const amount=Number(holdings?row.balance:row.tokenAmount);
-        const value=holdings?pricing(t).price*amount*usdRate(t):null;
-        const pricedRow=Number.isFinite(value)&&value>0;
-        if(pricedRow){total+=value;priced++;}
-        rows.push({t,row,amount,value:pricedRow?value:null,chain:n.name,order:holdings?(pricedRow?value:-1):row.timestamp});
+        const amount=Number(holdings?row.balance:row.tokenAmount),rate=usdRate(t);
+        const value=holdings?pricing(t).price*amount*rate:Number(row.quoteAmount)*rate;
+        const ok=rate>0&&Number.isFinite(value)&&value>0;
+        if(ok){total+=value;priced++;}
+        rows.push({t,row,amount,rate,value:ok?value:null,network:n,order:holdings?(ok?value:-1):row.timestamp});
       }
     }
     rows.sort((a,b)=>b.order-a.order);
-    content.replaceChildren(h('h2',holdings?'Estimated holdings':'Recent trades'),status);
-    if(pending)status.append(hint('Loading '+pending+' of '+chains.length+' chain indexes…'));
-    if(failed.length)status.append(hint('Unavailable on '+failed.map(n=>n.name).join(', ')+'.'),
+    content.replaceChildren(status);
+    if(pending)status.append(hint('Updating '+pending+' of '+chains.length+' chains…'));
+    if(failed.length)status.append(hint('Unavailable on '+failed.map(n=>n.name).join(', ')+'. Showing any saved results.'),
       h('button.btn.btn-secondary',{on:{click:()=>load(true)}},'Retry unavailable chains'));
     warn();
-    if(priced)content.append(h('strong.wallet-value',total<.01?'<$0.01':total.toLocaleString('en-US',{style:'currency',currency:'USD'})));
-    content.append(hint(holdings?'Public Elpida tokens on '+scope+' · '+priced+' of '+rows.length+' priced.':'Up to 100 indexed trades per chain · '+scope+'.'));
-    if(!rows.length&&!pending&&!failed.length&&!incomplete.size)content.append(hint('No matching records loaded.'));
-    // Only build avatars and links for the visible page of the combined result.
-    for(const {t,row,amount,value,chain} of rows.slice(0,limit)){
-      const item=h('a.wallet-row-link',{href:source.tokenHref(t)},avatar(t),
-        h('span.wallet-asset',h('strong',t.symbol),h('small',chain)));
-      if(holdings){
-        item.append(h('span',{title:String(row.balance)},compact(amount)),h('b',value==null?'—':value<.01?'<$0.01':'$'+compact(value)));
-      }else{
-        item.append(h('span',row.side==='buy'?'Buy ':'Sell ',compact(amount)),h('small',new Date(row.timestamp*1000).toLocaleString()));
+    const partial=pending||failed.length||incomplete.size;
+    if(holdings){
+      const value=priced?dollars(total):!rows.length&&!partial?'$0.00':'—';
+      content.append(h('div.profile-summary',
+        h('div',h('small',partial||priced<rows.length?'Estimated holdings · partial':'Estimated holdings'),h('strong.wallet-value',value)),
+        h('div',h('small','Elpida tokens'),h('strong',rows.length|| (partial?'—':'0'))),
+        h('div',h('small','Launches'),h('strong',incomplete.size&&!byCreator.length?'—':byCreator.length))));
+      if(priced<rows.length)content.append(hint(priced+' of '+rows.length+' tokens priced. Unpriced tokens are excluded from the total.'));
+      if(completeHistory&&!partial&&series.length&&priced===rows.length){
+        // The latest point uses the same spot prices as the holdings table.
+        const last=series.reduce((sum,s)=>sum+(s.points.at(-1)?.[1]??0)*s.rate,0);
+        if(Number.isFinite(last))series.push({points:[[Math.floor(Date.now()/1000),total-last]],rate:1});
+        const chart=portfolioGraph(series,days,d=>{days=d;draw();content.querySelector('.profile-periods button[aria-pressed="true"]')?.focus({preventScroll:true});});
+        if(chart)content.append(chart);
       }
-      content.append(item);
+      if(rows.length)content.append(h('div.profile-line.profile-columns','Token','Balance',h('span.profile-price','Price'),'Value','Unrealized P&L',h('span','Share')));
+    }else{
+      content.append(h('h2','Recent trades'),hint('Up to 100 indexed trades per chain. USD estimates use current exchange rates.'));
+    }
+    if(!rows.length&&!partial)content.append(hint(holdings?'No Elpida tokens held on the selected chains.':'No recent trades on the selected chains.'),h('a.hub-link',{href:'#/'},'Explore tokens →'));
+    for(const item of rows.slice(0,limit)){
+      if(holdings){
+        content.append(holdingLine(item,source,position,()=>{
+          const {t,amount}=item,entry=positions.get(key(t.network,t.address));
+          const dialog=positionCard(item,Number(entry?.position?.balance)===amount?entry:null,name.textContent,source.tokenHref(t));
+          root.append(dialog);dialog.showModal();
+        }));
+        continue;
+      }
+      const {t,row,amount,network:n,value}=item;
+      content.append(h('a.wallet-row-link.profile-trade',{href:source.tokenHref(t)},avatar(t),
+        h('span.wallet-asset',h('strong',t.symbol),chainLabel(n.key,n.name)),
+        h('b.'+(row.side==='buy'?'gain':'loss'),row.side==='buy'?'Buy ':'Sell ',compact(amount)),
+        h('span',dollars(value)),h('small',new Date(row.timestamp*1000).toLocaleString())));
     }
     if(rows.length>limit)content.append(h('button.btn.btn-secondary',{on:{click:()=>{limit+=50;draw();}}},'Show more'));
   }
-
   function load(retry=false){
     const section=tab;
     if(history())for(const n of selected()){
       const id=section+':'+n.key,existing=cache.get(id);
-      if(existing?.pending||existing&&Date.now()-existing.at<60000&&!(retry&&existing.failed))continue;
-      cache.set(id,{pending:true});
+      const stale=existing?.failed||existing?.partial;
+      if(existing?.pending||existing&&Date.now()-existing.at<(stale?20000:60000)&&!(retry&&existing.failed))continue;
+      cache.set(id,{...existing,pending:true});
       ctx.api('identity/'+section.toLowerCase(),{network:n.key,wallet}).then(result=>{
         if(!Array.isArray(result?.rows))throw Error('Missing index');
-        cache.set(id,{rows:result.rows,partial:result.partial,at:Date.now()});
-      }).catch(()=>cache.set(id,{failed:true,at:Date.now()})).then(()=>{
-        if(!disposed&&tab===section&&(!filter.value||filter.value===n.key))draw();
+        cache.set(id,{rows:result.rows,history:result.history,partial:result.partial,at:Date.now()});
+      }).catch(()=>cache.set(id,{...existing,failed:true,at:Date.now()})).then(()=>{
+        if(!disposed&&tab===section&&(!scope||scope===n.key))draw();
       });
     }
     draw();
   }
-  filter.addEventListener('change',()=>{limit=12;load();});
   for(const title of ['Holdings','Activity','Launches','Creator fees']){
     tabs.append(h('button',{'aria-pressed':String(title===tab),on:{click:()=>{
       if(tab===title)return;
@@ -181,5 +254,5 @@ export function walletProfile(ctx,source,route){
     if(!revision||viewer()!==lastViewer){lastViewer=viewer();identity();}
     load();
   }
-  return {root,update,dispose(){disposed=true;}};
+  return {root,update,dispose(){disposed=true;filter.close();}};
 }
