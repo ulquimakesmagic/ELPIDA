@@ -99,15 +99,26 @@ export function feeCards(ctx,route) {
     if (feePanels.has(id)) return feePanels.get(id);
     const result=h('p.hint');
     const detail=h('details.hub-contract', h('summary','Lifetime creator fees'),result);
-    detail.ontoggle=async()=>{
-      if (!detail.open) return;
+    let timer,pending=false;
+    async function readFees(retry=true){
+      clearTimeout(timer);
+      if(!detail.open||pending)return;
+      pending=true;
       result.textContent='Reading the fee ledger…';
       try {
         const r=await ctx.api('creator-fees?'+new URLSearchParams({network:t.network??route.chain,token:t.address}));
         result.textContent=r.status==='ready' && r.assets?.length ?
           r.assets.map(a=>a.amount+' '+a.symbol).join(' + ')+' · earned by all recipients, including payouts' : 'Fee history unavailable.';
-      } catch {result.textContent='Fee history unavailable.';}
-    };
+      } catch {
+        result.replaceChildren('Fee history unavailable. ',h('button.btn.btn-secondary',{on:{click:()=>readFees()}},'Retry fees'));
+        if(retry&&expanded&&detail.open&&detail.isConnected){
+          timer=setTimeout(()=>{
+            if(detail.isConnected&&!document.hidden)readFees(false);
+          },8000);
+        }
+      } finally {pending=false;}
+    }
+    detail.ontoggle=()=>readFees();
     if(expanded)detail.open=true;
     feePanels.set(id,detail);
     return detail;

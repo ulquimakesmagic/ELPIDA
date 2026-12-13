@@ -118,3 +118,60 @@ test('signed out personal profile offers a connection without reading an arbitra
   root.querySelector('button').click();
   assert.equal(chosen,base);
 });
+
+test('partial readings recover automatically without polling healthy chains or dropping saved rows',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const flush=()=>new Promise(resolve=>setImmediate(resolve));
+  let reads=0;
+  const {history,calls,profile}=setup(async(op,{network})=>{
+    if(network===base.key&&++reads===2)throw Error('retrying');
+    return {partial:network===base.key&&reads===1,rows:[{address:mint,balance:1}]};
+  });
+  await flush();
+  assert.match(history.textContent,/Retry delayed chains/);
+  t.mock.timers.tick(6000);await flush();
+  assert.match(history.textContent,/Unavailable on Base/);
+  assert.match(history.textContent,/BSE/);
+  t.mock.timers.tick(15000);await flush();
+  assert.doesNotMatch(history.textContent,/partial|delayed|Unavailable/);
+  assert.equal(reads,3);
+  assert.equal(calls.filter(([,args])=>args.network===rh.key).length,1);
+  profile.dispose();
+});
+
+test('profile retry timers respect the selected chain and stop after leaving the page',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const flush=()=>new Promise(resolve=>setImmediate(resolve));
+  const {history,calls,profile,filter}=setup(async(op,{network})=>({partial:network===base.key,rows:[]}));
+  await flush();
+  history.querySelector('button').click();await flush();
+  assert.equal(calls.length,3);
+  filter(rh.key);
+  t.mock.timers.tick(6000);await flush();
+  assert.equal(calls.length,3);
+  filter(base.key);
+  history.querySelector('button').click();await flush();
+  profile.dispose();
+  t.mock.timers.tick(6000);await flush();
+  assert.equal(calls.length,4);
+});
+
+test('an expanded fee panel retries a failed read once and keeps manual recovery available',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let reads=0;
+  const {history,profile,tab}=setup(async op=>{
+    if(!op.startsWith('creator-fees?'))return {rows:[]};
+    if(++reads<3)throw Error('index behind');
+    return {status:'ready',assets:[{amount:'5',symbol:'ETH'}]};
+  });
+  profile.root.connected=true;
+  tab('Creator fees');
+  const panel=history.querySelector('details');
+  await panel.ontoggle();
+  t.mock.timers.tick(8000);await new Promise(resolve=>setImmediate(resolve));
+  t.mock.timers.tick(8000);await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(reads,2);
+  panel.querySelector('button').click();await new Promise(resolve=>setImmediate(resolve));
+  assert.match(panel.textContent,/5 ETH/);
+  profile.dispose();
+});
