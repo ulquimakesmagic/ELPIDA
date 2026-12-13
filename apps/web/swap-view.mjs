@@ -1,12 +1,12 @@
 // Swap (Malik, 20 November 2026): the network's native coin, USDC and tokenized stocks, both ways, on mainnet.
-// Base swaps Coinbase stocks; other mainnets their Ondo stocks (config/stocks/<network>.json). The server asks KyberSwap
+// Stock pairs come from the selected chain's verified list (config/stocks/<network>.json). The server asks KyberSwap
 // for a route and the calldata (apps/api/swap.mjs); this page approves the exact input when needed and sends the swap
 // from the visitor's own wallet, only ever to Kyber's router. Stocks follow the same region rule as stock pairs.
 import { Contract, parseUnits, formatUnits } from '/vendor/ethers.js';
 import { h, icon, callout, number, errorText, toast } from './ui.mjs';
 import { chainLabel } from './chain-ui.mjs';
 import { renderHypeBridge } from './hype-bridge.mjs';
-import { stockPicker, loadStockCatalog } from './stock-picker.mjs';
+import { stockPicker, stockDirectory, loadStockCatalog } from './stock-picker.mjs';
 import { stockRegionOff } from '/pairs.mjs';
 
 export const KYBER_ROUTER = '0x6131B5fae19EA4f9D964eAc0408E4408b66337b5';
@@ -55,7 +55,7 @@ export function renderSwap(ctx, { bridge = false } = {}) {
   }
   const body = h('div.swap-body', h('p.muted', 'Loading the assets on this network…'));
   root.append(body);
-  let tokens = [], feeBps = 0, from = null, to = null, amount = '', slippage = 100, quote = null, quoteFor = null, busy = false, timer = null, balances = {};
+  let directory = null, tokens = [], feeBps = 0, from = null, to = null, amount = '', slippage = 100, quote = null, quoteFor = null, busy = false, timer = null, balances = {};
 
   const balanceText = t => balances[t.address] == null ? '' : `Balance: ${number(Number(formatUnits(balances[t.address], t.decimals)), 6)} ${t.symbol}`;
   // The two assets on screen first, then the native coin, USDC and launch stocks a few at a time: reading all 476 BNB Chain
@@ -77,6 +77,24 @@ export function renderSwap(ctx, { bridge = false } = {}) {
   const pickBalance = t => { if (t && balances[t.address] == null) balanceOf(t).then(update); };
   const blocked = () => (from?.kind === 'xstock' || to?.kind === 'xstock') ? stockRegionOff() : null;
   const picker = (sel, onPick, label) => stockPicker({ assets: tokens.map(t => ({ ...t, id: t.address })), selectedId: sel?.address, label, noun: 'asset', emptyText: 'No asset matches.', onSelect: a => onPick(tokens.find(t => same(t.address, a.address))) });
+
+  function selectAsset(t, side) {
+    if (busy || !t) return;
+    const oldFrom = from;
+    if (side === 'pay') {
+      if (same(t.address, to.address)) to = from;
+      from = t;
+    } else {
+      if (same(t.address, from.address)) from = to;
+      to = t;
+    }
+    if (!same(from.address, oldFrom.address)) amount = '';
+    discardQuote();
+    draw();
+    requestQuote();
+    pickBalance(t);
+    body.querySelector('.swap-amount')?.focus();
+  }
 
   function discardQuote() {
     clearTimeout(timer);
@@ -161,7 +179,7 @@ export function renderSwap(ctx, { bridge = false } = {}) {
     const setPortion = pct => {
       const bal = balances[from.address]; if (bal == null) return;
       const units = portionOf(bal, pct, { native: same(from.address, NATIVE), reserve: GAS_RESERVE[key] ?? 1_000_000_000_000_000n });
-      if (units <= 0n) { amount = ''; quote = null; draw(); return; }
+      if (units <= 0n) { amount = ''; discardQuote(); draw(); return; }
       amount = formatUnits(units, from.decimals).replace(/\.0$/, ''); input.value = amount; requestQuote();
     };
     const portions = h('div.swap-portions', PORTIONS.map(p => h('button.btn.btn-ghost.btn-sm', { type: 'button', disabled: balances[from.address] == null, on: { click: () => setPortion(p) } }, p === 100 ? 'Max' : `${p}%`)));
@@ -173,10 +191,10 @@ export function renderSwap(ctx, { bridge = false } = {}) {
     const outEl = h('strong', out), gasValue = h('strong'), gas = h('div.trade-meta', { hidden: true }, h('span', 'Network fee'), gasValue);
     const hint = h('span.hint', balanceText(from));
     els = { out: outEl, error, button, gas, gasValue, hint, portions };
-    body.replaceChildren(h('div.swap-card.tk-card',
-      h('div.pay-box', h('div.swap-card-top', h('label', 'You pay'), hint), h('div.pay-input', input), portions, picker(from, t => { if (same(t.address, to.address)) to = from; from = t; amount = ''; discardQuote(); draw(); pickBalance(t); }, 'Pay with')),
+    body.replaceChildren(...(directory ? [directory] : []), h('div.swap-card.tk-card',
+      h('div.pay-box', h('div.swap-card-top', h('label', 'You pay'), hint), h('div.pay-input', input), portions, picker(from, t => selectAsset(t, 'pay'), 'Pay with')),
       h('div.swap-direction', flip),
-      h('div.receive', h('div.swap-card-top', h('span', 'You receive'), h('span.hint', 'Estimated')), h('div.swap-receive-row', outEl), picker(to, t => { if (same(t.address, from.address)) from = to; to = t; quote = null; requestQuote(); pickBalance(t); }, 'Receive')),
+      h('div.receive', h('div.swap-card-top', h('span', 'You receive'), h('span.hint', 'Estimated')), h('div.swap-receive-row', outEl), picker(to, t => selectAsset(t, 'receive'), 'Receive')),
       h('div.trade-meta', h('span', 'Slippage'), h('div.segmented', SLIPPAGES.map(b => h('button', { type: 'button', 'aria-pressed': String(b === slippage), on: { click: () => { slippage = b; draw(); } } }, `${b / 100}%`)))),
       feeBps ? h('div.trade-meta', h('span', 'Elpida fee'), h('strong', `${feeBps / 100}%`)) : null,
       gas,
@@ -190,6 +208,7 @@ export function renderSwap(ctx, { bridge = false } = {}) {
   fetch(`/api/public/swap/tokens?network=${encodeURIComponent(key)}`).then(r => r.json()).then(d => {
     if (!d.available) { body.replaceChildren(callout('', 'info', `Swap is not available on ${net.name} yet.`)); return; }
     tokens = d.tokens; feeBps = Number(d.feeBps ?? 0); from = tokens[0]; to = tokens.find(t => t.kind === 'usdc') ?? tokens[1];
+    directory = stockDirectory(tokens, net.name, selectAsset);
     draw(); loadBalances(); loadStockCatalog().then(() => draw());
   }).catch(() => body.replaceChildren(callout('error', 'triangle-alert', 'Swap is unavailable right now. Refresh shortly.')));
   return { root };
