@@ -32,6 +32,14 @@ The stock dropdown already searches by ticker or company and scales to hundreds 
 launch on a feed-priced stock whose price is too old stops before anything is sent, with "the stock's price is older
 than its limit: its market is closed or its price feed is paused".
 
+## December 2026 stock expansion
+
+The [13 December fork report](evidence/stock-approvals-2026-12-13.json) covers eight Base assets and three
+Robinhood Chain assets on the standard and low-cap launchpads. The Base fork used block 69,789,426 and the
+Robinhood Chain fork used block 136,929,270. All 22 local rehearsals included trading after graduation.
+The four [unsigned Safe batches](../deployments/stock-approvals/2026-12-13/README.md) passed read-only simulation.
+These checks do not establish mainnet approval. Verify current feed freshness and factory state before signing.
+
 ## Tests
 `tests/v2-stock-feeds.test.mjs`: pricing at launch (price doubles → half the shares), stale/zero/unanswered prices
 blocking launches, approval rules; the list checker's rejections and batching (62 stocks → 25/25/10); the panel's

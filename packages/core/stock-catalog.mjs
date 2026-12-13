@@ -18,6 +18,7 @@ export const STOCK_UNDERLYINGS = Object.freeze({
   NVDA: { company: 'NVIDIA Corporation', type: 'Stock', tone: 2 },
   TSLA: { company: 'Tesla, Inc.', type: 'Stock', tone: 4 },
   QQQ: { company: 'Invesco QQQ Trust', type: 'ETF', tone: 3 },
+  SGOV: { company: 'iShares 0-3 Month Treasury Bond ETF', type: 'ETF', tone: 1 },
   SPY: { company: 'SPDR S&P 500 ETF Trust', type: 'ETF', tone: 0 },
 });
 

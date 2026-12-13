@@ -1,0 +1,36 @@
+{
+  "version": "1.0",
+  "chainId": "4663",
+  "createdAt": 1797148260000,
+  "meta": {
+    "name": "Elpida Robinhood Chain Low cap stock pairs",
+    "description": "Approve DELL, SGOV, USAR as feed-priced launch pairs on the Robinhood Chain Low cap factory. Each maxAge is 345600 seconds. No funds transferred.",
+    "txBuilderVersion": "1.16.5",
+    "createdFromSafeAddress": "0x8bB68257d69c717779B7f5c52DfEDDDb4c31Fd01",
+    "createdFromOwnerAddress": "",
+    "checksum": "0x95bb384643e04c2f9da83167ee7883c34afbdd61a2df867921bae6a08995bf42"
+  },
+  "transactions": [
+    {
+      "to": "0x84B5af2d2fa874833838Ad0BF7bAEaDA075A129A",
+      "value": "0",
+      "data": "0x1e3e1511000000000000000000000000941ae714ec6d8130c7b75d67160ca08f1e7d11dd0000000000000000000000001c6c8cadbe02e19129c39ddb92281ce4c0bf206b0000000000000000000000000000000000000000000000000000000000054600",
+      "contractMethod": null,
+      "contractInputsValues": null
+    },
+    {
+      "to": "0x84B5af2d2fa874833838Ad0BF7bAEaDA075A129A",
+      "value": "0",
+      "data": "0x1e3e151100000000000000000000000092fd66527192e3e61d4ddd13322aa222de86f9b5000000000000000000000000a0df4ee0fff975306345875e3548fcc519577a110000000000000000000000000000000000000000000000000000000000054600",
+      "contractMethod": null,
+      "contractInputsValues": null
+    },
+    {
+      "to": "0x84B5af2d2fa874833838Ad0BF7bAEaDA075A129A",
+      "value": "0",
+      "data": "0x1e3e1511000000000000000000000000d917b029c761d264c6a312bbbcda868658ef86a6000000000000000000000000a994d3684e8400a6c8078226925779fdee682dd90000000000000000000000000000000000000000000000000000000000054600",
+      "contractMethod": null,
+      "contractInputsValues": null
+    }
+  ]
+}

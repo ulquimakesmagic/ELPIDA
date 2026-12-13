@@ -33,9 +33,9 @@ test('canonical validation rejects tickers, malformed and look-alike addresses',
 
 test('registry holds only addresses taken from the issuer page and never repeats one across symbols', () => {
   const t = te(), coinbase = t.assets().filter(a => a.provider === 'coinbase');
-  assert.equal(coinbase.length, 10);
-  assert.equal(new Set(coinbase.map(a => a.address)).size, 10);
-  for (const a of coinbase) { assert.match(a.address, /^0xb2[0-9a-f]{38}$/); assert.match(a.feed, /^0x[0-9a-fA-F]{40}$/); assert.equal(a.source, 'https://www.base.org/stocks'); }
+  assert.equal(coinbase.length, 18);
+  assert.equal(new Set(coinbase.map(a => a.address)).size, 18);
+  for (const a of coinbase) { assert.match(a.address, /^0xb2[0-9a-f]{38}$/); assert.match(a.feed, /^0x[0-9a-fA-F]{40}$/); assert.equal(a.source, a.onchainChecked === '2026-12-13' ? 'https://www.base.org/markets/stocks/' + a.symbol.toLowerCase() : 'https://www.base.org/stocks'); }
   for (const p of ['xstocks', 'bstocks']) assert.equal(t.assets().filter(a => a.provider === p).length, 0, `${p} has no retrievable official list, so none is invented`);
   const rh = t.assets().filter(a => a.provider === 'robinhood');
   assert.ok(rh.length > 150); assert.equal(new Set(rh.map(a => a.address)).size, rh.length); assert.equal(new Set(rh.map(a => a.symbol)).size, rh.length);
@@ -185,7 +185,7 @@ test('public API describes a network with provider identity and every capability
   assert.ok(createServer);
   const t = te(), v = t.describeNetwork('base-sepolia');
   assert.equal(v.providerName, 'Coinbase Tokenized Stocks'); assert.equal(v.nigeria, 'unconfirmed');
-  assert.equal(v.assets.length, 10);
+  assert.equal(v.assets.length, 18);
   for (const a of v.assets) for (const c of CAPABILITIES) assert.equal(a.capabilities[c].enabled, false);
   assert.equal(t.describeNetwork('polygon'), null);
   assert.ok(t.describeNetwork('robinhood-testnet').assets.length > 150);
@@ -205,7 +205,7 @@ test('Coinbase on Base: eight decimals, raw balanceOf, and a total-return feed',
   const sem = config.providers.coinbase.balanceSemantics.base;
   assert.deepEqual([sem.model, sem.balanceOfKind, sem.feedIncludesMultiplier], ['raw-with-multiplier', 'raw', true]);
   const cb = config.assets.filter(a => a.provider === 'coinbase');
-  assert.equal(cb.length, 10); for (const a of cb) assert.equal(a.decimals, 8);
+  assert.equal(cb.length, 18); for (const a of cb) assert.equal(a.decimals, 8);
   const m = 1000538000000000000n, raw = 15154950535n;
   const shares = shareExposure({ model: sem.model, balance: raw, multiplierWad: m, balanceOfKind: sem.balanceOfKind });
   assert.ok(Math.abs(Number(shares - 15163102982n)) <= 1500, 'close to the onchain balanceOfUI (the multiplier here is rounded)');
