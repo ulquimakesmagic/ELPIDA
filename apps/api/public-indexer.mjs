@@ -184,7 +184,7 @@ export class PublicIndexer {
     const e=this.entryFor(key,address);
     return e ? indexFreshness(e) : null;
   }
-  detail(key,address,kind,interval=60,limit=100){const e=this.entryFor(key,address),token=this.listing(key,address);if(!token)return null;return kind==='trades'?e.index.trades(address,limit):kind==='candles'?e.index.candles(address,interval,limit):kind==='holders'?e.index.holders(address):token;}
+  detail(key,address,kind,interval=60,limit=100,until,since){const e=this.entryFor(key,address),token=this.listing(key,address);if(!token)return null;return kind==='trades'?e.index.trades(address,limit):kind==='candles'?e.index.candles(address,interval,limit,until,since):kind==='holders'?e.index.holders(address):token;}
   async close(){this.stopping=true;clearInterval(this.timer);while(this.running)await new Promise(r=>setTimeout(r,100));const providers=new Set();for(const e of [...this.entries.keys()].flatMap(key=>this.all(key))){await e.index.close();providers.add(e.provider);}for(const p of providers)p.destroy();}
 }
 

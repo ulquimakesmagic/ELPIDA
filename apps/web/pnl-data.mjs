@@ -10,7 +10,7 @@ const finite=n=>n!=null&&n!==''&&Number.isFinite(Number(n));
 const sign=n=>n>0?'+':n<0?'−':'';
 const decimal=n=>Math.abs(n).toLocaleString('en-US',Math.abs(n)<.01&&n!==0?
   {maximumSignificantDigits:5}:{minimumFractionDigits:2,maximumFractionDigits:Math.abs(n)<1?6:2});
-export function bindPosition({token,network,identity,wallet,position:p,balance,href},rate=usdRate(token)){
+export function bindPosition({token,network,identity,wallet,position:p,balance,href,manualCost},rate=usdRate(token)){
   const usd=rate>0&&Number.isFinite(rate);
   const cash=(n,signed=false)=>{
     if(!finite(n))return '—';
@@ -19,7 +19,12 @@ export function bindPosition({token,network,identity,wallet,position:p,balance,h
   };
   const price=p?.spotQuote??pricing(token).price;
   const matched=p&&finite(p.balance)&&(balance==null||Number(balance)===Number(p.balance));
-  const known=!!matched&&finite(p.totalQuote)&&(price>0||Number(p.balance)===0)&&(p.basisKnown||Number(p.balance)===0&&Number(p.investedQuote)>0);
+  const estimated=manualCost>0&&Number(balance??p?.balance)>0&&Number(price)>0&&Number.isFinite((price/manualCost-1)*100)&&Number.isFinite((price-manualCost)*Number(balance??p?.balance));
+  if(estimated){
+    const profit=(Number(price)-manualCost)*Number(balance??p?.balance);
+    p={balance:balance??p?.balance,totalQuote:profit,unrealizedQuote:profit,averageEntryPrice:manualCost,totalPercent:(price/manualCost-1)*100};
+  }
+  const known=estimated||!!matched&&finite(p.totalQuote)&&(price>0||Number(p.balance)===0)&&(p.basisKnown||Number(p.balance)===0&&Number(p.investedQuote)>0);
   const percent=known&&finite(p.totalPercent)?Number(p.totalPercent):null;
   const held=balance??p?.balance;
   const values={title:token.name||token.symbol,ticker:'$'+token.symbol,identity:identity||short(wallet),
@@ -29,7 +34,7 @@ export function bindPosition({token,network,identity,wallet,position:p,balance,h
     price:cash(price>0?price:null),balance:finite(held)?decimal(held):'—',
     value:cash(price>0&&finite(held)?Number(held)*price:null)};
   const test=!network.mainnet;
-  return {values,known,negative:known&&Number(p.totalQuote)<0,network:network.name,href,
-    note:(test?'TEST • NO VALUE    /    ':'')+(usd?'Current USD rate':'Pair currency')+' • Gas excluded',
+  return {values,known,estimated,negative:known&&Number(p.totalQuote)<0,network:network.name,href,
+    note:(test?'TEST • NO VALUE    /    ':'')+(estimated?'Manual cost • Open P&L • ':'')+(usd?'Current USD rate':'Pair currency')+' • Gas excluded',
     date:new Date().toISOString().slice(0,16).replace('T',' ')+' UTC'};
 }

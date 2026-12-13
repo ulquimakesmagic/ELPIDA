@@ -674,3 +674,68 @@ details.tk-lock[open] > summary > svg { transform: rotate(180deg); }
 .chart-study-hint, .chart-study-values { font-size:12px; padding:4px; color:var(--muted); }
 .chart-study-hint { color:var(--accent-text); }
 @media (pointer:coarse) { .chart-oscillator { min-height:42px; } }
+
+/* Native token terminal */
+.price-history .nt-market { font-size:12px; min-width:0; }
+.nt-title,.nt-shelf,.nt-setting,.nt-ranges,.nt-drawer,.nt-alarm {
+  display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px;
+}
+.nt-title { position:relative; border-top:1px solid var(--line-soft); padding:10px 0; }
+.nt-title .copy {white-space:nowrap;}
+.price-history svg.icon {width:15px;height:15px;min-height:0;}
+.nt-title b {font-size:15px;overflow-wrap:anywhere;}
+.nt-title .avatar,.nt-results .avatar { width:28px;height:28px; }
+.nt-title span,.nt-metrics small,.nt-drawer small,.nt-note {color:var(--muted);font-size:11px;}
+.nt-title .copy,.nt-title a {padding:4px 6px; min-height:28px;color:var(--ink-2);font-size:11px;}
+.nt-search { margin-left:auto; }
+.nt-search summary {cursor:pointer;color:var(--accent-text);font-weight:650;padding:6px;}
+.nt-search[open] {width:100%;}
+.nt-search input {width:100%;}
+.nt-results {display:grid;max-height:196px;overflow:auto;}
+.nt-results a {display:flex;align-items:center;gap:10px;}
+.nt-metrics {display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:8px; padding-bottom:10px;font-variant-numeric:tabular-nums;}
+.nt-metrics span {display:grid;align-content:start;gap:3px;overflow-wrap:anywhere;}
+.nt-metrics strong {font-size:13px;letter-spacing:-.025em;}
+.nt-metrics .gain strong {color:var(--candle-up);}
+.nt-metrics .loss strong {color:var(--candle-down);}
+.nt-controls {position:relative;min-width:0;}
+.nt-shelf,.nt-ranges {gap:3px;padding:4px 0;}
+.nt-shelf {border-top:1px solid var(--line-soft);}
+.nt-shelf button:nth-last-child(3),.nt-ranges .nt-note { margin-left:auto; }
+.nt-shelf select,.nt-drawer :is(select,input),.nt-search input,.pn-row input[type=number] {
+  color:var(--ink);background:var(--panel-2);border:1px solid var(--line);border-radius:8px;
+  padding:5px 8px;min-height:32px;font:inherit;font-size:12px;max-width:100%;min-width:0;width:auto;
+}
+.nt-controls select option {background:var(--paper);}
+.nt-drawer,.nt-alarm {padding:10px;background:var(--panel-lo);border:1px solid var(--line);border-radius:10px;margin-bottom:8px;max-height:246px;overflow:auto;font-size:12px;}
+.nt-drawer[hidden],.nt-alarm[hidden] {display:none;}
+.nt-drawer label,.nt-ranges label {display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-2);}
+.nt-setting {width:100%;padding:5px 0;}
+.nt-setting+.nt-setting {border-top:1px solid var(--line-soft);}
+.nt-setting >label:first-child { min-width:125px; }
+.nt-drawer input[type=number] {width:62px;}
+.nt-drawer input[type=color] {width:36px; padding:2px;}
+.nt-drawer input[type=range] {width:72px; padding:0;}
+.price-history :is(.nt-drawer,.nt-ranges) input[type=checkbox] {width:15px;height:15px;min-height:0;accent-color:var(--accent);}
+.price-history .chart-stage {height:var(--nt-height,var(--tk-chart-height));background:var(--nt-bg,#000);color:var(--nt-axis);}
+.price-history .chart-stage .chart-legend {background:var(--nt-bg);min-height:30px;}
+.price-history .chart-legend-cell em {color:var(--nt-axis);}
+.price-history .chart-legend-cell:first-child {text-shadow:0 0 14px color-mix(in srgb,var(--nt-line) 40%,transparent);}
+.nt-drawing,.nt-drawing * { touch-action:none!important;cursor:crosshair!important; }
+.price-history .chart-stage canvas { transition:opacity .18s; }
+.price-history .is-loading canvas {opacity:.46;}
+@container market-plot (width < 780px) {
+  .nt-metrics {grid-template-columns:repeat(4,minmax(0,1fr));}
+  .nt-metrics strong {font-size:12px;}
+  .nt-title {gap:4px 7px;}
+}
+@container market-plot (width < 500px) {
+  .price-history .chart-toolbar > :first-child {overflow-x:auto;}
+  .price-history .chart-toolbar > :first-child button {flex:1 0 32px;}
+  .price-history .nt-controls .chart-seg-btn,.nt-ranges .chart-seg-btn { padding-inline:6px; }
+  .price-history .nt-shelf select {max-width:100px;}
+  .price-history .nt-drawer {padding:7px;}
+}
+@media(prefers-reduced-motion:reduce){.price-history .chart-stage canvas {transition:none;}}
+
+.tk-pricecard.hub-expanded .chart-stage {height:max(340px,calc(100dvh - 400px));}

@@ -131,6 +131,7 @@ export function walletProfile(ctx,source,route){
       const basis=entry.position;
       const value=basis?.basisKnown&&basis.unrealizedQuote!=null&&Number(basis.balance)===amount&&rate>0?Number(basis.unrealizedQuote)*rate:null;
       cell.textContent=value==null?(entry.done?'—':'…'):(value>0?'+':value<0?'−':'')+dollars(Math.abs(value));
+      if(value==null&&entry.done)cell.title=basis?.reason||'Position history unavailable';
       if(value)cell.classList.add(value>0?'gain':'loss');
     };
     entry.paint();nextPosition();
@@ -206,7 +207,7 @@ export function walletProfile(ctx,source,route){
         const chart=portfolioGraph(series,days,d=>{days=d;draw();content.querySelector('.profile-periods button[aria-pressed="true"]')?.focus({preventScroll:true});},content.querySelector('.wallet-value'));
         if(chart)content.append(chart);
       }
-      if(rows.length)content.append(h('div.profile-line.profile-columns','Token','Balance',h('span.profile-price','Price'),'Value','Unrealized P&L',h('span','Share')));
+      if(rows.length)content.append(h('div.profile-line.profile-columns',h('span','Token'),h('span','Balance'),h('span.profile-price','Price'),h('span','Value'),h('span','Unrealized P&L'),h('span','Share')));
     }else{
       content.append(h('h2','Recent trades'),hint('Up to 100 indexed trades per chain. USD estimates use current exchange rates.'));
     }

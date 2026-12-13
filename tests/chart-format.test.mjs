@@ -86,7 +86,7 @@ test('every module the app imports is served, so the app cannot 404 its own impo
 });
 
 test('the chart offers 1s to 1D candles and opens on the finest size that fits the history in ~300 candles', () => {
-  assert.deepEqual(INTERVALS.map(([s]) => s), [1, 15, 60, 300, 900, 3600, 14400, 86400]);
+  assert.deepEqual(INTERVALS.map(([s]) => s), [1, 15, 60, 300, 900, 1800, 3600, 14400, 86400]);
   assert.equal(defaultInterval(1000, 1000), 60, 'a single trade');
   assert.equal(defaultInterval(0, 200), 1, 'a token minutes old shows seconds');
   assert.equal(defaultInterval(0, 3 * 3600), 60, 'three hours at 1m');

@@ -98,7 +98,7 @@ export function render(canvas,{model:m,assets,data,logo},selection){
     g.fillStyle=shade;g.fillRect(0,0,W,H);
   }
   for(const l of m.layers){
-    if(!l.show)continue;
+    if(!l.show||data.values[l.id]==='—'&&l.id!=='percent')continue;
     const w=W*l.w,h=H*l.h;
     g.save();g.translate(l.x*W,l.y*H);g.globalAlpha=l.opacity/100;
     if(l.id==='qr')drawQr(g,data.href,w,h);
@@ -112,17 +112,18 @@ export function render(canvas,{model:m,assets,data,logo},selection){
         else{g.fillStyle=m.accent;g.fillRect(0,0,s,s);g.translate(0,s/2);g.fillStyle=m.ink==='#11182b'?'#ffffff':'#080c0e';typeset(g,data.values.ticker.slice(1,3),s,s*.49,'Arial',800,'center',0);}
       }else if(img)drawImage(g,img,l,w,h,l.contain);
     }else{
+      const pending=l.id==='percent'&&data.values.percent==='—';
       const isStat=!['title','ticker','identity'].includes(l.id)&&l.text==null;
-      const font=fontFamilies[l.font||m.font],value=l.text??data.values[l.id];
+      const font=fontFamilies[l.font||m.font],value=pending?'Basis unknown':l.text??data.values[l.id];
       g.shadowBlur=m.shadow*canvas.width/W;g.shadowColor='#0009';
       g.fillStyle=l.color||(l.accent?(data.negative&&['percent','total'].includes(l.id)?'#ff716e':m.accent):m.ink);
       if(isStat){
         g.save();g.translate(0,h*.155);g.globalAlpha*=.82;g.fillStyle=l.color||m.ink;
-        typeset(g,(l.label||labels[l.id]).toUpperCase(),w,Math.min(25,h*.26),fontFamilies.Sans,600,l.align,1.6);
+        typeset(g,(l.label||(data.estimated||pending?({total:'Open P&L',percent:pending?'P&L':'Estimated open return'})[l.id]:null)||labels[l.id]).toUpperCase(),w,Math.min(25,h*.26),fontFamilies.Sans,600,l.align,1.6);
         g.restore();
       }
       g.translate(0,h*(isStat?.656:.5));
-      typeset(g,value,w,Math.min(l.size,h*(isStat?.64:.95)),font,l.weight,l.align,l.spacing??m.spacing);
+      typeset(g,value,w,Math.min(pending?60:l.size,h*(isStat?.64:.95)),font,l.weight,l.align,l.spacing??m.spacing);
     }
     g.restore();
   }
@@ -131,7 +132,8 @@ export function render(canvas,{model:m,assets,data,logo},selection){
   g.fillStyle='#020609b5';g.fillRect(0,H-footer,W,footer);
   g.save();g.translate(52,H-footer/2);g.fillStyle='#ffffff';
   typeset(g,'ELPIDA   /   '+data.network,460,Math.min(28,footer*.43),fontFamilies.Sans,700,'left',1);
-  typeset(g,data.note+'    /    '+data.date,W-104,Math.min(25,footer*.41),fontFamilies.Sans,500,'right',0);
+  g.translate(480,0);
+  typeset(g,data.note+'    /    '+data.date,W-584,Math.min(25,footer*.41),fontFamilies.Sans,500,'right',0);
   g.restore();
   if(m.border){rounded(g,0,0,W,H,m.radius);g.strokeStyle=m.accent;g.globalAlpha=.66;g.lineWidth=m.border*2;g.stroke();}
   g.restore();

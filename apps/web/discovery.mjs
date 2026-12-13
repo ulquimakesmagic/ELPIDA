@@ -54,7 +54,7 @@ export function indexedChange(db,token,now=Math.floor(Date.now()/1000)){
     ORDER BY timestamp, ${block}, idx, rowid LIMIT 1`).get(address, now);
   const old=JSON.parse(base.data),next=JSON.parse(latest.data);
   if(!(old.priceQuote>0)||!(next.priceQuote>0))return null;
-  return {percent:(next.priceQuote/old.priceQuote-1)*100,interval:dayOld?'24h':'since launch',basis:dayOld?'24h change: confirmed execution prices in the trading pair, including trader fees':'Change since the first trade: confirmed execution prices in the trading pair, including trader fees',from:old.timestamp,to:next.timestamp};
+  return {changeQuote:next.priceQuote-old.priceQuote,percent:(next.priceQuote/old.priceQuote-1)*100,interval:dayOld?'24h':'since launch',basis:dayOld?'24h change: confirmed execution prices in the trading pair, including trader fees':'Change since the first trade: confirmed execution prices in the trading pair, including trader fees',from:old.timestamp,to:next.timestamp};
 }
 
 const EMPTY_ACTIVITY = Object.freeze({ volume24h: 0, trades24h: 0, buys24h: 0, sells24h: 0, lastTradeAt: null, lastBuyAt: null });
