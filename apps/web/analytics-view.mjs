@@ -1,5 +1,6 @@
 import {h,icon,number,compact,short,avatar} from './ui.mjs';
-import {analyticsChainColor,chainIcon,chainLabel} from './chain-ui.mjs';
+import {performanceChart,money} from './performance.mjs';
+import {chainIcon,chainLabel} from './chain-ui.mjs';
 import {rewardsSection} from './v2-rewards-view.mjs';
 import {analyticsHeadline} from './analytics-headline.mjs';
 import {feesSection} from './fee-analytics-view.mjs';
@@ -7,7 +8,7 @@ import {feesSection} from './fee-analytics-view.mjs';
 export function renderAnalytics({api,mainnetSite=false}){
   let period='7d',network='all',metric='volumeUsd',revision=0,data=null;
   const root=h('div.analytics-page'), body=h('div.analytics-body'), status=h('p.small.muted',{'role':'status'});
-  const periods=h('div.analytics-filters',{'aria-label':'Analytics period'},['24h','7d','30d','all'].map(p=>h('button.btn.btn-secondary.btn-sm',{type:'button','aria-pressed':String(p===period),on:{click:()=>{period=p;for(const b of periods.children)b.setAttribute('aria-pressed',b.dataset.period===p);load();}},'data-period':p},p==='all'?'All time':p)));
+  const periods=h('div.analytics-filters',{'aria-label':'Analytics period'},['24h','7d','30d','90d','all'].map(p=>h('button.btn.btn-secondary.btn-sm',{type:'button','aria-pressed':String(p===period),on:{click:()=>{period=p;for(const b of periods.children)b.setAttribute('aria-pressed',b.dataset.period===p);load();}},'data-period':p},p.toUpperCase())));
   const filterIcon = h('span.analytics-chain-filter-icon', { 'aria-hidden': 'true' }, icon('globe', 'icon-sm'));
   const chain=h('select',{ 'aria-label':'Analytics chain',on:{change:()=>{
     network=chain.value;
@@ -19,14 +20,9 @@ export function renderAnalytics({api,mainnetSite=false}){
   root.append(h('div.page-head',h('div',h('p.an-eyebrow',icon('chart-column','icon-sm'),'Analytics · public protocol data'),h('h1','Analytics'),h('p.muted','Launches, markets and fees across Elpida networks. No wallet required.')),h('div.analytics-controls',periods,h('span.analytics-chain-filter',filterIcon,chain),refresh)),status,headline.root,fees.root,rewards.root,body);
   const usd=v=>'$'+compact(v), metricCard=(title,value,note,glyph,hl)=>h('div.tile.analytics-metric',{'data-hl':hl?'true':null},h('p.an-tile-label',icon(glyph,'icon-sm'),title),h('strong',value),h('p.small.muted',note));
   function chart(){
-    const values=data.series.map(b=>b[metric]),max=Math.max(1,...values),plot=h('div.analytics-plot');
-    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 900 220');svg.setAttribute('role','img');svg.setAttribute('aria-label',`${metric.endsWith('Usd')?'Trading volume in reference USD':metric} over the selected period`);
-    if (network !== 'all') svg.setAttribute('data-chain-color', analyticsChainColor(network));
-    for(let i=0;i<4;i++){const l=document.createElementNS(svg.namespaceURI,'line');for(const [k,v]of Object.entries({x1:0,x2:900,y1:20+i*60,y2:20+i*60}))l.setAttribute(k,v);l.setAttribute('class','analytics-gridline');svg.append(l);}
-    const pts=values.map((v,i)=>`${values.length===1?450:i/(values.length-1)*900},${200-v/max*180}`),area=document.createElementNS(svg.namespaceURI,'polygon');area.setAttribute('points',`${values.length===1?450:0},200 ${pts.join(' ')} ${values.length===1?450:900},200`);area.setAttribute('class','analytics-area');svg.append(area);const line=document.createElementNS(svg.namespaceURI,'polyline');line.setAttribute('points',values.map((v,i)=>`${values.length===1?450:i/(values.length-1)*900},${200-v/max*180}`).join(' '));line.setAttribute('class','analytics-line');svg.append(line);plot.append(svg);
-    const date=t=>new Date(t*1000).toLocaleDateString(undefined,{month:'short',day:'numeric',...(period==='24h'?{hour:'numeric'}:{})});
-    plot.append(h('div.analytics-axis',h('span',date(data.series[0].timestamp)),h('span',`Peak ${metric.endsWith('Usd')?usd(Math.max(0,...values)):number(Math.max(0,...values))}`),h('span',date(data.series.at(-1).timestamp))));
-    return plot;
+    return performanceChart({points:data.series.map(b=>[b.timestamp,b[metric]]),utc:true,
+      label:({volumeUsd:'Trading volume',stockVolumeUsd:'Stock-pair volume',trades:'Trades',launches:'Launches'})[metric],
+      format:metric.endsWith('Usd')?money:n=>number(n)});
   }
   function table(headers,rows,empty='No indexed activity in this period.'){return h('div.analytics-table-scroll',h('table.analytics-table',h('thead',h('tr',headers.map(t=>h('th',{scope:'col'},t)))),h('tbody',rows.length?rows:h('tr',h('td',{colSpan:headers.length},empty)))));}
   function draw(){

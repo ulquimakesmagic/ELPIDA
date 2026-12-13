@@ -1,4 +1,4 @@
-import {chainFilter,dollars,portfolioGraph,holdingLine,positionCard} from './wallet-portfolio.mjs';
+import {chainFilter,dollars,portfolioGraph,holdingLine} from './wallet-portfolio.mjs';
 import {chainLabel} from './chain-ui.mjs';
 import {h,icon,copyButton,compact,pricing,usdRate,avatar,short} from './ui.mjs';
 import {alias,canonical,identicon,remember,walletHref} from './wallet-label.mjs';
@@ -114,9 +114,9 @@ export function walletProfile(ctx,source,route){
     try{
       const params=new URLSearchParams({network:t.network,token:t.address,author:wallet});
       const {position:p}=await ctx.api('terminal?'+params);
-      if(p?.basisKnown&&p.unrealizedQuote!=null&&Number.isFinite(Number(p.unrealizedQuote)))entry.position=p;
+      if(p)entry.position=p;
     }catch{/* Unknown basis and unavailable positions never imply a gain. */}
-    finally{entry.done=true;entry.paint();reading--;nextPosition();}
+    finally{entry.done=true;entry.resolve();entry.paint();reading--;nextPosition();}
   }
   function position(t,rate,amount){
     const id=key(t.network,t.address);
@@ -124,11 +124,12 @@ export function walletProfile(ctx,source,route){
     const cell=h('span.profile-pnl',{title:'Unrealized change based on indexed cost'});
     if(!entry||entry.done&&Date.now()-entry.at>60000){
       entry={at:Date.now()};
+      entry.ready=new Promise(resolve=>{entry.resolve=resolve;});
       positions.set(id,entry);positionQueue.push({t,entry});
     }
     entry.paint=()=>{
       const basis=entry.position;
-      const value=basis&&Number(basis.balance)===amount&&rate>0?Number(basis.unrealizedQuote)*rate:null;
+      const value=basis?.basisKnown&&basis.unrealizedQuote!=null&&Number(basis.balance)===amount&&rate>0?Number(basis.unrealizedQuote)*rate:null;
       cell.textContent=value==null?(entry.done?'—':'…'):(value>0?'+':value<0?'−':'')+dollars(Math.abs(value));
       if(value)cell.classList.add(value>0?'gain':'loss');
     };
@@ -201,7 +202,7 @@ export function walletProfile(ctx,source,route){
         // The latest point uses the same spot prices as the holdings table.
         const last=series.reduce((sum,s)=>sum+(s.points.at(-1)?.[1]??0)*s.rate,0);
         if(Number.isFinite(last))series.push({points:[[Math.floor(Date.now()/1000),total-last]],rate:1});
-        const chart=portfolioGraph(series,days,d=>{days=d;draw();content.querySelector('.profile-periods button[aria-pressed="true"]')?.focus({preventScroll:true});});
+        const chart=portfolioGraph(series,days,d=>{days=d;draw();content.querySelector('.profile-periods button[aria-pressed="true"]')?.focus({preventScroll:true});},content.querySelector('.wallet-value'));
         if(chart)content.append(chart);
       }
       if(rows.length)content.append(h('div.profile-line.profile-columns','Token','Balance',h('span.profile-price','Price'),'Value','Unrealized P&L',h('span','Share')));
@@ -213,8 +214,12 @@ export function walletProfile(ctx,source,route){
       if(holdings){
         content.append(holdingLine(item,source,position,()=>{
           const {t,amount}=item,entry=positions.get(key(t.network,t.address));
-          const dialog=positionCard(item,Number(entry?.position?.balance)===amount?entry:null,name.textContent,source.tokenHref(t));
-          root.append(dialog);dialog.showModal();
+          Promise.all([import('./pnl-editor.mjs'),entry?.ready]).then(([{openStudio}])=>{
+            if(disposed||document.querySelector('.pnl-studio'))return;
+            openStudio({token:t,network:item.network,wallet,identity:name.textContent,ctx,
+              position:Number(entry?.position?.balance)===amount?entry.position:null,
+              balance:item.row.balance,href:source.tokenHref(t)});
+          });
         }));
         continue;
       }

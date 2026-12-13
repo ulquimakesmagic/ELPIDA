@@ -9,6 +9,7 @@ import { analyticsChainColor, chainLabel } from './chain-ui.mjs';
 // deployment the section stays hidden: no placeholder figures. Countdowns tick in the page against the round end the
 // contracts fixed; chains whose rounds end together share one countdown.
 
+import {performanceChart,periods} from './performance.mjs';
 const SVG = 'http://www.w3.org/2000/svg';
 // The 50 / 30 / 20 model (Malik, 23 November 2026): one reward vault, the traders' airdrop. No flywheel, no holder rewards.
 const VAULTS = [
@@ -174,6 +175,7 @@ export function rewardsSection({ walletLookup = false, api, onData = () => {}, m
   }
 
   /** Daily vault sizes in dollars, every chain and priced asset added together; one line per vault. */
+  let chartDays=7;
   function sizeChart() {
     const lines = VAULTS.map(v => {
       const total = new Map();
@@ -193,17 +195,15 @@ export function rewardsSection({ walletLookup = false, api, onData = () => {}, m
     const days = []; for (let d = first; d <= Math.max(first, last); d += DAY) days.push(d);
     // Carry each vault's last size forward over days a chain had no event, so lines never dip to zero between events.
     for (const l of lines) { let prev = 0; l.points = days.map(d => { if (l.total.has(d)) prev = l.total.get(d); return { day: d, usd: prev }; }); }
-    const span = Math.max(1, days.at(-1) - first), max = Math.max(1e-9, ...lines.flatMap(l => l.points.map(p => p.usd)));
-    const svg = document.createElementNS(SVG, 'svg');
-    svg.setAttribute('viewBox', '0 0 900 220'); svg.setAttribute('role', 'img');
-    svg.setAttribute('aria-label', `Vault sizes in dollars by day, ${dateOf(first)} to ${dateOf(days.at(-1))}`);
-    for (let i = 0; i < 4; i++) { const g = document.createElementNS(SVG, 'line'); for (const [k, v] of Object.entries({ x1: 0, x2: 900, y1: 20 + i * 60, y2: 20 + i * 60 })) g.setAttribute(k, v); g.setAttribute('class', 'analytics-gridline'); svg.append(g); }
-    for (const l of lines) {
-      const pts = l.points.map(p => `${days.length === 1 ? 450 : (p.day - first) / span * 900},${200 - p.usd / max * 180}`);
-      const line = document.createElementNS(SVG, 'polyline'); line.setAttribute('points', pts.join(' ')); line.setAttribute('class', `rw-line rw-line-${l.key}`); svg.append(line);
+    const plot=h('div');
+    function drawRange(n){
+      chartDays=n;
+      const points=days.map((day,i)=>[day,lines.reduce((total,l)=>total+l.points[i].usd,0)]);
+      plot.replaceChildren(performanceChart({label:'Reward vault value',points:n?points.slice(-n):points,utc:true,
+        controls:periods(n,drawRange)}));
     }
-    const legend = h('div.rw-legend', ...lines.map(l => h('span', h('i', { class: `rw-swatch rw-swatch-${l.key}`, 'aria-hidden': 'true' }), l.label)));
-    return h('div.analytics-plot', svg, h('div.analytics-axis', h('span', dateOf(first)), h('span', `Peak ${usdText(max)}`), h('span', dateOf(days.at(-1)))), legend);
+    drawRange(chartDays);
+    return plot;
   }
 
   /** Keeper gas taken from the reward vaults (published in the same round lists as the moves to USDC). */
