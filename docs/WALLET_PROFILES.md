@@ -12,9 +12,17 @@
 
 1. Open a token in a fresh browser. Review the browsing notice, decline optional analytics and browse disconnected. Expand Locked supply on a supported network and collapse it again.
 2. Connect a test wallet. Review both documents. Decline the signature and confirm the wallet stays disconnected. Retry and sign a message, then skip the optional username. Reconnect and verify that the same documents require no repeat signature.
-3. Use My wallet profile to set, edit and remove a username. Try a second wallet and a case variant of an existing name. Follow and unfollow a test profile, then check the respective lists. These signed public connections are separate from Pulse's device-only watchlist.
+3. Use My profile to set, edit and remove a username. Try a second wallet and a case variant of an existing name. Follow and unfollow a test profile, then check the respective lists. These signed public connections are separate from Pulse's device-only watchlist.
 4. Verify a trade link, the full address and the chain explorer. Compare token holdings and recent activity with test data. Holdings use visible Elpida listings, indexed EVM transfers and confirmed Solana token accounts. Creator fees are lifetime launch totals across recipients. Activity shows up to 100 recent indexed trades per wallet on the selected chain.
 5. Test a document change on staging. Update the terms or privacy version with its text. Both sides hash the rendered document data, including the restricted jurisdictions. Previously accepted wallets must sign at their next connection when the digest changes.
+
+## Profile dashboard checks
+
+- Open `#/profile` from the navigation or account menu. Switch test accounts and disconnect. The shortcut should follow the current wallet. A copied public profile URL should keep its original address.
+- Use the chain icons and names to filter Holdings, Activity, Launches and Creator fees. Check keyboard navigation and Escape. The profile filter leaves the signing network alone. Solana accounts stay separate.
+- Compare balances with indexed transfers. Interrupt one RPC on staging after a successful sync and check that saved results are marked delayed. A missing index should offer a retry. Other networks should stay visible.
+- Compare 7D, 30D, 90D and All with indexed EVM transfers and execution prices. The chart uses current USD rates and the latest spot estimate at the endpoint. Deposits and withdrawals change the total. It does not measure investment returns. Missing prices, incomplete indexes and histories over the query limits suppress the chart.
+- Check unrealized P&L against the indexed position with a known cost basis. Unknown cost or mismatched balances should leave it blank. Save a position image with the default settings and confirm the name and absolute amounts are hidden. The token link should contain no wallet address.
 
 ## Scope
 

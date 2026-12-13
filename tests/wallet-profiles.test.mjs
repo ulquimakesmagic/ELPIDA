@@ -106,7 +106,7 @@ test('activity reads only that wallet, orders by time, and caps results on both 
     db.exec('CREATE TABLE trades(timestamp INTEGER, height INTEGER, slot INTEGER, idx INTEGER, data TEXT)');
     for(let i=0;i<105;i++)db.prepare('INSERT INTO trades VALUES(?,?,?,?,?)').run(i,i,i,i,JSON.stringify({
       account:i===104?b.address:klass===EvmIndexer?a.address:owner,token:b.address,tokenAmount:'22',side:'buy'}));
-    const index={db,walletTrades:klass.prototype.walletTrades};
+    const index={db,walletTrades:klass.prototype.walletTrades,tip:()=>({timestamp:Math.floor(Date.now()/1000)})};
     const publicIndex={all:()=>[{index,validated:true,lastSuccess:new Date().toISOString()}]};
     const {rows,partial}=await walletData({op:'activity',network:key,owner,publicIndex,solanaIndex:index});
     assert.equal(rows.length,100);
@@ -129,11 +129,11 @@ test('public profile endpoints reject missing CSRF and record a real off-chain t
 });
 
 test('holdings flag stale EVM data and sum multiple Solana accounts per listed mint',async()=>{
-  const publicIndex={all:()=>[{index:{},validated:true,lastSuccess:'2020-01-01'}],
-    balancesOf:()=>[{address:b.address,balance:'1'}]};
+  const publicIndex={all:()=>[{index:{balancesOf:()=>[{address:b.address,balance:'1'}]},validated:true,lastSuccess:'2020-01-01'}]};
   const evm=await walletData({op:'holdings',network,owner:a.address,publicIndex});
   assert.equal(evm.partial,true);
   assert.equal(evm.rows[0].balance,'1');
+  assert.equal(evm.rows[0].network,network);
   const mint=PublicKey.default.toBase58();
   const account=amount=>({account:{data:{parsed:{info:{mint,tokenAmount:{amount,decimals:6}}}}}});
   let read=false;
@@ -143,4 +143,39 @@ test('holdings flag stale EVM data and sum multiple Solana accounts per listed m
   const sol=await walletData({op:'holdings',network:'solana-devnet',owner:mint,solanaIndex});
   assert.deepEqual(sol.rows,[{address:mint,balance:'1.25'}]);
   await assert.rejects(walletData({op:'holdings',network,publicIndex:{all:()=>[]}}),/unavailable/);
+});
+
+test('validated saved transfers survive a failed poll, while unvalidated indexes stay excluded',async()=>{
+  const owner=a.address.toLowerCase();
+  const index={balancesOf:()=>[{address:b.address,balance:'3'}],walletTrades:()=>[{token:b.address,side:'sell',timestamp:5,tokenAmount:'4'}]};
+  const publicIndex={all:()=>[
+    {index,validated:true,lastSuccess:new Date().toISOString(),error:'retrying'},
+    {index,validated:false,lastSuccess:new Date().toISOString()},
+    {index,validated:true,error:'failed at startup'},
+    {index,validated:true}
+  ]};
+  for(const op of ['holdings','activity']){
+    const data=await walletData({op,network,owner,publicIndex});
+    assert.equal(data.partial,true);
+    assert.equal(data.rows.length,1);
+  }
+});
+
+test('EVM history follows actual transfers, reprices held balances and omits unpriced history',t=>{
+  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+  db.exec('CREATE TABLE events(sender TEXT,recipient TEXT,address TEXT,height INTEGER,data TEXT); CREATE TABLE blocks(height INTEGER,timestamp INTEGER); CREATE TABLE trades(address TEXT,height INTEGER,idx INTEGER,timestamp INTEGER,data TEXT)');
+  const owner=a.address.toLowerCase(),address=b.address.toLowerCase();
+  const index={db,tokens:()=>[{address}],walletHistory:EvmIndexer.prototype.walletHistory};
+  const transfer=(height,from,to,n)=>{
+    db.prepare('INSERT INTO blocks VALUES(?,?)').run(height,height*10);
+    db.prepare('INSERT INTO events VALUES(?,?,?,?,?)').run(from,to,address,height,JSON.stringify({kind:'token',name:'Transfer',args:[from,to,String(BigInt(n)*10n**18n)]}));
+  };
+  transfer(1,address,owner,4);
+  transfer(2,owner,owner,20);
+  transfer(3,owner,address,1);
+  transfer(4,owner,address,3);
+  assert.equal(index.walletHistory(owner),null);
+  for(const [height,priceQuote] of [[1,2],[2,3],[5,10]])
+    db.prepare('INSERT INTO trades VALUES(?,?,?,?,?)').run(address,height,0,height*10,JSON.stringify({priceQuote}));
+  assert.deepEqual(index.walletHistory(owner),[{address,points:[[10,8],[20,12],[30,9],[40,0]]}]);
 });

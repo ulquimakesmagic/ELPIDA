@@ -16,6 +16,15 @@ const SLIPPAGES = [50, 100, 200], PORTIONS = [25, 50, 100];
 // Kept back from a 100% native-coin swap so the wallet can still pay gas.
 const GAS_RESERVE = { 'base-mainnet': 200_000_000_000_000n, 'bnb-mainnet': 1_000_000_000_000_000n, 'ethereum-mainnet': 3_000_000_000_000_000n };
 
+// The edge may briefly return a 503 during a deployment. Only retry reads,
+// and drop a superseded quote before contacting the router again.
+export async function swapRead(url, current = () => true, request = fetch) {
+  const result = await request(url);
+  if (![502, 503, 504].includes(result.status) || !current()) return result;
+  await new Promise(resolve => setTimeout(resolve, 850));
+  return current() ? request(url) : result;
+}
+
 /** A share (percent) of a balance in base units; native coin keeps a gas reserve at 100%. */
 export function portionOf(balance, pct, { native = false, reserve = 0n } = {}) {
   const b = BigInt(balance ?? 0); if (b <= 0n) return 0n;
@@ -109,7 +118,7 @@ export function renderSwap(ctx, { bridge = false } = {}) {
     const want = { tokenIn: from.address, tokenOut: to.address, units }; quoteFor = want; update();
     timer = setTimeout(async () => {
       try {
-        const r = await fetch(`/api/public/swap/quote?network=${encodeURIComponent(key)}&tokenIn=${want.tokenIn}&tokenOut=${want.tokenOut}&amountIn=${want.units}`);
+        const r = await swapRead(`/api/public/swap/quote?network=${encodeURIComponent(key)}&tokenIn=${want.tokenIn}&tokenOut=${want.tokenOut}&amountIn=${want.units}`, () => quoteFor === want && root.isConnected);
         const d = await r.json(); if (quoteFor !== want) return;
         const route = d.routeSummary;
         const matched = route && same(route.tokenIn, want.tokenIn) && same(route.tokenOut, want.tokenOut)
@@ -205,7 +214,10 @@ export function renderSwap(ctx, { bridge = false } = {}) {
     update();
   }
 
-  fetch(`/api/public/swap/tokens?network=${encodeURIComponent(key)}`).then(r => r.json()).then(d => {
+  swapRead(`/api/public/swap/tokens?network=${encodeURIComponent(key)}`, () => root.isConnected).then(r => {
+    if (!r.ok) throw Error('Swap directory unavailable');
+    return r.json();
+  }).then(d => {
     if (!d.available) { body.replaceChildren(callout('', 'info', `Swap is not available on ${net.name} yet.`)); return; }
     tokens = d.tokens; feeBps = Number(d.feeBps ?? 0); from = tokens[0]; to = tokens.find(t => t.kind === 'usdc') ?? tokens[1];
     directory = stockDirectory(tokens, net.name, selectAsset);

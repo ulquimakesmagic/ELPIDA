@@ -14,7 +14,7 @@ function setup(read,chain=base,address=owner){
   const calls=[];
   const ctx={mode:'testnet',wallet:{net:chain},networkByKey:key=>chains.find(n=>n.key===key),
     api:async(op,args)=>{
-      if(op==='identity/status')return {};
+      if(op==='identity/status'||op.startsWith('terminal?'))return {};
       calls.push([op,args]);
       return read(op,args);
     }};
@@ -26,8 +26,8 @@ function setup(read,chain=base,address=owner){
   profile.update();
   const tab=name=>profile.root.querySelectorAll('.wallet-tabs')[0].children.find(c=>c.textContent===name).click();
   const history=profile.root.querySelector('.wallet-history');
-  const select=profile.root.querySelector('select');
-  const filter=value=>{select.value=value;select.dispatchEvent(new Event('change'));};
+  const menu=profile.root.querySelector('.profile-options');
+  const filter=value=>menu.children[value?chains.findIndex(n=>n.key===value)+1:0].click();
   return {profile,history,tab,filter,calls};
 }
 
@@ -67,7 +67,7 @@ test('missing chains are flagged, recover independently and never hide a success
   });
   await settle();
   assert.match(history.textContent,/Unavailable on Robinhood Chain/);
-  assert.match(history.textContent,/Incomplete index or listings on Base/);
+  assert.match(history.textContent,/delayed on Base/);
   assert.match(history.textContent,/BSE/);
   retry=true;history.querySelector('button').click();await settle();
   assert.equal(calls.length,3);
@@ -84,4 +84,37 @@ test('Solana keeps its own address and late holdings cannot overwrite activity',
   assert.match(history.textContent,/Recent trades/);
   assert.equal(history.querySelectorAll('.wallet-row-link').length,0);
   assert.deepEqual(calls.map(([,a])=>a),Array(2).fill({network:sol.key,wallet}));
+});
+
+test('profile selector uses icons and names, and leaves the signing chain alone',async()=>{
+  const {profile,history,calls}=setup(async()=>({rows:[{address:mint,balance:'2'}]}));
+  await settle();
+  const trigger=profile.root.querySelector('.profile-filter-button');
+  const options=profile.root.querySelector('.profile-options');
+  trigger.click();
+  assert.equal(options.hidden,false);
+  assert.equal(options.querySelectorAll('img').length,2);
+  assert.match(options.textContent,/All chainsBaseRobinhood Chain/);
+  options.children[2].click();
+  assert.equal(options.hidden,true);
+  assert.match(trigger.textContent,/Robinhood Chain/);
+  assert.equal(trigger.querySelector('img').getAttribute('src'),'/assets/chains/robinhood.png');
+  assert.doesNotMatch(history.textContent,/BSE/);
+  assert.equal(calls.length,2);
+  profile.dispose();
+});
+
+test('time windows retain starting balances, combine price changes and avoid fabricated USD',async()=>{
+  const {portfolioSeries}=await import('../apps/web/wallet-portfolio.mjs');
+  const items=[{points:[[1,2],[60000,4]],rate:5},{points:[[70000,3],[80000,1]],rate:2}];
+  assert.deepEqual(portfolioSeries(items,1,100000),[[13600,10],[60000,20],[70000,26],[80000,22],[100000,22]]);
+  assert.deepEqual(portfolioSeries(items,1,200000),[[113600,22],[200000,22]]);
+  assert.deepEqual(portfolioSeries([{points:[[1,2]],rate:null}],0,100),[]);
+});
+
+test('signed out personal profile offers a connection without reading an arbitrary address',()=>{
+  let chosen;
+  const {root}=walletProfile({networkByKey:()=>base,openWalletDialog:n=>{chosen=n;}},{},{personal:true,chain:base.key});
+  root.querySelector('button').click();
+  assert.equal(chosen,base);
 });
