@@ -9,7 +9,8 @@ import {Wallet} from 'ethers';
 import {PublicKey} from '@solana/web3.js';
 import {WalletProfiles,normalizeName} from '../apps/api/wallet-profiles.mjs';
 import {alias,canonical,walletHref} from '../apps/web/wallet-label.mjs';
-import {walletData} from '../apps/api/wallet-data.mjs';
+import {XVerification} from '../apps/api/x-verification.mjs';
+import {walletData,nativeBalanceReader} from '../apps/api/wallet-data.mjs';
 import {EvmIndexer} from '../packages/indexer/evm-indexer.mjs';
 import {SolanaIndexer} from '../packages/indexer/solana-indexer.mjs';
 import {startServer} from '../apps/api/server.mjs';
@@ -126,6 +127,13 @@ test('public profile endpoints reject missing CSRF and record a real off-chain t
   const signature=await a.signMessage(c.message);
   assert.equal((await post('save',{nonce:c.nonce,signature})).status,200);
   assert.equal((await (await post('status')).json()).accepted,true);
+  const all=app.publicIndex.all;
+  try{
+    app.publicIndex.all=()=>[{validated:true,provider:{getBalance:async()=>100000000000000000n}}];
+    const native=await (await post('native')).json();
+    assert.equal(native.balance,'0.1');
+    assert.equal(native.symbol,config.testnets[0].nativeCurrency.symbol);
+  }finally{app.publicIndex.all=all;}
 });
 
 test('holdings flag stale EVM data and sum multiple Solana accounts per listed mint',async()=>{
@@ -178,4 +186,73 @@ test('EVM history follows actual transfers, reprices held balances and omits unp
   for(const [height,priceQuote] of [[1,2],[2,3],[5,10]])
     db.prepare('INSERT INTO trades VALUES(?,?,?,?,?)').run(address,height,0,height*10,JSON.stringify({priceQuote}));
   assert.deepEqual(index.walletHistory(owner),[{address,points:[[10,8],[20,12],[30,9],[40,0]]}]);
+});
+
+test('public X links require agreement and an exact wallet signature, and can be removed',async()=>{
+  const db=new WalletProfiles({networks,x:new XVerification({clientId:''})});
+  try{
+    assert.throws(()=>prepare(db,a,'x','example'),/documents/);
+    await save(db,a,prepare(db,a));
+    for(const bad of ['intent','name/path','https://example.com','a'.repeat(16),'@test','a?b'])
+      assert.throws(()=>prepare(db,a,'x',bad),/valid X/);
+    const c=prepare(db,a,'x','Example');
+    assert.match(c.message,/https:\/\/x.com\/example/);
+    await assert.rejects(save(db,b,c),/expired/);
+    await save(db,a,c);
+    await assert.rejects(save(db,a,c),/already used/);
+    const status=request(db,'status',a);
+    assert.equal(status.xHandle,'example');
+    assert.equal(status.xVerified,false);
+    assert.equal(request(db,'status',b).xHandle,'');
+    await save(db,a,prepare(db,a,'x',''));
+    assert.equal(request(db,'status',a).xHandle,'');
+  }finally{db.close();}
+});
+
+test('profile OAuth requires matching X, state, browser and latest signed intent',async()=>{
+  let username='different';
+  const x=new XVerification({clientId:'test',clientSecret:'',redirectUri:origin+'/api/rewards/x/callback',
+    fetcher:async url=>Response.json(url.endsWith('/token')?{access_token:'mock'}:{data:{id:'123',username}})});
+  const db=new WalletProfiles({networks,x});
+  try{
+    await save(db,a,prepare(db,a));
+    const start=async()=>{
+      const {url,cookie}=await save(db,a,prepare(db,a,'x','example'));
+      return {state:new URL(url).searchParams.get('state'),cookie,code:'mock'};
+    };
+    const first=await start();
+    await assert.rejects(db.finishX({...first,cookie:'wrong'}),/session/);
+    await assert.rejects(db.finishX(first),/Sign in/);
+    assert.equal(request(db,'status',a).xHandle,'');
+    username='Example';
+    const good=await start();
+    await db.finishX(good);
+    assert.equal(request(db,'status',a).xVerified,true);
+    assert.equal(request(db,'status',a).xHandle,'example');
+    await assert.rejects(db.finishX(good),/session/);
+    const old=await start();
+    await save(db,a,prepare(db,a,'x',''));
+    await assert.rejects(db.finishX(old),/superseded/);
+    assert.equal(request(db,'status',a).xHandle,'');
+  }finally{db.close();}
+});
+
+test('native balances preserve units and chain boundaries, coalesce reads and exclude stale prices',async()=>{
+  const net={key:'base-mainnet',nativeCurrency:{symbol:'ETH',decimals:18}};
+  const bnb={key:'bnb-mainnet',nativeCurrency:{symbol:'BNB',decimals:18}};
+  const sol={key:'solana-mainnet',kind:'solana',nativeCurrency:{symbol:'SOL',decimals:9}};
+  let calls=0;
+  const read=nativeBalanceReader({
+    publicIndex:{all:key=>[{validated:key!=='unknown',provider:{getBalance:async owner=>{
+      assert.equal(owner,a.address);calls++;return key===net.key?1250000000000000001n:0n;
+    }}}]},
+    solanaIndex:{network:sol,connection:{getBalance:async key=>{assert.ok(key instanceof PublicKey);return 123456789;}}},
+    priceSnapshot:()=>({[net.key]:{usd:2500,status:'fresh'},[bnb.key]:{usd:600,status:'stale'}})
+  });
+  const [balance]=await Promise.all([read(net,a.address),read(net,a.address)]);
+  assert.equal(calls,1);
+  assert.deepEqual(balance,{symbol:'ETH',balance:'1.250000000000000001',usd:2500});
+  assert.deepEqual(await read(bnb,a.address),{symbol:'BNB',balance:'0.0',usd:null});
+  assert.deepEqual(await read(sol,PublicKey.default.toString()),{symbol:'SOL',balance:'0.123456789',usd:null});
+  await assert.rejects(read({...net,key:'unknown'},a.address),/unavailable/);
 });

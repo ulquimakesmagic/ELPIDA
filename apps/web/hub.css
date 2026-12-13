@@ -220,3 +220,19 @@ body:has(.hub-expanded) { overflow: hidden; }
   .profile-trade small { grid-row:3; grid-column:1/-1; }
   .profile-trade > :nth-child(4) { grid-column:3; }
 }
+
+.wallet-actions { display:grid; align-content:start; gap:8px; min-width:0; }
+.wallet-actions details,.wallet-actions label { min-width:0; }
+.wallet-actions input { width:100%; margin-top:6px; }
+.wallet-x,.native-head,.native-tile strong { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.wallet-x { overflow-wrap:anywhere; }
+.wallet-x small,.native-holdings small { color:var(--muted); }
+.native-holdings { margin:20px 0; padding-block:16px; border-block:1px solid var(--glass-edge); }
+.native-head { margin-bottom:12px; }
+.native-head h3 { margin:0 auto 0 0; font-size:16px; }
+.native-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr)); gap:8px; }
+.native-tile { display:grid; align-content:start; gap:7px; padding:13px; background:var(--glass-fill-subtle);
+  border:1px solid var(--glass-edge); border-radius:14px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.native-tile strong { font-size:15px; letter-spacing:-.02em; }
+.native-tile small { font-size:13px; }
+.native-holdings .btn { margin-top:10px; }

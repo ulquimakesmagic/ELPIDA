@@ -49,3 +49,42 @@ export async function walletData({op,network,owner,publicIndex,solanaIndex}){
     return {partial,rows};
   }catch{throw Error('Wallet data unavailable. Try again later.');}
 }
+
+// Spot balances are independent of indexed launch tokens and their historical series.
+export function nativeBalanceReader({publicIndex,solanaIndex,priceSnapshot,timeout=5000}){
+  const cache=new Map();
+  async function read(net,owner){
+    if(net.kind==='solana'){
+      if(solanaIndex?.network.key!==net.key)throw Error('Solana unavailable.');
+      const amount=await solanaIndex.connection.getBalance(new PublicKey(owner),'confirmed');
+      if(!Number.isSafeInteger(amount)||amount<0)throw Error('Invalid lamport balance.');
+      return BigInt(amount);
+    }
+    const provider=publicIndex.all(net.key).find(e=>e.validated)?.provider;
+    if(!provider)throw Error('Network unavailable.');
+    return provider.getBalance(owner);
+  }
+  return async function native(net,owner){
+    const {symbol,decimals}=net.nativeCurrency;
+    const key=net.key+':'+owner;
+    let entry=cache.get(key);
+    if(!entry||Date.now()>=entry.until){
+      if(cache.size>=1024)cache.delete(cache.keys().next().value);
+      let timer;
+      const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Timeout')),timeout);});
+      const balance=Promise.race([read(net,owner),deadline]).then(raw=>{
+        if(typeof raw!=='bigint'||raw<0n)throw Error('Invalid balance.');
+        return formatUnits(raw,decimals);
+      }).catch(()=>{
+        if(cache.get(key)===entry)cache.delete(key);
+        throw Error('Native balance unavailable.');
+      }).finally(()=>clearTimeout(timer));
+      entry={until:Date.now()+20000,balance};
+      cache.set(key,entry);
+    }
+    const balance=await entry.balance;
+    const price=priceSnapshot()[net.key];
+    const usd=price?.status==='fresh'&&Number.isFinite(price.usd)&&price.usd>0?price.usd:null;
+    return {symbol,balance,usd};
+  };
+}

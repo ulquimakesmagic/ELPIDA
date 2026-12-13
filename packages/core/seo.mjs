@@ -8,6 +8,7 @@ export const SITE_NAME = 'Elpida';
 export const DEFAULT_ORIGIN = 'https://elpida.fun';
 export const SITE_TAGLINE = 'Launch tokens with hope on every chain';
 export const SITE_DESCRIPTION = 'Elpida is a multichain token launchpad: liquidity locked from launch, a fee the creator picks once, and every fee shared with creators, traders and holders. Currently running on public testnets.';
+export const MAINNET_OG_IMAGE_PATH = '/assets/brand/og-image-mainnet.png?v=20261213';
 export const OG_IMAGE_PATH = '/assets/brand/og-image.png?v=mark-20261019';
 export const PAGES_UPDATED = '2026-11-24';
 

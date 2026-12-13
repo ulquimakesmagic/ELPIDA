@@ -16,6 +16,7 @@ export function signingText({action,wallet,network,chainId,origin,nonce,issued,e
   const intent={
     agree:'I agree to the Elpida Terms of Use and Privacy Policy. I confirm I am not a Restricted Person under section 4.',
     username:value?'Set my public Elpida username to @'+value+'.':'Remove my public Elpida username.',
+    x:value?'Publish a link to https://x.com/'+value+' on my public Elpida profile.':'Remove the X link from my public Elpida profile.',
     follow:'Publicly follow wallet '+value+'.',
     unfollow:'Stop following wallet '+value+'.'
   }[action];

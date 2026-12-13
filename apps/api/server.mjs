@@ -56,7 +56,7 @@ import {OperationsMonitor,evaluateOperations} from './operations-health.mjs';
 import {tmpdir} from 'node:os';
 import {Contract,keccak256,formatUnits,parseUnits} from 'ethers';
 import {HolderTheses,thesisIdentity} from './holder-theses.mjs';
-import {walletData} from './wallet-data.mjs';
+import {walletData,nativeBalanceReader} from './wallet-data.mjs';
 import {WalletProfiles} from './wallet-profiles.mjs';
 import {HolderChat} from './holder-chat.mjs';
 import {positionSummary,reconcileFills} from '../../packages/core/position.mjs';
@@ -513,6 +513,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   const solana = solanaConfig();
   const profiles=new WalletProfiles({path:port===0?':memory:':dataFile('wallet-profiles.sqlite'),
     networks:[...evmNetworks,...(solana.disabled?[]:[solanaNet])],mainnet:evm.mode==='mainnet'||!!solana.mainnet,restricted:consentConfig.restricted});
+  const nativeBalance=nativeBalanceReader({publicIndex,solanaIndex,priceSnapshot});
   const profileLimits=new Map();
   const connectSources = [...evmNetworks.flatMap(net => [net.rpcUrl,...(net.rpcFallbacks??[])]), solana.rpcUrl, solana.wsUrl, ...(evmNetworks.some(net => net.key === 'elysium-mainnet') ? ['https://api.relay.link'] : [])].filter(url => /^(https?|wss?):/.test(url ?? '')).join(' ');
   const rpcProxy = solana.mainnet ? createRpcProxy(solanaRpcList(process.env).urls) : null;
@@ -634,6 +635,16 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
           let client=String(req.headers.cookie??'').split(';').map(v=>v.trim()).find(v=>v.startsWith('elpida_upload='))?.slice(14);
           if(!/^[a-f0-9]{64}$/.test(client??'')){client=randomBytes(32).toString('hex');res.setHeader('Set-Cookie',`elpida_upload=${client}; HttpOnly; SameSite=Strict; Path=/api/metadata; Max-Age=86400${cookieSecurity}`);}
           return send(200,uploadAdmission.issue({digest:url.searchParams.get('digest'),client,transport:clientAddress(req)}));
+        }
+        if(url.pathname==='/api/rewards/x/callback'&&profiles.x.sessions.has(url.searchParams.get('state'))){
+          const state=url.searchParams.get('state');
+          const {network,wallet}=profiles.x.sessions.get(state).claim;
+          const cookie=String(req.headers.cookie??'').split(';').map(x=>x.trim()).find(x=>x.startsWith('elpida_profile_x='))?.split('=')[1];
+          const back=new URLSearchParams({chain:network,wallet});
+          try{await profiles.finishX({state,code:url.searchParams.get('code'),cookie});}
+          catch{back.set('x','failed');}
+          res.writeHead(303,{Location:'/#/profile?'+back,'Cache-Control':'no-store','Set-Cookie':`elpida_profile_x=; HttpOnly; SameSite=Lax; Path=/api/rewards/x/callback; Max-Age=0${cookieSecurity}`});
+          return res.end();
         }
         if(url.pathname==='/api/rewards/x/callback'&&v2Identities.owns(url.searchParams.get('state'))){
           // Back to the token's claim page in the app, which shows the result (verified with the blue tick, or why not).
@@ -858,7 +869,10 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
           return sendCompressed(req, res, { 'Content-Type': `${resource[1]}; charset=utf-8`, 'Cache-Control': out.immutable ? IMMUTABLE : 'no-cache' }, out.body);
         }
         if (url.pathname.startsWith('/assets/')) {
-          const file = resolve(assetRoot, '.' + decodeURIComponent(url.pathname.slice('/assets'.length)));
+          // Older crawlers and cached documents may still request the original image URL.
+          const path=evm.mode==='mainnet'&&url.pathname==='/assets/brand/og-image.png'
+            ?'/assets/brand/og-image-mainnet.png':url.pathname;
+          const file = resolve(assetRoot, '.' + decodeURIComponent(path.slice('/assets'.length)));
           const type = assetTypes[file.slice(file.lastIndexOf('.'))];
           if (!type || !file.startsWith(assetRoot) || !existsSync(file)) return send(404, { error: 'Not found.' });
           res.setHeader('Cache-Control', 'public, max-age=3600');
@@ -891,7 +905,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
         const origin=publicUrl??('http://'+req.headers.host);
         if(req.headers.origin!==origin)return send(403,{error:'Unexpected signing origin.'});
         const op=action.slice(9), minute=Math.floor(Date.now()/60000);
-        const bucket=(op==='names'||op==='status'?'read':op==='activity'||op==='holdings'?'data':'write')+':'+clientAddress(req);
+        const bucket=(op==='names'||op==='status'?'read':op==='native'?'native':op==='activity'||op==='holdings'?'data':'write')+':'+clientAddress(req);
         if(profileLimits.size>4096)for(const [key,value] of profileLimits)if(value.minute!==minute)profileLimits.delete(key);
         let counter=profileLimits.get(bucket);
         if(!counter||counter.minute!==minute){
@@ -899,13 +913,19 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
           counter={minute,count:0};profileLimits.set(bucket,counter);
         }
         if(++counter.count>(bucket.startsWith('read')?240:40))return send(429,{error:'Please retry in a minute.'});
-        if(op==='activity'||op==='holdings'){
+        if(op==='native'||op==='activity'||op==='holdings'){
           const {network,wallet}=body;
           if(!profiles.networks.has(network)||typeof wallet!=='string'||wallet.length>48)throw Error('Invalid wallet or network.');
           const owner=thesisIdentity(network,wallet,wallet).author;
+          if(op==='native')return send(200,await nativeBalance(profiles.networks.get(network),owner));
           return send(200,await walletData({op,network,owner,publicIndex,solanaIndex}));
         }
-        return send(200,profiles.handle(op,body,origin));
+        const result=profiles.handle(op,body,origin);
+        if(result.cookie){
+          res.setHeader('Set-Cookie',`elpida_profile_x=${result.cookie}; HttpOnly; SameSite=Lax; Path=/api/rewards/x/callback; Max-Age=600${cookieSecurity}`);
+          delete result.cookie;
+        }
+        return send(200,result);
       }
       if(action==='admin/session'){
         const isAllowed=async signer=>adminAddresses.includes(signer)||operatorAddresses([],await treasuries()).has(signer);
