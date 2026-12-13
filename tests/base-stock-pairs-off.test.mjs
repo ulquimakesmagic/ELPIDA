@@ -29,13 +29,15 @@ test('the Base Coinbase stocks have fork evidence for launch quote and graduated
   const { createTokenizedEquity } = await import('../packages/core/tokenized-equity.mjs');
   const evidence = JSON.parse(readFileSync(new URL('../docs/evidence/base-coinbase-stock-rehearsal-2026-11-16.json', import.meta.url), 'utf8'));
   const coinbase = registry.assets.filter(a => a.network === 'base' && a.provider === 'coinbase');
-  assert.equal(coinbase.length, 10);
+  const added = JSON.parse(readFileSync(new URL('../docs/evidence/stock-approvals-2026-12-13.json', import.meta.url), 'utf8')).networks.base.stocks;
+  assert.equal(coinbase.length, 18);
   for (const a of coinbase) {
-    const run = evidence.stocks.find(s => s.address.toLowerCase() === a.address.toLowerCase());
+    const newer = added.find(s => s.address.toLowerCase() === a.address.toLowerCase());
+    const run = newer?.v23 ?? evidence.stocks.find(s => s.address.toLowerCase() === a.address.toLowerCase());
     assert.ok(run?.graduated && run.startMcapUsd > 19_960 && run.startMcapUsd < 20_060 && run.raisedUsd > 30_000, `${a.symbol} rehearsal`);
     for (const capability of ['launchQuote', 'graduatedPool']) {
       const rec = registry.verification.find(v => v.network === 'base' && v.provider === 'coinbase' && v.capability === capability && v.address.toLowerCase() === a.address.toLowerCase());
-      assert.ok(rec && rec.verifiedAt === '2026-11-16' && /base-coinbase-stock-rehearsal-2026-11-16\.json/.test(rec.evidence) && /no written provider confirmation/.test(rec.evidence), `${a.symbol} ${capability}`);
+      assert.ok(rec && rec.verifiedAt === (newer ? '2026-12-13' : '2026-11-16') && rec.evidence.includes(newer ? 'stock-approvals-2026-12-13.json' : 'base-coinbase-stock-rehearsal-2026-11-16.json') && /no written provider confirmation/.test(rec.evidence), `${a.symbol} ${capability}`);
     }
   }
   assert.ok(registry.verification.every(v => ['launchQuote', 'graduatedPool'].includes(v.capability)), 'nothing else is claimed');
@@ -64,7 +66,7 @@ test('Coinbase stocks on Base: ticker matching and the rehearsal candidates', as
   const list = JSON.parse(readFileSync(new URL('../config/stocks/candidates/base-coinbase.json', import.meta.url), 'utf8'));
   const registry = JSON.parse(readFileSync(new URL('../config/tokenized-equity-registry.json', import.meta.url), 'utf8'));
   const known = new Map(registry.assets.filter(a => a.network === 'base' && a.provider === 'coinbase').map(a => [a.symbol, a]));
-  assert.equal(list.length, 10);
+  assert.equal(list.length, 18);
   for (const s of list) {
     assert.match(s.symbol, /^[A-Z]{2,5}c$/);
     assert.equal(s.address, known.get(s.symbol).address); assert.equal(s.feed, known.get(s.symbol).feed);

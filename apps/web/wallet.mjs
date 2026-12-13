@@ -273,7 +273,8 @@ export class TestnetWallet {
     const approved = kind => (this.approvedQuotes ?? []).filter(a => a.kind === kind).map(a => ({ ...a, ...fee }));
     // Mainnet: no curve launchpad, only ELPIDA V2 (loadV2Pairs). Paired-token launches are not a V2 pair kind.
     if (this.net.mainnet && !this.deployment) {
-      const approved = kind => (this.approvedQuotes ?? []).filter(a => a.kind === kind).map(a => ({ ...a, ...fee, ...(a.v2Vq ? { curve: { v2vq: a.v2Vq } } : {}) }));
+      // The list also feeds the low-cap picker. Offer a standard stock only when this factory can price it.
+      const approved = kind => (this.approvedQuotes ?? []).filter(a => a.kind === kind && (kind !== 'xstock' || a.v2Vq > 0)).map(a => ({ ...a, ...fee, ...(a.v2Vq ? { curve: { v2vq: a.v2Vq } } : {}) }));
       const wait = this.v2PairsFor !== this.net.chainId ? 'Loading the approved pairs…' : this.v2PairsError ?? null;
       const stockOff = stockPairsBlocked(this.net.chainId);
       return {

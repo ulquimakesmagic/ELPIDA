@@ -1,0 +1,361 @@
+{
+  "date": "2026-12-13",
+  "scope": "Local Anvil forks of the deployed V2.3 and low-cap factories. No mainnet execution. Safe simulateAndRevert with MultiSendCallOnly used eth_call on each network.",
+  "method": "RehearseStock on a pinned fork with the treasury impersonated locally. Loan from an independent Base pool or the Robinhood PoolManager, launch, buy, full sell, graduation, sell and buy again. Low-cap used launchFee(), a $3,000 start, $8,500 graduation budget and $7,100–7,350 raised check. Liquidity sourcing was simulated. No written provider confirmation.",
+  "notes": "The initial Base PoolManager loan could not fund NOWc and left too little for post-graduation sales in NFLXc and INTCc. The final runs used separate holders for all Base loans.",
+  "networks": {
+    "base": {
+      "chainId": 8453,
+      "block": 69789426,
+      "blockTime": "2026-12-13T07:51:00.000Z",
+      "chainlink": "https://reference-data-directory.vercel.app/feeds-ethereum-mainnet-base-1.json",
+      "issuer": "https://www.base.org/markets/stocks",
+      "factories": [
+        {
+          "tier": "v23",
+          "factory": "0xF8E6aF46a5c602F74B90f5977D7587Ce827e1B70",
+          "treasury": "0x8bB68257d69c717779B7f5c52DfEDDDb4c31Fd01",
+          "threshold": 2,
+          "owners": 3,
+          "simulation": {
+            "height": 69792081,
+            "time": 1797148791,
+            "multi": "0x9641d764fc13c8B624c04430C7356C1C7C8102e2",
+            "codeHash": "0xecd5bd14a08c5d2122379900b2f272bdf107a7e92423c10dd5fe3254386c9939",
+            "checksum": "0x7e624aac3e840e90358cd058cecbb9b47df848ec0c955b4ecf16f34416f6d58d"
+          }
+        },
+        {
+          "tier": "lowcap",
+          "factory": "0x694631dE465d25A8e7934A030529Dd66f90E5B60",
+          "treasury": "0x8bB68257d69c717779B7f5c52DfEDDDb4c31Fd01",
+          "threshold": 2,
+          "owners": 3,
+          "simulation": {
+            "height": 69792081,
+            "time": 1797148791,
+            "multi": "0x9641d764fc13c8B624c04430C7356C1C7C8102e2",
+            "codeHash": "0xecd5bd14a08c5d2122379900b2f272bdf107a7e92423c10dd5fe3254386c9939",
+            "checksum": "0x833e5660de266aafb177bef9d9193bad8c5b34c54f239f809b1633cd9d1c7004"
+          }
+        }
+      ],
+      "stocks": [
+        {
+          "symbol": "AMDc",
+          "address": "0xB2000000000000000000000d8Ce462E99ee7A47B",
+          "feed": "0xCF5fc199F6Fd382c06268Eb68205C134E533baF1",
+          "source": "https://www.base.org/markets/stocks/amdc",
+          "priceUsd": 421.7,
+          "priceUpdatedAt": 1797027466,
+          "loanSource": "0x138cb591c4a7d854d796e1906af8228d84cb7642",
+          "v23": {
+            "startMcapUsd": 20018,
+            "roundTripReturnedPct": 97.51,
+            "graduated": true,
+            "raisedUsd": 30940,
+            "graduationChunks": 1,
+            "postGraduationBuyAndSell": true
+          },
+          "lowcap": {
+            "startMcapUsd": 3000,
+            "roundTripReturnedPct": 97.51,
+            "graduated": true,
+            "raisedUsd": 7210,
+            "graduationChunks": 1,
+            "postGraduationBuyAndSell": true
+          }
+        },
+        {
+          "symbol": "ANTc",
+          "address": "0xb20000000000000000000016e38FD364d271Ba28",
+          "feed": "0xeEDc7412E991a3F2BD693eb2aC7fB0F27d4660dA",
+          "source": "https://www.base.org/markets/stocks/antc",
+          "priceUsd": 121.36038657,
+          "priceUpdatedAt": 1797022851,
+          "loanSource": "0x599c4225fe90214795a0be228d20d7680f8ced15",
+          "v23": {
+            "startMcapUsd": 20007,
+            "roundTripReturnedPct": 97.51,
+            "graduated": true,
+            "raisedUsd": 30922,
+            "graduationChunks": 1,
+            "postGraduationBuyAndSell": true
+          },
+          "lowcap": {
+            "startMcapUsd": 3002,
+            "roundTripReturnedPct": 97.51,
+            "graduated": true,
+            "raisedUsd": 7213,
+            "graduationChunks": 1,
+            "postGraduationBuyAndSell": true
+          }
+        },
+        {
+          "symbol": "CRCLc",
+          "address": "0xB20000000000000000000019f6E7C675b73C2e4D",
+          "feed": "0x0231cF2635D1E17bB5c2462cc7504Ba1fBd61f33",
+          "source": "https://www.base.org/markets/stocks/crclc",
+          "priceUsd": 44.83,
+          "priceUpdatedAt": 1797033975,
+          "loanSource": "0x294666AD6a415E8C33Af801225c04079BB4f1133",
+          "v23": {
+            "startMcapUsd": 20008,
+            "roundTripReturnedPct": 97.51,
+            "graduated": true,
+            "raisedUsd": 30923,
+            "graduationChunks": 1,
+            "postGraduationBuyAndSell": true
+          },
+          "lowcap": {
+            "startMcapUsd": 3002,
+            "roundTripReturnedPct": 97.51,
+            "graduated": true,
+            "raisedUsd": 7213,
+            "graduationChunks": 1,
+            "postGraduationBuyAndSell": true
+          }
+        },
+        {
+          "symbol": "INTCc",
+          "address": "0xB2000000000000000000004AFF16039bA04bdFBc",
+          "feed": "0xAB657C39bac0D5886250D70849e2E3E008F2EECB",
+          "source": "https://www.base.org/markets/stocks/intcc",
+          "priceUsd": 54.61499999,
+          "priceUpdatedAt": 1797021568,
+          "loanSource": "0x3D384288fA79B51De882B06B617aB7989CcAd4f3",
+          "v23": {
+            "startMcapUsd": 20017,
+            "roundTripReturnedPct": 97.51,
+            "graduated": true,
+            "raisedUsd": 30937,
+            "graduationChunks": 1,
+            "postGraduationBuyAndSell": true
+          },
+          "lowcap": {
+            "startMcapUsd": 3000,
+            "roundTripReturnedPct": 97.51,
+            "graduated": true,
+            "raisedUsd": 7209,
+            "graduationChunks": 1,
+            "postGraduationBuyAndSell": true
+          }
+        },
+        {
+          "symbol": "NFLXc",
+          "address": "0xb20000000000000000000058B8c947e44011dFE6",
+          "feed": "0x47B87f45bD4b579c39384BfDEc9B22aF43946E23",
+          "source": "https://www.base.org/markets/stocks/nflxc",
+          "priceUsd": 61.925,
+          "priceUpdatedAt": 1797036549,
+          "loanSource": "0x67ba8dbedc6d7f93f0f5967aa2420715f1edc756",
+          "v23": {
+            "startMcapUsd": 20009,
+            "roundTripReturnedPct": 97.51,
+            "graduated": true,
+            "raisedUsd": 30925,
+            "graduationChunks": 1,
+            "postGraduationBuyAndSell": true
+          },
+          "lowcap": {
+            "startMcapUsd": 3002,
+            "roundTripReturnedPct": 97.51,
+            "graduated": true,
+            "raisedUsd": 7214,
+            "graduationChunks": 1,
+            "postGraduationBuyAndSell": true
+          }
+        },
+        {
+          "symbol": "NOWc",
+          "address": "0xB20000000000000000000082Cd2C7801305808Df",
+          "feed": "0x5DC18AD2c67B136f56B17352fFEC2B7685691269",
+          "source": "https://www.base.org/markets/stocks/nowc",
+          "priceUsd": 75.80575,
+          "priceUpdatedAt": 1797022305,
+          "loanSource": "0xe2935cd42271a31afdedaeebc1e491214202e6b0",
+          "v23": {
+            "startMcapUsd": 20014,
+            "roundTripReturnedPct": 97.51,
+            "graduated": true,
+            "raisedUsd": 30933,
+            "graduationChunks": 1,
+            "postGraduationBuyAndSell": true
+          },
+          "lowcap": {
+            "startMcapUsd": 3003,
+            "roundTripReturnedPct": 97.51,
+            "graduated": true,
+            "raisedUsd": 7216,
+            "graduationChunks": 1,
+            "postGraduationBuyAndSell": true
+          }
+        },
+        {
+          "symbol": "ORCLc",
+          "address": "0xb200000000000000000000347AFbA223D7B6b63C",
+          "feed": "0xA38eE6B67F266FdAcAcf7555226C792c75104687",
+          "source": "https://www.base.org/markets/stocks/orclc",
+          "priceUsd": 98.17892585,
+          "priceUpdatedAt": 1797031934,
+          "loanSource": "0x62b5452e80e50b047dcf6dd3fb6a1d266c678eb5",
+          "v23": {
+            "startMcapUsd": 20007,
+            "roundTripReturnedPct": 97.51,
+            "graduated": true,
+            "raisedUsd": 30922,
+            "graduationChunks": 1,
+            "postGraduationBuyAndSell": true
+          },
+          "lowcap": {
+            "startMcapUsd": 3002,
+            "roundTripReturnedPct": 97.51,
+            "graduated": true,
+            "raisedUsd": 7213,
+            "graduationChunks": 1,
+            "postGraduationBuyAndSell": true
+          }
+        },
+        {
+          "symbol": "PLTRc",
+          "address": "0xb2000000000000000000007d16372840dF4dAbbe",
+          "feed": "0xe4A7ae370fbaed5B05F9bA1af56D2B5E10c8A0a5",
+          "source": "https://www.base.org/markets/stocks/pltrc",
+          "priceUsd": 180.08999999,
+          "priceUpdatedAt": 1797011570,
+          "loanSource": "0xa0473ced0cd1bfb857e3e04b5fa4b6af18c5e44d",
+          "v23": {
+            "startMcapUsd": 20001,
+            "roundTripReturnedPct": 97.51,
+            "graduated": true,
+            "raisedUsd": 30913,
+            "graduationChunks": 1,
+            "postGraduationBuyAndSell": true
+          },
+          "lowcap": {
+            "startMcapUsd": 3001,
+            "roundTripReturnedPct": 97.51,
+            "graduated": true,
+            "raisedUsd": 7211,
+            "graduationChunks": 1,
+            "postGraduationBuyAndSell": true
+          }
+        }
+      ]
+    },
+    "robinhood": {
+      "chainId": 4663,
+      "block": 136929270,
+      "blockTime": "2026-12-13T07:51:00.000Z",
+      "chainlink": "https://reference-data-directory.vercel.app/feeds-robinhood-mainnet.json",
+      "issuer": "https://api.robinhood.com/rhj/assets",
+      "factories": [
+        {
+          "tier": "v23",
+          "factory": "0x29f0D2A8F2DD5B2dF872222f10bE35D6B27aFD71",
+          "treasury": "0x8bB68257d69c717779B7f5c52DfEDDDb4c31Fd01",
+          "threshold": 2,
+          "owners": 3,
+          "simulation": {
+            "height": 136934071,
+            "time": 1797148792,
+            "multi": "0x9641d764fc13c8B624c04430C7356C1C7C8102e2",
+            "codeHash": "0xecd5bd14a08c5d2122379900b2f272bdf107a7e92423c10dd5fe3254386c9939",
+            "checksum": "0x6e965fb93f0a6b09834dad429ac06bc3a8ef41435715d5981080c5c1884eeb4e"
+          }
+        },
+        {
+          "tier": "lowcap",
+          "factory": "0x84B5af2d2fa874833838Ad0BF7bAEaDA075A129A",
+          "treasury": "0x8bB68257d69c717779B7f5c52DfEDDDb4c31Fd01",
+          "threshold": 2,
+          "owners": 3,
+          "simulation": {
+            "height": 136934071,
+            "time": 1797148792,
+            "multi": "0x9641d764fc13c8B624c04430C7356C1C7C8102e2",
+            "codeHash": "0xecd5bd14a08c5d2122379900b2f272bdf107a7e92423c10dd5fe3254386c9939",
+            "checksum": "0x95bb384643e04c2f9da83167ee7883c34afbdd61a2df867921bae6a08995bf42"
+          }
+        }
+      ],
+      "stocks": [
+        {
+          "symbol": "DELL",
+          "address": "0x941AE714EC6D8130c7B75d67160Ca08f1e7d11Dd",
+          "feed": "0x1C6c8cADBe02E19129c39dDB92281cE4c0bf206b",
+          "source": "https://api.robinhood.com/rhj/assets",
+          "priceUsd": 301.61731943,
+          "priceUpdatedAt": 1797023450,
+          "loanSource": "0x8366a39CC670B4001A1121B8F6A443A643e40951",
+          "v23": {
+            "startMcapUsd": 20015,
+            "roundTripReturnedPct": 97.51,
+            "graduated": true,
+            "raisedUsd": 30935,
+            "graduationChunks": 2,
+            "postGraduationBuyAndSell": true
+          },
+          "lowcap": {
+            "startMcapUsd": 3003,
+            "roundTripReturnedPct": 97.51,
+            "graduated": true,
+            "raisedUsd": 7216,
+            "graduationChunks": 1,
+            "postGraduationBuyAndSell": true
+          }
+        },
+        {
+          "symbol": "SGOV",
+          "address": "0x92FD66527192E3e61d4DDd13322Aa222DE86F9B5",
+          "feed": "0xa0DF4ee0fFf975306345875E3548Fcc519577A11",
+          "source": "https://api.robinhood.com/rhj/assets",
+          "priceUsd": 101.70406102,
+          "priceUpdatedAt": 1796950947,
+          "loanSource": "0x8366a39CC670B4001A1121B8F6A443A643e40951",
+          "v23": {
+            "startMcapUsd": 20012,
+            "roundTripReturnedPct": 97.51,
+            "graduated": true,
+            "raisedUsd": 30931,
+            "graduationChunks": 1,
+            "postGraduationBuyAndSell": true
+          },
+          "lowcap": {
+            "startMcapUsd": 3002,
+            "roundTripReturnedPct": 97.51,
+            "graduated": true,
+            "raisedUsd": 7215,
+            "graduationChunks": 1,
+            "postGraduationBuyAndSell": true
+          }
+        },
+        {
+          "symbol": "USAR",
+          "address": "0xd917B029C761D264c6A312BBbcDA868658eF86a6",
+          "feed": "0xA994d3684e8400A6c8078226925779FdeE682DD9",
+          "source": "https://api.robinhood.com/rhj/assets",
+          "priceUsd": 6.435,
+          "priceUpdatedAt": 1797031965,
+          "loanSource": "0x8366a39CC670B4001A1121B8F6A443A643e40951",
+          "v23": {
+            "startMcapUsd": 20003,
+            "roundTripReturnedPct": 97.51,
+            "graduated": true,
+            "raisedUsd": 30917,
+            "graduationChunks": 3,
+            "postGraduationBuyAndSell": true
+          },
+          "lowcap": {
+            "startMcapUsd": 3001,
+            "roundTripReturnedPct": 97.51,
+            "graduated": true,
+            "raisedUsd": 7212,
+            "graduationChunks": 1,
+            "postGraduationBuyAndSell": true
+          }
+        }
+      ]
+    }
+  }
+}

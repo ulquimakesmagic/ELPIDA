@@ -5,3 +5,6 @@ deployments/plans/elysium-mainnet-v23.json text eol=lf
 
 # Low-cap plans (7 December 2026): their approvals name each file's hash, so line endings must not change on Windows.
 deployments/plans/*-lowcap.json text eol=lf
+
+# Preserve the SHA-256 hashes in each Safe signer guide.
+deployments/stock-approvals/**/*.json text eol=lf

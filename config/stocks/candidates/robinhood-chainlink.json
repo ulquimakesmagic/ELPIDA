@@ -30,5 +30,8 @@
   {"symbol": "SLV", "name": "iShares Silver Trust (Robinhood)", "address": "0x411eFb0E7f985935DAec3D4C3ebaEa0d0AD7D89f", "feed": "0x209b73908e92Ae021826eD79609845451Ecba2ce", "maxAge": 345600},
   {"symbol": "CRWV", "name": "CoreWeave (Robinhood)", "address": "0x5f10A1C971B69e47e059e1dC91901B59b3fB49C3", "feed": "0xe1b3aABCAFAd1c94708dc1367dcfF8Aa4407487C", "maxAge": 345600},
   {"symbol": "AMD", "name": "AMD (Robinhood)", "address": "0x86923f96303D656E4aa86D9d42D1e57ad2023fdC", "feed": "0x943A29E7ae51A4798823ca9eEd2ed533B2A22C72", "maxAge": 345600},
-  {"symbol": "GME", "name": "GameStop (Robinhood)", "address": "0x1b0E319c6A659F002271B69dB8A7df2F911c153E", "feed": "0x27C71df6A64fB476468EdF256CF72c038baB5B67", "maxAge": 345600}
+  {"symbol": "GME", "name": "GameStop (Robinhood)", "address": "0x1b0E319c6A659F002271B69dB8A7df2F911c153E", "feed": "0x27C71df6A64fB476468EdF256CF72c038baB5B67", "maxAge": 345600},
+  {"symbol": "DELL", "name": "Dell (Robinhood)", "address": "0x941AE714EC6D8130c7B75d67160Ca08f1e7d11Dd", "feed": "0x1C6c8cADBe02E19129c39dDB92281cE4c0bf206b", "maxAge": 345600},
+  {"symbol": "SGOV", "name": "iShares 0-3 Month Treasury Bond ETF (Robinhood)", "address": "0x92FD66527192E3e61d4DDd13322Aa222DE86F9B5", "feed": "0xa0DF4ee0fFf975306345875E3548Fcc519577A11", "maxAge": 345600},
+  {"symbol": "USAR", "name": "USA Rare Earth (Robinhood)", "address": "0xd917B029C761D264c6A312BBbcDA868658eF86a6", "feed": "0xA994d3684e8400A6c8078226925779FdeE682DD9", "maxAge": 345600}
 ]

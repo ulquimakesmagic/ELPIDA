@@ -82,6 +82,12 @@ test('pairOptions(\'lowcap\') offers native and USDC at the $3K launchpad\'s own
   const std = wallet.pairOptions('standard');
   assert.equal(std.native.assets[0].curve.v2vq, 9, 'the $20K start still reads V2.3');
   assert.equal(std.xstock.assets.length, 1);
+  wallet.lowcapPairs.stocks = [{ ...wallet.approvedQuotes[0], v2Vq: 3 }];
+  for (const quote of [0, null]) {
+    wallet.approvedQuotes[0].v2Vq = quote;
+    assert.equal(wallet.pairOptions('standard').xstock.assets.length, 0, 'unapproved or unavailable on standard');
+    assert.equal(wallet.pairOptions('lowcap').xstock.assets.length, 1, 'low-cap approval remains independent');
+  }
   wallet.lowcapPairs = { nativeVq: 2, launchFee: '0', quotes: [] };
   assert.equal(wallet.pairOptions('lowcap').native.assets[0].feeAmount, '0', 'fee off: no native fee');
   wallet.lowcapPairs = null;
