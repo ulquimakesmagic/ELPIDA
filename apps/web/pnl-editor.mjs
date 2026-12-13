@@ -4,6 +4,7 @@ import {aspect,fontFamilies,preset,styles,ratios,saveTemplate,templateNames,load
 import {history,hit,bounds,clamp,reorder,imageSettings} from './pnl-layers.mjs';
 import {compose,decodeImage} from './pnl-images.mjs';
 import {render,art} from './pnl-render.mjs';
+import {UHD,dimensions,encode,filename,pixels} from './pnl-output.mjs';
 import {snapshot,download,copyImage,shareUrl} from './pnl-export.mjs';
 
 const btn=(name,click,cls='')=>h('button'+cls,{type:'button',on:{click}},name);
@@ -24,7 +25,7 @@ export function openStudio(input){
   const scene=()=>({model,data,assets,logo});
   const dialog=h('dialog.pnl-studio',{'aria-label':'PnL card designer'});
   const status=h('p.pn-status',{role:'status'}),panel=h('div.pn-panel'),tabs=h('nav.pn-tabs',{'aria-label':'Design tools'});
-  const canvas=h('canvas',{width:1600,height:900,tabIndex:0,'aria-label':'Card preview. Select a layer and use arrow keys to move it.'});
+  const canvas=h('canvas',{...dimensions(model.ratio),tabIndex:0,'aria-label':'Card preview. Select a layer and use arrow keys to move it.'});
   const stage=h('div.pn-stage',canvas);
   const undo=btn('Undo',()=>travel(-1)),redo=btn('Redo',()=>travel(1));
   const ratio=options(Object.fromEntries(Object.entries(ratios).map(([k,v])=>[v,k+' · '+v])),model.ratio,r=>{
@@ -37,7 +38,8 @@ export function openStudio(input){
     commit();if(model.background.asset)auto();
   },'Aspect ratio');
   const preview=options({desktop:'Desktop',mobile:'Mobile'},'desktop',v=>{stage.dataset.preview=v;paint();},'Preview size');
-  const quality=options({1600:'1600 px',2400:'2400 px',3840:'4K · 3840 px'},3840,()=>{},'Export long edge');
+  const quality=options({1600:'',2400:'',[UHD]:''},UHD,()=>{report('');paint();},'Export long edge');
+  const output=()=>snapshot(scene(),Number(quality.value));
   const nameToggle=h('input',{type:'checkbox',on:{change:()=>visibility(['identity'],nameToggle.checked)}});
   const amountToggle=h('input',{type:'checkbox',on:{change:()=>visibility(privateAmounts,amountToggle.checked)}});
   const notice=h('p.pn-note',data.known?'Total return includes realized and open P&L, divided by all indexed buys. Gas excluded.':
@@ -50,16 +52,28 @@ export function openStudio(input){
   const attempt=fn=>async()=>{try{await fn();}catch(e){report(e.message||'Unable to finish. Please try again.');}};
   const shareFile=navigator.canShare?.({files:[new File([''],'position.png',{type:'image/png'})]})?
     btn('Share',attempt(async()=>{
-      const blob=await new Promise(resolve=>snapshot(scene(),+quality.value).toBlob(resolve));
-      if(!blob)throw Error('Image unavailable.');
-      await navigator.share({files:[new File([blob],'elpida-position.png',{type:'image/png'})]});
+      const image=output(),blob=await encode(image);
+      await navigator.share({files:[new File([blob],filename(image),{type:'image/png'})]});
     })):null;
-  const exports=group(quality,shareFile,btn('Save PNG',attempt(()=>download(snapshot(scene(),+quality.value))),'.pn-primary'),
-    btn('Copy image',attempt(async()=>{await copyImage(snapshot(scene(),+quality.value));report('Image copied.');})),
+  const exports=group(quality,shareFile,btn('Save PNG',attempt(async()=>{
+      const image=output();
+      await download(image);
+      report('Downloading '+pixels(image)+' PNG.');
+    }),'.pn-primary'),
+    btn('Copy image',attempt(async()=>{
+      const image=output();
+      await copyImage(image);
+      report('Copied '+pixels(image)+' PNG.');
+    })),
     btn('Copy card link',attempt(async()=>{
-      const url=shareUrl(scene());
-      await navigator.clipboard.writeText(url);
-      report('Preview link copied. Some apps truncate long links. Use the PNG there.');
+      const edge=Number(quality.value),size=pixels(dimensions(model.ratio,edge));
+      report('Encoding '+size+' card…');
+      const url=shareUrl(scene(),edge);
+      // Pass a promise to the clipboard during the original user gesture on Safari.
+      if(globalThis.ClipboardItem&&navigator.clipboard?.write){
+        await navigator.clipboard.write([new ClipboardItem({'text/plain':url.then(text=>new Blob([text],{type:'text/plain'}))})]);
+      }else await navigator.clipboard.writeText(await url);
+      report(size+' link copied. Some apps truncate long links. Use the PNG there.');
     })));
   const reset=()=>{model=preset(model.index,model.ratio,data);selected='';tab='Design';commit();};
   const manual=h('input',{type:'number',step:'any',min:0,placeholder:'Average cost per token','aria-label':'Average cost per token'});
@@ -89,13 +103,19 @@ export function openStudio(input){
     if(frame||!dialog.open)return;
     frame=requestAnimationFrame(()=>{
       frame=0;
-      const a=aspect(model.ratio),w=Math.round(1600*Math.min(1,a)),height=Math.round(w/a);
+      // Drag with a smaller buffer, then repaint at the exact output size on release.
+      const a=aspect(model.ratio),edge=drag?1600:Number(quality.value);
+      const {width:w,height}=dimensions(model.ratio,edge);
       if(canvas.width!==w||canvas.height!==height){canvas.width=w;canvas.height=height;}
       canvas.style.setProperty('--ratio',a);
       render(canvas,scene(),selected);
     });
   }
   function sync(){
+    for(const opt of quality.options){
+      const edge=Number(opt.value);
+      opt.textContent=(edge===UHD?'4K · ':'')+pixels(dimensions(model.ratio,edge));
+    }
     undo.disabled=!stack.canUndo;redo.disabled=!stack.canRedo;ratio.value=model.ratio;
     const amounts=model.layers.filter(l=>privateAmounts.includes(l.id));
     nameToggle.checked=model.layers.some(l=>l.id==='identity'&&l.show);
@@ -316,7 +336,7 @@ export function openStudio(input){
   const src=safeImage(token.metadata?.image??token.image??'');
   if(src){
     const img=new Image();img.crossOrigin='anonymous';img.referrerPolicy='no-referrer';
-    img.onload=()=>{logo=img;paint();};img.src=artworkVariantUrl(src,256);
+    img.onload=()=>{logo=img;paint();};img.src=artworkVariantUrl(src,512);
   }
   if(!input.identity&&network.key!=='local')ctx.api('identity/status',{network:network.key,wallet}).then(r=>{
     if(r.username){data.values.identity='@'+r.username;paint();}

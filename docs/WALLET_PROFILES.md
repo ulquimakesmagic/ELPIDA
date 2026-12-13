@@ -27,10 +27,10 @@
 ## PnL studio checks
 
 - Open Share PnL from a profile holding and from Your position on the same token. Compare the wallet, network, token, balance and cost basis. Total P&L combines realized gains and losses with the open position. Total return divides this by the cost of all indexed buys, including tokens since sold. USD figures use the current quote rate and exclude gas.
-- Verify the default 3840 × 2160 landscape export. The return and P&L should be larger than the current price. Enable the name and amounts to check their placement.
+- Verify the default 3840 × 2160 landscape preview, downloaded PNG dimensions, copied image and shared file. Story should produce 2160 × 3840. Other formats use the same 3840 px long edge. The return and P&L should be larger than the current price. Enable the name and amounts to check their placement.
 - Test a transfer with unknown cost. Confirm the card leaves returns unavailable until an average cost in the pair currency is supplied. A manual cost must only produce a labeled open estimate, with no realized figures. Hide the wallet and amounts, export the image and scan the QR to check the token and chain.
 - Test portrait and landscape artwork. Automatic layout estimates quiet space and can miss subjects. Adjust the layers before exporting. Saved templates keep artwork and captions in this browser. Reopen a template on a different token and verify the new position supplies its figures.
-- Open a copied card link in a private window. Its fragment contains a flattened preview of all visible content. Anyone with the link can read it. Use PNG sharing if a destination truncates the link. A shared card is a user-created snapshot, never proof of a balance.
+- Open a copied card link in a private window. Its fragment contains a compressed, flattened image of all visible content at the chosen dimensions. Check the pixel dimensions shown below the image. The editor should report an oversized link instead of silently shrinking the image. Anyone with the link can read it. Use PNG sharing if a destination truncates the link. A shared card is a user-created snapshot, never proof of a balance.
 
 ## Scope
 

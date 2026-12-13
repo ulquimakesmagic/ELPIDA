@@ -61,10 +61,13 @@ function drawQr(g,url,w,h){
     if(qrCache.size>8)qrCache.clear();
     qrCache.set(url,qr);
   }
-  const qr=qrCache.get(url),n=qr.getModuleCount(),size=Math.min(w,h),s=size/(n+8);
-  g.translate((w-size)/2,(h-size)/2);
-  g.fillStyle='#fff';g.fillRect(0,0,size,size);g.fillStyle='#000';
-  for(let j=0;j<n;j++)for(let i=0;i<n;i++)if(qr.isDark(j,i))g.fillRect((i+4)*s,(j+4)*s,s+.15,s+.15);
+  // Align QR modules to whole device pixels so the edges stay sharp at any export size.
+  const qr=qrCache.get(url),n=qr.getModuleCount(),size=Math.min(w,h);
+  const {a,e,f}=g.getTransform(),step=size*a/(n+8);
+  const s=step>=1?Math.floor(step):step;
+  g.setTransform(1,0,0,1,Math.round(e+(w*a-s*(n+8))/2),Math.round(f+(h*a-s*(n+8))/2));
+  g.fillStyle='#fff';g.fillRect(0,0,(n+8)*s,(n+8)*s);g.fillStyle='#000';
+  for(let j=0;j<n;j++)for(let i=0;i<n;i++)if(qr.isDark(j,i))g.fillRect((i+4)*s,(j+4)*s,s,s);
 }
 function typeset(g,text,width,size,font,weight,align,spacing){
   g.font=weight+' '+size+'px '+font;
@@ -78,6 +81,7 @@ export function render(canvas,{model:m,assets,data,logo},selection){
   const g=canvas.getContext('2d'),W=1600,H=W*canvas.height/canvas.width;
   g.clearRect(0,0,canvas.width,canvas.height);
   g.save();g.scale(canvas.width/W,canvas.width/W);
+  g.imageSmoothingQuality='high';
   rounded(g,0,0,W,H,m.radius);g.clip();
   const angle=m.angle*Math.PI/180,x=Math.cos(angle)*W/2,y=Math.sin(angle)*H/2;
   const bg=g.createLinearGradient(W/2-x,H/2-y,W/2+x,H/2+y);
