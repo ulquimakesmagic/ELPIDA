@@ -156,14 +156,14 @@ export function walletProfile(ctx,source,route){
       return;
     }
     const holdings=tab==='Holdings',listed=new Map(visible.map(t=>[key(t.network,t.address),t]));
-    const rows=[],failed=[],series=[];
+    const rows=[],failed=[],delayed=[],series=[];
     let total=0,priced=0,pending=0,completeHistory=true;
     for(const n of chains){
       const entry=cache.get(tab+':'+n.key);
       if(!entry||entry.pending)pending++;
       if(!entry)continue;
       if(entry.failed)failed.push(n);
-      if(entry.partial)incomplete.add(n.name);
+      if(entry.partial&&!entry.failed){incomplete.add(n.name);delayed.push(n);}
       if(!entry.rows)continue;
       if(holdings){
         if(!entry.history)completeHistory=false;
@@ -187,8 +187,9 @@ export function walletProfile(ctx,source,route){
     content.replaceChildren(status);
     if(pending)status.append(hint('Updating '+pending+' of '+chains.length+' chains…'));
     if(failed.length)status.append(hint('Unavailable on '+failed.map(n=>n.name).join(', ')+'. Showing any saved results.'),
-      h('button.btn.btn-secondary',{on:{click:()=>load(true)}},'Retry unavailable chains'));
+      h('button.btn.btn-secondary',{on:{click:()=>load('failed')}},'Retry unavailable chains'));
     warn();
+    if(delayed.length&&!pending)status.append(h('button.btn.btn-secondary',{on:{click:()=>load('partial')}},'Retry delayed chains'));
     const partial=pending||failed.length||incomplete.size;
     if(holdings){
       const value=priced?dollars(total):!rows.length&&!partial?'$0.00':'—';
@@ -226,19 +227,42 @@ export function walletProfile(ctx,source,route){
     }
     if(rows.length>limit)content.append(h('button.btn.btn-secondary',{on:{click:()=>{limit+=50;draw();}}},'Show more'));
   }
-  function load(retry=false){
-    const section=tab;
+  // A transient index error can clear well before the next full page refresh.
+  // Retry only the affected read, keeping saved data labelled until it succeeds.
+  const retryDelays=[6000,15000];
+  async function readChain(section,network,attempt=0){
+    const id=section+':'+network,existing=cache.get(id);
+    const visible=()=>!disposed&&tab===section&&(!scope||scope===network);
+    clearTimeout(existing?.timer);
+    cache.set(id,{...existing,pending:true,timer:null});
+    let entry;
+    try{
+      const result=await ctx.api('identity/'+section.toLowerCase(),{network,wallet});
+      if(!Array.isArray(result?.rows))throw Error('Missing index');
+      entry={rows:result.rows,history:result.history,partial:result.partial,at:Date.now()};
+    }catch{
+      entry={...existing,pending:false,timer:null,failed:true,at:Date.now()};
+    }
+    if(disposed)return;
+    cache.set(id,entry);
+    if(!visible())return;
+    if((entry.failed||entry.partial)&&attempt<retryDelays.length){
+      entry.timer=setTimeout(()=>{
+        entry.timer=null;
+        if(visible()&&!document.hidden&&cache.get(id)===entry)readChain(section,network,attempt+1);
+      },retryDelays[attempt]);
+      entry.timer.unref?.();
+    }
+    draw();
+  }
+  function load(retry){
     if(history())for(const n of selected()){
-      const id=section+':'+n.key,existing=cache.get(id);
-      const stale=existing?.failed||existing?.partial;
-      if(existing?.pending||existing&&Date.now()-existing.at<(stale?20000:60000)&&!(retry&&existing.failed))continue;
-      cache.set(id,{...existing,pending:true});
-      ctx.api('identity/'+section.toLowerCase(),{network:n.key,wallet}).then(result=>{
-        if(!Array.isArray(result?.rows))throw Error('Missing index');
-        cache.set(id,{rows:result.rows,history:result.history,partial:result.partial,at:Date.now()});
-      }).catch(()=>cache.set(id,{...existing,failed:true,at:Date.now()})).then(()=>{
-        if(!disposed&&tab===section&&(!scope||scope===n.key))draw();
-      });
+      const existing=cache.get(tab+':'+n.key);
+      if(existing?.pending)continue;
+      if(retry){
+        if(!existing?.[retry]||retry==='partial'&&existing.failed)continue;
+      }else if(existing&&Date.now()-existing.at<(existing.failed||existing.partial?20000:60000))continue;
+      readChain(tab,n.key);
     }
     draw();
   }
@@ -254,5 +278,8 @@ export function walletProfile(ctx,source,route){
     if(!revision||viewer()!==lastViewer){lastViewer=viewer();identity();}
     load();
   }
-  return {root,update,dispose(){disposed=true;filter.close();}};
+  return {root,update,dispose(){
+    disposed=true;filter.close();
+    for(const entry of cache.values())clearTimeout(entry.timer);
+  }};
 }
