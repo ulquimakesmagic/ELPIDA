@@ -1,4 +1,14 @@
 {
+  "network": "Base and Robinhood Chain",
+  "block": 69789426,
+  "blockNote": "The primary block is for Base. Robinhood Chain forked at block 136929270. Each network records its own fork block and separate Safe simulation heights.",
+  "result": "PASS",
+  "checks": [
+    "base v23 at fork block 69789426 passed launch, buy, full sale, graduation and post-graduation trades for 8 assets. The corresponding Safe batch passed read-only simulation at block 69792081.",
+    "base lowcap at fork block 69789426 passed launch, buy, full sale, graduation and post-graduation trades for 8 assets. The corresponding Safe batch passed read-only simulation at block 69792081.",
+    "robinhood v23 at fork block 136929270 passed launch, buy, full sale, graduation and post-graduation trades for 3 assets. The corresponding Safe batch passed read-only simulation at block 136934071.",
+    "robinhood lowcap at fork block 136929270 passed launch, buy, full sale, graduation and post-graduation trades for 3 assets. The corresponding Safe batch passed read-only simulation at block 136934071."
+  ],
   "date": "2026-12-13",
   "scope": "Local Anvil forks of the deployed V2.3 and low-cap factories. No mainnet execution. Safe simulateAndRevert with MultiSendCallOnly used eth_call on each network.",
   "method": "RehearseStock on a pinned fork with the treasury impersonated locally. Loan from an independent Base pool or the Robinhood PoolManager, launch, buy, full sell, graduation, sell and buy again. Low-cap used launchFee(), a $3,000 start, $8,500 graduation budget and $7,100–7,350 raised check. Liquidity sourcing was simulated. No written provider confirmation.",
