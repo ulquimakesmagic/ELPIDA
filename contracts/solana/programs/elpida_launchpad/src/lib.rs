@@ -2491,20 +2491,20 @@ pub fn current_round(d: &V2Distributor, now: i64) -> Option<u32> {
 
 /// One payout's leaf, bound to this program, the distributor kind, the round, the asset and the position in the list.
 pub fn v2_leaf(kind: u8, round: u32, asset: &Pubkey, index: u32, account: &Pubkey, amount: u64) -> [u8; 32] {
-    let inner = hashv(&[b"elpida-v2", crate::ID.as_ref(), &[kind], &round.to_le_bytes(), asset.as_ref(), &index.to_le_bytes(), account.as_ref(), &amount.to_le_bytes()]).0;
-    hashv(&[&inner]).0
+    let inner = hashv(&[b"elpida-v2", crate::ID.as_ref(), &[kind], &round.to_le_bytes(), asset.as_ref(), &index.to_le_bytes(), account.as_ref(), &amount.to_le_bytes()]).to_bytes();
+    hashv(&[&inner]).to_bytes()
 }
 
 /// A creator-vault round leaf (`post_creator_root`).
 pub fn creator_leaf(mint: &Pubkey, round: u32, payout: &Pubkey, index: u32, account: &Pubkey, amount: u64) -> [u8; 32] {
-    let inner = hashv(&[b"elpida-creator", crate::ID.as_ref(), mint.as_ref(), &round.to_le_bytes(), payout.as_ref(), &index.to_le_bytes(), account.as_ref(), &amount.to_le_bytes()]).0;
-    hashv(&[&inner]).0
+    let inner = hashv(&[b"elpida-creator", crate::ID.as_ref(), mint.as_ref(), &round.to_le_bytes(), payout.as_ref(), &index.to_le_bytes(), account.as_ref(), &amount.to_le_bytes()]).to_bytes();
+    hashv(&[&inner]).to_bytes()
 }
 
 /// Sorted-pair Merkle proof check (the order of each pair is by byte value, as OpenZeppelin's MerkleProof).
 pub fn verify_proof(proof: &[[u8; 32]], root: [u8; 32], leaf: [u8; 32]) -> bool {
     let mut node = leaf;
-    for p in proof { node = if node <= *p { hashv(&[&node, p]).0 } else { hashv(&[p, &node]).0 }; }
+    for p in proof { node = if node <= *p { hashv(&[&node, p]).to_bytes() } else { hashv(&[p, &node]).to_bytes() }; }
     node == root
 }
 
