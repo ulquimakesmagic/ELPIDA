@@ -2,7 +2,7 @@
 // network, so it can be tested directly. Values are in each token's trading-pair asset; a total in US dollars is
 // only given for the rows that have a USD rate, and the summary says how many rows that covers.
 
-const num = value => { const n = Number(value); return Number.isFinite(n) ? n : null; };
+const num = value => { if (value == null) return null; const n = Number(value); return Number.isFinite(n) ? n : null; };
 
 /** Tokens the wallet holds on this network, largest value first. `rate(token)` returns the pair asset's USD price or null. */
 export function holdingRows(tokens, { price, rate }) {
@@ -55,7 +55,7 @@ export function networkCounts(tokens) {
  * cost basis); `valueCovered` and `pnlCovered` say how many rows that is, so the page can say "of 3".
  */
 export function summarize(rows) {
-  let value = 0, valueCovered = 0, pnl = 0, cost = 0, pnlCovered = 0, realized = 0;
+  let value = 0, valueCovered = 0, pnl = 0, cost = 0, pnlCovered = 0, realized = 0, realizedCovered = 0;
   for (const row of rows) {
     if (row.usd !== null) { value += row.usd; valueCovered++; }
     const p = row.position;
@@ -63,13 +63,16 @@ export function summarize(rows) {
       const u = num(p.unrealizedQuote), c = num(p.costQuote);
       if (u !== null && c !== null) { pnl += u * row.rate; cost += c * row.rate; pnlCovered++; }
     }
-    if (row.rate !== null && p && num(p.realizedQuote) !== null) realized += num(p.realizedQuote) * row.rate;
+    if (row.rate !== null && num(p?.realizedQuote) !== null) {
+      realized += num(p.realizedQuote) * row.rate;
+      realizedCovered++;
+    }
   }
   return {
     count: rows.length,
     value: valueCovered ? value : null, valueCovered,
     pnl: pnlCovered ? pnl : null, pnlPercent: pnlCovered && cost > 0 ? pnl / cost * 100 : null, pnlCovered,
-    realized: rows.some(r => r.position) ? realized : null,
+    realized: realizedCovered ? realized : null, realizedCovered,
   };
 }
 

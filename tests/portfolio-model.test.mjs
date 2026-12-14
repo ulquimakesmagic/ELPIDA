@@ -73,3 +73,14 @@ test('positions attach per network when the same address exists on two chains', 
   const out = withPosition(rows, '0xa', { basisKnown: true }, 'n2');
   assert.equal(out[0].position, null); assert.deepEqual(out[1].position, { basisKnown: true });
 });
+
+test('partial cost and unavailable realized P&L stay out of portfolio totals', () => {
+  const row = { rate: 1, usd: 25, position: { basisKnown: false, tracked: { unrealizedQuote: '1' }, realizedQuote: null } };
+  const totals = summarize([row]);
+  assert.equal(totals.value, 25);
+  assert.equal(totals.pnl, null);
+  assert.equal(totals.realized, null);
+  const withZero = summarize([row, { ...row, position: { realizedQuote: '0' } }]);
+  assert.equal(withZero.realized, 0);
+  assert.equal(withZero.realizedCovered, 1);
+});

@@ -157,8 +157,13 @@ export function walletProfile(ctx,source,route){
     }
     entry.paint=()=>{
       const basis=entry.position;
-      const value=basis?.basisKnown&&basis.unrealizedQuote!=null&&Number(basis.balance)===amount&&rate>0?Number(basis.unrealizedQuote)*rate:null;
+      const open=basis?.basisKnown?basis:basis?.tracked;
+      const value=open?.unrealizedQuote!=null&&Number(basis.balance)===amount&&rate>0?Number(open.unrealizedQuote)*rate:null;
       cell.textContent=value==null?(entry.done?'—':'…'):(value>0?'+':value<0?'−':'')+dollars(Math.abs(value));
+      if(value!=null&&basis.tracked){
+        cell.append(h('small.muted',' · Partial'));
+        cell.title='Cost tracked for '+compact(open.balance)+' of '+compact(amount)+' tokens. '+basis.reason;
+      }
       if(value==null&&entry.done)cell.title=basis?.reason||'Position history unavailable';
       if(value)cell.classList.add(value>0?'gain':'loss');
     };

@@ -20,13 +20,18 @@ export function bindPosition({token,network,identity,wallet,position:p,balance,h
   const price=p?.spotQuote??pricing(token).price;
   const matched=p&&finite(p.balance)&&(balance==null||Number(balance)===Number(p.balance));
   const estimated=manualCost>0&&Number(balance??p?.balance)>0&&Number(price)>0&&Number.isFinite((price/manualCost-1)*100)&&Number.isFinite((price-manualCost)*Number(balance??p?.balance));
+  const open=!estimated&&matched&&p.openOnly&&(p.basisKnown?p:p.tracked);
+  const partial=!!(open&&p.tracked);
+  if(open){
+    p={...open,basisKnown:true,totalQuote:open.unrealizedQuote,totalPercent:open.unrealizedPercent};
+  }
   if(estimated){
     const profit=(Number(price)-manualCost)*Number(balance??p?.balance);
     p={balance:balance??p?.balance,totalQuote:profit,unrealizedQuote:profit,averageEntryPrice:manualCost,totalPercent:(price/manualCost-1)*100};
   }
   const known=estimated||!!matched&&finite(p.totalQuote)&&(price>0||Number(p.balance)===0)&&(p.basisKnown||Number(p.balance)===0&&Number(p.investedQuote)>0);
   const percent=known&&finite(p.totalPercent)?Number(p.totalPercent):null;
-  const held=balance??p?.balance;
+  const held=open?.balance??balance??p?.balance;
   const values={title:token.name||token.symbol,ticker:'$'+token.symbol,identity:identity||short(wallet),
     percent:percent==null?'—':sign(percent)+decimal(percent)+'%',total:cash(known?p.totalQuote:null,true),
     realized:cash(known?p.realizedQuote:null,true),unrealized:cash(known?p.unrealizedQuote:null,true),
@@ -34,7 +39,8 @@ export function bindPosition({token,network,identity,wallet,position:p,balance,h
     price:cash(price>0?price:null),balance:finite(held)?decimal(held):'—',
     value:cash(price>0&&finite(held)?Number(held)*price:null)};
   const test=!network.mainnet;
-  return {values,known,estimated,negative:known&&Number(p.totalQuote)<0,network:network.name,href,
-    note:(test?'TEST • NO VALUE    /    ':'')+(estimated?'Manual cost • Open P&L • ':'')+(usd?'Current USD rate':'Pair currency')+' • Gas excluded',
+  const scope=estimated?'Manual cost • Open P&L • ':partial?'Tracked portion only • Open P&L • ':open?'Open P&L • ':'';
+  return {values,known,estimated,openOnly:!!open,partial,negative:known&&Number(p.totalQuote)<0,network:network.name,href,
+    note:(test?'TEST • NO VALUE    /    ':'')+scope+(usd?'Current USD rate':'Pair currency')+' • Gas excluded',
     date:new Date().toISOString().slice(0,16).replace('T',' ')+' UTC'};
 }

@@ -10,7 +10,11 @@ To claim a V2 creator allocation through Elpida, connect the wallet named in the
 
 The API uses confirmed indexed trades and balances. Weighted-average entry price is remaining trading-pair cost divided by remaining token holdings; entry market cap multiplies that average by total supply. Partial sales remove proportional cost and contribute to realized P&L. Unrealized P&L is marked position value minus remaining cost. Trading fees are included in indexed execution amounts; network gas is excluded. Marked values do not promise liquidation proceeds or account for sale price impact.
 
-USD displays convert quote-asset values using the current reference. These are not historical USD entry values, and historical chart candles also use the current reference. No fabricated candles are generated. Missing trade history, transfers or uncertain DEX router payer attribution return unknown entry and P&L. EVM transfer events are checked against attributable trade transactions. Solana lacks full transfer indexing, so cost basis remains unknown until that coverage exists; holdings and current value still work.
+USD displays convert quote-asset values using the current reference. These are not historical USD entry values, and historical chart candles also use the current reference. No fabricated candles are generated. Missing trade history, balance mismatches or uncertain DEX router payer attribution leave entry and P&L unknown. EVM transfers must match the size and direction of each attributable swap.
+
+Standalone EVM transfers are replayed in block and log order. Incoming tokens have no indexed purchase cost. Sales and withdrawals reduce priced and unpriced amounts proportionally, and withdrawals have no sale proceeds. When transfers exist, only open P&L is available. Mixed positions expose a separate `tracked` portion and `unpricedBalance`. The full holding still determines wallet value. Partial results are excluded from portfolio P&L totals. A wallet with no priced portion can still supply an average entry for a card estimate.
+
+Solana lacks full transfer indexing, so cost basis remains unknown until that coverage exists; holdings and current value still work.
 
 ## Holder theses
 

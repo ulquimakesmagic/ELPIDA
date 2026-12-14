@@ -42,7 +42,8 @@ export function openStudio(input){
   const output=()=>snapshot(scene(),Number(quality.value));
   const nameToggle=h('input',{type:'checkbox',on:{change:()=>visibility(['identity'],nameToggle.checked)}});
   const amountToggle=h('input',{type:'checkbox',on:{change:()=>visibility(privateAmounts,amountToggle.checked)}});
-  const notice=h('p.pn-note',data.known?'Total return includes realized and open P&L, divided by all indexed buys. Gas excluded.':
+  const coverage=data.partial?'Cost tracked for '+data.values.balance+' of '+Number(input.position.balance).toLocaleString('en-US',{maximumFractionDigits:2})+' tokens. ':'';
+  const notice=h('p.pn-note',data.openOnly?coverage+input.position.reason+(data.partial?' Enter a full-position average cost below to estimate the entire holding.':''):data.known?'Total return includes realized and open P&L, divided by all indexed buys. Gas excluded.':
     (input.position?.reason||'No matching trade history for this balance.')+(Number(input.balance??input.position?.balance)>0?' Enter your average cost to estimate open P&L.':''));
   function visibility(ids,show){
     for(const l of model.layers)if(ids.includes(l.id))l.show=show;
@@ -77,12 +78,12 @@ export function openStudio(input){
     })));
   const reset=()=>{model=preset(model.index,model.ratio,data);selected='';tab='Design';commit();};
   const manual=h('input',{type:'number',step:'any',min:0,placeholder:'Average cost per token','aria-label':'Average cost per token'});
-  const basis=!data.known&&Number(input.balance??input.position?.balance)>0?
+  const basis=(!data.known||data.partial)&&Number(input.balance??input.position?.balance)>0?
     group(manual,btn('Apply '+(token.quoteSymbol||network.nativeSymbol||'quote')+' cost',()=>{
       const cost=manual.valueAsNumber;
       if(!(cost>0&&Number.isFinite(cost)))return report('Enter a positive average cost in the trading pair currency.');
       const next=bindPosition({...input,href,identity:data.values.identity,manualCost:cost});
-      if(!next.known)return report('A current token price is required.');
+      if(!next.estimated)return report('A current token price is required.');
       Object.assign(data,next);
       for(const l of model.layers)if(l.id==='entry'||l.id==='percent')l.show=true;
       notice.textContent='Estimated open P&L from your average cost. Excludes sales and gas. Only used for this card.';
