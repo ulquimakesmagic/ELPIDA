@@ -1,0 +1,21 @@
+{
+  "version": "1.0",
+  "chainId": "8453",
+  "createdAt": 1796920413837,
+  "meta": {
+    "name": "ELPIDA $3K start: launch fee off (Base)",
+    "description": "setLaunchFeeUsd(0) on the low-cap factory 0x694631dE465d25A8e7934A030529Dd66f90E5B60. Launches on the $3K start become free (network gas only). Existing tokens and pools are not touched.",
+    "createdFromSafeAddress": "0x8bB68257d69c717779B7f5c52DfEDDDb4c31Fd01",
+    "checksum": "0x076302b829abc97128b04b7894ee1aea5cbc6614b3cb4e8b0e704ede58c90820"
+  },
+  "transactions": [
+    {
+      "to": "0x694631dE465d25A8e7934A030529Dd66f90E5B60",
+      "value": "0",
+      "data": "0x477a7b3c0000000000000000000000000000000000000000000000000000000000000000",
+      "contractMethod": null,
+      "contractInputsValues": null,
+      "description": "setLaunchFeeUsd(0)"
+    }
+  ]
+}

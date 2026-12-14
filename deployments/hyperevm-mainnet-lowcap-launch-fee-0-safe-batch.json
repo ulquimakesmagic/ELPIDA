@@ -1,0 +1,21 @@
+{
+  "version": "1.0",
+  "chainId": "999",
+  "createdAt": 1796920413841,
+  "meta": {
+    "name": "ELPIDA $3K start: launch fee off (HyperEVM)",
+    "description": "setLaunchFeeUsd(0) on the low-cap factory 0x4fa7d56C0033BD17A882b7A675Cd4a49252D4528. Launches on the $3K start become free (network gas only). Existing tokens and pools are not touched.",
+    "createdFromSafeAddress": "0x8bB68257d69c717779B7f5c52DfEDDDb4c31Fd01",
+    "checksum": "0xeb7069467b0f65f2974a55d36aed115e73eb0562a96f9eaaf62bc5bbe91427cc"
+  },
+  "transactions": [
+    {
+      "to": "0x4fa7d56C0033BD17A882b7A675Cd4a49252D4528",
+      "value": "0",
+      "data": "0x477a7b3c0000000000000000000000000000000000000000000000000000000000000000",
+      "contractMethod": null,
+      "contractInputsValues": null,
+      "description": "setLaunchFeeUsd(0)"
+    }
+  ]
+}

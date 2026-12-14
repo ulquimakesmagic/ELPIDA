@@ -123,7 +123,7 @@ test('Base mainnet (7 December 2026): the deployed $3K launchpad is offered besi
   const base = networks.find(n => n.key === 'base-mainnet');
   assert.equal(base.v2.lowcap.factory, '0x694631dE465d25A8e7934A030529Dd66f90E5B60');
   assert.equal(base.v2.lowcap.hook, '0x9b8302870aa075f8Fd1196784859ADc12F1E68Cc');
-  assert.deepEqual(v2LaunchTiers(base).map(t => [t.id, t.label, t.graduationLabel, t.launchFeeUsd]), [['lowcap', '$3K', '$30K', 10], ['standard', '$20K', '$100K', 10]]);
+  assert.deepEqual(v2LaunchTiers(base).map(t => [t.id, t.label, t.graduationLabel, t.launchFeeUsd]), [['lowcap', '$3K', '$30K', 0], ['standard', '$20K', '$100K', 10]]);
   assert.equal(base.v2.lowcap.usdcAirdrop, '0x05b91291e6806869F21853b95D7afF32CfEDd216', 'USDC trader airdrop on the $3K launchpad (7 December 2026)');
 });
 
@@ -137,7 +137,7 @@ test('the $3K launchpad on every mainnet: BNB, Robinhood, HyperEVM, Elysium and 
     'hyperevm-mainnet': '0x4fa7d56C0033BD17A882b7A675Cd4a49252D4528', 'elysium-mainnet': '0x942b76041a3D603c14Dae1799834B42222Bd0b8E',
   });
   for (const n of networks.filter(n => n.v2?.lowcap)) {
-    assert.deepEqual(v2LaunchTiers(n).map(t => [t.label, t.graduationLabel, t.launchFeeUsd]), [['$3K', '$30K', 10], ['$20K', '$100K', 10]], n.key);
+    assert.deepEqual(v2LaunchTiers(n).map(t => [t.label, t.graduationLabel, t.launchFeeUsd]), [['$3K', '$30K', 0], ['$20K', '$100K', 10]], n.key);
     assert.equal(n.v2.lowcap.treasury, n.key === 'elysium-mainnet' ? '0x99654F654450F0e070Bf62ee2566005b69d54428' : '0x8bB68257d69c717779B7f5c52DfEDDDb4c31Fd01', n.key);
   }
 });

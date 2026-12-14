@@ -1,0 +1,21 @@
+{
+  "version": "1.0",
+  "chainId": "99901",
+  "createdAt": 1796920413841,
+  "meta": {
+    "name": "ELPIDA $3K start: launch fee off (Elysium)",
+    "description": "setLaunchFeeUsd(0) on the low-cap factory 0x942b76041a3D603c14Dae1799834B42222Bd0b8E. Launches on the $3K start become free (network gas only). Existing tokens and pools are not touched.",
+    "createdFromSafeAddress": "0x99654F654450F0e070Bf62ee2566005b69d54428",
+    "checksum": "0x0e67c55dfa98a84a32251774565af464ed6ad1c89724e4319ddd7449c299d214"
+  },
+  "transactions": [
+    {
+      "to": "0x942b76041a3D603c14Dae1799834B42222Bd0b8E",
+      "value": "0",
+      "data": "0x477a7b3c0000000000000000000000000000000000000000000000000000000000000000",
+      "contractMethod": null,
+      "contractInputsValues": null,
+      "description": "setLaunchFeeUsd(0)"
+    }
+  ]
+}

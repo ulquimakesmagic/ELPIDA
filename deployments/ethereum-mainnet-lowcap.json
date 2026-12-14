@@ -12,7 +12,7 @@
     "multiple": 10,
     "virtualToken": "1111111111111111111111111111",
     "saleTicks": 23030,
-    "launchFeeUsd": 10
+    "launchFeeUsd": 0
   },
   "contracts": {
     "create2": "0x4fa7d56C0033BD17A882b7A675Cd4a49252D4528",
@@ -224,5 +224,14 @@
     "deployedAt": "2026-12-07T14:49:16.004Z",
     "deployer": "0x9c99387c63A5d893D3bDe9c71CF2fe2b1191F08E",
     "readBack": "ok"
-  }
+  },
+  "launchFeeChanges": [
+    {
+      "launchFeeUsd": 0,
+      "date": "2026-12-10",
+      "by": "treasury Safe, setLaunchFeeUsd(0)",
+      "batch": "ethereum-mainnet-lowcap-launch-fee-0-safe-batch.json",
+      "note": "Malik, 10 December 2026: no launch fee on the $3K start. Was $10 at deployment."
+    }
+  ]
 }

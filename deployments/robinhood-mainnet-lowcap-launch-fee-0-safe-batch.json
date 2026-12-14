@@ -1,0 +1,21 @@
+{
+  "version": "1.0",
+  "chainId": "4663",
+  "createdAt": 1796920413840,
+  "meta": {
+    "name": "ELPIDA $3K start: launch fee off (Robinhood Chain)",
+    "description": "setLaunchFeeUsd(0) on the low-cap factory 0x84B5af2d2fa874833838Ad0BF7bAEaDA075A129A. Launches on the $3K start become free (network gas only). Existing tokens and pools are not touched.",
+    "createdFromSafeAddress": "0x8bB68257d69c717779B7f5c52DfEDDDb4c31Fd01",
+    "checksum": "0xb4070b9cda8a126f542ac7731c1c4577be11008555b13744c0d14417042332c0"
+  },
+  "transactions": [
+    {
+      "to": "0x84B5af2d2fa874833838Ad0BF7bAEaDA075A129A",
+      "value": "0",
+      "data": "0x477a7b3c0000000000000000000000000000000000000000000000000000000000000000",
+      "contractMethod": null,
+      "contractInputsValues": null,
+      "description": "setLaunchFeeUsd(0)"
+    }
+  ]
+}
