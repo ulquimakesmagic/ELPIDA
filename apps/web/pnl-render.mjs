@@ -123,7 +123,11 @@ export function render(canvas,{model:m,assets,data,logo},selection){
       g.fillStyle=l.color||(l.accent?(data.negative&&['percent','total'].includes(l.id)?'#ff716e':m.accent):m.ink);
       if(isStat){
         g.save();g.translate(0,h*.155);g.globalAlpha*=.82;g.fillStyle=l.color||m.ink;
-        typeset(g,(l.label||(data.estimated||pending?({total:'Open P&L',percent:pending?'P&L':'Estimated open return'})[l.id]:null)||labels[l.id]).toUpperCase(),w,Math.min(25,h*.26),fontFamilies.Sans,600,l.align,1.6);
+        const scope=data.partial?'Tracked ':'';
+        const caption=pending?'P&L':data.estimated?{total:'Open P&L',percent:'Estimated open return'}[l.id]:
+          data.openOnly?{total:scope+'Open P&L',percent:scope+'Open return',balance:scope+'Tokens held',
+            entry:scope+'Average entry',value:scope+'Position value',unrealized:scope+'Unrealized P&L'}[l.id]:null;
+        typeset(g,(l.label||caption||labels[l.id]).toUpperCase(),w,Math.min(25,h*.26),fontFamilies.Sans,600,l.align,1.6);
         g.restore();
       }
       g.translate(0,h*(isStat?.656:.5));

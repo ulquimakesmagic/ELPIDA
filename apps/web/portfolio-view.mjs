@@ -75,8 +75,10 @@ export function portfolioView(ctx, { connect, rerender }) {
     sum.pnl.value.textContent = signed(s.pnl);
     sum.pnl.value.dataset.dir = !s.pnl ? '' : s.pnl > 0 ? 'up' : 'down';
     sum.pnl.note.textContent = s.pnlPercent !== null ? ` ${s.pnlPercent >= 0 ? '+' : ''}${number(s.pnlPercent, 2)}%` : '';
+    if (s.pnlCovered && s.pnlCovered < s.count) sum.pnl.note.textContent += ` · ${s.pnlCovered} of ${s.count}`;
     sum.pnl.note.dataset.dir = sum.pnl.value.dataset.dir;
     sum.realized.value.textContent = signed(s.realized);
+    sum.realized.note.textContent = s.realizedCovered && s.realizedCovered < s.count ? ` ${s.realizedCovered} of ${s.count}` : '';
     sum.realized.value.dataset.dir = !s.realized ? '' : s.realized > 0 ? 'up' : 'down';
     sum.held.value.textContent = signedIn ? String(rows.length) : '—';
     sum.launched.value.textContent = signedIn ? String(created.length) : '—';
@@ -154,14 +156,19 @@ export function portfolioView(ctx, { connect, rerender }) {
     try {
       const data = await cached(`position:${t.network}:${t.address.toLowerCase()}:${String(author).toLowerCase()}`, POSITION_TTL, () => ctx.api(`terminal?network=${encodeURIComponent(t.network ?? network)}&token=${t.address}${author ? `&author=${encodeURIComponent(author)}` : ''}`));
       if (!strip.isConnected) return;
-      const p = data.position;
+      const p = data.position?.balance != null && Number(data.position.balance) !== row.balance ? null : data.position;
       rows = withPosition(rows, t.address, p, t.network);
       drawSummary();
       if (!cells) return;
-      cells.entry.textContent = p?.entryMarketCapQuote ? fmtMarketCap(t,Number(p.entryMarketCapQuote)) : '—';
-      if (p?.basisKnown) {
-        const u = Number(p.unrealizedQuote), dir = u > 0 ? 'up' : u < 0 ? 'down' : '';
-        cells.pnl.replaceChildren(h(`span${dir ? '.' + dir : ''}`, row.rate !== null ? signed(u * row.rate) : `${u > 0 ? '+' : ''}${number(u, 6)} ${t.quoteSymbol ?? ''}`), h('small.pf-pct', ` ${Number(p.unrealizedPercent) > 0 ? '+' : ''}${number(p.unrealizedPercent, 2)}%`));
+      const open = p?.basisKnown ? p : p?.tracked;
+      cells.entry.textContent = open?.entryMarketCapQuote ? fmtMarketCap(t,Number(open.entryMarketCapQuote)) : '—';
+      if (open) {
+        const u = Number(open.unrealizedQuote), dir = u > 0 ? 'up' : u < 0 ? 'down' : '';
+        cells.pnl.replaceChildren(h(`span${dir ? '.' + dir : ''}`, row.rate !== null ? signed(u * row.rate) : `${u > 0 ? '+' : ''}${number(u, 6)} ${t.quoteSymbol ?? ''}`), h('small.pf-pct', ` ${Number(open.unrealizedPercent) > 0 ? '+' : ''}${number(open.unrealizedPercent, 2)}%`));
+        if (p.tracked) {
+          cells.entry.append(h('small.muted', ' · Partial'));
+          cells.pnl.append(h('small.muted', {title: 'Cost tracked for '+compact(open.balance)+' tokens. '+p.reason}, ' · Partial'));
+        }
       } else cells.pnl.replaceChildren(h('span.muted', { title: p?.reason ?? 'Position data unavailable.' }, 'Unknown cost'));
     } catch { cells?.pnl.replaceChildren(h('span.muted', 'Unavailable')); }
   }));
