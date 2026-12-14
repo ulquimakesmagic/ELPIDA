@@ -73,11 +73,13 @@ jobs:
           node-version: '24'
           cache: npm
 
-      # Pin the CLI the 19 October binaries were built with. Bump both together.
-      - name: install the Solana CLI
+      # Pin Agave for both sBPFv3 builds and the validator. Update the release and checksum together.
+      - name: Install Agave 4.5.0
         run: |
-          sh -c "$(curl -sSfL https://release.anza.xyz/v2.3.13/install)"
-          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+          curl -fsSL --retry 3 https://github.com/anza-xyz/agave/releases/download/v4.5.0/solana-release-x86_64-unknown-linux-gnu.tar.bz2 -o /tmp/agave.tar.bz2
+          echo "cac2dbc6ac279d0742baa5750d6ce09fded5fbac18409afce862ff97b56ceb5f  /tmp/agave.tar.bz2" | sha256sum -c -
+          tar -xjf /tmp/agave.tar.bz2 -C /tmp
+          echo "/tmp/solana-release/bin" >> "$GITHUB_PATH"
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -87,17 +89,32 @@ jobs:
       # suite exercises the code in this commit, and a source change that does not compile fails the job.
       - name: build the program from source
         run: |
-          cargo-build-sbf --manifest-path contracts/solana/programs/elpida_launchpad/Cargo.toml --features testnet --sbf-out-dir /tmp/sbf-test
+          cargo-build-sbf --version
+          cargo-build-sbf --arch v3 --manifest-path contracts/solana/programs/elpida_launchpad/Cargo.toml --features testnet --sbf-out-dir /tmp/sbf-test
           cp /tmp/sbf-test/elpida_launchpad.so contracts/solana/build/elpida_launchpad.so
-          cargo-build-sbf --manifest-path contracts/solana/programs/elpida_launchpad/Cargo.toml --sbf-out-dir /tmp/sbf-mainnet
+          cargo-build-sbf --arch v3 --manifest-path contracts/solana/programs/elpida_launchpad/Cargo.toml --sbf-out-dir /tmp/sbf-mainnet
           cp /tmp/sbf-mainnet/elpida_launchpad.so contracts/solana/build/elpida_launchpad-mainnet.so
           sha256sum contracts/solana/build/*.so
+      - name: Check both rebuilt sBPFv3 headers
+        run: node --test tests/solana-sbpf.test.mjs
       - run: solana --version
       - run: solana-test-validator --version
 
-      # --strict: 28 of these 29 tests skip when the validator is absent. Here it must not be.
+      # Every validator test must run with the rebuilt binaries and committed fixtures.
       - name: Solana validator suite, zero skips allowed
         run: node scripts/test-gate.mjs tests/solana.test.mjs --strict
 
       - name: Rust property tests
+        if: always()
         run: npm run test:solana-host
+      - name: Export program binaries and lockfiles for review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: solana-build
+          retention-days: 2
+          path: |
+            contracts/solana/Cargo.lock
+            contracts/solana/host-tests/Cargo.lock
+            contracts/solana/build/elpida_launchpad.so
+            contracts/solana/build/elpida_launchpad-mainnet.so

@@ -153,7 +153,7 @@ fn merkle_proofs_bind_every_field() {
     use anchor_lang::prelude::Pubkey;
     let (asset, a, b, c) = (Pubkey::new_unique(), Pubkey::new_unique(), Pubkey::new_unique(), Pubkey::new_unique());
     let leaves = [v2_leaf(0, 3, &asset, 0, &a, 10), v2_leaf(0, 3, &asset, 1, &b, 20), v2_leaf(0, 3, &asset, 2, &c, 30)];
-    let h = |x: &[u8; 32], y: &[u8; 32]| if x <= y { anchor_lang::solana_program::keccak::hashv(&[x, y]).0 } else { anchor_lang::solana_program::keccak::hashv(&[y, x]).0 };
+    let h = |x: &[u8; 32], y: &[u8; 32]| if x <= y { solana_keccak_hasher::hashv(&[x, y]).0 } else { solana_keccak_hasher::hashv(&[y, x]).0 };
     let ab = h(&leaves[0], &leaves[1]);
     let root = h(&ab, &leaves[2]);
     assert!(verify_proof(&[leaves[1], leaves[2]], root, leaves[0]));

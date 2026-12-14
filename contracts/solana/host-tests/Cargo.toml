@@ -1,6 +1,6 @@
 # Host-side tests for the Elpida Solana program (not deployed): property tests of the curve math and
 # LiteSVM tests that move the clock (the 24 h reopen escape hatch). Its own workspace and lockfile, so
-# the on-chain build (Rust 1.84 platform tools) never sees these dependencies.
+# the on-chain build (Agave platform tools) never sees these dependencies.
 [package]
 name = "elpida-host-tests"
 version = "0.1.0"
@@ -14,12 +14,13 @@ path = "src/lib.rs"
 
 [dev-dependencies]
 elpida_launchpad = { path = "../programs/elpida_launchpad", features = ["no-entrypoint"] }
-anchor-lang = "0.31.1"
+anchor-lang = { version = "=1.2.2", default-features = false, features = ["solana-v4"] }
+solana-keccak-hasher = "3.1"
 proptest = "1"
-litesvm = "0.6"
-solana-keypair = "2"
-solana-signer = "2"
-solana-transaction = "2"
-solana-message = "2"
-solana-account = "2"
-solana-clock = "2"
+litesvm = "0.18.4"
+solana-keypair = "3"
+solana-signer = "3"
+solana-transaction = "4"
+solana-message = "4"
+solana-account = "4"
+solana-clock = "3"

@@ -38,9 +38,9 @@
 //!   for buyback (quote side). Tier changes never affect pools already launched.
 use anchor_lang::prelude::*;
 use anchor_lang::solana_program::instruction::{AccountMeta, Instruction};
-use anchor_lang::solana_program::keccak::hashv;
+use solana_keccak_hasher::hashv;
 use anchor_lang::solana_program::program::invoke_signed;
-use anchor_lang::solana_program::pubkey;
+use anchor_lang::solana_program::pubkey::pubkey;
 use anchor_lang::system_program;
 use anchor_spl::associated_token::{get_associated_token_address_with_program_id, AssociatedToken};
 use anchor_spl::token_2022::Token2022;
@@ -327,7 +327,7 @@ pub mod elpida_launchpad {
         require!(amount > 0 && amount <= max, ElpidaError::InvalidParams);
         let seeds: &[&[u8]] = &[b"test-usdc-authority", &[ctx.bumps.faucet_authority]];
         ti::mint_to(
-            CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(), ti::MintTo { mint: ctx.accounts.test_mint.to_account_info(), to: ctx.accounts.user_token.to_account_info(), authority: ctx.accounts.faucet_authority.to_account_info() }, &[seeds]),
+            CpiContext::new_with_signer(ctx.accounts.token_program.key(), ti::MintTo { mint: ctx.accounts.test_mint.to_account_info(), to: ctx.accounts.user_token.to_account_info(), authority: ctx.accounts.faucet_authority.to_account_info() }, &[seeds]),
             amount,
         )
     }
@@ -347,7 +347,7 @@ pub mod elpida_launchpad {
         test_networks_only()?;
         require!(sol_amount > 0 && quote_amount > 0, ElpidaError::InvalidParams);
         let a = &ctx.accounts;
-        system_program::transfer(CpiContext::new(a.system_program.to_account_info(), system_program::Transfer { from: a.authority.to_account_info(), to: a.pool.to_account_info() }), sol_amount)?;
+        system_program::transfer(CpiContext::new(a.system_program.key(), system_program::Transfer { from: a.authority.to_account_info(), to: a.pool.to_account_info() }), sol_amount)?;
         quote_transfer(&a.quote_token_program, &a.quote_mint, a.authority_quote.to_account_info(), a.pool_quote.to_account_info(), a.authority.to_account_info(), quote_amount, a.quote_mint.decimals, &[])?;
         let pool = &mut ctx.accounts.pool;
         pool.quote_mint = ctx.accounts.quote_mint.key();
@@ -369,7 +369,7 @@ pub mod elpida_launchpad {
         let a = &ctx.accounts;
         let seeds: &[&[u8]] = &[b"test-conversion", a.pool.quote_mint.as_ref(), &[a.pool.bump]];
         if sol_in {
-            system_program::transfer(CpiContext::new(a.system_program.to_account_info(), system_program::Transfer { from: a.user.to_account_info(), to: a.pool.to_account_info() }), amount_in)?;
+            system_program::transfer(CpiContext::new(a.system_program.key(), system_program::Transfer { from: a.user.to_account_info(), to: a.pool.to_account_info() }), amount_in)?;
             quote_transfer(&a.quote_token_program, &a.quote_mint, a.pool_quote.to_account_info(), a.user_quote.to_account_info(), a.pool.to_account_info(), out, a.quote_mint.decimals, &[seeds])?;
         } else {
             quote_transfer(&a.quote_token_program, &a.quote_mint, a.user_quote.to_account_info(), a.pool_quote.to_account_info(), a.user.to_account_info(), amount_in, a.quote_mint.decimals, &[])?;
@@ -481,7 +481,7 @@ pub mod elpida_launchpad {
     /// `fee_in_usdc`: pay the USD fee in USDC instead; the four USDC accounts follow in remaining accounts.
     /// `uri`: the token's IPFS metadata document (`ipfs://…`), written once into immutable Metaplex metadata.
     #[allow(clippy::too_many_arguments)]
-    pub fn launch<'info>(ctx: Context<'_, '_, 'info, 'info, Launch<'info>>, name: String, symbol: String, first_buy: u64, min_tokens_out: u64, reward: Pubkey, max_fee: u64, fee_in_usdc: bool, uri: String) -> Result<()> {
+    pub fn launch<'info>(ctx: Context<'info, Launch<'info>>, name: String, symbol: String, first_buy: u64, min_tokens_out: u64, reward: Pubkey, max_fee: u64, fee_in_usdc: bool, uri: String) -> Result<()> {
         require!(ctx.accounts.curve_config.model_version != V2_MODEL_VERSION, ElpidaError::WrongConfig);
         check_beta(&ctx.accounts.beta_gate.to_account_info(), &ctx.accounts.beta_creator.to_account_info())?;
         let name = name.trim().to_string();
@@ -502,13 +502,13 @@ pub mod elpida_launchpad {
             pricing: a.pricing.to_account_info(), price_update: a.price_update.to_account_info(), config: a.curve_config.key(), launch_fee: a.curve_config.launch_fee, mint: a.mint.key(),
         }, ctx.remaining_accounts, max_fee, fee_in_usdc, now)?;
         token::mint_to(
-            CpiContext::new(tp.clone(), MintTo { mint: a.mint.to_account_info(), to: a.token_vault.to_account_info(), authority: a.creator.to_account_info() }),
+            CpiContext::new(tp.key(), MintTo { mint: a.mint.to_account_info(), to: a.token_vault.to_account_info(), authority: a.creator.to_account_info() }),
             TOKEN_SUPPLY,
         )?;
         // Immutable Metaplex metadata, created while the creator is still the mint authority.
         create_metadata(&a.token_metadata_program, &a.metadata, &a.mint.to_account_info(), &a.creator.to_account_info(), &a.pool.to_account_info(), &a.system_program.to_account_info(), &name, &symbol, &uri)?;
         token::set_authority(
-            CpiContext::new(tp.clone(), SetAuthority { current_authority: a.creator.to_account_info(), account_or_mint: a.mint.to_account_info() }),
+            CpiContext::new(tp.key(), SetAuthority { current_authority: a.creator.to_account_info(), account_or_mint: a.mint.to_account_info() }),
             AuthorityType::MintTokens,
             None,
         )?;
@@ -574,7 +574,7 @@ pub mod elpida_launchpad {
         quote_transfer(&a.quote_token_program, &a.quote_mint, a.creator_quote.to_account_info(), a.quote_vault.to_account_info(), a.creator.to_account_info(), trade.gross, decimals, &[])?;
         let seeds: &[&[u8]] = &[b"curve", mint_key.as_ref(), &[bump]];
         token::transfer(
-            CpiContext::new_with_signer(a.token_program.to_account_info(), Transfer { from: a.token_vault.to_account_info(), to: a.creator_token.to_account_info(), authority: a.pool.to_account_info() }, &[seeds]),
+            CpiContext::new_with_signer(a.token_program.key(), Transfer { from: a.token_vault.to_account_info(), to: a.creator_token.to_account_info(), authority: a.pool.to_account_info() }, &[seeds]),
             trade.tokens,
         )?;
         burn_from_vault(&a.token_program, &a.mint.to_account_info(), &a.token_vault.to_account_info(), &a.pool.to_account_info(), seeds, burned)?;
@@ -612,7 +612,7 @@ pub mod elpida_launchpad {
         quote_transfer(&a.quote_token_program, &a.quote_mint, a.trader_quote.to_account_info(), a.quote_vault.to_account_info(), a.trader.to_account_info(), trade.gross, a.quote_mint.decimals, &[])?;
         let seeds: &[&[u8]] = &[b"curve", mint_key.as_ref(), &[bump]];
         token::transfer(
-            CpiContext::new_with_signer(a.token_program.to_account_info(), Transfer { from: a.token_vault.to_account_info(), to: a.trader_token.to_account_info(), authority: a.pool.to_account_info() }, &[seeds]),
+            CpiContext::new_with_signer(a.token_program.key(), Transfer { from: a.token_vault.to_account_info(), to: a.trader_token.to_account_info(), authority: a.pool.to_account_info() }, &[seeds]),
             trade.tokens,
         )?;
         burn_from_vault(&a.token_program, &a.mint.to_account_info(), &a.token_vault.to_account_info(), &a.pool.to_account_info(), seeds, burned)?;
@@ -646,7 +646,7 @@ pub mod elpida_launchpad {
         if let Some(x) = v2 { x.write(&mut ctx.accounts.pool.to_account_info().try_borrow_mut_data()?)?; }
         let a = &ctx.accounts;
         token::transfer(
-            CpiContext::new(a.token_program.to_account_info(), Transfer { from: a.trader_token.to_account_info(), to: a.token_vault.to_account_info(), authority: a.trader.to_account_info() }),
+            CpiContext::new(a.token_program.key(), Transfer { from: a.trader_token.to_account_info(), to: a.token_vault.to_account_info(), authority: a.trader.to_account_info() }),
             tokens_in,
         )?;
         let seeds: &[&[u8]] = &[b"curve", mint_key.as_ref(), &[bump]];
@@ -702,7 +702,7 @@ pub mod elpida_launchpad {
     /// digits, and every fee at the token's rate is split 30% creator / 30% trader airdrop / 10% flywheel / 10% holder
     /// rewards / 20% treasury (`withdraw_v2_fees`). There are no partner tiers.
     #[allow(clippy::too_many_arguments)]
-    pub fn launch_v2<'info>(ctx: Context<'_, '_, 'info, 'info, LaunchV2<'info>>, name: String, symbol: String, fee_bps: u16, first_buy: u64, min_tokens_out: u64, reward: Pubkey, max_fee: u64, fee_in_usdc: bool, uri: String) -> Result<()> {
+    pub fn launch_v2<'info>(ctx: Context<'info, LaunchV2<'info>>, name: String, symbol: String, fee_bps: u16, first_buy: u64, min_tokens_out: u64, reward: Pubkey, max_fee: u64, fee_in_usdc: bool, uri: String) -> Result<()> {
         check_beta(&ctx.accounts.beta_gate.to_account_info(), &ctx.accounts.beta_creator.to_account_info())?;
         let name = name.trim().to_string();
         require!(!name.is_empty() && name.len() <= MAX_NAME, ElpidaError::InvalidName);
@@ -727,9 +727,9 @@ pub mod elpida_launchpad {
             creator: a.creator.to_account_info(), treasury: a.treasury.to_account_info(), system_program: a.system_program.to_account_info(),
             pricing: a.pricing.to_account_info(), price_update: a.price_update.to_account_info(), config: a.curve_config.key(), launch_fee: cfg.launch_fee, mint: a.mint.key(),
         }, remaining, max_fee, fee_in_usdc, now)?.or(stock_start);
-        token::mint_to(CpiContext::new(tp.clone(), MintTo { mint: a.mint.to_account_info(), to: a.token_vault.to_account_info(), authority: a.creator.to_account_info() }), TOKEN_SUPPLY)?;
+        token::mint_to(CpiContext::new(tp.key(), MintTo { mint: a.mint.to_account_info(), to: a.token_vault.to_account_info(), authority: a.creator.to_account_info() }), TOKEN_SUPPLY)?;
         create_metadata(&a.token_metadata_program, &a.metadata, &a.mint.to_account_info(), &a.creator.to_account_info(), &a.pool.to_account_info(), &a.system_program.to_account_info(), &name, &symbol, &uri)?;
-        token::set_authority(CpiContext::new(tp.clone(), SetAuthority { current_authority: a.creator.to_account_info(), account_or_mint: a.mint.to_account_info() }), AuthorityType::MintTokens, None)?;
+        token::set_authority(CpiContext::new(tp.key(), SetAuthority { current_authority: a.creator.to_account_info(), account_or_mint: a.mint.to_account_info() }), AuthorityType::MintTokens, None)?;
 
         let mut name_bytes = [0u8; MAX_NAME];
         name_bytes[..name.len()].copy_from_slice(name.as_bytes());
@@ -783,7 +783,7 @@ pub mod elpida_launchpad {
         quote_transfer(&a.quote_token_program, &a.quote_mint, a.creator_quote.to_account_info(), a.quote_vault.to_account_info(), a.creator.to_account_info(), trade.gross, decimals, &[])?;
         let seeds: &[&[u8]] = &[b"curve", mint_key.as_ref(), &[bump]];
         token::transfer(
-            CpiContext::new_with_signer(a.token_program.to_account_info(), Transfer { from: a.token_vault.to_account_info(), to: a.creator_token.to_account_info(), authority: a.pool.to_account_info() }, &[seeds]),
+            CpiContext::new_with_signer(a.token_program.key(), Transfer { from: a.token_vault.to_account_info(), to: a.creator_token.to_account_info(), authority: a.pool.to_account_info() }, &[seeds]),
             trade.tokens,
         )?;
         emit!(V2PoolLaunched { pool: pool_key, mint: mint_key, creator: creator_key, fee_bps });
@@ -1000,13 +1000,13 @@ pub mod elpida_launchpad {
             // Wrapped SOL out of the vault's account into the pool's lamports: to the pool's own wrapped-SOL account,
             // closed into the pool by its PDA.
             quote_transfer(&a.quote_token_program, &a.quote_mint, a.vault_quote.to_account_info(), a.pool_wsol.to_account_info(), a.vault.to_account_info(), amount_in, a.quote_mint.decimals, &[vault_seeds])?;
-            token::close_account(CpiContext::new_with_signer(a.quote_token_program.to_account_info(), token::CloseAccount { account: a.pool_wsol.to_account_info(), destination: a.pool.to_account_info(), authority: a.pool.to_account_info() }, &[pool_seeds]))?;
+            token::close_account(CpiContext::new_with_signer(a.quote_token_program.key(), token::CloseAccount { account: a.pool_wsol.to_account_info(), destination: a.pool.to_account_info(), authority: a.pool.to_account_info() }, &[pool_seeds]))?;
             quote_transfer(&a.payout_token_program, &a.payout_mint, a.pool_stock.to_account_info(), a.vault_payout.to_account_info(), a.pool.to_account_info(), out, a.payout_mint.decimals, &[pool_seeds])?;
         } else {
             quote_transfer(&a.quote_token_program, &a.quote_mint, a.vault_quote.to_account_info(), a.pool_stock.to_account_info(), a.vault.to_account_info(), amount_in, a.quote_mint.decimals, &[vault_seeds])?;
             a.pool.to_account_info().sub_lamports(out)?;
             a.vault_payout.to_account_info().add_lamports(out)?;
-            token::sync_native(CpiContext::new(a.payout_token_program.to_account_info(), token::SyncNative { account: a.vault_payout.to_account_info() }))?;
+            token::sync_native(CpiContext::new(a.payout_token_program.key(), token::SyncNative { account: a.vault_payout.to_account_info() }))?;
         }
         let pool = &mut ctx.accounts.pool;
         if sol_in { pool.sol_reserve += amount_in; pool.quote_reserve -= out; } else { pool.quote_reserve += amount_in; pool.sol_reserve -= out; }
@@ -1081,7 +1081,7 @@ pub mod elpida_launchpad {
             invoke_signed(&anchor_lang::solana_program::system_instruction::transfer(&a.vault.key(), &account, amount), &[a.vault.to_account_info(), a.recipient.to_account_info(), a.system_program.to_account_info()], &[vault_seeds])?;
         } else {
             let to = a.recipient_token.as_ref().ok_or(ElpidaError::V2Terms)?;
-            ti::transfer_checked(CpiContext::new_with_signer(a.token_program.to_account_info(), ti::TransferChecked { from: a.vault_token.to_account_info(), mint: a.asset_mint.to_account_info(), to: to.to_account_info(), authority: a.vault.to_account_info() }, &[vault_seeds]), amount, a.asset_mint.decimals)?;
+            ti::transfer_checked(CpiContext::new_with_signer(a.token_program.key(), ti::TransferChecked { from: a.vault_token.to_account_info(), mint: a.asset_mint.to_account_info(), to: to.to_account_info(), authority: a.vault.to_account_info() }, &[vault_seeds]), amount, a.asset_mint.decimals)?;
         }
         emit!(V2Claimed { kind, round, asset, index, account, amount });
         Ok(())
@@ -1108,7 +1108,7 @@ pub mod elpida_launchpad {
     pub fn sweep_v2_sol(ctx: Context<SweepV2Sol>, kind: u8) -> Result<()> {
         let seeds: &[&[u8]] = &[b"v2-vault", v2_vault_seed(kind), &[ctx.bumps.vault]];
         let before = ctx.accounts.vault.lamports();
-        token::close_account(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(), token::CloseAccount { account: ctx.accounts.vault_wsol.to_account_info(), destination: ctx.accounts.vault.to_account_info(), authority: ctx.accounts.vault.to_account_info() }, &[seeds]))?;
+        token::close_account(CpiContext::new_with_signer(ctx.accounts.token_program.key(), token::CloseAccount { account: ctx.accounts.vault_wsol.to_account_info(), destination: ctx.accounts.vault.to_account_info(), authority: ctx.accounts.vault.to_account_info() }, &[seeds]))?;
         emit!(V2SolSwept { kind, lamports: ctx.accounts.vault.lamports() - before });
         Ok(())
     }
@@ -1144,7 +1144,7 @@ pub mod elpida_launchpad {
         // Wrap: the vault PDA (system-owned, data-less) sends the lamports to its wrapped-SOL account.
         invoke_signed(&anchor_lang::solana_program::system_instruction::transfer(&a.vault.key(), &a.vault_wsol.key(), amount_in),
             &[a.vault.to_account_info(), a.vault_wsol.to_account_info(), a.system_program.to_account_info()], &[vault_seeds])?;
-        token::sync_native(CpiContext::new(a.token_program.to_account_info(), token::SyncNative { account: a.vault_wsol.to_account_info() }))?;
+        token::sync_native(CpiContext::new(a.token_program.key(), token::SyncNative { account: a.vault_wsol.to_account_info() }))?;
         let before = token_amount(&a.vault_usdc.to_account_info())?;
         let mut data = Vec::with_capacity(24);
         data.extend_from_slice(&RAY_SWAP_BASE_INPUT);
@@ -1224,7 +1224,7 @@ pub mod elpida_launchpad {
         invoke_signed(&Instruction { program_id: raydium::PROGRAM, accounts, data }, &infos, &[vault_seeds])?;
         let bought = token_amount(&a.vault_base.to_account_info())?.checked_sub(before).ok_or(ElpidaError::MathOverflow)?;
         require!(bought >= min_out, ElpidaError::Slippage);
-        token::burn(CpiContext::new_with_signer(a.token_program.to_account_info(), Burn { mint: a.mint.to_account_info(), from: a.vault_base.to_account_info(), authority: a.vault.to_account_info() }, &[vault_seeds]), bought)?;
+        token::burn(CpiContext::new_with_signer(a.token_program.key(), Burn { mint: a.mint.to_account_info(), from: a.vault_base.to_account_info(), authority: a.vault.to_account_info() }, &[vault_seeds]), bought)?;
         // SPL mint layout: supply is the u64 at bytes 36..44.
         let supply = { let data = a.mint.try_borrow_data()?; u64::from_le_bytes(data[36..44].try_into().map_err(|_| ElpidaError::MathOverflow)?) };
         let pool_key = a.pool.key();
@@ -1266,12 +1266,12 @@ pub mod elpida_launchpad {
         let curve_seeds: &[&[u8]] = &[b"curve", mint_key.as_ref(), &[pool_bump]];
         // Move the liquidity from the curve vaults to the LP authority, which deposits it.
         token::transfer(
-            CpiContext::new_with_signer(a.token_program.to_account_info(), Transfer { from: a.token_vault.to_account_info(), to: a.authority_base.to_account_info(), authority: a.pool.to_account_info() }, &[curve_seeds]),
+            CpiContext::new_with_signer(a.token_program.key(), Transfer { from: a.token_vault.to_account_info(), to: a.authority_base.to_account_info(), authority: a.pool.to_account_info() }, &[curve_seeds]),
             base_amount,
         )?;
         quote_transfer(&a.quote_token_program, &a.quote_mint, a.quote_vault.to_account_info(), a.authority_quote.to_account_info(), a.pool.to_account_info(), quote_amount, a.quote_mint.decimals, &[curve_seeds])?;
         system_program::transfer(
-            CpiContext::new(a.system_program.to_account_info(), system_program::Transfer { from: a.payer.to_account_info(), to: a.lp_authority.to_account_info() }),
+            CpiContext::new(a.system_program.key(), system_program::Transfer { from: a.payer.to_account_info(), to: a.lp_authority.to_account_info() }),
             MIGRATION_RENT_LAMPORTS,
         )?;
         let authority_bump = ctx.bumps.lp_authority;
@@ -1364,7 +1364,7 @@ pub mod elpida_launchpad {
     /// passed writable to burn). PumpSwap pools have no buyback, so the quote side of that share goes to the treasury
     /// with the rest of the protocol half instead of waiting forever (review finding S-2), and any quote an earlier
     /// build left queued here is released to the treasury too.
-    pub fn harvest_lp_fees<'info>(ctx: Context<'_, '_, 'info, 'info, HarvestLpFees<'info>>) -> Result<()> {
+    pub fn harvest_lp_fees<'info>(ctx: Context<'info, HarvestLpFees<'info>>) -> Result<()> {
         ctx.accounts.check_token_accounts()?;
         let v2 = ctx.accounts.curve_config.model_version == V2_MODEL_VERSION;
         let a = &ctx.accounts;
@@ -1470,15 +1470,15 @@ pub mod elpida_launchpad {
         let curve_seeds: &[&[u8]] = &[b"curve", mint_key.as_ref(), &[pool_bump]];
         // Move the liquidity from the curve vaults to the LP authority, which deposits it.
         token::transfer(
-            CpiContext::new_with_signer(a.token_program.to_account_info(), Transfer { from: a.token_vault.to_account_info(), to: a.authority_base.to_account_info(), authority: a.pool.to_account_info() }, &[curve_seeds]),
+            CpiContext::new_with_signer(a.token_program.key(), Transfer { from: a.token_vault.to_account_info(), to: a.authority_base.to_account_info(), authority: a.pool.to_account_info() }, &[curve_seeds]),
             base_amount,
         )?;
         token::transfer(
-            CpiContext::new_with_signer(a.token_program.to_account_info(), Transfer { from: a.quote_vault.to_account_info(), to: a.authority_quote.to_account_info(), authority: a.pool.to_account_info() }, &[curve_seeds]),
+            CpiContext::new_with_signer(a.token_program.key(), Transfer { from: a.quote_vault.to_account_info(), to: a.authority_quote.to_account_info(), authority: a.pool.to_account_info() }, &[curve_seeds]),
             raised,
         )?;
         system_program::transfer(
-            CpiContext::new(a.system_program.to_account_info(), system_program::Transfer { from: a.payer.to_account_info(), to: a.lp_authority.to_account_info() }),
+            CpiContext::new(a.system_program.key(), system_program::Transfer { from: a.payer.to_account_info(), to: a.lp_authority.to_account_info() }),
             cost,
         )?;
         let authority_bump = ctx.bumps.lp_authority;
@@ -1509,7 +1509,7 @@ pub mod elpida_launchpad {
         // Repay the caller: the SOL left with the LP authority (raised minus deposited, = the fee and rent it paid)
         // unwraps into the LP authority, and everything it holds goes back to the caller.
         token::close_account(CpiContext::new_with_signer(
-            a.token_program.to_account_info(),
+            a.token_program.key(),
             token::CloseAccount { account: a.authority_quote.to_account_info(), destination: a.lp_authority.to_account_info(), authority: a.lp_authority.to_account_info() },
             &[authority_seeds],
         ))?;
@@ -1553,7 +1553,7 @@ pub mod elpida_launchpad {
 
     /// Permissionless: the Raydium counterpart of `harvest_lp_fees`. Withdraws only the LP tokens that represent
     /// trading-fee growth since migration and splits the proceeds the same way; the principal liquidity stays locked.
-    pub fn harvest_raydium_fees<'info>(ctx: Context<'_, '_, 'info, 'info, HarvestRaydiumFees<'info>>) -> Result<()> {
+    pub fn harvest_raydium_fees<'info>(ctx: Context<'info, HarvestRaydiumFees<'info>>) -> Result<()> {
         ctx.accounts.check_token_accounts()?;
         let v2 = ctx.accounts.curve_config.model_version == V2_MODEL_VERSION;
         let a = &ctx.accounts;
@@ -1657,7 +1657,7 @@ pub mod elpida_launchpad {
         invoke_signed(&Instruction { program_id: raydium::PROGRAM, accounts, data }, &infos, &[authority_seeds])?;
         let bought = token_amount(&a.authority_base.to_account_info())?.checked_sub(base_before).ok_or(ElpidaError::MathOverflow)?;
         token::burn(
-            CpiContext::new_with_signer(a.token_program.to_account_info(), Burn { mint: a.mint.to_account_info(), from: a.authority_base.to_account_info(), authority: a.lp_authority.to_account_info() }, &[authority_seeds]),
+            CpiContext::new_with_signer(a.token_program.key(), Burn { mint: a.mint.to_account_info(), from: a.authority_base.to_account_info(), authority: a.lp_authority.to_account_info() }, &[authority_seeds]),
             bought,
         )?;
         ext.pending_buyback -= amount_in;
@@ -1743,11 +1743,11 @@ impl<'a, 'info> V2Harvest<'a, 'info> {
         require!(vault.is_writable && self.pool.is_writable, ElpidaError::NotV2);
         let mut ext = V2Ext::read(&self.pool.try_borrow_data()?).ok_or(ElpidaError::NotV2)?;
         if base_out > 0 {
-            token::burn(CpiContext::new_with_signer(self.token_program.clone(), Burn { mint: self.mint.clone(), from: self.authority_base.clone(), authority: self.lp_authority.clone() }, &[self.seeds]), base_out)?;
+            token::burn(CpiContext::new_with_signer(self.token_program.key(), Burn { mint: self.mint.clone(), from: self.authority_base.clone(), authority: self.lp_authority.clone() }, &[self.seeds]), base_out)?;
         }
         if quote_out > 0 {
             ti::transfer_checked(
-                CpiContext::new_with_signer(self.quote_program.clone(), ti::TransferChecked { from: self.authority_quote.clone(), mint: self.quote_mint.clone(), to: vault.clone(), authority: self.lp_authority.clone() }, &[self.seeds]),
+                CpiContext::new_with_signer(self.quote_program.key(), ti::TransferChecked { from: self.authority_quote.clone(), mint: self.quote_mint.clone(), to: vault.clone(), authority: self.lp_authority.clone() }, &[self.seeds]),
                 quote_out, self.quote_decimals,
             )?;
         }
@@ -1775,14 +1775,14 @@ impl<'a, 'info> HarvestPayout<'a, 'info> {
         let (protocol_base, protocol_quote) = (half_base - burn_base, half_quote - queue_quote);
         if burn_base > 0 {
             token::burn(
-                CpiContext::new_with_signer(self.token_program.clone(), Burn { mint: self.mint.clone(), from: self.authority_base.clone(), authority: self.lp_authority.clone() }, &[self.seeds]),
+                CpiContext::new_with_signer(self.token_program.key(), Burn { mint: self.mint.clone(), from: self.authority_base.clone(), authority: self.lp_authority.clone() }, &[self.seeds]),
                 burn_base,
             )?;
         }
         for (to, amount) in [(self.treasury_base.clone(), protocol_base), (self.reward_base.clone(), base_out - half_base)] {
             if amount > 0 {
                 token::transfer(
-                    CpiContext::new_with_signer(self.token_program.clone(), Transfer { from: self.authority_base.clone(), to, authority: self.lp_authority.clone() }, &[self.seeds]),
+                    CpiContext::new_with_signer(self.token_program.key(), Transfer { from: self.authority_base.clone(), to, authority: self.lp_authority.clone() }, &[self.seeds]),
                     amount,
                 )?;
             }
@@ -1790,7 +1790,7 @@ impl<'a, 'info> HarvestPayout<'a, 'info> {
         for (to, amount) in [(self.treasury_quote.clone(), protocol_quote), (self.reward_quote.clone(), quote_out - half_quote)] {
             if amount > 0 {
                 ti::transfer_checked(
-                    CpiContext::new_with_signer(self.quote_program.clone(), ti::TransferChecked { from: self.authority_quote.clone(), mint: self.quote_mint.clone(), to, authority: self.lp_authority.clone() }, &[self.seeds]),
+                    CpiContext::new_with_signer(self.quote_program.key(), ti::TransferChecked { from: self.authority_quote.clone(), mint: self.quote_mint.clone(), to, authority: self.lp_authority.clone() }, &[self.seeds]),
                     amount, self.quote_decimals,
                 )?;
             }
@@ -1806,7 +1806,7 @@ impl<'a, 'info> HarvestPayout<'a, 'info> {
         let amount = ext.pending_buyback.min(token_amount(&self.authority_quote)?);
         if amount > 0 {
             ti::transfer_checked(
-                CpiContext::new_with_signer(self.quote_program.clone(), ti::TransferChecked { from: self.authority_quote.clone(), mint: self.quote_mint.clone(), to: self.treasury_quote.clone(), authority: self.lp_authority.clone() }, &[self.seeds]),
+                CpiContext::new_with_signer(self.quote_program.key(), ti::TransferChecked { from: self.authority_quote.clone(), mint: self.quote_mint.clone(), to: self.treasury_quote.clone(), authority: self.lp_authority.clone() }, &[self.seeds]),
                 amount, self.quote_decimals,
             )?;
         }
@@ -1915,7 +1915,7 @@ fn pay_creation_fee<'info>(f: &CreationFee<'info>, remaining: &[AccountInfo<'inf
     };
     require!(fee_lamports <= max_fee, ElpidaError::FeeAboveMax);
     if fee_lamports > 0 {
-        system_program::transfer(CpiContext::new(f.system_program.clone(), system_program::Transfer { from: f.creator.clone(), to: f.treasury.clone() }), fee_lamports)?;
+        system_program::transfer(CpiContext::new(f.system_program.key(), system_program::Transfer { from: f.creator.clone(), to: f.treasury.clone() }), fee_lamports)?;
     }
     if usdc_fee > 0 {
         let p = pricing.as_ref().ok_or(ElpidaError::UsdcFeeUnavailable)?;
@@ -1928,7 +1928,7 @@ fn pay_creation_fee<'info>(f: &CreationFee<'info>, remaining: &[AccountInfo<'inf
         let usdc_decimals = usdc_mint.try_borrow_data()?.get(44).copied().ok_or(ElpidaError::UsdcFeeUnavailable)?;
         require!(usdc_decimals as u32 == USD_DECIMALS, ElpidaError::UsdcFeeUnavailable);
         // The token program enforces that the creator owns and signs for `creator_usdc`.
-        ti::transfer_checked(CpiContext::new(usdc_program.clone(), ti::TransferChecked { from: creator_usdc.clone(), mint: usdc_mint.clone(), to: treasury_usdc.clone(), authority: f.creator.clone() }), usdc_fee, usdc_decimals)?;
+        ti::transfer_checked(CpiContext::new(usdc_program.key(), ti::TransferChecked { from: creator_usdc.clone(), mint: usdc_mint.clone(), to: treasury_usdc.clone(), authority: f.creator.clone() }), usdc_fee, usdc_decimals)?;
     }
     if let Some(px) = &price {
         emit!(LaunchFeePaid { mint: f.mint, payer: f.creator.key(), asset: if usdc_fee > 0 { pricing.as_ref().map(|p| p.usdc_mint).unwrap_or_default() } else { Pubkey::default() }, amount: if usdc_fee > 0 { usdc_fee } else { fee_lamports }, price: px.price, exponent: px.exponent, publish_time: px.publish_time });
@@ -1985,7 +1985,7 @@ fn check_beta(gate: &AccountInfo, creator: &AccountInfo) -> Result<()> {
 #[allow(clippy::too_many_arguments)]
 fn quote_transfer<'info>(program: &Interface<'info, TokenInterface>, mint: &InterfaceAccount<'info, QuoteMint>, from: AccountInfo<'info>, to: AccountInfo<'info>, authority: AccountInfo<'info>, amount: u64, decimals: u8, seeds: &[&[&[u8]]]) -> Result<()> {
     if amount == 0 { return Ok(()); }
-    ti::transfer_checked(CpiContext::new_with_signer(program.to_account_info(), ti::TransferChecked { from, mint: mint.to_account_info(), to, authority }, seeds), amount, decimals)
+    ti::transfer_checked(CpiContext::new_with_signer(program.key(), ti::TransferChecked { from, mint: mint.to_account_info(), to, authority }, seeds), amount, decimals)
 }
 
 /// Token-2022 mint extensions that would break curve accounting or make the vault unusable.
@@ -2300,7 +2300,7 @@ pub fn partner_buyback(pool: &mut CurvePool, quote_in: u64) -> Result<u64> {
 /// Burns curve-vault tokens bought back for a partner pool (the curve PDA owns the vault).
 fn burn_from_vault<'info>(token_program: &Program<'info, Token>, mint: &AccountInfo<'info>, vault: &AccountInfo<'info>, pool: &AccountInfo<'info>, seeds: &[&[u8]], amount: u64) -> Result<()> {
     if amount == 0 { return Ok(()); }
-    token::burn(CpiContext::new_with_signer(token_program.to_account_info(), Burn { mint: mint.clone(), from: vault.clone(), authority: pool.clone() }, &[seeds]), amount)
+    token::burn(CpiContext::new_with_signer(token_program.key(), Burn { mint: mint.clone(), from: vault.clone(), authority: pool.clone() }, &[seeds]), amount)
 }
 
 /// The launching wallet's live tier: its `["partner", creator]` record if it exists, holds 1000 or 2000 and has not

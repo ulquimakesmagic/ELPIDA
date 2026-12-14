@@ -4,7 +4,7 @@ version = "0.2.0"
 description = "Elpida locked-pool launchpad (Solana prototype, NOT AUDITED)"
 edition = "2021"
 license = "MIT"
-rust-version = "1.84"
+rust-version.workspace = true
 
 [lib]
 crate-type = ["cdylib", "lib"]
@@ -24,8 +24,9 @@ custom-panic = []
 anchor-debug = []
 
 [dependencies]
-anchor-lang = { version = "0.31.1", features = ["init-if-needed"] }
-anchor-spl = { version = "0.31.1", default-features = false, features = ["token", "token_2022", "token_2022_extensions", "associated_token"] }
+solana-keccak-hasher = "3.1"
+anchor-lang = { version = "=1.2.2", default-features = false, features = ["solana-v4", "init-if-needed"] }
+anchor-spl = { version = "=1.2.2", default-features = false, features = ["solana-v4", "token", "token_2022", "token_2022_extensions", "associated_token"] }
 
 [lints.rust]
 unexpected_cfgs = { level = "allow" }
