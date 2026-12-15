@@ -400,8 +400,8 @@ export function createLaunchLab(web3, { cluster = 'devnet', programId: programId
 
     /**
      * Rewrite every platform setting at once (`updateAll`, signed by the admin), keeping what is not given. `current` is
-     * the decoded platform (decodePlatformConfig with PublicKey keys). Used to set the fee rates (15 December 2026: 0.70%
-     * platform, 0.30% creator, so the 1% splits 50/30/20 between traders, the creator and Elpida).
+     * the decoded platform (decodePlatformConfig with PublicKey keys). Used to set the fee rates (15 December 2026: 1%
+     * platform, 0% creator; the keeper splits the 1% 50/30/20 between traders, each token's creator and Elpida).
      */
     updatePlatformAll({ admin, current, feeRate = current.feeRate, creatorFeeRate = current.creatorFeeRate }) {
       if (BigInt(feeRate) > PLATFORM_LIMITS.maxFeeRate) throw new RangeError('platform fee above 5%');
