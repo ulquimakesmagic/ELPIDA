@@ -28,7 +28,8 @@ test('the success screen describes a Model 11 launch as a Uniswap v4 pool, not a
 });
 
 test('the launch summary and the review name the launch model wherever Model 11 or V2 is offered', () => {
-  assert.match(flow, /const modelsOffered = \(\) => v4Offered\(\) \|\| v2Offered\(\);/);
+  // Raydium LaunchLab on Solana (15 December 2026) is named the same way.
+  assert.match(flow, /const modelsOffered = \(\) => v4Offered\(\) \|\| v2Offered\(\) \|\| solanaLL\(\);/);
   // Before the network step is reached the summary shows a dash, not a default (7 December 2026).
   assert.match(flow, /modelsOffered\(\) \? \[h\('dt', 'Launch model'\), h\('dd', chosen \? modelName\(\) : '—'\)\]/);
   assert.match(flow, /modelsOffered\(\) \? \[row\('Launch model', modelName\(\)\)\]/);

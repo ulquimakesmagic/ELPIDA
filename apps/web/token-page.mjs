@@ -362,6 +362,13 @@ export function graduationCap(ctx, token) {
 export function tradePanel(ctx, token, { dex, solana }) {
   const q = token.quoteSymbol ?? ctx.state?.nativeSymbol ?? 'ETH';
 
+  // Raydium LaunchLab tokens (15 December 2026): Raydium moves a complete curve into its CPMM pool itself, and a
+  // graduated token trades on Raydium.
+  if (token.launchlab && (token.complete || token.graduated)) {
+    const link = token.graduated && token.dexUrl ? h('a.btn.btn-primary.btn-block', { href: token.dexUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Trade on Raydium') : null;
+    return h('section.panel.trade-panel', h('h2', token.graduated ? 'Graduated to Raydium' : 'Curve complete'),
+      h('p.muted', { role: 'status' }, token.graduated ? 'This token now trades in its Raydium pool. 90% of the pool\'s liquidity was burned at graduation.' : 'Raydium is moving the raised SOL and the remaining tokens into a Raydium pool. Nothing is needed from you; trading opens there in a moment.'), link);
+  }
   // A migrated Solana token trades here too, through its locked Raydium (SOL pairs) or PumpSwap pool (solana-wallet).
   if (token.complete && !token.graduated) {
     const error = h('p.error-text', { role: 'alert' });

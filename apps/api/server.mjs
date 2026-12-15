@@ -113,6 +113,7 @@ resources.set('/token-insights.mjs',['token-insights.mjs','text/javascript']);
 resources.set('/burn-labels.mjs',['burn-labels.mjs','text/javascript']);
 resources.set('/creator-split.mjs',['creator-split.mjs','text/javascript']);
 resources.set('/token-lock.mjs',['token-lock.mjs','text/javascript']);
+resources.set('/launchlab-wallet.mjs',['launchlab-wallet.mjs','text/javascript']);
 resources.set('/solana-creator-vault-view.mjs',['solana-creator-vault-view.mjs','text/javascript']);
 resources.set('/native-trade-router.mjs',['native-trade-router.mjs','text/javascript']);
 resources.set('/trade-draft.mjs',['trade-draft.mjs','text/javascript']);
@@ -198,6 +199,7 @@ const vendorFiles = new Map([
   // PumpSwap's official SDK, bundled by scripts/build-pumpswap-vendor.mjs; loaded only to trade a migrated Solana token.
   ['/vendor/pumpswap.mjs', fileURLToPath(new URL('../web/vendor/pumpswap.mjs', import.meta.url))],
   ['/elpida-solana.mjs', fileURLToPath(new URL('../../packages/solana/client.mjs', import.meta.url))],
+  ['/launchlab.mjs', fileURLToPath(new URL('../../packages/solana/launchlab.mjs', import.meta.url))],
   ['/pairs.mjs', fileURLToPath(new URL('../../packages/core/pairs.mjs', import.meta.url))],
   ['/stock-catalog.mjs', fileURLToPath(new URL('../../packages/core/stock-catalog.mjs', import.meta.url))],
   ['/dex-router.mjs', fileURLToPath(new URL('../../packages/core/dex-router.mjs', import.meta.url))],
@@ -268,7 +270,24 @@ export function solanaConfig() {
       } catch {}
     }
   }
-  return { ...net, deployment };
+  return { ...net, deployment, launchlab: launchlabConfig(net.cluster) };
+}
+
+/**
+ * Elpida's Raydium LaunchLab platform on this cluster (scripts/launchlab-platform.mjs writes the record), addresses and
+ * rates only. Solana launches go through it when it is present (Malik, 15 December 2026).
+ */
+export function launchlabConfig(cluster) {
+  const file = fileURLToPath(new URL(`../../deployments/solana-${cluster}-launchlab.json`, import.meta.url));
+  if (!existsSync(file)) return null;
+  try {
+    const r = JSON.parse(readFileSync(file, 'utf8'));
+    const keys = [r.launchlabProgram, r.platformId, r.cpConfigId, r.claimFeeWallet, r.globalConfigs?.SOL];
+    if (r.cluster !== cluster || !keys.every(k => base58.test(k ?? ''))) return null;
+    const rate = v => (/^\d{1,7}$/.test(String(v)) ? String(v) : '0');
+    return { programId: r.launchlabProgram, platformId: r.platformId, cpConfigId: r.cpConfigId, claimFeeWallet: r.claimFeeWallet,
+      globalConfigs: { SOL: r.globalConfigs.SOL }, feeRate: rate(r.feeRate), creatorFeeRate: rate(r.creatorFeeRate), platformScale: rate(r.platformScale) };
+  } catch { return null; }
 }
 
 /**
