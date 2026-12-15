@@ -22,7 +22,7 @@ Malik decided on 15 December 2026 that Elpida's Solana launches go through **Ray
 - **What it doesn't have, compared with the EVM chains:**
   - the 90% anti-snipe fee in the first minute;
   - stock pairs;
-  - the on-chain five-way split. The keeper does the split from the platform fee wallet instead (not built yet).
+  - the on-chain split. The keeper does the split from the platform fee wallet instead.
 
 ## Files
 
@@ -35,7 +35,8 @@ Malik decided on 15 December 2026 that Elpida's Solana launches go through **Ray
 | Browser: list, quote, buy, sell, launch | `apps/web/launchlab-wallet.mjs`, called from `apps/web/solana-wallet.mjs` |
 | Launch form: $3K / $20K picker on Solana | `apps/web/launch-flow.mjs` (`solanaLL`) |
 | Public index: pools, launches, trades, candles, logos | `packages/indexer/launchlab-sync.mjs`, run by `SolanaIndexer` beside the Elpida program (devnet) or alone (mainnet) |
-| Tests | `tests/launchlab.test.mjs`, `tests/launchlab-site.test.mjs`, `tests/launchlab-indexer.test.mjs` |
+| Keeper: fee claims, treasury, creator payouts, trader airdrop | `apps/api/launchlab-keeper.mjs` |
+| Tests | `tests/launchlab.test.mjs`, `tests/launchlab-site.test.mjs`, `tests/launchlab-indexer.test.mjs`, `tests/launchlab-keeper.test.mjs` |
 
 ## Status
 
@@ -55,7 +56,29 @@ On mainnet the three roles are separate wallets:
 - **Launches and trades:** every launch and trade on the platform lists the platform account. One cursor over `getSignaturesForAddress(platform)` finds them all, and amounts come from the pool and fee vault balance changes.
 - **Logos and details:** each token's Metaplex URI goes into `token_meta`, so the server keeps the staged logo and details (`retainPublished`) past their 7-day staging window.
 
+## Keeper
+
+`apps/api/launchlab-keeper.mjs` runs when the server has `ELPIDA_LAUNCHLAB_KEEPER_KEY` (the platform's fee-claim wallet, as a keypair JSON) and `ELPIDA_LAUNCHLAB_TREASURY`. Every hour it:
+
+1. Claims the platform fee vault once it holds at least 0.01 SOL, and unwraps the claim to SOL.
+2. Sends 20% of each claim to the treasury.
+3. Reserves 30% for creators.
+4. Keeps 50% for the trader airdrop.
+
+It refuses to start unless the platform record says 1% platform fee and 0% creator fee.
+
+**Creator fees, per token.** `payCreator(mint)` pays a token's creator 30% of the fees of that token's curve trades, minus what was paid for it before:
+- It counts only trades a claim has already swept: trades up to a minute before the last claim, and only those after `feesChangedAt`. Before that date, LaunchLab paid creators its own creator fee.
+- The money always goes to the creator recorded in the pool account on chain, never to whoever asked. One wallet's tokens are paid separately.
+- A payout is never larger than the creators' reserve and never smaller than 0.001 SOL.
+- Payouts are journaled like every other transfer.
+
+After each calendar month (UTC) it pays that month's trader airdrop with the EVM rules (`airdropRound`): traders must qualify, small traders come first, each trader is capped, creators are excluded, and dust carries over to the next month. Payouts go out as pushed SOL transfers in batches fixed when the round is planned.
+
+Every transaction is signed and its signature journaled before it is sent. After a timeout or a restart, the keeper asks the chain whether the transaction landed, so nobody is paid twice. The keeper keeps 0.05 SOL for gas and never pays that out.
+
 ## Not built yet
 
-- The keeper's platform-fee claims and the split.
 - In-app trading of graduated tokens on the CPMM pool. The token page links to Raydium for now.
+- Claiming the Fee Key NFTs' LP fees after graduation.
+- The creator claim button on the token page and its API (next PR).

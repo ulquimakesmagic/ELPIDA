@@ -1,0 +1,165 @@
+// The LaunchLab keeper (apps/api/launchlab-keeper.mjs): Elpida's 1% platform fee is claimed, 20% goes to the treasury
+// at once, 30% is paid per token to that token's creator when asked, and 50% waits for the monthly trader airdrop,
+// which is planned with the EVM rules and pushed in journaled batches that a restart resumes without paying anyone twice.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as web3 from '@solana/web3.js';
+import { DatabaseSync } from 'node:sqlite';
+import { LaunchLabKeeper, splitClaim, creatorShare, previousMonth, configuredLaunchLabKeeper } from '../apps/api/launchlab-keeper.mjs';
+import { launchlabTables } from '../packages/indexer/launchlab-sync.mjs';
+import { createLaunchLab, IX, LAUNCHLAB_PROGRAM, WSOL_MINT } from '../packages/solana/launchlab.mjs';
+
+const payer = web3.Keypair.generate(), treasury = web3.Keypair.generate().publicKey, platformId = web3.Keypair.generate().publicKey;
+const launchlab = { programId: LAUNCHLAB_PROGRAM.devnet, platformId: platformId.toBase58(), claimFeeWallet: payer.publicKey.toBase58(), globalConfigs: { SOL: web3.Keypair.generate().publicKey.toBase58() }, feeRate: '10000', creatorFeeRate: '0', feesChangedAt: null };
+const ll = createLaunchLab(web3, { cluster: 'devnet' });
+const DAY = 86_400, DEC = Date.UTC(2026, 11, 1) / 1000, JAN = Date.UTC(2027, 0, 1) / 1000;
+
+function index() {
+  const db = new DatabaseSync(':memory:');
+  db.exec('CREATE TABLE trades (signature TEXT, idx INTEGER, mint TEXT, slot INTEGER, timestamp INTEGER, data TEXT)'); launchlabTables(db);
+  const firstSeen = new Map();
+  return { db, firstSeen: w => firstSeen.get(w) ?? null, addTrade(account, timestamp, quoteSol, launchlabTrade = true, mint = 'MINT') {
+    db.prepare('INSERT INTO trades VALUES(?,?,?,?,?,?)').run(`s${timestamp}${account}${mint}`, 0, mint, 1, timestamp, JSON.stringify({ account, quoteRaw: String(BigInt(Math.round(quoteSol * 1e9))), feeRaw: String(BigInt(Math.round(quoteSol * 1e7))), launchlab: launchlabTrade || undefined }));
+    if (!firstSeen.has(account)) firstSeen.set(account, timestamp - 30 * DAY);
+  } };
+}
+function chain({ vault = 0n, lamports = 10n * 1_000_000_000n } = {}) {
+  const sent = [], landed = new Map();
+  const connection = {
+    vault, lamports, height: 100, timeoutAfterLanding: 0, pools: new Map(),
+    getAccountInfo: async address => (connection.pools.has(address.toBase58()) ? { data: connection.pools.get(address.toBase58()) } : null),
+    getTokenAccountBalance: async () => ({ value: { amount: String(connection.vault) } }), getBalance: async () => Number(connection.lamports),
+    getLatestBlockhash: async () => ({ blockhash: web3.Keypair.generate().publicKey.toBase58(), lastValidBlockHeight: connection.height + 150 }),
+    getBlockHeight: async () => connection.height,
+    sendRawTransaction: async raw => {
+      const tx = web3.Transaction.from(raw), signature = bs58(tx.signature);
+      sent.push(tx.instructions); landed.set(signature, true);
+      if (tx.instructions.some(ix => ix.data.length >= 8 && ix.data[0] === 117 && ix.data[1] === 241)) connection.vault = 0n; // the claim empties the vault
+      connection.lamports -= transfers(tx.instructions).reduce((a, [, v]) => a + v, 0n);
+      return signature;
+    },
+    confirmTransaction: async () => { if (connection.timeoutAfterLanding) { connection.timeoutAfterLanding--; throw new Error('confirmation timed out'); } return { value: { err: null } }; },
+    getSignatureStatuses: async signatures => ({ value: signatures.map(x => (landed.has(x) ? { err: null, confirmationStatus: 'confirmed' } : null)) }),
+  };
+  return { connection, sent };
+}
+const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+function bs58(bytes) { let n = 0n; for (const b of bytes) n = n * 256n + BigInt(b); let out = ''; while (n > 0n) { out = B58[Number(n % 58n)] + out; n /= 58n; } for (const b of bytes) { if (b !== 0) break; out = '1' + out; } return out; }
+function keeper({ now, idx = index(), c = chain(), ...rest } = {}) {
+  const k = new LaunchLabKeeper({ web3, connection: c.connection, launchlab, network: { key: 'solana-devnet' }, payer, treasury, index: idx, now: () => now, priceUsd: async () => 100, settleSeconds: 3_600, ...rest });
+  return { k, c, idx };
+}
+/** A LaunchLab PoolState account (429 bytes) with the fields the keeper reads. */
+function poolAccount({ mint, creator, platform = platformId }) {
+  const data = Buffer.alloc(429);
+  platform.toBuffer().copy(data, 173); mint.toBuffer().copy(data, 205); new web3.PublicKey(WSOL_MINT).toBuffer().copy(data, 237); creator.toBuffer().copy(data, 333);
+  return data;
+}
+function addPool(c, { mint, creator, platform }) { c.connection.pools.set(ll.pool(mint, WSOL_MINT).toBase58(), poolAccount({ mint, creator, platform })); }
+const transfers = instructions => instructions.filter(ix => ix.programId.equals(web3.SystemProgram.programId)).map(ix => [ix.keys[1].pubkey.toBase58(), ix.data.readBigUInt64LE(4)]);
+
+test('the 1% platform fee splits 20% treasury, 30% creators, 50% airdrop', () => {
+  assert.deepEqual(splitClaim(10_000_000n), { treasury: 2_000_000n, creators: 3_000_000n, airdrop: 5_000_000n });
+  assert.deepEqual(splitClaim(1n), { treasury: 0n, creators: 0n, airdrop: 1n });
+  assert.equal(creatorShare(10_000_000n), 3_000_000n);
+  assert.deepEqual(previousMonth(JAN + 5), { id: '2026-12', start: DEC, end: JAN });
+  assert.deepEqual(previousMonth(DEC + 5).id, '2026-11');
+});
+
+test('a claim sweeps the platform vault to SOL and pays the treasury its share in the same tick; below the minimum it waits', async () => {
+  const { k, c } = keeper({ now: DEC + DAY });
+  c.connection.vault = 5_000_000n; await k.claim();
+  assert.equal(c.sent.length, 0, 'under 0.01 SOL: no claim');
+  c.connection.vault = 70_000_000n; await k.claim();
+  const [claimTx, treasuryTx] = c.sent;
+  const claimIx = claimTx.find(ix => Buffer.from(ix.data.subarray(0, 8)).equals(Buffer.from(IX.claimPlatformFeeFromVault)));
+  assert.equal(claimIx.keys[0].pubkey.toBase58(), payer.publicKey.toBase58());
+  assert.equal(claimIx.keys[3].pubkey.toBase58(), ll.platformFeeVault(platformId, WSOL_MINT).toBase58());
+  assert.equal(claimTx.at(-1).data[0], 9, 'unwraps to SOL');
+  assert.deepEqual(transfers(treasuryTx), [[treasury.toBase58(), 14_000_000n]]);
+  assert.equal(k.status().airdropAvailable, '35000000');
+  assert.equal(k.status().creatorReserve, '21000000');
+  assert.equal(k.status().toTreasury, '14000000');
+});
+
+test('a treasury payment that times out after landing, or a restart, never pays twice', async () => {
+  const idx = index(), c = chain({ vault: 70_000_000n });
+  const path = `/tmp/launchlab-keeper-${process.pid}-${Date.now()}.sqlite`;
+  const first = keeper({ now: DEC + DAY, idx, c, path }).k;
+  c.connection.timeoutAfterLanding = 2; // the claim and the treasury transfer land, but their confirmations time out
+  await first.tick(); await first.tick();
+  first.db.close();
+  const second = keeper({ now: DEC + DAY, idx, c, path }).k;
+  await second.tick(); await second.tick();
+  const toTreasury = c.sent.flatMap(transfers).filter(([to]) => to === treasury.toBase58());
+  assert.deepEqual(toTreasury, [[treasury.toBase58(), 14_000_000n]], 'sent once, found on chain after the restart');
+  assert.equal(second.status().toTreasury, '14000000');
+  assert.equal(second.status().claimed, '70000000', 'the landed claim is recorded once');
+});
+
+test('the month\'s airdrop goes to qualifying traders by the EVM rules, creators excluded, and a timeout never pays twice', async () => {
+  const idx = index(), traders = Array.from({ length: 4 }, () => web3.Keypair.generate().publicKey.toBase58()), creator = web3.Keypair.generate().publicKey.toBase58();
+  // Each trader: two active days and $40+ of volume in December; the creator traded too but is excluded.
+  traders.forEach((t, i) => { idx.addTrade(t, DEC + 2 * DAY, 0.2 * (i + 1)); idx.addTrade(t, DEC + 5 * DAY, 0.2 * (i + 1)); });
+  idx.addTrade(creator, DEC + 2 * DAY, 5); idx.addTrade(creator, DEC + 6 * DAY, 5);
+  idx.db.prepare('INSERT INTO ll_launches VALUES(?,?,?,?,?)').run('MINT', 'POOL', creator, 'L', DEC);
+  idx.addTrade(traders[0], JAN + DAY, 50); // January: not in December's round
+  const c = chain({ vault: 700_000_000n });
+  const path = `/tmp/launchlab-keeper-air-${process.pid}-${Date.now()}.sqlite`;
+  const early = keeper({ now: JAN + 60, idx, c, batchSize: 3, path }).k;
+  await early.tick();
+  assert.equal(early.status().rounds.length, 0, 'waits an hour for the month to settle'); early.db.close();
+  const k = keeper({ now: JAN + 2 * 3_600, idx, c, batchSize: 3, path }).k;
+  c.connection.timeoutAfterLanding = 1; // the first airdrop batch lands but its confirmation times out
+  await k.tick(); await k.tick(); await k.tick();
+  const round = k.status().rounds[0];
+  assert.equal(round.month, '2026-12'); assert.equal(round.status, 'paid');
+  const paid = c.sent.flatMap(transfers).filter(([to]) => to !== treasury.toBase58());
+  assert.ok(paid.length > 0 && paid.every(([to]) => traders.includes(to)), 'only December\'s qualifying traders');
+  assert.equal(new Set(paid.map(([to]) => to)).size, paid.length, 'nobody paid twice');
+  assert.ok(paid.reduce((a, [, v]) => a + v, 0n) <= 350_000_000n, 'never more than the 50% kept for the airdrop');
+  assert.equal(k.db.prepare("SELECT COUNT(*) AS n FROM sends WHERE month='2026-12' AND signature IS NULL").get().n, 0);
+});
+
+test('creators claim per token: each token pays only its own fees, only to its pool creator, never twice', async () => {
+  const idx = index(), c = chain(), creatorA = web3.Keypair.generate().publicKey, creatorB = web3.Keypair.generate().publicKey;
+  const mintA = web3.Keypair.generate().publicKey, mintA2 = web3.Keypair.generate().publicKey, mintB = web3.Keypair.generate().publicKey;
+  addPool(c, { mint: mintA, creator: creatorA }); addPool(c, { mint: mintA2, creator: creatorA }); addPool(c, { mint: mintB, creator: creatorB });
+  const trader = web3.Keypair.generate().publicKey.toBase58();
+  // fee = 1% of the quote: token A 2 SOL of trades (0.02 SOL fee), A2 1 SOL, B 4 SOL.
+  idx.addTrade(trader, DEC + 100, 2, true, mintA.toBase58()); idx.addTrade(trader, DEC + 100, 1, true, mintA2.toBase58()); idx.addTrade(trader, DEC + 100, 4, true, mintB.toBase58());
+  const path = `/tmp/launchlab-keeper-cr-${process.pid}-${Date.now()}.sqlite`;
+  const { k } = keeper({ now: DEC + DAY, idx, c, path });
+  await assert.rejects(k.payCreator(mintA.toBase58()), e => e.code === 'LAUNCHLAB_NOTHING_TO_CLAIM', 'not swept by a claim yet');
+  assert.equal(k.creatorFees(mintA.toBase58()).pending, '6000000');
+  c.connection.vault = 70_000_000n; await k.tick(); // sweeps the 0.07 SOL of fees
+  idx.addTrade(trader, DEC + DAY + 10, 10, true, mintA.toBase58()); // after the claim: pending, not claimable yet
+  assert.deepEqual(k.creatorFees(mintA.toBase58()), { mint: mintA.toBase58(), earned: '6000000', pending: '30000000', paid: '0', claimable: '6000000', minimum: '1000000', unfinished: false });
+  c.connection.timeoutAfterLanding = 1; // lands, but the confirmation times out
+  await assert.rejects(k.payCreator(mintA.toBase58()));
+  const paidA = await k.payCreator(mintA.toBase58()); // resumes the journaled payout instead of paying again
+  assert.equal(paidA.wallet, creatorA.toBase58()); assert.equal(paidA.lamports, '6000000');
+  await assert.rejects(k.payCreator(mintA.toBase58()), e => e.code === 'LAUNCHLAB_NOTHING_TO_CLAIM');
+  await k.payCreator(mintB.toBase58());
+  const toCreators = c.sent.flatMap(transfers).filter(([to]) => to !== treasury.toBase58());
+  assert.deepEqual(toCreators, [[creatorA.toBase58(), 6_000_000n], [creatorB.toBase58(), 12_000_000n]], 'A2 is not paid with A; each token on its own');
+  assert.equal(k.creatorFees(mintA2.toBase58()).claimable, '3000000');
+  assert.equal(k.status().creatorReserve, '3000000');
+  const stranger = web3.Keypair.generate().publicKey; addPool(c, { mint: stranger, creator: creatorA, platform: web3.Keypair.generate().publicKey });
+  await assert.rejects(k.payCreator(stranger.toBase58()), e => e.code === 'LAUNCHLAB_NOT_ELPIDA', 'another platform\'s pool');
+  // Never more than the creators' reserve, even if the index shows more fees than were claimed.
+  idx.addTrade(trader, DEC + 200, 100, true, mintA2.toBase58());
+  const paidA2 = await k.payCreator(mintA2.toBase58());
+  assert.equal(paidA2.lamports, '3000000', 'capped at what the claims reserved');
+});
+
+test('configuration: off without a key, refuses a key that is not the claim wallet, needs a treasury and the 1% / 0% fees', () => {
+  const idx = index();
+  assert.equal(configuredLaunchLabKeeper({ env: {}, web3, connection: {}, solanaNet: { launchlab }, index: idx }), null);
+  assert.throws(() => configuredLaunchLabKeeper({ env: { ELPIDA_LAUNCHLAB_KEEPER_KEY: JSON.stringify([...payer.secretKey]) }, web3, connection: {}, solanaNet: { launchlab }, index: idx }), /TREASURY/);
+  const other = web3.Keypair.generate();
+  assert.throws(() => configuredLaunchLabKeeper({ env: { ELPIDA_LAUNCHLAB_KEEPER_KEY: JSON.stringify([...other.secretKey]), ELPIDA_LAUNCHLAB_TREASURY: treasury.toBase58() }, web3, connection: {}, solanaNet: { launchlab }, index: idx }), /fee-claim wallet/);
+  const env = { ELPIDA_LAUNCHLAB_KEEPER_KEY: JSON.stringify([...payer.secretKey]), ELPIDA_LAUNCHLAB_TREASURY: treasury.toBase58() };
+  assert.ok(configuredLaunchLabKeeper({ env, web3, connection: {}, solanaNet: { launchlab }, index: idx }));
+  assert.throws(() => configuredLaunchLabKeeper({ env, web3, connection: {}, solanaNet: { launchlab: { ...launchlab, feeRate: '7500', creatorFeeRate: '2500' } }, index: idx }), /set-fees/);
+});
