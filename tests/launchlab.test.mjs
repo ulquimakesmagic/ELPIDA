@@ -142,3 +142,12 @@ test('createPlatformConfig refuses what the program refuses', () => {
   assert.throws(() => ll.createPlatformConfig({ ...base, platformScale: 100_000n, burnScale: 900_000n, feeRate: 0n, creatorFeeRate: 10_001n }), /1%/);
   assert.throws(() => ll.createPlatformConfig({ ...base, platformScale: 100_000n, creatorScale: 100_000n, burnScale: 800_000n, feeRate: 0n, creatorFeeRate: 0n }), /creatorScale/);
 });
+
+test('devnet platform record (15 December 2026): PDAs derive from its admin and the fees are the ones Malik chose', () => {
+  const record = JSON.parse(readFileSync(new URL('../deployments/solana-devnet-launchlab.json', import.meta.url)));
+  const ll = createLaunchLab(web3, { cluster: record.cluster });
+  assert.equal(record.launchlabProgram, LAUNCHLAB_PROGRAM.devnet);
+  assert.equal(ll.platform(record.admin).toBase58(), record.platformId);
+  assert.equal(ll.globalConfig(WSOL).toBase58(), record.globalConfigs.SOL);
+  assert.deepEqual([record.feeRate, record.creatorFeeRate, record.platformScale, record.burnScale], ['7500', '2500', '100000', '900000']);
+});
