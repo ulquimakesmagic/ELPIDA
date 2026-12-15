@@ -11,10 +11,11 @@ Malik decided on 15 December 2026 that Elpida's Solana launches go through **Ray
   |---|---|---|---|
   | `lowcap` | $3K | $30K | none |
   | `standard` | $20K | $100K | none |
-- **Trading fees.** Every curve trade pays:
+- **Trading fees.** Every curve trade pays 1.25%:
   - Raydium's trade fee, set in its global config (0.25% on devnet);
-  - Elpida's platform fee, 0.75%;
-  - the creator fee, 0.25%.
+  - 1% for Elpida's split, 50/30/20 as on the EVM launchpads (Malik, 15 December 2026).
+
+  On-chain, that 1% is a 0.30% creator fee and a 0.70% platform fee (`scripts/launchlab-platform.mjs set-fees --fee-bps 70 --creator-fee-bps 30`). The keeper sends 2/7 of the platform fee to the treasury (0.20%) and keeps 5/7 for the monthly trader airdrop (0.50%). The first devnet platform was created at 0.75% / 0.25%.
 
   Creators claim their fee with LaunchLab's `claimCreatorFee`. Elpida's fees collect in the platform fee vault, and the claim wallet sweeps them with `claimPlatformFeeFromVault`.
 - **Graduation.** Raydium migrates a complete curve into a CPMM pool by itself. The pool uses the platform's CPMM config, which is 1% on devnet. Elpida's Fee Key NFT receives 10% of the pool's LP, and the other 90% is burned.
