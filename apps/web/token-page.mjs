@@ -24,6 +24,7 @@ import {filterByWho,topTraders,safetyChecks,quickAmounts,walletHolders,ownFeeBps
 import { creatorSplitCard, creatorStrategyCard, identityAllocationCard, claimFeesTag, creatorWalletCard } from './creator-split.mjs';
 const PAGE_SIZE = 20;
 import { solanaCreatorVaultCard, solanaClaimTag } from './solana-creator-vault-view.mjs';
+import { launchlabCreatorCard } from './launchlab-creator-view.mjs';
 import { tokenLockCard } from './token-lock.mjs';
 export { exceedsRemaining };
 
@@ -210,7 +211,7 @@ export function renderToken(ctx, address, { previousPage } = {}) {
   const trade = tradePanel(ctx, token, { dex, solana });
   const project = h('div.tk-project.stack',
     description ? h('section.tk-card.tk-description', h('h2.tk-h', 'Token description'), h('p', description)) : null,
-    creatorStrategyCard(ctx, token), v2Allocations ? null : creatorFeesStat, curve, safety);
+    creatorStrategyCard(ctx, token), token?.launchlab ? launchlabCreatorCard(ctx, token) : v2Allocations ? null : creatorFeesStat, curve, safety);
   const overview = h('aside.tk-overview', { 'aria-label': 'Token overview' }, summary, project);
   const rail = h('aside.tk-rail', { 'aria-label': 'Trading and position' }, trade, desk.position);
   let page = previousPage;

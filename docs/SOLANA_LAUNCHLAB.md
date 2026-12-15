@@ -36,6 +36,7 @@ Malik decided on 15 December 2026 that Elpida's Solana launches go through **Ray
 | Launch form: $3K / $20K picker on Solana | `apps/web/launch-flow.mjs` (`solanaLL`) |
 | Public index: pools, launches, trades, candles, logos | `packages/indexer/launchlab-sync.mjs`, run by `SolanaIndexer` beside the Elpida program (devnet) or alone (mainnet) |
 | Keeper: fee claims, treasury, creator payouts, trader airdrop | `apps/api/launchlab-keeper.mjs` |
+| Creator claims: signed request, token page card | `apps/api/launchlab-claims.mjs`, `apps/web/launchlab-creator-view.mjs` |
 | Tests | `tests/launchlab.test.mjs`, `tests/launchlab-site.test.mjs`, `tests/launchlab-indexer.test.mjs`, `tests/launchlab-keeper.test.mjs` |
 
 ## Status
@@ -73,6 +74,12 @@ It refuses to start unless the platform record says 1% platform fee and 0% creat
 - A payout is never larger than the creators' reserve and never smaller than 0.001 SOL.
 - Payouts are journaled like every other transfer.
 
+On the token page, the creator fees card shows what is claimable now, what waits for the next sweep and what was paid. The creator wallet signs one message (`creatorClaimMessage`: the token, the network and the time) and the server calls `payCreator` for that token only:
+- `GET /api/public/launchlab/creator-fees/<mint>`;
+- `POST /api/launchlab/creator-claim`.
+
+A signature works for five minutes and only once. The money still goes to the pool's creator, whoever asks.
+
 After each calendar month (UTC) it pays that month's trader airdrop with the EVM rules (`airdropRound`): traders must qualify, small traders come first, each trader is capped, creators are excluded, and dust carries over to the next month. Payouts go out as pushed SOL transfers in batches fixed when the round is planned.
 
 Every transaction is signed and its signature journaled before it is sent. After a timeout or a restart, the keeper asks the chain whether the transaction landed, so nobody is paid twice. The keeper keeps 0.05 SOL for gas and never pays that out.
@@ -81,4 +88,3 @@ Every transaction is signed and its signature journaled before it is sent. After
 
 - In-app trading of graduated tokens on the CPMM pool. The token page links to Raydium for now.
 - Claiming the Fee Key NFTs' LP fees after graduation.
-- The creator claim button on the token page and its API (next PR).
