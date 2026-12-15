@@ -55,7 +55,8 @@ test('the server serves the LaunchLab record for its cluster, addresses and rate
   assert.deepEqual(Object.keys(devnet).sort(), ['claimFeeWallet', 'cpConfigId', 'creatorFeeRate', 'feeRate', 'feesChangedAt', 'globalConfigs', 'launchFee', 'platformId', 'platformScale', 'programId']);
   assert.deepEqual(devnet.launchFee, { usd: 10, treasury: 'FeUWFps7CYtrXNXosirwJCfFQM5Na6PamEV6hpFcKaH8', minLamports: '20000000', since: '2026-12-15T19:30:00.000Z' });
   assert.equal(devnet.platformId, '5VjhesfacnYSDaY1B36kQy8qrkzcGMkTrP93J4cUohQT');
-  assert.equal(devnet.feesChangedAt, null, 'the devnet platform still has its first fees until set-fees runs');
+  assert.equal(devnet.feesChangedAt, '2026-12-15T19:15:38.289Z', 'creators earn per token from this time');
+  assert.deepEqual([devnet.feeRate, devnet.creatorFeeRate], ['10000', '0']);
   assert.equal(launchlabConfig('mainnet'), null, 'no mainnet platform yet');
   const prev = process.env.ELPIDA_SOLANA_CLUSTER; delete process.env.ELPIDA_SOLANA_CLUSTER;
   try { assert.equal(solanaConfig().launchlab?.platformId, devnet.platformId); } finally { if (prev !== undefined) process.env.ELPIDA_SOLANA_CLUSTER = prev; }

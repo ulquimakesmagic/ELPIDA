@@ -5,8 +5,8 @@
   "admin": "FeUWFps7CYtrXNXosirwJCfFQM5Na6PamEV6hpFcKaH8",
   "claimFeeWallet": "FeUWFps7CYtrXNXosirwJCfFQM5Na6PamEV6hpFcKaH8",
   "lockNftWallet": "FeUWFps7CYtrXNXosirwJCfFQM5Na6PamEV6hpFcKaH8",
-  "feeRate": "7500",
-  "creatorFeeRate": "2500",
+  "feeRate": "10000",
+  "creatorFeeRate": "0",
   "platformScale": "100000",
   "burnScale": "900000",
   "cpConfigId": "EsTevfacYXpuho5VBuzBjDZi8dtWidGnXoSYAr8krTvz",
@@ -23,5 +23,7 @@
     "treasury": "FeUWFps7CYtrXNXosirwJCfFQM5Na6PamEV6hpFcKaH8",
     "minLamports": "20000000",
     "since": "2026-12-15T19:30:00.000Z"
-  }
+  },
+  "feesChangedAt": "2026-12-15T19:15:38.289Z",
+  "feesTx": "guWEnSvoGu62pW5DNAY1SugAh8gQDbpkMLp2tYKnzi32TTWv3oatPffYjhZ1ESvjtKsruLGPimPcRdJrfVhtrUJ"
 }
