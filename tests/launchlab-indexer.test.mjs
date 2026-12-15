@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as web3 from '@solana/web3.js';
 import { SolanaIndexer } from '../packages/indexer/solana-indexer.mjs';
-import { launchlabActivity } from '../packages/indexer/launchlab-sync.mjs';
+import { launchlabActivity, launchListed } from '../packages/indexer/launchlab-sync.mjs';
 import { createLaunchLab, decodePool, IX, LAUNCHLAB_PROGRAM, WSOL_MINT } from '../packages/solana/launchlab.mjs';
 
 const vectors = JSON.parse(readFileSync(new URL('./fixtures/launchlab-sdk-vectors.json', import.meta.url)));
@@ -25,16 +25,18 @@ function metadataAccount(name, symbol, uri) {
   return Buffer.concat([Buffer.from([4]), Buffer.alloc(64), str(name), str(symbol), str(uri)]);
 }
 /** A buy or sell transaction in getTransaction's shape: the LaunchLab instruction and the vault balance changes. */
-function tradeTx({ kind = 'buyExactIn', vaultA, vaultB, fees = [0n, 0n], launch = false }) {
+const treasury = web3.Keypair.generate().publicKey;
+function tradeTx({ kind = 'buyExactIn', vaultA, vaultB, fees = [0n, 0n], launch = false, treasuryGain = 0n }) {
   const keys = [trader, ll.auth, configId, pool.platformId, poolId, web3.Keypair.generate().publicKey, web3.Keypair.generate().publicKey, pool.vaultA, pool.vaultB, pool.mintA, new web3.PublicKey(WSOL_MINT),
-    web3.Keypair.generate().publicKey, web3.Keypair.generate().publicKey, ll.eventAuthority, PROGRAM, web3.SystemProgram.programId, ...feeVaults, pool.creator];
+    web3.Keypair.generate().publicKey, web3.Keypair.generate().publicKey, ll.eventAuthority, PROGRAM, web3.SystemProgram.programId, ...feeVaults, pool.creator, treasury];
   const at = k => keys.findIndex(x => x.equals(k));
   const instructions = [{ programIdIndex: at(PROGRAM), accounts: [...Array(18).keys()], data: [...IX[kind], ...Array(24).fill(0)] }];
-  if (launch) instructions.unshift({ programIdIndex: at(PROGRAM), accounts: [0, keys.length - 1, 2, 3, 1, 4, 9, 10, 7, 8], data: [...IX.initializeV2, 0] });
+  if (launch) instructions.unshift({ programIdIndex: at(PROGRAM), accounts: [0, at(pool.creator), 2, 3, 1, 4, 9, 10, 7, 8], data: [...IX.initializeV2, 0] });
   const bal = (k, amount) => ({ accountIndex: at(k), mint: '', uiTokenAmount: { amount: String(amount) } });
   const pre = [...(vaultA[0] === null ? [] : [bal(pool.vaultA, vaultA[0])]), bal(pool.vaultB, vaultB[0]), bal(feeVaults[0], 100n), bal(feeVaults[1], 100n)];
   const post = [bal(pool.vaultA, vaultA[1]), bal(pool.vaultB, vaultB[1]), bal(feeVaults[0], 100n + fees[0]), bal(feeVaults[1], 100n + fees[1])];
-  return { blockTime: 1_797_350_000, transaction: { message: { accountKeys: keys, instructions } }, meta: { err: null, preTokenBalances: pre, postTokenBalances: post, innerInstructions: [] } };
+  return { blockTime: 1_797_350_000, transaction: { message: { accountKeys: keys, instructions } }, meta: { err: null, preTokenBalances: pre, postTokenBalances: post, innerInstructions: [],
+    preBalances: keys.map(() => 5_000_000_000), postBalances: keys.map(k => 5_000_000_000 + (k.equals(treasury) ? Number(treasuryGain) : 0)) } };
 }
 
 test('a buy, a sell and a launch-with-first-buy are read from the vault balances, fees included', () => {
@@ -44,7 +46,9 @@ test('a buy, a sell and a launch-with-first-buy are read from the vault balances
   const sell = launchlabActivity(tradeTx({ kind: 'sellExactIn', vaultA: [800n, 850n], vaultB: [1_990n, 1_500n], fees: [4n, 1n] }), ids);
   assert.deepEqual(sell.trades.map(t => [t.side, t.tokenRaw, t.quoteRaw]), [['sell', 50n, 485n]]);
   const launch = launchlabActivity(tradeTx({ launch: true, vaultA: [null, 982_041_699_941_929n], vaultB: [0n, 990_000_000n], fees: [7_500_000n, 2_500_000n] }), ids);
-  assert.deepEqual(launch.launches, [{ pool: poolId.toBase58(), mint: pool.mintA.toBase58(), creator: pool.creator.toBase58() }]);
+  assert.deepEqual(launch.launches, [{ pool: poolId.toBase58(), mint: pool.mintA.toBase58(), creator: pool.creator.toBase58(), feeLamports: 0n }]);
+  const paid = launchlabActivity(tradeTx({ launch: true, vaultA: [null, 982_041_699_941_929n], vaultB: [0n, 990_000_000n], treasuryGain: 172_000_000n }), { ...ids, treasury: treasury.toBase58() });
+  assert.equal(paid.launches[0].feeLamports, 172_000_000n, 'the $10 launch fee the treasury received');
   assert.deepEqual(launch.trades.map(t => [t.launch, t.tokenRaw, t.quoteRaw]), [[true, 17_958_300_058_071n, 1_000_000_000n]], 'Malik\'s 1 SOL first buy (15 Dec)');
   assert.deepEqual(launchlabActivity(tradeTx({ vaultA: [900n, 800n], vaultB: [1n, 2n] }), { ...ids, platformId: web3.Keypair.generate().publicKey.toBase58() }).trades, [], 'other platforms are ignored');
 });
@@ -77,3 +81,35 @@ test('a LaunchLab-only index (mainnet shape) lists the platform\'s tokens, their
   await index.sync();
   assert.equal(index.trades(token.address).length, 2, 'the cursor does not re-read history');
 });
+
+test('launches since the launch fee started are listed only when they paid at least its floor', () => {
+  const fee = { usd: 10, treasury: treasury.toBase58(), minLamports: '20000000', since: '2026-12-15T19:30:00.000Z' }, since = Date.parse(fee.since) / 1000;
+  assert.equal(launchListed({ timestamp: since + 60, fee_lamports: '172000000' }, fee), true);
+  assert.equal(launchListed({ timestamp: since + 60, fee_lamports: '0' }, fee), false);
+  assert.equal(launchListed({ timestamp: since + 60, fee_lamports: '19999999' }, fee), false);
+  assert.equal(launchListed({ timestamp: since - 60, fee_lamports: '0' }, fee), true, 'older launches stay listed');
+  assert.equal(launchListed(undefined, fee), true, 'a pool whose launch was never indexed stays listed');
+  assert.equal(launchListed({ timestamp: since + 60, fee_lamports: '0' }, null), true, 'no launch fee configured');
+});
+
+for (const [label, gain, listed] of [['paid', 172_000_000n, true], ['unpaid', 0n, false]]) {
+  test(`a ${label} launch after the fee started is ${listed ? 'listed' : 'left out of the listings but still has its token page'}`, async () => {
+    const owned = data => ({ data, owner: PROGRAM, lamports: 1, executable: false });
+    const launchFee = { usd: 10, treasury: treasury.toBase58(), minLamports: '20000000', since: '2026-12-15T19:30:00.000Z' };
+    const tx = tradeTx({ launch: true, vaultA: [null, 999_000_000_000_000n], vaultB: [0n, 990_000_000n], treasuryGain: gain });
+    tx.blockTime = Date.parse(launchFee.since) / 1000 + 600;
+    const connection = {
+      getGenesisHash: async () => 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG',
+      getMultipleAccountsInfo: async keys => keys.map(k => k.equals(pool.platformId) ? owned(bytes('platformConfig')) : k.equals(configId) ? owned(bytes('globalConfig')) : null),
+      getProgramAccounts: async program => (program.equals(PROGRAM) ? [{ pubkey: poolId, account: owned(poolBytes) }] : []),
+      getSignaturesForAddress: async (address, { until }) => (address.equals(pool.platformId) && !until ? [{ signature: 'LAUNCH', slot: 10, blockTime: tx.blockTime }] : []),
+      getTransaction: async () => tx,
+    };
+    const index = new SolanaIndexer({ web3, connection, deployment: null, launchlab: { ...launchlab, launchFee }, network, spacingMs: 0 });
+    await index.sync();
+    assert.equal(index.lastError, null);
+    assert.equal(index.listings().length, listed ? 1 : 0);
+    assert.equal(index.token(pool.mintA.toBase58())?.address, pool.mintA.toBase58(), 'the token page still opens');
+    assert.deepEqual(index.unlistedLaunches(), listed ? [] : [pool.mintA.toBase58()]);
+  });
+}

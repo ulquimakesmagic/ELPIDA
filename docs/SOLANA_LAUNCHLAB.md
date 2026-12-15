@@ -17,6 +17,13 @@ Malik decided on 15 December 2026 that Elpida's Solana launches go through **Ray
 
   On-chain, all of that 1% is LaunchLab's platform fee and the creator fee is 0% (`scripts/launchlab-platform.mjs set-fees --fee-bps 100 --creator-fee-bps 0`). Malik wants creators to claim per token, and LaunchLab can't do that: `claimCreatorFee` takes only the creator wallet, and that wallet's vault also collects its fees from other LaunchLab platforms. So the claim wallet sweeps the platform fee vault with `claimPlatformFeeFromVault`, and the keeper splits each sweep 50% to the monthly trader airdrop, 30% to the creators of the tokens that earned it, and 20% to the treasury. The first devnet platform was created at 0.75% / 0.25%.
 
+- **Launch fee.** $10 in SOL at the on-chain Pyth price, rounded up (Malik, 15 December 2026: it keeps spam launches off Elpida and pays for running the site). The fee is a SOL transfer to the record's `launchFee.treasury` inside the launch transaction. Launching straight on LaunchLab skips it, so:
+  - the indexer records what the treasury gained in each launch transaction;
+  - launches since `launchFee.since` that paid less than `launchFee.minLamports` (0.02 SOL, which is $10 only if SOL reaches $500) are left out of the listings;
+  - the browser's own chain reads drop the same mints (`/api/public/launchlab/unlisted`);
+  - such a token's page still opens by its address, and its trades still pay Elpida's fee.
+
+  With a first buy, the launch transaction leaves out the compute budget instruction, because eight instructions already get enough units by default. That keeps it near 1,190 bytes with the longest name and symbol.
 - **Graduation.** Raydium migrates a complete curve into a CPMM pool by itself. The pool uses the platform's CPMM config, which is 1% on devnet. Elpida's Fee Key NFT receives 10% of the pool's LP, and the other 90% is burned.
 - **Indexing.** Terminals and aggregators index LaunchLab pools from the first trade.
 - **What it doesn't have, compared with the EVM chains:**

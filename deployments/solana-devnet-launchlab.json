@@ -17,5 +17,11 @@
     "SOL": "7ZR4zD7PYfY2XxoG1Gxcy2EgEeGYrpxrwzPuwdUBssEt"
   },
   "createdAt": "2026-12-15T15:23:33.893Z",
-  "createTx": "2W5rYX4EwyyJ4yfakCVSs8VrUYqcku2ev1WuK6vLJgWpA7kEpExKGcuUraagxtPMe9xWF9QPE519BbZ1nUnvCj8h"
+  "createTx": "2W5rYX4EwyyJ4yfakCVSs8VrUYqcku2ev1WuK6vLJgWpA7kEpExKGcuUraagxtPMe9xWF9QPE519BbZ1nUnvCj8h",
+  "launchFee": {
+    "usd": 10,
+    "treasury": "FeUWFps7CYtrXNXosirwJCfFQM5Na6PamEV6hpFcKaH8",
+    "minLamports": "20000000",
+    "since": "2026-12-15T19:30:00.000Z"
+  }
 }

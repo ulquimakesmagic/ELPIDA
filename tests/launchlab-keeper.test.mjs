@@ -102,7 +102,7 @@ test('the month\'s airdrop goes to qualifying traders by the EVM rules, creators
   // Each trader: two active days and $40+ of volume in December; the creator traded too but is excluded.
   traders.forEach((t, i) => { idx.addTrade(t, DEC + 2 * DAY, 0.2 * (i + 1)); idx.addTrade(t, DEC + 5 * DAY, 0.2 * (i + 1)); });
   idx.addTrade(creator, DEC + 2 * DAY, 5); idx.addTrade(creator, DEC + 6 * DAY, 5);
-  idx.db.prepare('INSERT INTO ll_launches VALUES(?,?,?,?,?)').run('MINT', 'POOL', creator, 'L', DEC);
+  idx.db.prepare('INSERT INTO ll_launches(mint, pool, creator, signature, timestamp) VALUES(?,?,?,?,?)').run('MINT', 'POOL', creator, 'L', DEC);
   idx.addTrade(traders[0], JAN + DAY, 50); // January: not in December's round
   const c = chain({ vault: 700_000_000n });
   const path = `/tmp/launchlab-keeper-air-${process.pid}-${Date.now()}.sqlite`;
