@@ -27,7 +27,7 @@ export function parseAdminAddresses(value) {
 }
 
 /** Whether `signature` (base64, 64 bytes) is `wallet`'s ed25519 signature of the UTF-8 `message`. */
-function solanaSigned(message, signature, wallet) {
+export function solanaSigned(message, signature, wallet) {
   try {
     const sig = Buffer.from(String(signature ?? ''), 'base64');
     if (sig.length !== 64) return false;

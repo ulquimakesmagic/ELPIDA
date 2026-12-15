@@ -36,6 +36,7 @@ import { PublicIndexer, recentTrade, feedTrades } from './public-indexer.mjs';
 import { TradeFeed } from './trade-feed.mjs';
 import { SolanaIndexer } from '../../packages/indexer/solana-indexer.mjs';
 import { configuredLaunchLabKeeper } from './launchlab-keeper.mjs';
+import { LaunchLabClaims } from './launchlab-claims.mjs';
 import { validateSolanaRpc, solanaRpcList, rpcHost, rpcRotation } from '../../packages/solana/rpc-config.mjs';
 import * as solanaWeb3 from '@solana/web3.js';
 import { createCircleFunding } from './circle-test-wallets.mjs';
@@ -115,6 +116,7 @@ resources.set('/burn-labels.mjs',['burn-labels.mjs','text/javascript']);
 resources.set('/creator-split.mjs',['creator-split.mjs','text/javascript']);
 resources.set('/token-lock.mjs',['token-lock.mjs','text/javascript']);
 resources.set('/launchlab-wallet.mjs',['launchlab-wallet.mjs','text/javascript']);
+resources.set('/launchlab-creator-view.mjs',['launchlab-creator-view.mjs','text/javascript']);
 resources.set('/solana-creator-vault-view.mjs',['solana-creator-vault-view.mjs','text/javascript']);
 resources.set('/native-trade-router.mjs',['native-trade-router.mjs','text/javascript']);
 resources.set('/trade-draft.mjs',['trade-draft.mjs','text/javascript']);
@@ -438,6 +440,8 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
     priceUsd:()=>{const p=priceSnapshot()[solanaNet.key];return p?.status==='fresh'&&p.usd>0?p.usd:null;}});
     if(launchlabKeeper){launchlabTimer=setInterval(()=>launchlabKeeper.tick(),3_600_000);launchlabTimer.unref?.();setTimeout(()=>launchlabKeeper.tick(),60_000).unref?.();console.log(JSON.stringify({event:'launchlab_keeper_started',network:solanaNet.key,claimWallet:launchlabKeeper.payer.publicKey.toBase58()}));}
   }catch(error){console.log(JSON.stringify({event:'launchlab_keeper_disabled',network:solanaNet.key,reason:String(error.message).slice(0,160)}));}
+  // Creator fee claims per token: the token page reads a token's fees and its creator signs to claim them (launchlab-claims.mjs).
+  const launchlabClaims=new LaunchLabClaims({network:solanaNet.key,keeper:()=>launchlabKeeper,token:mint=>{try{return solanaIndex?.token(mint)??null;}catch{return null;}}});
   let solanaV2Keeper={enabled:false,status:()=>({enabled:false,state:'not_configured'}),close:async()=>{}};
   if(port!==0&&solanaRpc)try{solanaV2Keeper=configuredSolanaV2Keeper({env:process.env,net:solanaNet,connection:solanaConnection(),path:dataFile('v2-keeper-solana.sqlite'),log:e=>console.log(JSON.stringify(e)),index:()=>solanaIndex,solUsd:()=>{const p=priceSnapshot()[solanaNet.key];return p?.status==='fresh'&&p.usd>0?p.usd:null;},publicUrl:publicUrl||undefined}).start();solanaFollowers.add(solanaV2Keeper);}catch(error){console.error(JSON.stringify({event:'solana_v2_keeper_unavailable',message:String(error.message).slice(0,200)}));}
   // Admin Operations: what the V2 keepers are doing (state, address, the Solana keeper's SOL for fees, recent jobs).
@@ -590,6 +594,8 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
           if(chatLimit(false))return send(429,{error:'Fee history is busy. Retry shortly.'});
           const network=url.searchParams.get('network')??'local',address=url.searchParams.get('token'),{index,sol}=indexedMarket(network,address);
           // Solana V2: the creator's lifetime 30% from the pool's own ledger (owed plus paid), in the pair asset.
+          // Raydium LaunchLab: the token's creator fees from the keeper's per-token ledger (earned, counted or paid), in SOL.
+          if(sol&&index.token(address)?.launchlab){if(!launchlabKeeper)return send(200,{status:'unavailable'});const f=launchlabKeeper.creatorFees(address);return send(200,{status:'ready',indexedBlock:'latest',assets:[{symbol:'SOL',amount:String(Number(BigInt(f.earned)+BigInt(f.pending))/1e9)}]});}
           if(sol){const t=index.token(address);return send(200,t?.v2&&t.creatorFeesLifetime!=null?{status:'ready',indexedBlock:'latest',assets:[{symbol:t.quoteSymbol,amount:t.creatorFeesLifetime}]}:{status:'unavailable'});}
           // EVM V2: the hook's own ledger, owed plus paid to the creator. creatorFeeTotals only reads older curve events,
           // so Portfolio showed "Unavailable" for every V2 token (Malik, 30 Nov 2026).
@@ -697,6 +703,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
           try{const body=feeAnalytics({sources:feeSources(),priceHistory,prices:priceSnapshot(),period,network});if(feeCache.size>40)feeCache.clear();feeCache.set(key,{at:Date.now(),body});return send(200,body);}catch(error){return send(400,{error:error.message});}
         }
         if(url.pathname==='/api/public/tokenized-equity'){const view=tokenizedEquity.describeNetwork(url.searchParams.get('network')??'',url.searchParams.get('provider'));return view?send(200,{...view,live:false,note:'Tokenized stocks are disabled until each capability is verified with the provider. Nothing here is an official partnership.'}):send(404,{error:'No tokenized-stock provider is designated for this network.'});}
+        if(url.pathname.startsWith('/api/public/launchlab/creator-fees/')){if(chatLimit(false))return send(429,{error:'Busy. Retry shortly.'});res.setHeader('Cache-Control','no-store');try{return send(200,launchlabClaims.view(decodeURIComponent(url.pathname.slice('/api/public/launchlab/creator-fees/'.length))));}catch(error){return send(error.status??500,{error:error.status?error.message:'Creator fees are unavailable.'});}}
         if(url.pathname==='/api/graduation/status')return send(200,graduationKeeper.status());
         if(url.pathname==='/api/buyback/status')return send(200,buybackKeeper.status());
         if(url.pathname==='/api/public/flywheel')return send(200,flywheelKeeper.summary());
@@ -928,6 +935,11 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
       try { body = JSON.parse(rawBody.toString()); } catch { return send(400, { error: 'Invalid request.' }); }
       if (!body || typeof body !== 'object' || Array.isArray(body)) return send(400, { error: 'Invalid request.' });
       const action = url.pathname.slice('/api/'.length);
+      if(action==='launchlab/creator-claim'){
+        if(req.headers.origin!==(publicUrl??('http://'+req.headers.host)))return send(403,{error:'Unexpected signing origin.'});
+        if(chatLimit(true))return send(429,{error:'Busy. Retry shortly.'});
+        try{return send(200,await launchlabClaims.claim(body));}catch(error){return send(error.status??500,{error:error.status?error.message:'The claim could not be completed.'});}
+      }
       if(action.startsWith('identity/')){
         const origin=publicUrl??('http://'+req.headers.host);
         if(req.headers.origin!==origin)return send(403,{error:'Unexpected signing origin.'});
