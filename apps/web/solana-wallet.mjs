@@ -149,9 +149,13 @@ export class SolanaWallet {
   }
   /** Tokens from the server's public Solana indexer: browsable without a wallet, persistent across restarts. */
   async indexedTokens() {
-    const response = await fetch('/api/public/tokens?network=' + encodeURIComponent(this.net.key));
-    if (!response.ok) throw new Error('Public Solana token discovery is unavailable.');
-    const entries = await response.json();
+    // Raydium LaunchLab tokens are read from chain until the server indexes them (only once the Solana library is
+    // loaded, so visitors on other networks never download it); the server's index wins for any token it has.
+    const launchlab = this.launchlab && web3 ? launchlabTokens(this, web3, { readOnly: true }).catch(() => []) : Promise.resolve([]);
+    const response = await fetch('/api/public/tokens?network=' + encodeURIComponent(this.net.key)).catch(() => null);
+    if (!response?.ok) { const own = await launchlab; if (own.length || this.launchlab && !this.deployment) return own; throw new Error('Public Solana token discovery is unavailable.'); }
+    const listed = await response.json(), known = new Set((Array.isArray(listed) ? listed : []).map(t => t.address));
+    const entries = [...(Array.isArray(listed) ? listed : []), ...(await launchlab).filter(t => !known.has(t.address))];
     // Stock pairs carry their test USD reference (conversion pool × Pyth SOL/USD) when the configs and price are loaded.
     const stockRef = item => item.pair === 'xstock' ? [...(this.configs?.values() ?? [])].find(cfg => cfg.kind === 'xstock' && cfg.symbol === item.quoteSymbol)?.usdReference ?? null : undefined;
     return Promise.all(entries.map(async item => ({ ...item, ...(item.pair === 'xstock' ? { usdReference: stockRef(item) } : {}), metadata: withSavedMetadata(item.metadata, this.deployment ? await readSaved(metadataKey(this.deployment.programId, item.address)) : null) })));

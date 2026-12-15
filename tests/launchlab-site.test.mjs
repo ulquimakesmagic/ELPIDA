@@ -163,3 +163,17 @@ test('a LaunchLab pool becomes a site token: progress, market cap and the Raydiu
   assert.equal(graduated.graduated, true); assert.equal(graduated.progress, 1);
   assert.match(graduated.dexUrl, /raydium\.io\/swap\/\?inputMint=sol&outputMint=/);
 });
+
+test('Explore lists LaunchLab tokens beside the server index (chain read until the indexer covers them)', async () => {
+  const { w } = wallet();
+  const pool = { pubkey: ll.pool(poolState.mintA, WSOL_MINT), account: { data: poolBytes, owner: PROGRAM } };
+  w._connection.getProgramAccounts = async (program, { filters }) => (program.equals(PROGRAM) && filters[1].memcmp.bytes === rec.platformId ? [pool] : []);
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async url => (String(url).startsWith('/api/public/tokens') ? { ok: true, json: async () => [{ address: 'IndexedOne', name: 'Indexed' }] } : { ok: false });
+  try {
+    const listed = await w.indexedTokens();
+    assert.deepEqual(listed.map(t => t.address), ['IndexedOne', poolState.mintA.toBase58()]);
+    globalThis.fetch = async () => ({ ok: false });
+    assert.deepEqual((await w.indexedTokens()).map(t => t.address), [poolState.mintA.toBase58()], 'an index outage still lists LaunchLab tokens');
+  } finally { globalThis.fetch = realFetch; }
+});
