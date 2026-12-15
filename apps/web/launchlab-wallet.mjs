@@ -32,12 +32,31 @@ export const feeBpsOf = rates => Number((rates.protocolFeeRate + rates.platformF
 
 /** Pyth SOL/USD read straight from its on-chain price account, checked for feed, age and confidence. */
 export async function launchlabPrice(w, web3) {
+  const onChain = await pythPrice(w, web3).catch(() => ({ status: 'unavailable', source: 'Pyth SOL/USD (on-chain)' }));
+  if (onChain.status === 'fresh') return onChain;
+  // LaunchLab checks no price on chain: the price only sizes the curve and the launch fee. When Pyth's on-chain SOL/USD
+  // account goes stale (devnet's stopped updating on 15 December 2026), the server's fresh reference price is used.
+  const ref = await serverPrice(w);
+  return ref ?? onChain;
+}
+
+async function pythPrice(w, web3) {
   const info = await w.connection.getAccountInfo(new web3.PublicKey(SOL_USD_PRICE_ACCOUNT));
   const o = info?.owner.toBase58() === PYTH_RECEIVER ? parsePriceUpdate(info.data) : null;
   if (!o || o.feedId !== SOL_USD_FEED_ID) return { status: 'unavailable', source: 'Pyth SOL/USD (on-chain)' };
   const usd = Number(o.price) * 10 ** o.exponent, age = nowSeconds() - o.publishTime;
   const fresh = age <= PRICE_MAX_AGE && Number(o.conf) * 10_000 <= Number(o.price) * PRICE_MAX_CONF_BPS;
   return { symbol: 'SOL', usd, updatedAt: o.publishTime, source: 'Pyth SOL/USD (verified on-chain)', maxAge: PRICE_MAX_AGE, status: fresh ? 'fresh' : 'stale' };
+}
+
+/** The server's SOL/USD reference price for this network (/api/prices), when fresh; otherwise null. */
+async function serverPrice(w) {
+  if (typeof fetch !== 'function' || !w.net?.key) return null;
+  const all = await fetch('/api/prices', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null);
+  const p = all?.[w.net.key];
+  const usd = Number(p?.usd), updatedAt = Number(p?.updatedAt), maxAge = Number(p?.maxAge ?? 180);
+  if (p?.status !== 'fresh' || !(usd > 0) || !(nowSeconds() - updatedAt <= maxAge)) return null;
+  return { symbol: 'SOL', usd, updatedAt, source: `${p.source ?? 'Reference'} SOL/USD via Elpida (Pyth on-chain is stale)`, maxAge, status: 'fresh', fallback: true };
 }
 
 /** Quote per whole token, from a pool's reserves (SOL pools: 9 quote decimals, 6 token decimals). */
@@ -205,7 +224,7 @@ export async function launchlabLaunch(w, web3, body, { publishMetadata }) {
   const name = String(body.name ?? '').trim(), symbol = String(body.symbol ?? '').trim();
   if (!name || new TextEncoder().encode(name).length > 32 || !/^[A-Za-z0-9]{1,10}$/.test(symbol)) throw new Error('Use a name up to 32 characters and a symbol of 1–10 letters or numbers.');
   const price = await launchlabPrice(w, web3);
-  if (price.status !== 'fresh') throw new Error('The on-chain SOL/USD price is stale or uncertain right now. Wait a moment and try again. Nothing was submitted.');
+  if (price.status !== 'fresh') throw new Error('No fresh SOL/USD price right now (on-chain or from Elpida). Wait a moment and try again. Nothing was submitted.');
   const tier = launchlabTiers(s, price.usd).find(t => t.id === (body.tier ?? 'lowcap'));
   if (!tier) throw new Error('Choose a starting market cap.');
   if (tier.problems.length) throw new Error(`The ${tier.label} launchpad does not fit Raydium's limits at today's SOL price (${tier.problems.join('; ')}). Nothing was submitted.`);

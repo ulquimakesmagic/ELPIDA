@@ -11,7 +11,7 @@ import { createLaunchLab, quoteBuy, quoteSell, initialReserves, elpidaCurve, dec
 
 globalThis.solanaWeb3 = web3;
 const { SolanaWallet } = await import('../apps/web/solana-wallet.mjs');
-const { launchlabTiers, launchlabPairOptions, tokenFromPool, launchlabSetup, launchFeeLamports } = await import('../apps/web/launchlab-wallet.mjs');
+const { launchlabTiers, launchlabPairOptions, tokenFromPool, launchlabSetup, launchFeeLamports, launchlabPrice } = await import('../apps/web/launchlab-wallet.mjs');
 const { launchlabConfig, solanaConfig } = await import('../apps/api/server.mjs');
 
 const vectors = JSON.parse(readFileSync(new URL('./fixtures/launchlab-sdk-vectors.json', import.meta.url)));
@@ -159,11 +159,26 @@ test('the $10 launch fee: priced from Pyth, rounded up, never below the floor; s
 test('a launch is refused before anything is published when the SOL price is stale or the name is invalid', async () => {
   const { w, log } = wallet({ price: { age: 600 } });
   w.publishLaunchMetadata = async () => { log.published.push(1); return { uri: 'ipfs://x', storage: 'public-ipfs' }; };
-  await assert.rejects(w.transact('launch', { model: 'launchlab', tier: 'lowcap', name: 'Hope', symbol: 'HOPE', firstBuy: '0' }), /stale/);
+  await assert.rejects(w.transact('launch', { model: 'launchlab', tier: 'lowcap', name: 'Hope', symbol: 'HOPE', firstBuy: '0' }), /No fresh SOL\/USD price/);
   const fresh = wallet();
   fresh.w.publishLaunchMetadata = w.publishLaunchMetadata;
   await assert.rejects(fresh.w.transact('launch', { model: 'launchlab', tier: 'lowcap', name: 'Hope', symbol: 'HO PE', firstBuy: '0' }), /symbol/);
   assert.equal(log.published.length, 0);
+});
+
+test('a stale on-chain Pyth price falls back to the server\'s fresh reference price, never to a stale one', async () => {
+  const { w } = wallet({ price: { age: 600 } });
+  const real = globalThis.fetch, now = Math.floor(Date.now() / 1000);
+  try {
+    globalThis.fetch = async url => ({ ok: true, json: async () => (url === '/api/prices' ? { 'solana-devnet': { usd: 56.18, status: 'fresh', updatedAt: now - 10, maxAge: 180, source: 'CoinGecko' } } : null) });
+    const p = await launchlabPrice(w, web3);
+    assert.equal(p.status, 'fresh'); assert.equal(p.usd, 56.18); assert.equal(p.fallback, true); assert.match(p.source, /CoinGecko.*Pyth on-chain is stale/);
+    globalThis.fetch = async () => ({ ok: true, json: async () => ({ 'solana-devnet': { usd: 56.18, status: 'fresh', updatedAt: now - 600, maxAge: 180 } }) });
+    assert.equal((await launchlabPrice(w, web3)).status, 'stale', 'an old server price is not used');
+    const fresh = wallet();
+    globalThis.fetch = async () => { throw new Error('not asked'); };
+    assert.match((await launchlabPrice(fresh.w, web3)).source, /verified on-chain/, 'a fresh Pyth price is used first');
+  } finally { globalThis.fetch = real; }
 });
 
 test('the launch form\'s SOL pair estimates the first buy the way the curve fills it', async () => {
