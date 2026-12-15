@@ -9,6 +9,8 @@
 //       --cp-config <CPMM AmmConfig address> [--name Elpida --web https://elpida.fun --img <logo url>] [--yes]
 //       Dry run without --yes. With --yes the admin key signs createPlatformConfig, the account is read back and
 //       deployments/solana-<cluster>-launchlab.json is written (commit it in a PR).
+//   node scripts/launchlab-platform.mjs set-fees --cluster devnet --keypair <admin keypair file> --fee-bps 100 --creator-fee-bps 0 [--yes]
+//       Changes the platform and creator fee (every other setting is kept); dry run without --yes; updates the record.
 //   node scripts/launchlab-platform.mjs status --cluster devnet --admin <address>
 //
 // Options: --rpc <url> (or SOLANA_RPC_URL). The admin wallet owns the platform (one platform per wallet); the claim
@@ -147,6 +149,30 @@ async function status() {
   }
 }
 
-const commands = { configs, create, status };
-if (!commands[command]) { console.error('usage: node scripts/launchlab-platform.mjs configs|create|status --cluster devnet|mainnet …'); process.exit(1); }
+async function setFees() {
+  if (!args.keypair) throw new Error('--keypair <admin keypair file> is required');
+  for (const name of ['fee-bps', 'creator-fee-bps']) if (args[name] === undefined) throw new Error(`--${name} is required`);
+  const admin = web3.Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(args.keypair, 'utf8'))));
+  const platformId = ll.platform(admin.publicKey), info = await connection.getAccountInfo(platformId);
+  if (!info) throw new Error(`No platform for ${admin.publicKey.toBase58()} on ${cluster}.`);
+  const current = ll.decodePlatformConfig(info.data);
+  const feeRate = BigInt(Math.round(Number(args['fee-bps']) * 100)), creatorFeeRate = BigInt(Math.round(Number(args['creator-fee-bps']) * 100));
+  console.log(`Change the fees of platform ${platformId.toBase58()} on ${cluster}:
+  platform fee  ${pct(current.feeRate)} -> ${pct(feeRate)}
+  creator fee   ${pct(current.creatorFeeRate)} -> ${pct(creatorFeeRate)}
+  everything else stays as it is (wallets, LP split, CPMM config, branding).`);
+  if (!args.yes) { console.log('\nDry run. Add --yes to sign and send.'); return; }
+  const signature = await web3.sendAndConfirmTransaction(connection, new web3.Transaction().add(ll.updatePlatformAll({ admin: admin.publicKey, current, feeRate, creatorFeeRate })), [admin], { commitment: 'confirmed' });
+  const after = ll.decodePlatformConfig((await connection.getAccountInfo(platformId)).data);
+  if (after.feeRate !== feeRate || after.creatorFeeRate !== creatorFeeRate) throw new Error('The platform did not take the new fees; check the transaction.');
+  if (existsSync(recordPath)) {
+    const record = JSON.parse(readFileSync(recordPath, 'utf8'));
+    Object.assign(record, { feeRate: String(after.feeRate), creatorFeeRate: String(after.creatorFeeRate), feesChangedAt: new Date().toISOString(), feesTx: signature });
+    writeFileSync(recordPath, `${JSON.stringify(record, null, 2)}\n`);
+  }
+  console.log(`\nDone: ${signature}\nUpdated ${recordPath}. Commit it on a branch and open a PR.`);
+}
+
+const commands = { configs, create, status, 'set-fees': setFees };
+if (!commands[command]) { console.error('usage: node scripts/launchlab-platform.mjs configs|create|set-fees|status --cluster devnet|mainnet …'); process.exit(1); }
 await commands[command]();

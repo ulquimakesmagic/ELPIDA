@@ -62,7 +62,11 @@ for (const [cluster, programId] of [['mainnet', sdk.LAUNCHPAD_PROGRAM], ['devnet
     platformVault, claimWalletB, WSOL, TOKEN);
   const creatorB = sdk.getATAAddress(creator, WSOL, TOKEN).publicKey;
   const claimCreator = sdk.claimCreatorFee(programId, creator, sdk.getPdaCreatorFeeVaultAuth(programId).publicKey, creatorVault, creatorB, WSOL, TOKEN);
-  out.clusters[cluster] = { pdas, instructions: { initializeV2: ixJson(init), buyExactIn: ixJson(buy), sellExactIn: ixJson(sell), createPlatformConfig: ixJson(platform),
+  const update = sdk.updatePlatformConfig(programId, admin, platformId, { type: 'updateAll', value: {
+    platformClaimFeeWallet: claimWallet, platformLockNftWallet: nftWallet, platformVestingWallet: claimWallet, cpConfigId: cpConfig,
+    migrateCpLockNftScale: { platformScale: new BN(100000), creatorScale: new BN(0), burnScale: new BN(900000) }, feeRate: new BN(7000),
+    name: 'Elpida', web: 'https://elpida.fun', img: 'https://elpida.fun/logo.png', transferFeeExtensionAuth: admin, creatorFeeRate: new BN(3000), platformVestingScale: new BN(0) } });
+  out.clusters[cluster] = { pdas, instructions: { updatePlatformAll: ixJson(update), initializeV2: ixJson(init), buyExactIn: ixJson(buy), sellExactIn: ixJson(sell), createPlatformConfig: ixJson(platform),
     claimPlatformFeeFromVault: ixJson(claimPlatform), claimCreatorFee: ixJson(claimCreator) } };
 }
 

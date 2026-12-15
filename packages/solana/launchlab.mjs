@@ -60,6 +60,7 @@ export const IX = Object.freeze({
   buyExactIn: [250, 234, 13, 123, 213, 156, 19, 236],
   sellExactIn: [149, 39, 222, 155, 211, 124, 152, 26],
   createPlatformConfig: [176, 90, 196, 175, 253, 113, 220, 20],
+  updatePlatformConfig: [195, 60, 76, 129, 146, 45, 67, 143],
   claimPlatformFeeFromVault: [117, 241, 198, 168, 248, 218, 80, 29],
   claimCreatorFee: [26, 97, 138, 203, 132, 171, 141, 252],
 });
@@ -395,6 +396,22 @@ export function createLaunchLab(web3, { cluster = 'devnet', programId: programId
       const bytes = concat(Uint8Array.from(IX.createPlatformConfig), u64(platformScale), u64(creatorScale), u64(burnScale), u64(feeRate),
         str(name), str(web), str(img), u64(creatorFeeRate), u64(platformVestingScale));
       return { instruction: ix(keys, bytes), platformId };
+    },
+
+    /**
+     * Rewrite every platform setting at once (`updateAll`, signed by the admin), keeping what is not given. `current` is
+     * the decoded platform (decodePlatformConfig with PublicKey keys). Used to set the fee rates (15 December 2026: 1%
+     * platform, 0% creator; the keeper splits the 1% 50/30/20 between traders, each token's creator and Elpida).
+     */
+    updatePlatformAll({ admin, current, feeRate = current.feeRate, creatorFeeRate = current.creatorFeeRate }) {
+      if (BigInt(feeRate) > PLATFORM_LIMITS.maxFeeRate) throw new RangeError('platform fee above 5%');
+      if (BigInt(creatorFeeRate) > PLATFORM_LIMITS.maxCreatorFeeRate) throw new RangeError('creator fee above 1%');
+      const c = current;
+      const keys = [meta(admin, false, true), meta(platform(admin), true), meta(c.cpConfigId)];
+      const bytes = concat(Uint8Array.from(IX.updatePlatformConfig), u8(8), key(c.platformClaimFeeWallet).toBytes(), key(c.platformLockNftWallet).toBytes(),
+        u64(c.platformScale), u64(c.creatorScale), u64(c.burnScale), u64(feeRate), str(c.name), str(c.web), str(c.img),
+        key(c.transferFeeExtensionAuth).toBytes(), u64(creatorFeeRate), u64(c.platformVestingScale), key(c.platformVestingWallet).toBytes());
+      return ix(keys, bytes);
     },
 
     /** Sweep Elpida's platform fees for one quote mint into `recipientTokenAccount` (signed by the claim wallet). */
