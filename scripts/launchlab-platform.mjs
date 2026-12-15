@@ -9,7 +9,7 @@
 //       --cp-config <CPMM AmmConfig address> [--name Elpida --web https://elpida.fun --img <logo url>] [--yes]
 //       Dry run without --yes. With --yes the admin key signs createPlatformConfig, the account is read back and
 //       deployments/solana-<cluster>-launchlab.json is written (commit it in a PR).
-//   node scripts/launchlab-platform.mjs set-fees --cluster devnet --keypair <admin keypair file> --fee-bps 70 --creator-fee-bps 30 [--yes]
+//   node scripts/launchlab-platform.mjs set-fees --cluster devnet --keypair <admin keypair file> --fee-bps 100 --creator-fee-bps 0 [--yes]
 //       Changes the platform and creator fee (every other setting is kept); dry run without --yes; updates the record.
 //   node scripts/launchlab-platform.mjs status --cluster devnet --admin <address>
 //
