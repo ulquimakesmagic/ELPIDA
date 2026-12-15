@@ -56,7 +56,19 @@ On mainnet the three roles are separate wallets:
 - **Launches and trades:** every launch and trade on the platform lists the platform account. One cursor over `getSignaturesForAddress(platform)` finds them all, and amounts come from the pool and fee vault balance changes.
 - **Logos and details:** each token's Metaplex URI goes into `token_meta`, so the server keeps the staged logo and details (`retainPublished`) past their 7-day staging window.
 
+## Keeper
+
+`apps/api/launchlab-keeper.mjs` runs when the server has `ELPIDA_LAUNCHLAB_KEEPER_KEY` (the platform's fee-claim wallet, as a keypair JSON) and `ELPIDA_LAUNCHLAB_TREASURY`. Every hour it:
+
+1. Claims the platform fee vault once it holds at least 0.01 SOL, and unwraps the claim to SOL.
+2. Sends 2/7 of each claim to the treasury.
+3. Keeps 5/7 for the trader airdrop.
+
+After each calendar month (UTC) it pays that month's trader airdrop with the EVM rules (`airdropRound`): traders must qualify, small traders come first, each trader is capped, creators are excluded, and dust carries over to the next month. Payouts go out as pushed SOL transfers in batches fixed when the round is planned.
+
+Every transaction is signed and its signature journaled before it is sent. After a timeout or a restart, the keeper asks the chain whether the transaction landed, so nobody is paid twice. The keeper keeps 0.05 SOL for gas and never pays that out.
+
 ## Not built yet
 
-- The keeper's platform-fee claims and the split.
 - In-app trading of graduated tokens on the CPMM pool. The token page links to Raydium for now.
+- Claiming the Fee Key NFTs' LP fees after graduation.
