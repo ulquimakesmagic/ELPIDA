@@ -287,7 +287,8 @@ export function launchlabConfig(cluster) {
     if (r.cluster !== cluster || !keys.every(k => base58.test(k ?? ''))) return null;
     const rate = v => (/^\d{1,7}$/.test(String(v)) ? String(v) : '0');
     return { programId: r.launchlabProgram, platformId: r.platformId, cpConfigId: r.cpConfigId, claimFeeWallet: r.claimFeeWallet,
-      globalConfigs: { SOL: r.globalConfigs.SOL }, feeRate: rate(r.feeRate), creatorFeeRate: rate(r.creatorFeeRate), platformScale: rate(r.platformScale) };
+      globalConfigs: { SOL: r.globalConfigs.SOL }, feeRate: rate(r.feeRate), creatorFeeRate: rate(r.creatorFeeRate), platformScale: rate(r.platformScale),
+      feesChangedAt: Number.isFinite(Date.parse(r.feesChangedAt)) ? new Date(r.feesChangedAt).toISOString() : null };
   } catch { return null; }
 }
 
@@ -431,7 +432,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   if(port!==0&&solanaRpc&&solanaNet.deployment?.v2?.config)try{solanaRewards=new SolanaV2Rewards({connection:solanaConnection(),net:solanaNet,path:dataFile('v2-rewards-solana.sqlite'),manifest:(k,r)=>solanaV2Keeper.manifest?.(k,r)??null,log:e=>console.log(JSON.stringify(e))}).start();solanaFollowers.add(solanaRewards);}catch(error){console.error(JSON.stringify({event:'solana_v2_rewards_unavailable',message:String(error.message).slice(0,200)}));}
   // ELPIDA V2 keeper on Solana (step 4b): fee payouts, harvests, SOL sweeps, flywheel. Off until ELPIDA_V2_KEEPER_SOLANA_KEY is
   // set and the deployment recorded `v2`.
-  // Raydium LaunchLab keeper (15 December 2026): claims Elpida's platform fees, pays the treasury its 20% and the monthly trader airdrop its 50%.
+  // Raydium LaunchLab keeper (15 December 2026): claims Elpida's platform fees and splits them 50% monthly trader airdrop, 30% to each token's creator, 20% treasury.
   let launchlabKeeper=null,launchlabTimer=null;
   if(port!==0&&solanaIndex?.launchlab)try{launchlabKeeper=configuredLaunchLabKeeper({env:process.env,web3:solanaWeb3,connection:solanaIndex.connection,solanaNet,index:solanaIndex,path:dataFile(`launchlab-keeper-${solanaNet.cluster}.sqlite`),log:e=>console.log(JSON.stringify(e)),
     priceUsd:()=>{const p=priceSnapshot()[solanaNet.key];return p?.status==='fresh'&&p.usd>0?p.usd:null;}});
