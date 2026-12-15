@@ -50,7 +50,7 @@ test('the creator claims this token\'s fees and sees what was sent, with a trans
   assert.deepEqual(Object.keys(post[1]).sort(), ['mint', 'network', 'signature', 'signedAt', 'wallet']);
   assert.equal(post[1].mint, MINT);
   assert.match(card.textContent, /Sent\s+0\.079968 SOL/);
-  assert.ok(card.find(n => n.tag === 'a' && n.href === 'https://explorer/tx/PAYOUT'), 'links the payout');
+  assert.ok(card.find(n => n.tag === 'a' && (n.href ?? n.attrs.href) === 'https://explorer/tx/PAYOUT'), 'links the payout');
   assert.equal(card.find(n => n.tag === 'button'), null, 'nothing left to claim: no button');
   assert.match(card.textContent, /Nothing to claim yet/);
   assert.doesNotMatch(card.textContent, /null/);
