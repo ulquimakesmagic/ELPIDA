@@ -166,7 +166,13 @@ export function renderLaunch(ctx) {
   const v2Chosen = () => v2Offered();
   // The starting market cap a creator picks (7 December 2026): the $3K launchpad or V2.3's $20K, each with its own
   // graduation, launch fee and virtual token. A network without the $3K launchpad offers V2.3 alone and shows no toggle.
-  const tiers = () => (solanaLL() ? (ctx.wallet.llTiers ?? []) : solana() || !v2Offered() ? [] : v2LaunchTiers(net()));
+  // LaunchLab tiers are priced at the live SOL price, so they load once the wallet is on Solana; the form redraws then.
+  let llTiersLoading = null;
+  const llTiers = () => {
+    if (!ctx.wallet.llTiers && !llTiersLoading && typeof ctx.wallet.launchlabTiers === 'function') llTiersLoading = ctx.wallet.launchlabTiers().then(() => draw(), () => {}).finally(() => { llTiersLoading = null; });
+    return ctx.wallet.llTiers ?? [];
+  };
+  const tiers = () => (solanaLL() ? llTiers() : solana() || !v2Offered() ? [] : v2LaunchTiers(net()));
   const tier = () => (solanaLL() ? tiers().find(t => t.id === draft.tier) ?? tiers()[0] ?? null : solana() || !v2Offered() ? null : v2TierOf(net(), draft.tier));
   const tierId = () => tier()?.id ?? 'standard';
   const launchDeployment = () => (solana() ? null : tier()?.deployment ?? v2Deployment(net()));
@@ -196,7 +202,7 @@ export function renderLaunch(ctx) {
   const sameAsset = (a, b) => (solana() ? String(a ?? '') === String(b ?? '') : String(a ?? '').toLowerCase() === String(b ?? '').toLowerCase());
   const publicRewardAssets = () => solana() ? solanaRewardAssets() : [{ address: '0x0000000000000000000000000000000000000000', symbol: nativeSymbol(), name: net()?.nativeCurrency?.name ?? nativeSymbol(), kind: 'native' }, ...(ctx.wallet?.approvedQuotes ?? []).filter(a => a.kind !== 'xstock' || !stockPairsBlocked(net()?.chainId)).map(a => ({ address: a.address, symbol: a.symbol, name: a.name, kind: a.kind, stock: a.stock }))]
     .filter(a => a.address.toLowerCase() !== String(draft.pair === 'native' ? '0x0000000000000000000000000000000000000000' : selectedAsset()?.address ?? '').toLowerCase());
-  const v2Missing = () => !!draft.chain && draft.chain !== 'local' && !v2Offered();
+  const v2Missing = () => !!draft.chain && draft.chain !== 'local' && !v2Offered() && !solanaLL();
   const modelsOffered = () => v4Offered() || v2Offered() || solanaLL();
   // Where a native-coin first buy is swapped into the pair asset: V2 trades on its own v4 pool but converts on the
   // network's conversion DEX.

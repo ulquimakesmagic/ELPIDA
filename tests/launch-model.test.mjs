@@ -54,3 +54,9 @@ test('launch flow polish (7 December 2026): optional description, network & mark
   assert.match(flow, /draft\.quoteAsset = group\?\.assets\[0\]\?\.id \?\? ''/);
   assert.match(flow, /const strategy = maxStep >= 2 \? STRATEGIES\[draft\.rewardMode\]\?\.name \?\? 'Creator wallets' : '—';/);
 });
+
+test('Raydium LaunchLab on Solana (15 December 2026): no "V2 missing" block, and the $3K/$20K tiers load with the live SOL price', () => {
+  assert.match(flow, /const v2Missing = \(\) => [^\n]*&& !solanaLL\(\);/);
+  assert.match(flow, /ctx\.wallet\.launchlabTiers\(\)\.then\(\(\) => draw\(\)/, 'the form redraws once the tiers are priced');
+  assert.match(flow, /const tiers = \(\) => \(solanaLL\(\) \? llTiers\(\)/);
+});
