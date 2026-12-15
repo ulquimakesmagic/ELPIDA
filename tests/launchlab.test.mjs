@@ -153,5 +153,5 @@ test('devnet platform record (15 December 2026): PDAs derive from its admin and 
   assert.equal(record.launchlabProgram, LAUNCHLAB_PROGRAM.devnet);
   assert.equal(ll.platform(record.admin).toBase58(), record.platformId);
   assert.equal(ll.globalConfig(WSOL).toBase58(), record.globalConfigs.SOL);
-  assert.deepEqual([record.feeRate, record.creatorFeeRate, record.platformScale, record.burnScale], ['7500', '2500', '100000', '900000']);
+  assert.deepEqual([record.feeRate, record.creatorFeeRate, record.platformScale, record.burnScale], ['10000', '0', '100000', '900000'], '1% platform, 0% creator since set-fees on 15 Dec');
 });
