@@ -443,7 +443,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   let launchlabKeeper=null,launchlabTimer=null;
   if(port!==0&&solanaIndex?.launchlab)try{launchlabKeeper=configuredLaunchLabKeeper({env:process.env,web3:solanaWeb3,connection:solanaIndex.connection,solanaNet,index:solanaIndex,path:dataFile(`launchlab-keeper-${solanaNet.cluster}.sqlite`),log:e=>console.log(JSON.stringify(e)),
     priceUsd:()=>{const p=priceSnapshot()[solanaNet.key];return p?.status==='fresh'&&p.usd>0?p.usd:null;}});
-    if(launchlabKeeper){launchlabTimer=setInterval(()=>launchlabKeeper.tick(),3_600_000);launchlabTimer.unref?.();setTimeout(()=>launchlabKeeper.tick(),60_000).unref?.();console.log(JSON.stringify({event:'launchlab_keeper_started',network:solanaNet.key,claimWallet:launchlabKeeper.payer.publicKey.toBase58()}));}
+    if(launchlabKeeper){solanaFollowers.add(launchlabKeeper);launchlabTimer=setInterval(()=>launchlabKeeper.tick(),3_600_000);launchlabTimer.unref?.();setTimeout(()=>launchlabKeeper.tick(),60_000).unref?.();console.log(JSON.stringify({event:'launchlab_keeper_started',network:solanaNet.key,claimWallet:launchlabKeeper.payer.publicKey.toBase58()}));}
   }catch(error){console.log(JSON.stringify({event:'launchlab_keeper_disabled',network:solanaNet.key,reason:String(error.message).slice(0,160)}));}
   // Creator fee claims per token: the token page reads a token's fees and its creator signs to claim them (launchlab-claims.mjs).
   const launchlabClaims=new LaunchLabClaims({network:solanaNet.key,keeper:()=>launchlabKeeper,token:mint=>{try{return solanaIndex?.token(mint)??null;}catch{return null;}}});

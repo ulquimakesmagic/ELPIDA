@@ -6,9 +6,14 @@
 //       CPMM fee configs a graduated pool can use, and whether Elpida's $3K and $20K curves fit.
 //   node scripts/launchlab-platform.mjs create --cluster devnet --keypair <admin keypair file> \
 //       --claim-wallet <address> --nft-wallet <address> --fee-bps 100 --creator-fee-bps 50 --platform-lp-pct 10 \
-//       --cp-config <CPMM AmmConfig address> [--name Elpida --web https://elpida.fun --img <logo url>] [--yes]
+//       --cp-config <CPMM AmmConfig address> --treasury <address> [--launch-fee-usd 10 --launch-fee-floor-sol 0.02]
+//       [--name Elpida --web https://elpida.fun --img <logo url>] [--yes]
 //       Dry run without --yes. With --yes the admin key signs createPlatformConfig, the account is read back and
-//       deployments/solana-<cluster>-launchlab.json is written (commit it in a PR).
+//       deployments/solana-<cluster>-launchlab.json is written (commit it in a PR). --treasury receives the $10 launch
+//       fee inside every launch transaction and the keeper's 20%; on mainnet it is required (a Squads vault address).
+//   node scripts/launchlab-platform.mjs keygen --out <file>
+//       A new keypair file (for the admin or the keeper) that is never printed; prints only its address. Refuses to
+//       overwrite a file.
 //   node scripts/launchlab-platform.mjs set-fees --cluster devnet --keypair <admin keypair file> --fee-bps 100 --creator-fee-bps 0 [--yes]
 //       Changes the platform and creator fee (every other setting is kept); dry run without --yes; updates the record.
 //   node scripts/launchlab-platform.mjs status --cluster devnet --admin <address>
@@ -31,7 +36,8 @@ const { values: args, positionals: [command] } = parseArgs({ allowPositionals: t
   cluster: { type: 'string', default: 'devnet' }, rpc: { type: 'string' }, keypair: { type: 'string' }, admin: { type: 'string' },
   'claim-wallet': { type: 'string' }, 'nft-wallet': { type: 'string' }, 'fee-bps': { type: 'string' }, 'creator-fee-bps': { type: 'string' },
   'platform-lp-pct': { type: 'string' }, 'cp-config': { type: 'string' }, name: { type: 'string', default: 'Elpida' },
-  web: { type: 'string', default: 'https://elpida.fun' }, img: { type: 'string', default: 'https://elpida.fun/logo.png' },
+  web: { type: 'string', default: 'https://elpida.fun' }, img: { type: 'string', default: 'https://elpida.fun/assets/brand/apple-touch-icon.png' },
+  treasury: { type: 'string' }, 'launch-fee-usd': { type: 'string', default: '10' }, 'launch-fee-floor-sol': { type: 'string', default: '0.02' }, out: { type: 'string' },
   'sol-usd': { type: 'string' }, yes: { type: 'boolean', default: false },
 } });
 const cluster = args.cluster === 'mainnet-beta' ? 'mainnet' : args.cluster;
@@ -94,15 +100,19 @@ function plan() {
   const feeRate = BigInt(Math.round(Number(args['fee-bps']) * 100));
   const creatorFeeRate = BigInt(Math.round(Number(args['creator-fee-bps']) * 100));
   const platformScale = BigInt(Math.round(Number(args['platform-lp-pct']) * 10_000));
+  if (cluster === 'mainnet' && !args.treasury) throw new Error('--treasury <address> is required on mainnet (the Squads vault that receives launch fees and the 20%)');
+  const launchFee = args.treasury ? { usd: Number(args['launch-fee-usd']), treasury: key(args.treasury).toBase58(), minLamports: String(BigInt(Math.round(Number(args['launch-fee-floor-sol']) * 1e9))) } : null;
+  if (launchFee && !(launchFee.usd > 0 && launchFee.usd <= 1000)) throw new Error('--launch-fee-usd must be between 0 and 1000');
   return { claimFeeWallet: key(args['claim-wallet']), lockNftWallet: key(args['nft-wallet']), cpConfigId: key(args['cp-config']),
-    feeRate, creatorFeeRate, platformScale, burnScale: FEE_DENOM - platformScale, name: args.name, web: args.web, img: args.img };
+    feeRate, creatorFeeRate, platformScale, burnScale: FEE_DENOM - platformScale, name: args.name, web: args.web, img: args.img, launchFee };
 }
 
 async function create() {
   if (!args.keypair) throw new Error('--keypair <admin keypair file> is required');
   const p = plan();
   const admin = web3.Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(args.keypair, 'utf8'))));
-  const { instruction, platformId } = ll.createPlatformConfig({ admin: admin.publicKey, ...p });
+  const { launchFee, ...config } = p;
+  const { instruction, platformId } = ll.createPlatformConfig({ admin: admin.publicKey, ...config });
   const cp = await connection.getAccountInfo(p.cpConfigId);
   if (!cp || !cp.owner.equals(new web3.PublicKey(CPMM_PROGRAM[cluster]))) throw new Error(`${p.cpConfigId.toBase58()} is not a CPMM fee config on ${cluster}`);
   if (await connection.getAccountInfo(platformId)) throw new Error(`This admin already has a platform: ${platformId.toBase58()} (run status)`);
@@ -115,7 +125,11 @@ async function create() {
   platform fee   ${pct(p.feeRate)} of every curve trade; creator fee ${pct(p.creatorFeeRate)}
   at graduation  ${pct(p.platformScale)} of the pool's LP locked for Elpida's Fee Key, ${pct(p.burnScale)} burned
   CPMM config    ${p.cpConfigId.toBase58()}
-  branding       ${p.name} · ${p.web} · ${p.img}`);
+  branding       ${p.name} · ${p.web} · ${p.img}
+  launch fee     ${launchFee ? `$${launchFee.usd} in SOL to ${launchFee.treasury}, listed only if at least ${sol(launchFee.minLamports)} SOL was paid` : 'none (no --treasury)'}`);
+  // The keeper splits Elpida's 1% itself and refuses any other rates (apps/api/launchlab-keeper.mjs).
+  if (p.feeRate !== 10_000n || p.creatorFeeRate !== 0n) console.log('\nNote: the fee keeper only runs with --fee-bps 100 --creator-fee-bps 0 (1% platform, 0% creator).');
+  if (p.claimFeeWallet.equals(admin.publicKey)) console.log('\nNote: the claim wallet is the admin. On mainnet the claim wallet should be the keeper, a separate key.');
   if (!args.yes) { console.log('\nDry run. Add --yes to sign and send.'); return; }
   const tx = new web3.Transaction().add(instruction);
   const signature = await web3.sendAndConfirmTransaction(connection, tx, [admin], { commitment: 'confirmed' });
@@ -127,8 +141,17 @@ async function create() {
     cpConfigId: onChain.cpConfigId.toBase58(), name: onChain.name, web: onChain.web, img: onChain.img,
     globalConfigs: Object.fromEntries((await globalConfigs()).filter(g => g.index === 0).map(g => [g.label, g.id.toBase58()])),
     createdAt: new Date().toISOString(), createTx: signature };
+  if (launchFee) record.launchFee = { ...launchFee, since: record.createdAt };
   writeFileSync(recordPath, `${JSON.stringify(record, null, 2)}\n`);
   console.log(`\nCreated: ${signature}\nWrote ${recordPath}. Commit it on a branch and open a PR.`);
+}
+
+function keygen() {
+  if (!args.out) throw new Error('--out <file> is required');
+  if (existsSync(args.out)) throw new Error(`${args.out} exists; choose another file (it is never overwritten)`);
+  const k = web3.Keypair.generate();
+  writeFileSync(args.out, JSON.stringify([...k.secretKey]), { mode: 0o600, flag: 'wx' });
+  console.log(`New keypair: ${k.publicKey.toBase58()}\nSaved to ${args.out}. Keep it private: never paste it anywhere or commit it.`);
 }
 
 async function status() {
@@ -173,6 +196,6 @@ async function setFees() {
   console.log(`\nDone: ${signature}\nUpdated ${recordPath}. Commit it on a branch and open a PR.`);
 }
 
-const commands = { configs, create, status, 'set-fees': setFees };
-if (!commands[command]) { console.error('usage: node scripts/launchlab-platform.mjs configs|create|set-fees|status --cluster devnet|mainnet …'); process.exit(1); }
+const commands = { configs, create, status, 'set-fees': setFees, keygen };
+if (!commands[command]) { console.error('usage: node scripts/launchlab-platform.mjs configs|create|set-fees|status|keygen --cluster devnet|mainnet …'); process.exit(1); }
 await commands[command]();
