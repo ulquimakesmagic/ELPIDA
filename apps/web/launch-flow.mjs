@@ -381,7 +381,7 @@ export function renderLaunch(ctx) {
         if (ctx.wallet.beta?.enabled && !ctx.wallet.beta.allowed) connection.append(callout('warn', 'lock', 'Launching is invite-only during the mainnet beta, and this wallet is not on the list yet. You can still browse and trade; ask the Elpida team to add this wallet to launch.'));
         else if (n.mainnet) connection.append(callout('', 'info', `This launch is on ${n.name} mainnet and uses real funds.`));
         // Launchpad setup is operator work (operator panel, Launchpads); a visitor only learns the network is not ready.
-        if (!ctx.wallet.deployment && !(n.kind !== 'solana' && v2Offered())) connection.append(callout('warn', 'triangle-alert', `${n.name} is not set up for launches yet. Choose another network, or try again later.`));
+        if (!ctx.wallet.deployment && !ctx.wallet.launchlab && !(n.kind !== 'solana' && v2Offered())) connection.append(callout('warn', 'triangle-alert', `${n.name} is not set up for launches yet. Choose another network, or try again later.`));
       }
     }
     // Network cards with each chain's icon. Choosing one switches the app's chain, exactly like the header menu.
@@ -446,7 +446,7 @@ export function renderLaunch(ctx) {
         h('p.small.muted', (solana() ? 'A bonding curve that graduates at ×5 into a Raydium pool whose liquidity is locked for good; the pool\'s fees are shared the same way. You choose' : 'Liquidity locked from the first trade in one Uniswap v4 pool. You choose')+' the trading fee (up to 4%), fixed for good. '+(!solana() && threeWay() ? traderPayoutCopy : 'Every fee is shared: 30% to you, 30% to traders as a monthly airdrop, 10% buys and burns top tokens, 10% to holders, 20% to Elpida. ')+'First buy capped at 3% of supply. '+(solana() ? 'SOL pair. ' : net()?.mainnet ? mainnetPairCopy : 'Native, USDC or test-stock pairs (stocks once the operator approves them for V2). ')+explorerCopy)) : null,
       // The trading fee is set once and 1.25% suits most tokens, so it sits under Advanced, open once changed.
       v2Chosen() ? h('details.advanced-settings', { open: draft.feeBps != null && draft.feeBps !== V2.defaultFeeBps }, h('summary', icon('sliders-horizontal', 'icon-sm'), `Advanced · trading fee ${((draft.feeBps ?? V2.defaultFeeBps) / 100).toFixed(2)}%${(draft.feeBps ?? V2.defaultFeeBps) === V2.defaultFeeBps ? ' (default)' : ''}`), feeSelector()) : null,
-      draft.chain && draft.chain !== 'local' && (solana() ? !solanaPriced() : !ctx.config.oracles?.[draft.chain]?.available)
+      draft.chain && draft.chain !== 'local' && !solanaLL() && (solana() ? !solanaPriced() : !ctx.config.oracles?.[draft.chain]?.available)
         ? callout('warn', 'info', solana() ? 'USD pricing is not active on this Solana cluster yet. It turns on when the team upgrades the program and runs the deploy (solana-upgrade.cmd). Existing tokens can still be browsed and traded.'
           : `Verified launch pricing is pending configuration on this network.${simulationAllowed ? ' Use simulation to test creation.' : ''}`) : null,
       error,

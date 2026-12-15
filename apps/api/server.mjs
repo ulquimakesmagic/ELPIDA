@@ -1018,7 +1018,8 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
       if(action==='metadata/stage'){
         const net=evmNetworks.find(n=>n.key===body.network);
         // Solana launches write the staged IPFS URI into immutable Metaplex metadata (program D11 build).
-        const solana=body.network===solanaNet.key&&Boolean(solanaNet.deployment);
+        // Raydium LaunchLab launches (devnet and mainnet, 15 Dec 2026) do the same through LaunchLab's Metaplex metadata.
+        const solana=body.network===solanaNet.key&&Boolean(solanaNet.deployment||solanaNet.launchlab);
         // Model 10 launchpads and V2 launchpads (the only kind on the mainnet site) take token details at launch.
         if(!solana&&(!net||!(isDexModel(net.shared?.model)||net.v2?.shared?.factory)))return send(400,{error:'On-chain launch metadata staging is unavailable on this network.'});
         const pinned=metadataStore.status().publicEnabled;
