@@ -42,9 +42,12 @@ function launchlabInstructions(tx, programId) {
  * side, account, tokenRaw, quoteRaw, feeRaw, launch }] }. Amounts come from balance changes; a transaction with more
  * than one trade on the same pool is recorded as one trade (its net change), the way the vaults saw it.
  */
-export function launchlabActivity(tx, { programId, platformId, supply = TOKEN_SUPPLY }) {
+export function launchlabActivity(tx, { programId, platformId, supply = TOKEN_SUPPLY, treasury = null }) {
   const { all, list } = launchlabInstructions(tx, programId);
-  const launches = list.filter(ix => ix.kind === 'initializeV2' && ix.accounts[3] === platformId).map(ix => ({ pool: ix.accounts[5], mint: ix.accounts[6], creator: ix.accounts[1] }));
+  // The launch fee: what the treasury gained in SOL in the launch transaction.
+  const t = treasury ? all.indexOf(treasury) : -1;
+  const feeLamports = t >= 0 && tx.meta.postBalances?.[t] != null ? BigInt(tx.meta.postBalances[t]) - BigInt(tx.meta.preBalances[t]) : 0n;
+  const launches = list.filter(ix => ix.kind === 'initializeV2' && ix.accounts[3] === platformId).map(ix => ({ pool: ix.accounts[5], mint: ix.accounts[6], creator: ix.accounts[1], feeLamports: feeLamports > 0n ? feeLamports : 0n }));
   const launched = new Set(launches.map(l => l.pool));
   const balance = (side, address) => { const i = all.indexOf(address); const hit = (side === 'pre' ? tx.meta.preTokenBalances : tx.meta.postTokenBalances)?.find(b => b.accountIndex === i); return hit ? BigInt(hit.uiTokenAmount.amount) : null; };
   const delta = address => (balance('post', address) ?? 0n) - (balance('pre', address) ?? 0n);
@@ -74,7 +77,18 @@ const fmt = (units, decimals) => { const v = BigInt(units), neg = v < 0n, a = ne
 /** Creates the LaunchLab tables on an indexer's database. */
 export function launchlabTables(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS ll_cursor (id INTEGER PRIMARY KEY CHECK(id=1), signature TEXT NOT NULL, slot INTEGER NOT NULL);
-    CREATE TABLE IF NOT EXISTS ll_launches (mint TEXT PRIMARY KEY, pool TEXT NOT NULL, creator TEXT NOT NULL, signature TEXT NOT NULL, timestamp INTEGER NOT NULL);`);
+    CREATE TABLE IF NOT EXISTS ll_launches (mint TEXT PRIMARY KEY, pool TEXT NOT NULL, creator TEXT NOT NULL, signature TEXT NOT NULL, timestamp INTEGER NOT NULL, fee_lamports TEXT NOT NULL DEFAULT '0');`);
+  if (!db.prepare('PRAGMA table_info(ll_launches)').all().some(c => c.name === 'fee_lamports')) db.exec("ALTER TABLE ll_launches ADD COLUMN fee_lamports TEXT NOT NULL DEFAULT '0'");
+}
+
+/**
+ * Whether a launch is listed: launches since the launch fee started must have paid at least its floor to the treasury.
+ * Launches before then, and pools whose launch was never indexed (older than the backfill), stay listed.
+ */
+export function launchListed(launch, fee) {
+  if (!fee || !launch) return true;
+  if (launch.timestamp * 1000 < Date.parse(fee.since)) return true;
+  return BigInt(launch.fee_lamports ?? 0) >= BigInt(fee.minLamports);
 }
 
 /** Refreshes the token rows of every pool on Elpida's platform. */
@@ -99,7 +113,7 @@ export async function syncLaunchlabPools(ix) {
     slice.forEach(({ pool }, j) => { const m = infos[j] ? decodeTokenMetadata(infos[j].data) : null; if (m) ix.llNames.set(pool.mintA.toBase58(), m); });
   }
   const saveMeta = ix.db.prepare('INSERT OR IGNORE INTO token_meta(mint, uri) VALUES(?,?)');
-  const launchOf = ix.db.prepare('SELECT signature, creator, timestamp FROM ll_launches WHERE mint=?');
+  const launchOf = ix.db.prepare('SELECT signature, creator, timestamp, fee_lamports FROM ll_launches WHERE mint=?');
   const devBuy = ix.db.prepare("SELECT data FROM trades WHERE mint=? AND json_extract(data,'$.launch')=1 ORDER BY slot LIMIT 1");
   const upsert = ix.db.prepare('INSERT INTO tokens(mint, created, data) VALUES(?,?,?) ON CONFLICT(mint) DO UPDATE SET created=excluded.created, data=excluded.data');
   ix.db.exec('BEGIN');
@@ -113,7 +127,7 @@ export async function syncLaunchlabPools(ix) {
       upsert.run(mint, created, json({
         address: mint, pool: pubkey.toBase58(), config: pool.configId.toBase58(), name: meta?.name || mint.slice(0, 6), symbol: meta?.symbol || '???',
         creator: pool.creator.toBase58(), reward: pool.creator.toBase58(), created: created * 1000, pair: 'native', quoteSymbol: 'SOL', quoteDecimals: SOL_DECIMALS, decimals: TOKEN_DECIMALS,
-        launchlab: true, dex: 'Raydium', venue: graduated ? 'Raydium' : 'Raydium LaunchLab', model: 'launchlab',
+        launchlab: true, dex: 'Raydium', venue: graduated ? 'Raydium' : 'Raydium LaunchLab', model: 'launchlab', ...(launchListed(launch, rec.launchFee) ? {} : { unlisted: true }),
         reserve: fmt(pool.realB, SOL_DECIMALS), sold: fmt(pool.realA, TOKEN_DECIMALS), circulatingSupply: fmt(pool.supply, TOKEN_DECIMALS), saleCap: fmt(pool.totalSellA, TOKEN_DECIMALS), supply: fmt(pool.supply, TOKEN_DECIMALS),
         spotPrice: price, marketCap: price * Number(pool.supply) / 10 ** TOKEN_DECIMALS, progress: graduated ? 1 : Math.min(1, Number(pool.realB) / Number(pool.totalFundRaisingB)),
         remainingBuy: complete ? '0' : fmt(quoteBuy(pool, 2n ** 63n, ix.llRates).amountB, SOL_DECIMALS), raised: fmt(pool.realB, SOL_DECIMALS), raiseTarget: fmt(pool.totalFundRaisingB, SOL_DECIMALS),
@@ -144,7 +158,7 @@ export async function syncLaunchlabTrades(ix) {
   }
   if (!fresh.length) return 0;
   const insert = ix.db.prepare('INSERT OR IGNORE INTO trades(signature, idx, mint, slot, timestamp, data) VALUES(?,?,?,?,?,?)');
-  const saveLaunch = ix.db.prepare('INSERT OR IGNORE INTO ll_launches(mint, pool, creator, signature, timestamp) VALUES(?,?,?,?,?)');
+  const saveLaunch = ix.db.prepare('INSERT OR IGNORE INTO ll_launches(mint, pool, creator, signature, timestamp, fee_lamports) VALUES(?,?,?,?,?,?)');
   const move = ix.db.prepare('INSERT INTO ll_cursor(id, signature, slot) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET signature=excluded.signature, slot=excluded.slot');
   let added = 0, refreshed = false;
   for (const sig of fresh.reverse()) {
@@ -152,14 +166,14 @@ export async function syncLaunchlabTrades(ix) {
     if (!sig.err) {
       tx = await ix.connection.getTransaction(sig.signature, { commitment: 'confirmed', maxSupportedTransactionVersion: 0 });
       if (!tx?.meta) throw Object.assign(new Error('Transaction details not available yet.'), { code: 'TRANSACTION_PENDING' });
-      if (!tx.meta.err) activity = launchlabActivity(tx, { programId: rec.programId, platformId: rec.platformId });
+      if (!tx.meta.err) activity = launchlabActivity(tx, { programId: rec.programId, platformId: rec.platformId, treasury: rec.launchFee?.treasury ?? null });
     }
     const time = tx?.blockTime ?? sig.blockTime ?? 0;
     // A pool newer than the last snapshot: load the pools once, so its mint is known.
     if (!refreshed && activity.trades.some(t => !ix.llPools?.has(t.pool)) && !activity.launches.length) { refreshed = true; await syncLaunchlabPools(ix); }
     ix.db.exec('BEGIN');
     try {
-      for (const l of activity.launches) { saveLaunch.run(l.mint, l.pool, l.creator, sig.signature, time); ix.llPools ??= new Map(); ix.llPools.set(l.pool, l.mint); }
+      for (const l of activity.launches) { saveLaunch.run(l.mint, l.pool, l.creator, sig.signature, time, String(l.feeLamports ?? 0n)); ix.llPools ??= new Map(); ix.llPools.set(l.pool, l.mint); }
       activity.trades.forEach((t, idx) => {
         const mint = ix.llPools?.get(t.pool);
         if (!mint) return;

@@ -280,6 +280,8 @@ export function solanaConfig() {
  * Elpida's Raydium LaunchLab platform on this cluster (scripts/launchlab-platform.mjs writes the record), addresses and
  * rates only. Solana launches go through it when it is present (Malik, 15 December 2026).
  */
+const launchFeeOf = f => (f && Number.isFinite(Number(f.usd)) && Number(f.usd) > 0 && Number(f.usd) <= 1000 && base58.test(f.treasury ?? '') && /^\d{1,12}$/.test(String(f.minLamports)) && Number.isFinite(Date.parse(f.since))
+  ? { usd: Number(f.usd), treasury: f.treasury, minLamports: String(f.minLamports), since: new Date(f.since).toISOString() } : null);
 export function launchlabConfig(cluster) {
   const file = fileURLToPath(new URL(`../../deployments/solana-${cluster}-launchlab.json`, import.meta.url));
   if (!existsSync(file)) return null;
@@ -290,7 +292,10 @@ export function launchlabConfig(cluster) {
     const rate = v => (/^\d{1,7}$/.test(String(v)) ? String(v) : '0');
     return { programId: r.launchlabProgram, platformId: r.platformId, cpConfigId: r.cpConfigId, claimFeeWallet: r.claimFeeWallet,
       globalConfigs: { SOL: r.globalConfigs.SOL }, feeRate: rate(r.feeRate), creatorFeeRate: rate(r.creatorFeeRate), platformScale: rate(r.platformScale),
-      feesChangedAt: Number.isFinite(Date.parse(r.feesChangedAt)) ? new Date(r.feesChangedAt).toISOString() : null };
+      feesChangedAt: Number.isFinite(Date.parse(r.feesChangedAt)) ? new Date(r.feesChangedAt).toISOString() : null,
+      // Elpida's launch fee (Malik, 15 December 2026): paid to the treasury inside the launch transaction; launches
+      // since `since` that paid less than `minLamports` are not listed.
+      launchFee: launchFeeOf(r.launchFee) };
   } catch { return null; }
 }
 
@@ -703,6 +708,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
           try{const body=feeAnalytics({sources:feeSources(),priceHistory,prices:priceSnapshot(),period,network});if(feeCache.size>40)feeCache.clear();feeCache.set(key,{at:Date.now(),body});return send(200,body);}catch(error){return send(400,{error:error.message});}
         }
         if(url.pathname==='/api/public/tokenized-equity'){const view=tokenizedEquity.describeNetwork(url.searchParams.get('network')??'',url.searchParams.get('provider'));return view?send(200,{...view,live:false,note:'Tokenized stocks are disabled until each capability is verified with the provider. Nothing here is an official partnership.'}):send(404,{error:'No tokenized-stock provider is designated for this network.'});}
+        if(url.pathname==='/api/public/launchlab/unlisted'){res.setHeader('Cache-Control','public, max-age=30');return send(200,solanaIndex?.launchlab&&url.searchParams.get('network')===solanaIndex.network.key?solanaIndex.unlistedLaunches():[]);}
         if(url.pathname.startsWith('/api/public/launchlab/creator-fees/')){if(chatLimit(false))return send(429,{error:'Busy. Retry shortly.'});res.setHeader('Cache-Control','no-store');try{return send(200,launchlabClaims.view(decodeURIComponent(url.pathname.slice('/api/public/launchlab/creator-fees/'.length))));}catch(error){return send(error.status??500,{error:error.status?error.message:'Creator fees are unavailable.'});}}
         if(url.pathname==='/api/graduation/status')return send(200,graduationKeeper.status());
         if(url.pathname==='/api/buyback/status')return send(200,buybackKeeper.status());

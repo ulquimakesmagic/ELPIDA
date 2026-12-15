@@ -481,12 +481,17 @@ export class SolanaIndexer {
   }
 
   tokens() { return this.db.prepare('SELECT data FROM tokens ORDER BY created DESC').all().map(r => JSON.parse(r.data)); }
-  listings() {
+  /** Every token, listed or not (token pages, claims). */
+  allTokens() {
     const meta = new Map(this.db.prepare('SELECT mint, data FROM token_meta WHERE data IS NOT NULL').all().map(r => [r.mint, r.data]));
     return this.tokens().map(t => ({ ...t, ...(meta.has(t.address) ? { metadata: JSON.parse(meta.get(t.address)), metadataStatus: 'published' } : t.metadataURI ? { metadataStatus: 'unavailable' } : {}),
       balance: '0', network: this.network.key, url: `${this.network.explorer}/address/${t.address}${this.network.cluster === 'mainnet' ? '' : `?cluster=${this.network.cluster}`}` }));
   }
-  token(mint) { return this.listings().find(t => t.address === mint) ?? null; }
+  /** Listed tokens: LaunchLab launches that skipped Elpida's launch fee are left out (launchlab-sync.mjs launchListed). */
+  listings() { return this.allTokens().filter(t => !t.unlisted); }
+  token(mint) { return this.allTokens().find(t => t.address === mint) ?? null; }
+  /** LaunchLab mints left out of the listings, for the browser's own chain reads. */
+  unlistedLaunches() { return this.tokens().filter(t => t.unlisted).map(t => t.address); }
   /** Latest trades across every pool of this index, newest first (the "Last sale" strip). */
   walletTrades(wallet) {
     return this.db.prepare("SELECT timestamp,data FROM trades WHERE json_extract(data,'$.account')=? ORDER BY timestamp DESC,slot DESC,idx DESC LIMIT 100")

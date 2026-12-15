@@ -82,7 +82,7 @@ export function renderLaunch(ctx) {
   const solanaPriced = () => !!ctx.wallet?.deployment?.usdPricing;
   // An EVM V2 launch needs only its V2 launchpad (v4-launchpad.mjs v2Deployment): launchV2 reads the fee from the factory
   // and checks the balance itself. Mainnet has no curve launchpad, so the curve checks below would always block it.
-  // Raydium LaunchLab on Solana (Malik, 15 December 2026): Elpida's platform, the $3K or $20K curve, SOL pair, no launch fee.
+  // Raydium LaunchLab on Solana (Malik, 15 December 2026): Elpida's platform, the $3K or $20K curve, SOL pair, a $10 launch fee in SOL.
   const solanaLL = () => solana() && !!ctx.wallet?.launchlab;
   const ready = () => solanaLL() ? connected() && freshPrice(ctx.wallet.price) && !!ctx.wallet.llTiers?.some(t => t.curve && !t.problems?.length) : solana() ? connected() && !!ctx.wallet.deployment && solanaPriced() && freshPrice(ctx.wallet.price) : draft.chain !== 'local' && v2Chosen() ? connected() : (draft.chain==='local'||!!ctx.config.oracles?.[draft.chain]?.available) && connected() && (draft.chain === 'local' || (!!ctx.wallet.deployment&&freshPrice(ctx.wallet.price)));
   const nativeSymbol = () => draft.chain === 'local' ? 'ETH' : net()?.nativeCurrency.symbol ?? 'ETH';
@@ -114,8 +114,8 @@ export function renderLaunch(ctx) {
   const selectedAsset = () => { const group = pairOptions()?.[draft.pair]; return group?.assets.find(a => a.id === draft.quoteAsset) ?? group?.assets[0] ?? null; };
   const pairSymbol = () => selectedAsset()?.symbol ?? (draft.pair === 'native' ? nativeSymbol() : PAIR_INFO[draft.pair]?.title ?? nativeSymbol());
   // Native payment uses the execution-time oracle; USDC payment is independent of the pool asset.
-  const feeAmount = () => draft.feeCurrency==='usdc'?tierFeeUsd():selectedAsset()?.feeAmount!=null?Number(selectedAsset().feeAmount):freshPrice(launchPrice())?tierFeeUsd()/launchPrice().usd:null;
-  const feeSymbol = () => draft.feeCurrency==='usdc'?'USDC':selectedAsset()?.feeSymbol ?? nativeSymbol();
+  const feeAmount = () => draft.feeCurrency==='usdc'&&!solanaLL()?tierFeeUsd():selectedAsset()?.feeAmount!=null?Number(selectedAsset().feeAmount):freshPrice(launchPrice())?tierFeeUsd()/launchPrice().usd:null;
+  const feeSymbol = () => draft.feeCurrency==='usdc'&&!solanaLL()?'USDC':selectedAsset()?.feeSymbol ?? nativeSymbol();
   const launchPrice = () => draft.chain==='local'?ctx.config.local.price:connected()?ctx.wallet.price??ctx.config.prices?.[draft.chain]:ctx.config.prices?.[draft.chain];
   const priceNote = () => {const p=launchPrice();return freshPrice(p)?`1 ${nativeSymbol()} ≈ USD ${number(p.usd,2)} · ${p.source} · Updated ${new Date(p.updatedAt*1000).toLocaleTimeString()}`:'Price feed unavailable or stale. Refresh before launching.';};
   const usdcAvailable = () => draft.chain==='local'||(connected()&&!!ctx.wallet.feeUsdc&&!/^0x0{40}$/.test(ctx.wallet.feeUsdc));
@@ -599,7 +599,7 @@ export function renderLaunch(ctx) {
     const payment=h('select.select',{on:{change:e=>{draft.feeCurrency=e.target.value;save();drawEstimate();}}},h('option',{value:'native',selected:draft.feeCurrency!=='usdc'},nativeSymbol()+` · $${tierFeeUsd()} equivalent`),h('option',{value:'usdc',disabled:!usdcAvailable(),selected:draft.feeCurrency==='usdc'},`USDC · ${tierFeeUsd()} USDC`+(usdcAvailable()?'':' (unavailable on this network)')));
     if(draft.feeCurrency==='usdc'&&!usdcAvailable()){draft.feeCurrency='native';payment.value='native';drawEstimate();}
     return { body: [
-      tierFeeUsd() === 0 ? null : field({label:'Pay launch fee with',control:payment,hint:'Independent of the trading pair. USDC payment does not change your token’s pool.'}),
+      solanaLL() && tierFeeUsd() > 0 ? field({label:'Launch fee',control:h('p.small',`$${tierFeeUsd()} in SOL, sent to Elpida's treasury in the launch transaction.`),hint:'It keeps spam launches off Elpida and pays for running the site. A launch without it is not listed.'}) : tierFeeUsd() === 0 ? null : field({label:'Pay launch fee with',control:payment,hint:'Independent of the trading pair. USDC payment does not change your token’s pool.'}),
       priceStatus,
       buyWith ? field({ label: 'Pay first purchase with', control: buyWith, hint: `Buyers always trade in ${pairSymbol()}. Paying in ${nativeSymbol()} adds one conversion confirmation before the launch.` }) : null,
       amountField,

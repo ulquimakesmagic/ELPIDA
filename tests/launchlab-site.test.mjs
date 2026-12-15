@@ -11,7 +11,7 @@ import { createLaunchLab, quoteBuy, quoteSell, initialReserves, elpidaCurve, dec
 
 globalThis.solanaWeb3 = web3;
 const { SolanaWallet } = await import('../apps/web/solana-wallet.mjs');
-const { launchlabTiers, launchlabPairOptions, tokenFromPool, launchlabSetup } = await import('../apps/web/launchlab-wallet.mjs');
+const { launchlabTiers, launchlabPairOptions, tokenFromPool, launchlabSetup, launchFeeLamports } = await import('../apps/web/launchlab-wallet.mjs');
 const { launchlabConfig, solanaConfig } = await import('../apps/api/server.mjs');
 
 const vectors = JSON.parse(readFileSync(new URL('./fixtures/launchlab-sdk-vectors.json', import.meta.url)));
@@ -32,13 +32,13 @@ function priceData({ usd = 58, age = 5, confBps = 10 } = {}) {
   return data;
 }
 
-function wallet({ lamports = 5_000_000_000n, price = {}, pool = poolBytes } = {}) {
+function wallet({ lamports = 5_000_000_000n, price = {}, pool = poolBytes, record = rec } = {}) {
   const log = { sent: [], published: [] };
   const w = Object.create(SolanaWallet.prototype);
   const me = web3.Keypair.generate().publicKey;
   const owned = (data, owner = PROGRAM) => ({ data, owner, lamports: 1, executable: false });
   Object.assign(w, {
-    publicKey: me, address: me.toBase58(), net: { name: 'Solana Devnet', key: 'solana-devnet', cluster: 'devnet', launchlab: rec, deployment: null }, onProgress: () => {},
+    publicKey: me, address: me.toBase58(), net: { name: 'Solana Devnet', key: 'solana-devnet', cluster: 'devnet', launchlab: record, deployment: null }, onProgress: () => {},
     _connection: {
       getMultipleAccountsInfo: async keys => keys.map(k => k.equals(poolState.platformId) ? owned(bytes('platformConfig')) : k.equals(configId) ? owned(bytes('globalConfig')) : null),
       getAccountInfo: async k => k.toBase58() === SOL_USD_PRICE_ACCOUNT ? owned(priceData(price), new web3.PublicKey(PYTH_RECEIVER)) : k.equals(ll.pool(poolState.mintA, WSOL_MINT)) ? owned(pool) : null,
@@ -52,7 +52,8 @@ const rates = { protocolFeeRate: 2500n, platformFeeRate: 10000n, creatorFeeRate:
 
 test('the server serves the LaunchLab record for its cluster, addresses and rates only', () => {
   const devnet = launchlabConfig('devnet');
-  assert.deepEqual(Object.keys(devnet).sort(), ['claimFeeWallet', 'cpConfigId', 'creatorFeeRate', 'feeRate', 'feesChangedAt', 'globalConfigs', 'platformId', 'platformScale', 'programId']);
+  assert.deepEqual(Object.keys(devnet).sort(), ['claimFeeWallet', 'cpConfigId', 'creatorFeeRate', 'feeRate', 'feesChangedAt', 'globalConfigs', 'launchFee', 'platformId', 'platformScale', 'programId']);
+  assert.deepEqual(devnet.launchFee, { usd: 10, treasury: 'FeUWFps7CYtrXNXosirwJCfFQM5Na6PamEV6hpFcKaH8', minLamports: '20000000', since: '2026-12-15T19:30:00.000Z' });
   assert.equal(devnet.platformId, '5VjhesfacnYSDaY1B36kQy8qrkzcGMkTrP93J4cUohQT');
   assert.equal(devnet.feesChangedAt, null, 'the devnet platform still has its first fees until set-fees runs');
   assert.equal(launchlabConfig('mainnet'), null, 'no mainnet platform yet');
@@ -128,6 +129,31 @@ test('a launch stages its details, then creates the curve and makes the first bu
   const q = quoteBuy({ virtualA, virtualB, realA: 0n, realB: 0n, totalSellA: curve.totalSellA }, 500_000_000n, rates);
   assert.equal(buy.data.readBigUInt64LE(8), q.amountB); assert.equal(buy.data.readBigUInt64LE(16), q.amountA * 9_950n / 10_000n);
   assert.match(log.sent[0].message, /no launch fee/);
+});
+
+test('the $10 launch fee: priced from Pyth, rounded up, never below the floor; sent to the treasury inside the launch transaction', async () => {
+  const launchFee = { usd: 10, treasury: web3.Keypair.generate().publicKey.toBase58(), minLamports: '20000000', since: '2026-12-15T19:30:00.000Z' };
+  assert.equal(launchFeeLamports(launchFee, 58), 172_413_794n);
+  assert.equal(launchFeeLamports(launchFee, 1_000), 20_000_000n, 'the floor');
+  assert.equal(launchFeeLamports(launchFee, null), null);
+  assert.equal(launchFeeLamports(null, 58), 0n);
+  const { w, log, me } = wallet({ record: { ...rec, launchFee } });
+  w.publishLaunchMetadata = async () => ({ uri: 'ipfs://bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy', storage: 'public-ipfs' });
+  const s = await launchlabSetup(w, web3);
+  assert.deepEqual(launchlabTiers(s, 58).map(t => [t.launchFeeUsd, t.launchFeeLamports]), [[10, 172_413_794n], [10, 172_413_794n]]);
+  assert.equal(launchlabPairOptions(launchlabTiers(s, 58)[0], s.rates).native.assets[0].feeAmount, '0.172413794');
+  await w.transact('launch', { model: 'launchlab', tier: 'lowcap', name: 'A token name of 32 characters!!', symbol: 'ABCDEFGHIJ', firstBuy: '0.5' });
+  const { instructions, message } = log.sent[0];
+  const fee = instructions.filter(ix => ix.programId.equals(web3.SystemProgram.programId) && ix.keys[1]?.pubkey.toBase58() === launchFee.treasury);
+  assert.equal(fee.length, 1); assert.equal(fee[0].keys[0].pubkey.toBase58(), me.toBase58());
+  assert.equal(fee[0].data.readBigUInt64LE(4), launchFeeLamports(launchFee, 58));
+  assert.match(message, /\$10 launch fee/);
+  assert.ok(w.txSize(instructions, 2) <= 1200, `launch with the fee and a first buy fits one transaction with room to spare (${w.txSize(instructions, 2)} bytes)`);
+  // Not enough SOL for the fee: refused before anything is published.
+  const poor = wallet({ record: { ...rec, launchFee }, lamports: 100_000_000n });
+  let published = 0; poor.w.publishLaunchMetadata = async () => { published++; return { uri: 'ipfs://x', storage: 'public-ipfs' }; };
+  await assert.rejects(poor.w.transact('launch', { model: 'launchlab', tier: 'lowcap', name: 'Hope', symbol: 'HOPE', firstBuy: '0' }), /\$10 launch fee/);
+  assert.equal(published, 0);
 });
 
 test('a launch is refused before anything is published when the SOL price is stale or the name is invalid', async () => {

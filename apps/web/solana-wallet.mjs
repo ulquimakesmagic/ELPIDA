@@ -440,7 +440,7 @@ export class SolanaWallet {
     if (readOnly) return { tokens, balance: '0', nativeBalance: '0', disconnected: true, launchlab: true };
     const sol = formatAmount(BigInt(await this.connection.getBalance(this.publicKey)), 9);
     return { wallet: this.address, balance: sol, balanceSymbol: 'SOL', nativeBalance: sol, nativeSymbol: 'SOL', tokens, activity: [], launchlab: true,
-      pricing: { launchFee: '0', usdPriced: true, startFdv: null, symbol: 'SOL', matches: true, owner: false, price: this.price }, treasuryBalance: '0' };
+      pricing: { launchFee: String(this.llTiers?.[0]?.launchFeeSol ?? 0), usdPriced: true, startFdv: null, symbol: 'SOL', matches: true, owner: false, price: this.price }, treasuryBalance: '0' };
   }
   /** Stages a launch's details the way every Elpida launch does; returns { uri, storage, metadata }. */
   async publishLaunchMetadata(body, { name, symbol }) {
