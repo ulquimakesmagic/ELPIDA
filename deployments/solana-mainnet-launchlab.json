@@ -1,0 +1,28 @@
+{
+  "cluster": "mainnet",
+  "launchlabProgram": "LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj",
+  "platformId": "FZ6ZiEtBfCjK6i4rXyaqJUCEnkuBsYdW3xz6p55PM5QB",
+  "admin": "Gz6QUUHCVfpViUAcJyNyfLhfWiNzNUMRMhghGVoRxsVt",
+  "claimFeeWallet": "9AxynqkQPL8DT3w7cZPp4NKMvcNADKAatuh8A1aY6FSu",
+  "lockNftWallet": "Nf5y966JVW5ErRt5yuqGDsCbCmX53eCv3wkmeUPUY7E",
+  "feeRate": "10000",
+  "creatorFeeRate": "0",
+  "platformScale": "100000",
+  "burnScale": "900000",
+  "cpConfigId": "G95xxie3XbkCqtE39GgQ9Ggc7xBC8Uceve7HFDEFApkc",
+  "name": "Elpida",
+  "web": "https://elpida.fun",
+  "img": "https://elpida.fun/assets/brand/apple-touch-icon.png",
+  "globalConfigs": {
+    "SOL": "6s1xP3hpbAfFoNtUNF8mfHsjr2Bd97JxFJRWLbL6aHuX",
+    "USDC": "8gj14w8vkNZjJTPak6e96Uf1sY438WKheH4s5dHyxiRw"
+  },
+  "createdAt": "2026-12-15T21:42:10.192Z",
+  "createTx": "46vB1n1KVz7y2b1kLWLpFCWRxcscPMJbhMwDEyKHQJNzRdTzUGeCssujptjRb3hwPhHyzCMgA2ix2VEGsNpgHYYS",
+  "launchFee": {
+    "usd": 10,
+    "treasury": "Nf5y966JVW5ErRt5yuqGDsCbCmX53eCv3wkmeUPUY7E",
+    "minLamports": "20000000",
+    "since": "2026-12-15T21:42:10.192Z"
+  }
+}

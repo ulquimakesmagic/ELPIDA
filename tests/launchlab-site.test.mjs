@@ -57,7 +57,12 @@ test('the server serves the LaunchLab record for its cluster, addresses and rate
   assert.equal(devnet.platformId, '5VjhesfacnYSDaY1B36kQy8qrkzcGMkTrP93J4cUohQT');
   assert.equal(devnet.feesChangedAt, '2026-12-15T19:15:38.289Z', 'creators earn per token from this time');
   assert.deepEqual([devnet.feeRate, devnet.creatorFeeRate], ['10000', '0']);
-  assert.equal(launchlabConfig('mainnet'), null, 'no mainnet platform yet');
+  const mainnet = launchlabConfig('mainnet');
+  assert.equal(mainnet.platformId, 'FZ6ZiEtBfCjK6i4rXyaqJUCEnkuBsYdW3xz6p55PM5QB', 'mainnet platform created 15 Dec 2026');
+  assert.equal(mainnet.programId, 'LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj');
+  assert.equal(mainnet.claimFeeWallet, '9AxynqkQPL8DT3w7cZPp4NKMvcNADKAatuh8A1aY6FSu', 'the keeper, not the admin');
+  assert.deepEqual([mainnet.feeRate, mainnet.creatorFeeRate], ['10000', '0']);
+  assert.deepEqual(mainnet.launchFee, { usd: 10, treasury: 'Nf5y966JVW5ErRt5yuqGDsCbCmX53eCv3wkmeUPUY7E', minLamports: '20000000', since: '2026-12-15T21:42:10.192Z' }, 'the Squads vault');
   const prev = process.env.ELPIDA_SOLANA_CLUSTER; delete process.env.ELPIDA_SOLANA_CLUSTER;
   try { assert.equal(solanaConfig().launchlab?.platformId, devnet.platformId); } finally { if (prev !== undefined) process.env.ELPIDA_SOLANA_CLUSTER = prev; }
 });
