@@ -82,7 +82,9 @@ export function renderLaunch(ctx) {
   const solanaPriced = () => !!ctx.wallet?.deployment?.usdPricing;
   // An EVM V2 launch needs only its V2 launchpad (v4-launchpad.mjs v2Deployment): launchV2 reads the fee from the factory
   // and checks the balance itself. Mainnet has no curve launchpad, so the curve checks below would always block it.
-  const ready = () => solana() ? connected() && !!ctx.wallet.deployment && solanaPriced() && freshPrice(ctx.wallet.price) : draft.chain !== 'local' && v2Chosen() ? connected() : (draft.chain==='local'||!!ctx.config.oracles?.[draft.chain]?.available) && connected() && (draft.chain === 'local' || (!!ctx.wallet.deployment&&freshPrice(ctx.wallet.price)));
+  // Raydium LaunchLab on Solana (Malik, 15 December 2026): Elpida's platform, the $3K or $20K curve, SOL pair, no launch fee.
+  const solanaLL = () => solana() && !!ctx.wallet?.launchlab;
+  const ready = () => solanaLL() ? connected() && freshPrice(ctx.wallet.price) && !!ctx.wallet.llTiers?.some(t => t.curve && !t.problems?.length) : solana() ? connected() && !!ctx.wallet.deployment && solanaPriced() && freshPrice(ctx.wallet.price) : draft.chain !== 'local' && v2Chosen() ? connected() : (draft.chain==='local'||!!ctx.config.oracles?.[draft.chain]?.available) && connected() && (draft.chain === 'local' || (!!ctx.wallet.deployment&&freshPrice(ctx.wallet.price)));
   const nativeSymbol = () => draft.chain === 'local' ? 'ETH' : net()?.nativeCurrency.symbol ?? 'ETH';
   /** Same structure on every chain: { native, xstock, token } → { assets, unavailable }. Null until known. */
   const pairOptions = () => {
@@ -154,7 +156,7 @@ export function renderLaunch(ctx) {
   // ELPIDA V2 is offered where its test launchpad exists: the creator's own fee, the five-way split, native or USDC pairs.
   // ELPIDA V2 on Solana: the SOL pair the deploy set up (`launch_v2`), graduating into a locked Raydium pool.
   const solanaV2 = () => (solana() ? ctx.wallet?.deployment?.v2 ?? null : null);
-  const v2Offered = () => !!draft.chain && draft.chain !== 'local' && (solana() ? !!solanaV2() : !!v2Deployment(net()));
+  const v2Offered = () => !!draft.chain && draft.chain !== 'local' && (solana() ? !solanaLL() && !!solanaV2() : !!v2Deployment(net()));
   // On Solana: the SOL pair and, once the deploy sets them up (--v2-stocks, test networks), the V2 test stock pairs.
   const solanaV2Kinds = () => ['native', ...(solanaV2()?.pairs ?? []).map(p => p.kind), ...((solanaV2()?.stocks?.length ?? 0) > 0 ? ['xstock'] : [])];
   const v2Pairs = () => (solana() ? solanaV2Kinds() : V2_PAIRS.filter(k => k !== 'xstock' || !stockPairsBlocked(net()?.chainId)));
@@ -164,8 +166,8 @@ export function renderLaunch(ctx) {
   const v2Chosen = () => v2Offered();
   // The starting market cap a creator picks (7 December 2026): the $3K launchpad or V2.3's $20K, each with its own
   // graduation, launch fee and virtual token. A network without the $3K launchpad offers V2.3 alone and shows no toggle.
-  const tiers = () => (solana() || !v2Offered() ? [] : v2LaunchTiers(net()));
-  const tier = () => (solana() || !v2Offered() ? null : v2TierOf(net(), draft.tier));
+  const tiers = () => (solanaLL() ? (ctx.wallet.llTiers ?? []) : solana() || !v2Offered() ? [] : v2LaunchTiers(net()));
+  const tier = () => (solanaLL() ? tiers().find(t => t.id === draft.tier) ?? tiers()[0] ?? null : solana() || !v2Offered() ? null : v2TierOf(net(), draft.tier));
   const tierId = () => tier()?.id ?? 'standard';
   const launchDeployment = () => (solana() ? null : tier()?.deployment ?? v2Deployment(net()));
   const threeWay = () => ['v2.3-hook', 'lowcap-hook'].includes(launchDeployment()?.model);
@@ -195,12 +197,12 @@ export function renderLaunch(ctx) {
   const publicRewardAssets = () => solana() ? solanaRewardAssets() : [{ address: '0x0000000000000000000000000000000000000000', symbol: nativeSymbol(), name: net()?.nativeCurrency?.name ?? nativeSymbol(), kind: 'native' }, ...(ctx.wallet?.approvedQuotes ?? []).filter(a => a.kind !== 'xstock' || !stockPairsBlocked(net()?.chainId)).map(a => ({ address: a.address, symbol: a.symbol, name: a.name, kind: a.kind, stock: a.stock }))]
     .filter(a => a.address.toLowerCase() !== String(draft.pair === 'native' ? '0x0000000000000000000000000000000000000000' : selectedAsset()?.address ?? '').toLowerCase());
   const v2Missing = () => !!draft.chain && draft.chain !== 'local' && !v2Offered();
-  const modelsOffered = () => v4Offered() || v2Offered();
+  const modelsOffered = () => v4Offered() || v2Offered() || solanaLL();
   // Where a native-coin first buy is swapped into the pair asset: V2 trades on its own v4 pool but converts on the
   // network's conversion DEX.
   const swapDex = () => v2Chosen() ? (net()?.mainnet ? 'KyberSwap' : ctx.config.publicDexes?.[draft.chain]?.name ?? 'the conversion pool') : dexName();
   const feePercent = () => (Number(draft.feeBps ?? V2.defaultFeeBps) / 100).toFixed(2);
-  const modelName = () => v2Chosen() ? `ELPIDA V2${net()?.mainnet ? '' : ' test'}${tiers().length > 1 ? ` · ${tier().label} start` : ''} · ${feePercent()}% fee` : v4Chosen() ? 'Model 11 test · Uniswap v4' : 'Bonding curve (local simulation)';
+  const modelName = () => solanaLL() ? `Raydium LaunchLab${net()?.mainnet ? '' : ' test'}${tier() ? ` · ${tier().label} start` : ''} · ${((selectedAsset()?.curve?.feeBps ?? 125) / 100).toFixed(2)}% fee` : v2Chosen() ? `ELPIDA V2${net()?.mainnet ? '' : ' test'}${tiers().length > 1 ? ` · ${tier().label} start` : ''} · ${feePercent()}% fee` : v4Chosen() ? 'Model 11 test · Uniswap v4' : 'Bonding curve (local simulation)';
   const dexName = () => v2Chosen() && solana() ? 'Raydium' : v4Chosen() || v2Chosen() ? 'Uniswap v4' : !draft.chain ? 'DEX' : solana() ? 'Raydium' : draft.chain === 'local' ? (ctx.config.dex ? 'Uniswap v3' : 'test') : draft.chain === 'base-sepolia' ? 'Uniswap v3' : ctx.config.publicDexes?.[draft.chain]?.name ?? 'test';
 
   async function loadRewards() {
@@ -430,7 +432,7 @@ export function renderLaunch(ctx) {
     return { body: [
       networkPicker(),
       v2Missing() ? callout('warn', 'info', `ELPIDA V2 is not on ${net()?.name ?? 'this network'} yet, so new tokens cannot launch here. Choose another network.`) : null,
-      v2Chosen() ? tierPicker() : null,
+      v2Chosen() || solanaLL() ? tierPicker() : null,
       h('div.stack', h('h3', 'Trading pair'), h('p.small.muted', (stockPairIssue ? `Choose ${nativeSymbol()} or USDC. ` : 'Choose native currency, USDC or a tokenized stock. ') + 'Buyers pay in this asset, and the graduated pool keeps the same pair. ' + (tierFeeUsd() > 0 ? `Pay the $${tierFeeUsd()} launch fee separately in native currency or USDC. ` : 'There is no launch fee. ') + 'Network gas is always paid in the native coin.' + (!pairs && draft.chain && draft.chain !== 'local' ? ' Connect your wallet below to choose the exact asset and see your balance.' : '')), stockPairIssue ? null : h('p.small.muted', 'Tokenized stocks are issued by third parties such as Ondo Global Markets. Elpida is independent and not affiliated with or endorsed by Ondo or any issuer. Stock pairs are not available to US persons (Terms, “Tokenized stock pairs”).'), pairGrid, assetBox),
       connection,
       // The launch model is not a choice, so it is one line that opens for the details (Malik, 7 December 2026).
@@ -654,6 +656,7 @@ export function renderLaunch(ctx) {
     if (payNative() && Number(draft.nativeBuy) > 0) { body.firstBuyPayment = 'native'; body.nativeBuy = String(draft.nativeBuy); }
     if(!solana())body.tax=taxPolicy({buy:draft.taxBuy,sell:draft.taxSell,recipients:draft.recipients,owner:ctx.state?.wallet});
     if (v4Chosen()) { body.model = V4_MODEL; delete body.tax; delete body.firstBuyPayment; delete body.nativeBuy; }
+    if (solanaLL()) { body.model = 'launchlab'; body.tier = tierId(); body.pair = 'native'; delete body.tax; }
     if (v2Chosen()) { body.model = V2_MODEL; body.feeBps = draft.feeBps ?? V2.defaultFeeBps; delete body.tax; if (!solana()) { body.tier = tierId(); if (tierFeeUsd() === 0) body.feeCurrency = 'native'; } }
     if (draft.chain === 'local' && (draft.pair === 'token' || draft.pair === 'xstock')) body.quoteToken = body.quoteAsset;
     if (draft.chain === 'local') body.rewardPolicy = policy;

@@ -36,6 +36,13 @@ export const CURVE_CONSTANT_PRODUCT = 0;
 /** New launches must graduate into CPMM (Raydium, 17 August 2026). */
 export const MIGRATE_CPMM = 1;
 export const STATUS = Object.freeze({ fund: 0, migrate: 1, trade: 2 });
+/** PoolState size, and where its platform id sits (for getProgramAccounts filters). */
+export const POOL_SIZE = 429;
+export const POOL_PLATFORM_OFFSET = 173;
+export const COMPUTE_BUDGET_PROGRAM = 'ComputeBudget111111111111111111111111111111';
+/** Compute for a launch with a first buy in the same transaction. */
+export const LAUNCH_COMPUTE_UNITS = 600_000;
+export const TRADE_COMPUTE_UNITS = 300_000;
 /** Caps the program enforces on a platform (docs.raydium.io, platform-config, December 2026). */
 export const PLATFORM_LIMITS = Object.freeze({ maxFeeRate: 50_000n, maxCreatorFeeRate: 10_000n });
 /** After graduation the CPMM creator fee can be paid in the quote token only, or in both tokens. */
@@ -93,6 +100,16 @@ function reader(data, offset = 8) {
     skip: n => { take(n); },
     get offset() { return at; },
   };
+}
+/** Name, symbol and URI from a Metaplex token-metadata account (null when it is not one). */
+export function decodeTokenMetadata(data) {
+  try {
+    const bytes = data instanceof Uint8Array ? data : Uint8Array.from(data);
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    let at = 1 + 32 + 32;
+    const read = () => { const n = dv.getUint32(at, true); const s = textDecoder.decode(bytes.slice(at + 4, at + 4 + n)).replace(/\0+$/, ''); at += 4 + n; return s; };
+    return { name: read(), symbol: read(), uri: read() };
+  } catch { return null; }
 }
 const cstr = bytes => textDecoder.decode(bytes.slice(0, bytes.indexOf(0) < 0 ? bytes.length : bytes.indexOf(0)));
 
@@ -306,8 +323,23 @@ export function createLaunchLab(web3, { cluster = 'devnet', programId: programId
   };
   const feeVaultAccounts = p => [meta(system), meta(platformFeeVault(p.platformId, p.mintB), true), meta(creatorFeeVault(p.creator, p.mintB), true)];
 
+  const u32le = value => u32(value);
+  /** Create an associated token account if it is missing (ATA program, `CreateIdempotent`). */
+  const createAtaIdempotent = (payer, owner, mint, program = tokenProgram) => new TransactionInstruction({ programId: key(ATA_PROGRAM), data: data(Uint8Array.of(1)),
+    keys: [meta(payer, true, true), meta(ata(owner, mint, key(program)), true), meta(owner), meta(mint), meta(system), meta(program)] });
+  const wsol = key(WSOL_MINT);
   return {
-    programId, network, auth, eventAuthority, platformFeeVaultAuth, creatorFeeVaultAuth,
+    programId, network, auth,
+    createAtaIdempotent,
+    /** Wrap `lamports` into the owner's wrapped-SOL account (created if needed). */
+    wrapSol: (owner, lamports) => [createAtaIdempotent(owner, owner, wsol),
+      new TransactionInstruction({ programId: system, keys: [meta(owner, true, true), meta(ata(owner, wsol), true)], data: data(concat(u32le(2), u64(lamports))) }),
+      new TransactionInstruction({ programId: tokenProgram, keys: [meta(ata(owner, wsol), true)], data: data(Uint8Array.of(17)) })],
+    /** Close the owner's wrapped-SOL account so what is left arrives as SOL. */
+    unwrapSol: owner => new TransactionInstruction({ programId: tokenProgram, keys: [meta(ata(owner, wsol), true), meta(owner, true), meta(owner, false, true)], data: data(Uint8Array.of(9)) }),
+    computeBudget: (units = TRADE_COMPUTE_UNITS) => new TransactionInstruction({ programId: key(COMPUTE_BUDGET_PROGRAM), keys: [], data: data(concat(Uint8Array.of(2), u32le(units))) }),
+    /** getProgramAccounts filters for every pool launched on `platformId`. */
+    poolFilters: platformId => [{ dataSize: POOL_SIZE }, { memcmp: { offset: POOL_PLATFORM_OFFSET, bytes: key(platformId).toBase58() } }], eventAuthority, platformFeeVaultAuth, creatorFeeVaultAuth,
     globalConfig, platform, pool, vault, platformFeeVault, creatorFeeVault, metadata, ata,
 
     /**

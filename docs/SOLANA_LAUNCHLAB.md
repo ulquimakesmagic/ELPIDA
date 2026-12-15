@@ -1,0 +1,55 @@
+# Solana on Raydium LaunchLab
+
+Malik decided on 15 December 2026 that Elpida's Solana launches go through **Raydium LaunchLab**, with Elpida registered as a LaunchLab *platform*. Elpida's own Solana program (`contracts/solana`) stays on devnet and gets no mainnet deploy.
+
+## How it works
+
+- **Launching.** A launch calls LaunchLab's `initializeV2` with Elpida's platform. The creator's first buy goes in the same transaction. The token has a 1B supply and 6 decimals, and its Metaplex metadata comes from the details Elpida stages, as for every launch.
+- **Starting market cap.** There are two curves, as on the EVM chains. Both are solved at the SOL price at launch time (`packages/solana/launchlab.mjs`, `elpidaCurve`):
+
+  | Launchpad | Starts at | Graduates at | Launch fee |
+  |---|---|---|---|
+  | `lowcap` | $3K | $30K | none |
+  | `standard` | $20K | $100K | none |
+- **Trading fees.** Every curve trade pays:
+  - Raydium's trade fee, set in its global config (0.25% on devnet);
+  - Elpida's platform fee, 0.75%;
+  - the creator fee, 0.25%.
+
+  Creators claim their fee with LaunchLab's `claimCreatorFee`. Elpida's fees collect in the platform fee vault, and the claim wallet sweeps them with `claimPlatformFeeFromVault`.
+- **Graduation.** Raydium migrates a complete curve into a CPMM pool by itself. The pool uses the platform's CPMM config, which is 1% on devnet. Elpida's Fee Key NFT receives 10% of the pool's LP, and the other 90% is burned.
+- **Indexing.** Terminals and aggregators index LaunchLab pools from the first trade.
+- **What it doesn't have, compared with the EVM chains:**
+  - the 90% anti-snipe fee in the first minute;
+  - stock pairs;
+  - the on-chain five-way split. The keeper does the split from the platform fee wallet instead (not built yet).
+
+## Files
+
+| What | Where |
+|---|---|
+| Client: PDAs, decoders, curve maths, presets, instructions | `packages/solana/launchlab.mjs`, checked against Raydium's SDK in `tests/launchlab.test.mjs` |
+| Platform script: `configs`, `create`, `status` | `scripts/launchlab-platform.mjs` |
+| Platform record per cluster | `deployments/solana-<cluster>-launchlab.json` |
+| Server config (`net.launchlab`) and `/launchlab.mjs` | `apps/api/server.mjs` |
+| Browser: list, quote, buy, sell, launch | `apps/web/launchlab-wallet.mjs`, called from `apps/web/solana-wallet.mjs` |
+| Launch form: $3K / $20K picker on Solana | `apps/web/launch-flow.mjs` (`solanaLL`) |
+| Tests | `tests/launchlab.test.mjs`, `tests/launchlab-site.test.mjs` |
+
+## Status
+
+| Network | Platform | Admin, fee claims and Fee Key |
+|---|---|---|
+| Devnet | `5VjhesfacnYSDaY1B36kQy8qrkzcGMkTrP93J4cUohQT`, created 15 Dec 2026 | `FeUWF…KaH8`, the devnet deployer |
+| Mainnet | not created yet | see below |
+
+On mainnet the three roles are separate wallets:
+- a fresh admin wallet;
+- the keeper as claim wallet;
+- a Squads vault for the Fee Key NFTs.
+
+## Not built yet
+
+- Indexing LaunchLab trades for charts and 24h stats.
+- The keeper's platform-fee claims and the split.
+- In-app trading of graduated tokens on the CPMM pool. The token page links to Raydium for now.

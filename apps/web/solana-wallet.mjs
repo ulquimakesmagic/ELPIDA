@@ -6,6 +6,7 @@ import {prepareUploadProof} from './upload-proof.mjs';
 import { PAIR_LIMITS, SOLANA_LAUNCH_KINDS, usdReferenceFor } from '/pairs.mjs';
 import { withWalletTimeout, walletErrorText } from './wallet.mjs';
 import { pendingConversion } from './launch-conversion.mjs';
+import { launchlabSetup, launchlabTokens, launchlabPrice, launchlabQuote, launchlabTrade, launchlabLaunch, launchlabHas, launchlabTiers, launchlabPairOptions } from './launchlab-wallet.mjs';
 
 import { injectedSolanaWallets, standardSolanaWallets, standardSolanaProvider } from './wallet-discovery.mjs';
 const SOL_CHOICE = 'elpida:solana-wallet';
@@ -260,7 +261,9 @@ export class SolanaWallet {
       thresholdUsdE6: BigInt(Math.round(thresholdUsd * 1e6)), minimumHoldingUsdE6: BigInt(Math.round(minimumHoldingUsd * 1e6)) };
   }
   /** Launchable trading assets by kind, the same structure as every other network (packages/core/pairs.mjs). */
-  pairOptions() {
+  pairOptions(tierId) {
+    // Raydium LaunchLab (15 December 2026): SOL only, on the chosen tier's curve.
+    if (this.launchlab && this.llTiers) return launchlabPairOptions(this.llTiers.find(t => t.id === tierId) ?? this.llTiers[0], this._ll.rates);
     // Where ELPIDA V2 is set up it is the only launch model (9 November 2026), so its pairs are the ones offered.
     const v2 = !!this.deployment?.v2?.config, all = [...(this.configs?.values() ?? [])].filter(cfg => !!cfg.v2 === v2);
     const asset = cfg => {
@@ -343,6 +346,8 @@ export class SolanaWallet {
   }
   async state({readOnly=false}={}) {
     if(!readOnly)this.checkWallet();
+    // Raydium LaunchLab only (mainnet: no Elpida program of its own): Elpida's platform tokens.
+    if (!this.deployment && this.launchlab) return this.launchlabState({ readOnly });
     if (!this.deployment) return { wallet: this.address, balance: '0', balanceSymbol: 'SOL', nativeSymbol: 'SOL', tokens: [], activity: [], treasuryBalance: '0', undeployed: true };
     const launchConfig = await this.loadConfig();
     await this.loadPrice().catch(() => { this.price = { status: 'unavailable', source: 'Pyth SOL/USD (on-chain)' }; });
@@ -395,6 +400,8 @@ export class SolanaWallet {
       }
       return token;
     }));
+    // Devnet also lists the tokens launched through Elpida's Raydium LaunchLab platform.
+    if (this.launchlab) { try { tokens.push(...await launchlabTokens(this, web3, { readOnly })); await this.launchlabTiers(); } catch {} }
     // 24h buys, sells and change come from the server's index (the chain alone has no recent-trade counts).
     try {
       const listed = await fetch(`/api/public/tokens?network=${encodeURIComponent(this.net.key)}`, { cache: 'no-store' }).then(r => (r.ok ? r.json() : []));
@@ -411,6 +418,40 @@ export class SolanaWallet {
     const terms = this.launchTerms(launchConfig);
     const pricing = { launchFee: formatAmount(terms.fee, 9), usdPriced: terms.priced, usdcFee: terms.usdcMint ? formatAmount(terms.usdcFee, 6) : null, startFdv: String(poolStats({ ...launchConfig, virtualQuote: terms.virtualQuote, realQuote: 0n, sold: 0n, liquidityBonus: 0n, status: 0 }, launchConfig.quoteDecimals).marketCap), symbol: 'SOL', matches: true, owner: false, price: this.price };
     return { wallet: this.address, balance: sol, balanceSymbol: 'SOL', pairBalances, nativeBalance: sol, nativeSymbol: 'SOL', tokens, activity: [], pricing, treasuryBalance: formatAmount(BigInt(treasury), 9) };
+  }
+  /** Elpida's Raydium LaunchLab platform on this network (deployments/solana-<cluster>-launchlab.json), or null. */
+  get launchlab() { return this.net?.launchlab ?? null; }
+  /** LaunchLab's launchpads ($3K and $20K starts) at the current SOL price, for the launch form. */
+  async launchlabTiers() {
+    const s = await launchlabSetup(this, web3);
+    if (!s) return [];
+    this.price = await launchlabPrice(this, web3).catch(() => ({ status: 'unavailable' }));
+    return (this.llTiers = launchlabTiers(s, this.price.status === 'fresh' ? this.price.usd : null));
+  }
+  async launchlabState({ readOnly = false } = {}) {
+    this.price = await launchlabPrice(this, web3).catch(() => ({ status: 'unavailable', source: 'Pyth SOL/USD (on-chain)' }));
+    const tokens = await launchlabTokens(this, web3, { readOnly });
+    await this.launchlabTiers().catch(() => {});
+    try {
+      const listed = await fetch(`/api/public/tokens?network=${encodeURIComponent(this.net.key)}`, { cache: 'no-store' }).then(r => (r.ok ? r.json() : []));
+      const byAddress = new Map((Array.isArray(listed) ? listed : []).map(t => [t.address, t]));
+      for (const t of tokens) { const x = byAddress.get(t.address); if (x) Object.assign(t, { created: x.created ?? t.created, metadata: { ...t.metadata, ...(x.metadata ?? {}) }, buys24h: x.buys24h, sells24h: x.sells24h, volume24hUsd: x.volume24hUsd, priceChange24h: x.priceChange24h }); }
+    } catch {}
+    if (readOnly) return { tokens, balance: '0', nativeBalance: '0', disconnected: true, launchlab: true };
+    const sol = formatAmount(BigInt(await this.connection.getBalance(this.publicKey)), 9);
+    return { wallet: this.address, balance: sol, balanceSymbol: 'SOL', nativeBalance: sol, nativeSymbol: 'SOL', tokens, activity: [], launchlab: true,
+      pricing: { launchFee: '0', usdPriced: true, startFdv: null, symbol: 'SOL', matches: true, owner: false, price: this.price }, treasuryBalance: '0' };
+  }
+  /** Stages a launch's details the way every Elpida launch does; returns { uri, storage, metadata }. */
+  async publishLaunchMetadata(body, { name, symbol }) {
+    const metadata = normalizeMetadata(body);
+    this.onProgress?.('Publishing token details for the launch…');
+    const payload = JSON.stringify({ network: this.net.key, name, symbol, ...metadata }), proof = await prepareUploadProof(payload);
+    const staged = await fetch('/api/metadata/stage', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Elpida-Token': this.config.csrf, ...proof }, body: payload });
+    const published = await staged.json();
+    if (!staged.ok) throw new Error(published.error ?? 'Publishing token details failed. No launch was submitted.');
+    if (!/^ipfs:\/\//.test(published.uri ?? '') || !['public-ipfs', 'elpida-hosted'].includes(published.storage)) throw new Error('Token details were not staged safely. No launch was submitted.');
+    return { ...published, metadata: published.metadata ?? metadata };
   }
   dexUrl(pool, venue = 'PumpSwap', mint = null) {
     if (this.net.cluster === 'devnet' || this.net.cluster === 'localnet') return this.addressUrl(pool);
@@ -582,6 +623,7 @@ export class SolanaWallet {
     return { hash: signature, message: `${action === 'buy' ? 'Bought' : 'Sold'} ${pool.symbol} on PumpSwap.` };
   }
   async getQuote({ token, side, amount }) {
+    if (await launchlabHas(this, web3, token)) return launchlabQuote(this, web3, { token, side, amount });
     await this.loadConfig();
     const { pool } = await this.freshPool(token);
     const config = this.configOf(pool);
@@ -698,6 +740,12 @@ export class SolanaWallet {
     }
   }
   async transact(action, body) {
+    // Raydium LaunchLab (Malik, 15 December 2026): launches on Elpida's platform, and trades on its curves.
+    if (action === 'launch' && this.launchlab && (body?.model === 'launchlab' || !this.deployment)) {
+      this.checkWallet();
+      return launchlabLaunch(this, web3, body, { publishMetadata: details => this.publishLaunchMetadata(body, details) });
+    }
+    if ((action === 'buy' || action === 'sell') && await launchlabHas(this, web3, body?.token)) { this.checkWallet(); return launchlabTrade(this, web3, action, body); }
     let config = await this.loadConfig();
     let d = this.decimals;
     let refs = this.refsOf(config);

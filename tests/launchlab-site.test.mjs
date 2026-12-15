@@ -1,0 +1,165 @@
+// Solana launches and trades through Raydium LaunchLab on the site (Malik, 15 December 2026): the server's LaunchLab
+// config, the browser wallet's quotes, trades and launches (the instructions it asks the wallet to sign), and the
+// launch form's SOL pair. Bytes come from Raydium's SDK vectors (tests/fixtures/launchlab-sdk-vectors.json).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import * as web3 from '@solana/web3.js';
+import './helpers/browser-modules.mjs';
+import { DISCRIMINATORS, SOL_USD_FEED_ID, SOL_USD_PRICE_ACCOUNT, PYTH_RECEIVER } from '../packages/solana/client.mjs';
+import { createLaunchLab, quoteBuy, quoteSell, initialReserves, elpidaCurve, decodePool, IX, POOL_PLATFORM_OFFSET, LAUNCHLAB_PROGRAM, WSOL_MINT, STATUS } from '../packages/solana/launchlab.mjs';
+
+globalThis.solanaWeb3 = web3;
+const { SolanaWallet } = await import('../apps/web/solana-wallet.mjs');
+const { launchlabTiers, launchlabPairOptions, tokenFromPool, launchlabSetup } = await import('../apps/web/launchlab-wallet.mjs');
+const { launchlabConfig, solanaConfig } = await import('../apps/api/server.mjs');
+
+const vectors = JSON.parse(readFileSync(new URL('./fixtures/launchlab-sdk-vectors.json', import.meta.url)));
+const bytes = name => Buffer.from(vectors.layouts[name].hex, 'hex');
+const PROGRAM = new web3.PublicKey(LAUNCHLAB_PROGRAM.devnet);
+const ll = createLaunchLab(web3, { cluster: 'devnet' });
+const poolBytes = bytes('pool'), poolState = decodePool(poolBytes, b => new web3.PublicKey(b));
+const configId = web3.Keypair.generate().publicKey;
+const rec = { programId: LAUNCHLAB_PROGRAM.devnet, platformId: poolState.platformId.toBase58(), globalConfigs: { SOL: configId.toBase58() } };
+const discriminatorIs = (ix, name) => Buffer.from(ix.data.subarray(0, 8)).equals(Buffer.from(IX[name]));
+
+function priceData({ usd = 58, age = 5, confBps = 10 } = {}) {
+  const data = Buffer.alloc(133); Buffer.from(DISCRIMINATORS.PriceUpdateV2).copy(data); data[40] = 1;
+  Buffer.from(SOL_USD_FEED_ID, 'hex').copy(data, 41);
+  const price = BigInt(Math.round(usd * 1e8));
+  data.writeBigInt64LE(price, 73); data.writeBigUInt64LE(price * BigInt(confBps) / 10_000n, 81); data.writeInt32LE(-8, 89);
+  data.writeBigInt64LE(BigInt(Math.floor(Date.now() / 1000) - age), 93);
+  return data;
+}
+
+function wallet({ lamports = 5_000_000_000n, price = {}, pool = poolBytes } = {}) {
+  const log = { sent: [], published: [] };
+  const w = Object.create(SolanaWallet.prototype);
+  const me = web3.Keypair.generate().publicKey;
+  const owned = (data, owner = PROGRAM) => ({ data, owner, lamports: 1, executable: false });
+  Object.assign(w, {
+    publicKey: me, address: me.toBase58(), net: { name: 'Solana Devnet', key: 'solana-devnet', cluster: 'devnet', launchlab: rec, deployment: null }, onProgress: () => {},
+    _connection: {
+      getMultipleAccountsInfo: async keys => keys.map(k => k.equals(poolState.platformId) ? owned(bytes('platformConfig')) : k.equals(configId) ? owned(bytes('globalConfig')) : null),
+      getAccountInfo: async k => k.toBase58() === SOL_USD_PRICE_ACCOUNT ? owned(priceData(price), new web3.PublicKey(PYTH_RECEIVER)) : k.equals(ll.pool(poolState.mintA, WSOL_MINT)) ? owned(pool) : null,
+      getBalance: async () => Number(lamports),
+    },
+    sendInstructions: async (instructions, extra = [], message) => { log.sent.push({ instructions, extra, message }); return 'SIG'; },
+  });
+  return { w, log, me };
+}
+const rates = { protocolFeeRate: 2500n, platformFeeRate: 10000n, creatorFeeRate: 5000n, shareFeeRate: 0n }; // the vector platform and config
+
+test('the server serves the LaunchLab record for its cluster, addresses and rates only', () => {
+  const devnet = launchlabConfig('devnet');
+  assert.deepEqual(Object.keys(devnet).sort(), ['claimFeeWallet', 'cpConfigId', 'creatorFeeRate', 'feeRate', 'globalConfigs', 'platformId', 'platformScale', 'programId']);
+  assert.equal(devnet.platformId, '5VjhesfacnYSDaY1B36kQy8qrkzcGMkTrP93J4cUohQT');
+  assert.equal(launchlabConfig('mainnet'), null, 'no mainnet platform yet');
+  const prev = process.env.ELPIDA_SOLANA_CLUSTER; delete process.env.ELPIDA_SOLANA_CLUSTER;
+  try { assert.equal(solanaConfig().launchlab?.platformId, devnet.platformId); } finally { if (prev !== undefined) process.env.ELPIDA_SOLANA_CLUSTER = prev; }
+});
+
+test('pool filters find Elpida\'s pools by the platform id at its offset in PoolState', () => {
+  const [size, platform] = ll.poolFilters(poolState.platformId);
+  assert.equal(size.dataSize, poolBytes.length);
+  assert.deepEqual(poolBytes.subarray(POOL_PLATFORM_OFFSET, POOL_PLATFORM_OFFSET + 32), Buffer.from(poolState.platformId.toBytes()));
+  assert.equal(platform.memcmp.bytes, poolState.platformId.toBase58());
+});
+
+test('a buy wraps exactly what it spends, creates the token account, buys with slippage and unwraps; a sell unwraps its proceeds', async () => {
+  const { w, log, me } = wallet();
+  await launchlabSetup(w, web3);
+  const bought = await w.transact('buy', { token: poolState.mintA.toBase58(), amount: '1.5', slippage: '1', symbol: 'HOPE' });
+  assert.equal(bought.hash, 'SIG'); assert.match(bought.message, /Bought HOPE/);
+  const ixs = log.sent[0].instructions, buy = ixs.find(ix => discriminatorIs(ix, 'buyExactIn'));
+  const q = quoteBuy(poolState, 1_500_000_000n, rates);
+  assert.equal(buy.data.readBigUInt64LE(8), q.amountB, 'spends the quoted SOL');
+  assert.equal(buy.data.readBigUInt64LE(16), q.amountA * 9_900n / 10_000n, 'at least the quote less 1%');
+  assert.equal(buy.keys[0].pubkey.toBase58(), me.toBase58()); assert.ok(buy.keys[0].isSigner);
+  const transfer = ixs.find(ix => ix.programId.equals(web3.SystemProgram.programId));
+  assert.equal(transfer.data.readBigUInt64LE(4), q.amountB, 'wraps exactly the spend');
+  assert.equal(ixs.at(-1).data[0], 9, 'closes wrapped SOL at the end');
+
+  await w.transact('sell', { token: poolState.mintA.toBase58(), amount: '1000', slippage: '0.5' });
+  const sell = log.sent[1].instructions.find(ix => discriminatorIs(ix, 'sellExactIn'));
+  assert.equal(sell.data.readBigUInt64LE(8), 1_000_000_000n);
+  assert.equal(sell.data.readBigUInt64LE(16), quoteSell(poolState, 1_000_000_000n, rates).amountB * 9_950n / 10_000n);
+});
+
+test('quotes come from LaunchLab\'s curve with the total fee (Raydium + Elpida + creator)', async () => {
+  const { w } = wallet();
+  const q = await w.getQuote({ token: poolState.mintA.toBase58(), side: 'buy', amount: '2' });
+  assert.equal(q.feeBps, 175); assert.equal(q.antiSnipeActive, false);
+  assert.equal(q.out, String(Number(quoteBuy(poolState, 2_000_000_000n, rates).amountA) / 1e6));
+});
+
+test('trades are refused before the wallet is asked: not enough SOL, bad slippage, a completed or graduated curve', async () => {
+  let { w, log } = wallet({ lamports: 100_000_000n });
+  await assert.rejects(w.transact('buy', { token: poolState.mintA.toBase58(), amount: '1', slippage: '1' }), /Not enough SOL/);
+  ({ w, log } = wallet());
+  await assert.rejects(w.transact('buy', { token: poolState.mintA.toBase58(), amount: '1', slippage: '9' }), /Slippage/);
+  for (const [status, message] of [[STATUS.migrate, /moving it into its pool/], [STATUS.trade, /graduated\. Trade it on Raydium/]]) {
+    const data = Buffer.from(poolBytes); data[17] = status;
+    ({ w, log } = wallet({ pool: data }));
+    await assert.rejects(w.transact('buy', { token: poolState.mintA.toBase58(), amount: '1', slippage: '1' }), message);
+  }
+  assert.equal(log.sent.length, 0);
+});
+
+test('a launch stages its details, then creates the curve and makes the first buy in one transaction signed by the new mint', async () => {
+  const { w, log, me } = wallet();
+  w.publishLaunchMetadata = async (body, details) => { log.published.push(details); return { uri: 'ipfs://bafyexample', storage: 'public-ipfs' }; };
+  const result = await w.transact('launch', { model: 'launchlab', tier: 'lowcap', name: 'Hope Coin', symbol: 'HOPE', firstBuy: '0.5' });
+  assert.deepEqual(log.published, [{ name: 'Hope Coin', symbol: 'HOPE' }]);
+  const { instructions, extra } = log.sent[0];
+  assert.equal(extra.length, 1, 'the new mint signs');
+  assert.equal(result.token, extra[0].publicKey.toBase58());
+  const init = instructions.find(ix => discriminatorIs(ix, 'initializeV2'));
+  assert.ok(init.programId.equals(PROGRAM));
+  assert.equal(init.keys[3].pubkey.toBase58(), rec.platformId, 'on Elpida\'s platform');
+  assert.equal(init.keys[0].pubkey.toBase58(), me.toBase58());
+  const curve = elpidaCurve('lowcap', { quoteUsd: 58 });
+  const tail = init.data.subarray(init.data.length - 25 - 26, init.data.length - 25);
+  assert.equal(tail.readBigUInt64LE(1), curve.supply); assert.equal(tail.readBigUInt64LE(9), curve.totalSellA); assert.equal(tail.readBigUInt64LE(17), curve.totalFundRaisingB);
+  assert.equal(tail[25], 1, 'graduates into CPMM');
+  const buy = instructions.find(ix => discriminatorIs(ix, 'buyExactIn'));
+  const { virtualA, virtualB } = initialReserves(curve);
+  const q = quoteBuy({ virtualA, virtualB, realA: 0n, realB: 0n, totalSellA: curve.totalSellA }, 500_000_000n, rates);
+  assert.equal(buy.data.readBigUInt64LE(8), q.amountB); assert.equal(buy.data.readBigUInt64LE(16), q.amountA * 9_950n / 10_000n);
+  assert.match(log.sent[0].message, /no launch fee/);
+});
+
+test('a launch is refused before anything is published when the SOL price is stale or the name is invalid', async () => {
+  const { w, log } = wallet({ price: { age: 600 } });
+  w.publishLaunchMetadata = async () => { log.published.push(1); return { uri: 'ipfs://x', storage: 'public-ipfs' }; };
+  await assert.rejects(w.transact('launch', { model: 'launchlab', tier: 'lowcap', name: 'Hope', symbol: 'HOPE', firstBuy: '0' }), /stale/);
+  const fresh = wallet();
+  fresh.w.publishLaunchMetadata = w.publishLaunchMetadata;
+  await assert.rejects(fresh.w.transact('launch', { model: 'launchlab', tier: 'lowcap', name: 'Hope', symbol: 'HO PE', firstBuy: '0' }), /symbol/);
+  assert.equal(log.published.length, 0);
+});
+
+test('the launch form\'s SOL pair estimates the first buy the way the curve fills it', async () => {
+  const { w } = wallet();
+  const s = await launchlabSetup(w, web3);
+  const tiers = launchlabTiers(s, 58);
+  assert.deepEqual(tiers.map(t => [t.id, t.label, t.graduationLabel, t.launchFeeUsd]), [['lowcap', '$3K', '$30K', 0], ['standard', '$20K', '$100K', 0]]);
+  for (const tier of tiers) {
+    const { curve } = launchlabPairOptions(tier, s.rates).native.assets[0];
+    const buy = 1.25, net = buy * (1 - curve.feeBps / 10_000), estimate = curve.vt * net / (curve.vq + net);
+    const { virtualA, virtualB } = initialReserves(tier.curve);
+    const exact = quoteBuy({ virtualA, virtualB, realA: 0n, realB: 0n, totalSellA: tier.curve.totalSellA }, 1_250_000_000n, s.rates).amountA;
+    assert.ok(Math.abs(estimate / (Number(exact) / 1e6) - 1) < 0.001, `${tier.id} estimate ${estimate} vs ${exact}`);
+  }
+  assert.match(launchlabPairOptions(launchlabTiers(s, null)[0], s.rates).native.unavailable, /SOL price/);
+});
+
+test('a LaunchLab pool becomes a site token: progress, market cap and the Raydium link after graduation', () => {
+  const token = tokenFromPool({ pool: poolState, poolId: ll.pool(poolState.mintA, WSOL_MINT), meta: { name: 'Hope Coin', symbol: 'HOPE', uri: 'ipfs://x' }, rates, price: { usd: 58 } });
+  assert.equal(token.symbol, 'HOPE'); assert.equal(token.launchlab, true); assert.equal(token.complete, false);
+  assert.equal(token.progress, Number(poolState.realB) / Number(poolState.totalFundRaisingB));
+  assert.equal(token.feeBps, 175);
+  const graduated = tokenFromPool({ pool: { ...poolState, status: STATUS.trade }, poolId: ll.pool(poolState.mintA, WSOL_MINT), meta: null, rates, price: null });
+  assert.equal(graduated.graduated, true); assert.equal(graduated.progress, 1);
+  assert.match(graduated.dexUrl, /raydium\.io\/swap\/\?inputMint=sol&outputMint=/);
+});
