@@ -80,11 +80,23 @@ export async function launchlabTokens(w, web3, { readOnly = false } = {}) {
   const owned = !readOnly && w.publicKey && pools.length ? await many(pools.map(({ pool }) => s.ll.ata(w.publicKey, pool.mintA))) : [];
   const price = w.price?.usd ? w.price : await launchlabPrice(w, web3).catch(() => null);
   s.pools.clear();
-  return pools.map(({ pubkey, pool }, i) => {
+  const tokens = pools.map(({ pubkey, pool }, i) => {
     s.pools.set(pool.mintA.toBase58(), { poolId: pubkey, pool });
     const data = owned[i]?.data, balance = data && data.length >= 72 ? new DataView(data.buffer, data.byteOffset).getBigUint64(64, true) : 0n;
     return tokenFromPool({ pool, poolId: pubkey, meta: metas[i] ? decodeTokenMetadata(metas[i].data) : null, balance, rates: s.rates, price, addressUrl: a => w.addressUrl?.(a) ?? a });
   });
+  await Promise.all(tokens.map(async t => { const details = await tokenDetails(w, t.metadata?.uri); if (details) t.metadata = { ...details, uri: t.metadata.uri }; }));
+  return tokens;
+}
+
+/** The token's details (logo, banner, description, links) from its metadata URI, through the server; cached per wallet. */
+async function tokenDetails(w, uri) {
+  if (!/^ipfs:\/\//.test(uri ?? '') || typeof fetch !== 'function') return null;
+  w._llDetails ??= new Map();
+  if (!w._llDetails.has(uri)) w._llDetails.set(uri, fetch(`/api/metadata/resolve?uri=${encodeURIComponent(uri)}`).then(r => (r.ok ? r.json() : null)).catch(() => null));
+  const details = await w._llDetails.get(uri);
+  if (!details) w._llDetails.delete(uri);
+  return details;
 }
 
 export const isLaunchlabToken = (w, token) => !!w._ll?.pools.has(String(token));
