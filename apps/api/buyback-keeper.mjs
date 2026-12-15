@@ -239,6 +239,9 @@ export async function configuredBuybackKeeper({ env, publicIndex, solanaIndex = 
   }
   if (solKey && solanaIndex) {
     if (solanaIndex.network.cluster === 'mainnet' || solanaIndex.network.mainnet) throw new Error('The buyback keeper does not run on Solana mainnet');
+  }
+  // A LaunchLab-only index has no Elpida program, so no partner buybacks to run.
+  if (solKey && solanaIndex?.client) {
     const web3 = await import('@solana/web3.js'), helpers = await import('../../packages/solana/client.mjs');
     let payer;
     try { payer = web3.Keypair.fromSecretKey(Uint8Array.from(JSON.parse(solKey))); } catch { throw new Error('ELPIDA_BUYBACK_SOLANA_KEY must be a keypair JSON byte array'); }

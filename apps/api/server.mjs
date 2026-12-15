@@ -364,7 +364,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   const vanity=soft('vanity',()=>new VanityMintPool({path:port===0?null:dataFile('solana-vanity-mints.json'),key:vanityKey(process.env.ELPIDA_VANITY_KEY),programId:solanaNet.deployment?.programId,suffix:process.env.ELPIDA_VANITY_SUFFIX||'hope',target:Number(process.env.ELPIDA_VANITY_TARGET??3),workers:Number(process.env.ELPIDA_VANITY_WORKERS??1)}),()=>new VanityMintPool({path:null,key:null,programId:solanaNet.deployment?.programId,suffix:'hope',target:0,workers:0}));
   if(process.env.ELPIDA_VANITY_KEY&&!vanity.enabled)console.log(JSON.stringify({event:'vanity_mints_disabled',reason:'ELPIDA_VANITY_KEY must be 32 bytes (64 hex characters or base64), with a Solana deployment configured.'}));
   let solanaIndex=null,solanaTimer=null,solanaTick=null;
-  if(port!==0&&solanaNet.deployment&&solanaRpc&&process.env.ELPIDA_SOLANA_INDEXER!=='off'){
+  if(port!==0&&(solanaNet.deployment||solanaNet.launchlab)&&solanaRpc&&process.env.ELPIDA_SOLANA_INDEXER!=='off'){
     try{
       // The configured RPC first, then the cluster's public RPC: three failed full passes in a row move the index to
       // the next one (3 Nov 2026: a failing devnet RPC stalled the Solana index for eight days).
@@ -373,7 +373,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
       // key; back to the preferred one after 30 minutes away. The V2 keeper and rewards reader follow every switch.
       const solanaRotation=rpcRotation(solanaRpcs.length);
       const useSolanaRpc=(at,reason)=>{if(at==null)return;const next=new solanaWeb3.Connection(solanaRpcs[at],'confirmed');solanaIndex.useConnection(next,rpcHost(solanaRpcs[at]));for(const f of solanaFollowers)f.connection=next;console.log(JSON.stringify({event:'public_indexer_rpc_switched',network:solanaNet.key,rpc:solanaIndex.rpcHost,position:at+1,of:solanaRpcs.length,reason}));};
-      solanaIndex=new SolanaIndexer({web3:solanaWeb3,connection:new solanaWeb3.Connection(solanaRpcs[0],'confirmed'),deployment:solanaNet.deployment,network:solanaNet,metadataStore,path:dataFile(`public-solana-${solanaNet.cluster}-${solanaNet.deployment.programId}.sqlite`)});
+      solanaIndex=new SolanaIndexer({web3:solanaWeb3,connection:new solanaWeb3.Connection(solanaRpcs[0],'confirmed'),deployment:solanaNet.deployment,launchlab:solanaNet.launchlab,network:solanaNet,metadataStore,path:dataFile(`public-solana-${solanaNet.cluster}-${solanaNet.deployment?.programId??`launchlab-${solanaNet.launchlab.platformId}`}.sqlite`)});
       solanaIndex.rpcHost=rpcHost(solanaRpcs[0]);
       const fullTick=()=>solanaIndex.sync().then(()=>{useSolanaRpc(solanaRotation.succeeded(),'retry_preferred');console.log(JSON.stringify({event:'public_indexer_synced',...solanaIndex.status()}));}).catch(()=>{
         console.log(JSON.stringify({event:'public_indexer_error',network:solanaNet.key,code:solanaIndex.lastError,phase:solanaIndex.lastErrorPhase,rpc:solanaIndex.rpcHost,message:'Indexing unavailable; retrying.'}));
