@@ -55,11 +55,18 @@ export function productionGuard({ env = {}, solana = null, evm = null } = {}) {
     if (solana && !solanaMainnet && !solana.disabled) error('solana_devnet_on_mainnet_site', 'Solana devnet is configured on the mainnet site. Set ELPIDA_SOLANA_CLUSTER=mainnet once Solana is on mainnet; until then Solana stays off here.');
   }
 
-  // The program itself: a recorded mainnet deployment whose build rejects test instructions.
+  // Solana mainnet runs on Raydium LaunchLab with Elpida as a platform (15 December 2026; docs/SOLANA_LAUNCHLAB.md), or
+  // on Elpida's own program: then a recorded mainnet deployment whose build rejects test instructions.
   if (solanaMainnet) {
-  const d = solana.deployment;
-  if (!d?.programId) error('solana_deployment_missing', 'No Solana mainnet deployment record. Run the mainnet deploy (see MAINNET_BETA.md) before switching the server to mainnet.');
-  else if (d.build !== 'mainnet') error('solana_test_build', `The Solana deployment record is the "${d.build ?? 'unknown'}" build. Mainnet needs the build that rejects test faucet instructions (build "mainnet").`);
+  const d = solana.deployment, ll = solana.launchlab;
+  if (!d?.programId && !ll?.platformId) error('solana_deployment_missing', 'No Solana mainnet record: neither deployments/solana-mainnet-launchlab.json (Raydium LaunchLab platform) nor an Elpida program deployment. Create the platform (docs/SOLANA_LAUNCHLAB.md) before switching the server to mainnet.');
+  else if (d?.programId && d.build !== 'mainnet') error('solana_test_build', `The Solana deployment record is the "${d.build ?? 'unknown'}" build. Mainnet needs the build that rejects test faucet instructions (build "mainnet").`);
+  if (ll?.platformId) {
+    // Without the keeper, Elpida's 1% collects in the platform vault: nothing is lost, but creators can't claim and the
+    // treasury and airdrop get nothing until it runs.
+    if (!env.ELPIDA_LAUNCHLAB_KEEPER_KEY && !staging) warn('launchlab_no_keeper', 'ELPIDA_LAUNCHLAB_KEEPER_KEY is not set: LaunchLab fees stay in the platform vault, creators cannot claim and nothing goes to the treasury or the airdrop until it is.');
+    if (!ll.launchFee) warn('launchlab_no_launch_fee', 'The LaunchLab record has no launchFee: launches pay no $10 fee and every launch is listed.');
+  }
 
   // A private RPC so the browser never talks to a public, rate-limited endpoint or sees the provider key.
   const rpcs = solanaRpcList(env);

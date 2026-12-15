@@ -58,6 +58,24 @@ test('the program must be a recorded mainnet build', () => {
   assert.deepEqual(codes(productionGuard({ env: goodEnv(), solana: mainnet({ programId: 'ELpida1111111111111111111111111111111111111', shared: true }) })), ['solana_test_build'], 'a record without a build is not trusted');
 });
 
+test('Solana mainnet on Raydium LaunchLab only (15 Dec 2026): the platform record replaces the program deployment', () => {
+  const launchlab = { programId: 'LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj', platformId: 'FZ6ZiEtBfCjK6i4rXyaqJUCEnkuBsYdW3xz6p55PM5QB', feeRate: '10000', creatorFeeRate: '0',
+    launchFee: { usd: 10, treasury: 'Nf5y966JVW5ErRt5yuqGDsCbCmX53eCv3wkmeUPUY7E', minLamports: '20000000', since: '2026-12-15T21:42:10.192Z' } };
+  const ll = { ...mainnet(null), launchlab };
+  const ok = productionGuard({ env: { ...goodEnv(), ELPIDA_LAUNCHLAB_KEEPER_KEY: '[1,2,3]' }, solana: ll });
+  assert.deepEqual([ok.ok, ok.errors], [true, []]);
+  assert.deepEqual(ok.warnings.map(w => w.code), ['simulation_present']);
+  const noKeeper = productionGuard({ env: goodEnv(), solana: ll });
+  assert.equal(noKeeper.ok, true, 'the keeper is a warning, not a blocker');
+  assert.ok(noKeeper.warnings.some(w => w.code === 'launchlab_no_keeper'));
+  assert.ok(!JSON.stringify(ok).includes('[1,2,3]'), 'no value is ever reported');
+  assert.ok(productionGuard({ env: goodEnv(), solana: { ...ll, launchlab: { ...launchlab, launchFee: null } } }).warnings.some(w => w.code === 'launchlab_no_launch_fee'));
+  // The private RPC is still required.
+  const noRpc = goodEnv(); delete noRpc.SOLANA_RPC_URL;
+  assert.deepEqual(codes(productionGuard({ env: noRpc, solana: ll })), ['solana_rpc_missing']);
+  assert.deepEqual(codes(productionGuard({ env: { ...noRpc, SOLANA_RPC_URLS: 'https://a.example/rpc,https://b.example/rpc' }, solana: ll })), [], 'SOLANA_RPC_URLS alone is enough');
+});
+
 test('test-only features are refused on mainnet', () => {
   assert.deepEqual(codes(productionGuard({ env: { ...goodEnv(), CIRCLE_API_KEY: 'TEST_API_KEY:abc' }, solana: mainnet() })), ['circle_test_funding']);
   assert.deepEqual(codes(productionGuard({ env: { ...goodEnv(), ELPIDA_CIRCLE_ADMIN_TOKEN: 'x'.repeat(40) }, solana: mainnet() })), ['circle_test_funding']);
