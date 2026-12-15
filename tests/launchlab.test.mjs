@@ -62,6 +62,10 @@ for (const cluster of ['mainnet', 'devnet']) {
     assert.deepEqual(ixJson(platform), v.instructions.createPlatformConfig);
 
     assert.deepEqual(ixJson(ll.claimPlatformFeeFromVault({ platformId, claimFeeWallet: K.claimWallet })), v.instructions.claimPlatformFeeFromVault);
+    const current = { platformClaimFeeWallet: K.claimWallet, platformLockNftWallet: K.nftWallet, platformVestingWallet: K.claimWallet, cpConfigId: K.cpConfig,
+      platformScale: 100_000n, creatorScale: 0n, burnScale: 900_000n, feeRate: 7_500n, creatorFeeRate: 2_500n, name: 'Elpida', web: 'https://elpida.fun', img: 'https://elpida.fun/logo.png',
+      transferFeeExtensionAuth: K.admin, platformVestingScale: 0n };
+    assert.deepEqual(ixJson(ll.updatePlatformAll({ admin: K.admin, current, feeRate: 7_000n, creatorFeeRate: 3_000n })), v.instructions.updatePlatformAll);
     assert.deepEqual(ixJson(ll.claimCreatorFee({ creator: K.creator })), v.instructions.claimCreatorFee);
   });
 }
