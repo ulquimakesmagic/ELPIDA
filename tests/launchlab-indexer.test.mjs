@@ -1,0 +1,79 @@
+// The public Solana index for Elpida's Raydium LaunchLab platform (packages/indexer/launchlab-sync.mjs): pools become
+// listed tokens with their Metaplex name and logo URI, and launches, buys and sells on the platform become trades read
+// from the vault balances, alone (mainnet) or beside the Elpida program (devnet).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import * as web3 from '@solana/web3.js';
+import { SolanaIndexer } from '../packages/indexer/solana-indexer.mjs';
+import { launchlabActivity } from '../packages/indexer/launchlab-sync.mjs';
+import { createLaunchLab, decodePool, IX, LAUNCHLAB_PROGRAM, WSOL_MINT } from '../packages/solana/launchlab.mjs';
+
+const vectors = JSON.parse(readFileSync(new URL('./fixtures/launchlab-sdk-vectors.json', import.meta.url)));
+const bytes = name => Buffer.from(vectors.layouts[name].hex, 'hex');
+const PROGRAM = new web3.PublicKey(LAUNCHLAB_PROGRAM.devnet), ll = createLaunchLab(web3, { cluster: 'devnet' });
+const poolBytes = bytes('pool'), pool = decodePool(poolBytes, b => new web3.PublicKey(b));
+const configId = web3.Keypair.generate().publicKey;
+const launchlab = { programId: PROGRAM.toBase58(), platformId: pool.platformId.toBase58(), globalConfigs: { SOL: configId.toBase58() } };
+const poolId = ll.pool(pool.mintA, WSOL_MINT);
+const trader = web3.Keypair.generate().publicKey;
+const feeVaults = [ll.platformFeeVault(pool.platformId, WSOL_MINT), ll.creatorFeeVault(pool.creator, WSOL_MINT)];
+const network = { key: 'solana-devnet', cluster: 'devnet', name: 'Solana Devnet', explorer: 'https://explorer.solana.com' };
+
+function metadataAccount(name, symbol, uri) {
+  const str = s => { const b = Buffer.from(s); const len = Buffer.alloc(4); len.writeUInt32LE(b.length); return Buffer.concat([len, b]); };
+  return Buffer.concat([Buffer.from([4]), Buffer.alloc(64), str(name), str(symbol), str(uri)]);
+}
+/** A buy or sell transaction in getTransaction's shape: the LaunchLab instruction and the vault balance changes. */
+function tradeTx({ kind = 'buyExactIn', vaultA, vaultB, fees = [0n, 0n], launch = false }) {
+  const keys = [trader, ll.auth, configId, pool.platformId, poolId, web3.Keypair.generate().publicKey, web3.Keypair.generate().publicKey, pool.vaultA, pool.vaultB, pool.mintA, new web3.PublicKey(WSOL_MINT),
+    web3.Keypair.generate().publicKey, web3.Keypair.generate().publicKey, ll.eventAuthority, PROGRAM, web3.SystemProgram.programId, ...feeVaults, pool.creator];
+  const at = k => keys.findIndex(x => x.equals(k));
+  const instructions = [{ programIdIndex: at(PROGRAM), accounts: [...Array(18).keys()], data: [...IX[kind], ...Array(24).fill(0)] }];
+  if (launch) instructions.unshift({ programIdIndex: at(PROGRAM), accounts: [0, keys.length - 1, 2, 3, 1, 4, 9, 10, 7, 8], data: [...IX.initializeV2, 0] });
+  const bal = (k, amount) => ({ accountIndex: at(k), mint: '', uiTokenAmount: { amount: String(amount) } });
+  const pre = [...(vaultA[0] === null ? [] : [bal(pool.vaultA, vaultA[0])]), bal(pool.vaultB, vaultB[0]), bal(feeVaults[0], 100n), bal(feeVaults[1], 100n)];
+  const post = [bal(pool.vaultA, vaultA[1]), bal(pool.vaultB, vaultB[1]), bal(feeVaults[0], 100n + fees[0]), bal(feeVaults[1], 100n + fees[1])];
+  return { blockTime: 1_797_350_000, transaction: { message: { accountKeys: keys, instructions } }, meta: { err: null, preTokenBalances: pre, postTokenBalances: post, innerInstructions: [] } };
+}
+
+test('a buy, a sell and a launch-with-first-buy are read from the vault balances, fees included', () => {
+  const ids = { programId: launchlab.programId, platformId: launchlab.platformId };
+  const buy = launchlabActivity(tradeTx({ vaultA: [900n, 800n], vaultB: [1_000n, 1_990n], fees: [7n, 3n] }), ids);
+  assert.deepEqual(buy.trades.map(t => [t.side, t.tokenRaw, t.quoteRaw, t.feeRaw, t.account]), [['buy', 100n, 1_000n, 10n, trader.toBase58()]]);
+  const sell = launchlabActivity(tradeTx({ kind: 'sellExactIn', vaultA: [800n, 850n], vaultB: [1_990n, 1_500n], fees: [4n, 1n] }), ids);
+  assert.deepEqual(sell.trades.map(t => [t.side, t.tokenRaw, t.quoteRaw]), [['sell', 50n, 485n]]);
+  const launch = launchlabActivity(tradeTx({ launch: true, vaultA: [null, 982_041_699_941_929n], vaultB: [0n, 990_000_000n], fees: [7_500_000n, 2_500_000n] }), ids);
+  assert.deepEqual(launch.launches, [{ pool: poolId.toBase58(), mint: pool.mintA.toBase58(), creator: pool.creator.toBase58() }]);
+  assert.deepEqual(launch.trades.map(t => [t.launch, t.tokenRaw, t.quoteRaw]), [[true, 17_958_300_058_071n, 1_000_000_000n]], 'Malik\'s 1 SOL first buy (15 Dec)');
+  assert.deepEqual(launchlabActivity(tradeTx({ vaultA: [900n, 800n], vaultB: [1n, 2n] }), { ...ids, platformId: web3.Keypair.generate().publicKey.toBase58() }).trades, [], 'other platforms are ignored');
+});
+
+test('a LaunchLab-only index (mainnet shape) lists the platform\'s tokens, their trades and candles', async () => {
+  const owned = data => ({ data, owner: PROGRAM, lamports: 1, executable: false });
+  const metadata = metadataAccount('Hope Coin', 'HOPE', 'ipfs://bafyhope');
+  const txs = { LAUNCH: tradeTx({ launch: true, vaultA: [null, 999_000_000_000_000n], vaultB: [0n, 990_000_000n], fees: [7_500_000n, 2_500_000n] }), BUY: tradeTx({ vaultA: [999_000_000_000_000n, 998_000_000_000_000n], vaultB: [990_000_000n, 1_980_000_000n], fees: [7_500_000n, 2_500_000n] }) };
+  txs.BUY.blockTime += 90;
+  const connection = {
+    getGenesisHash: async () => 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG',
+    getMultipleAccountsInfo: async keys => keys.map(k => k.equals(pool.platformId) ? owned(bytes('platformConfig')) : k.equals(configId) ? owned(bytes('globalConfig')) : k.equals(ll.metadata(pool.mintA)) ? owned(metadata) : null),
+    getProgramAccounts: async (program, { filters }) => (program.equals(PROGRAM) && filters[1].memcmp.bytes === launchlab.platformId ? [{ pubkey: poolId, account: owned(poolBytes) }] : []),
+    getSignaturesForAddress: async (address, { until }) => (address.equals(pool.platformId) && !until ? [{ signature: 'BUY', slot: 11, blockTime: txs.BUY.blockTime }, { signature: 'LAUNCH', slot: 10, blockTime: txs.LAUNCH.blockTime }] : []),
+    getTransaction: async signature => txs[signature],
+  };
+  const retained = [];
+  const index = new SolanaIndexer({ web3, connection, deployment: null, launchlab, network, spacingMs: 0, metadataStore: { retainPublished: uri => retained.push(uri), resolve: async uri => ({ name: 'Hope Coin', symbol: 'HOPE', image: '/api/content/bafyimg', uri }) } });
+  await index.sync();
+  assert.equal(index.lastError, null);
+  const [token] = index.listings();
+  assert.equal(token.address, pool.mintA.toBase58()); assert.equal(token.name, 'Hope Coin'); assert.equal(token.symbol, 'HOPE');
+  assert.equal(token.launchlab, true); assert.equal(token.created, txs.LAUNCH.blockTime * 1000, 'launch time from the platform history');
+  assert.equal(token.metadata.image, '/api/content/bafyimg'); assert.deepEqual(retained, ['ipfs://bafyhope'], 'the staged logo and details are kept');
+  assert.equal(token.devBoughtRaw, String(1_000_000_000_000n));
+  const trades = index.trades(token.address);
+  assert.deepEqual(trades.map(t => [t.side, t.quoteAmount, t.launch]), [['buy', '1', false], ['buy', '1', true]]);
+  assert.equal(index.candles(token.address, 60).length, 2);
+  assert.equal(index.status().launchlabPlatform, launchlab.platformId);
+  await index.sync();
+  assert.equal(index.trades(token.address).length, 2, 'the cursor does not re-read history');
+});

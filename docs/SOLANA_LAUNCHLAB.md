@@ -34,7 +34,8 @@ Malik decided on 15 December 2026 that Elpida's Solana launches go through **Ray
 | Server config (`net.launchlab`) and `/launchlab.mjs` | `apps/api/server.mjs` |
 | Browser: list, quote, buy, sell, launch | `apps/web/launchlab-wallet.mjs`, called from `apps/web/solana-wallet.mjs` |
 | Launch form: $3K / $20K picker on Solana | `apps/web/launch-flow.mjs` (`solanaLL`) |
-| Tests | `tests/launchlab.test.mjs`, `tests/launchlab-site.test.mjs` |
+| Public index: pools, launches, trades, candles, logos | `packages/indexer/launchlab-sync.mjs`, run by `SolanaIndexer` beside the Elpida program (devnet) or alone (mainnet) |
+| Tests | `tests/launchlab.test.mjs`, `tests/launchlab-site.test.mjs`, `tests/launchlab-indexer.test.mjs` |
 
 ## Status
 
@@ -48,8 +49,13 @@ On mainnet the three roles are separate wallets:
 - the keeper as claim wallet;
 - a Squads vault for the Fee Key NFTs.
 
+## Indexing
+
+- **Pools:** `getProgramAccounts` on LaunchLab, filtered by `PoolState` size and Elpida's platform id.
+- **Launches and trades:** every launch and trade on the platform lists the platform account. One cursor over `getSignaturesForAddress(platform)` finds them all, and amounts come from the pool and fee vault balance changes.
+- **Logos and details:** each token's Metaplex URI goes into `token_meta`, so the server keeps the staged logo and details (`retainPublished`) past their 7-day staging window.
+
 ## Not built yet
 
-- Indexing LaunchLab trades for charts and 24h stats.
 - The keeper's platform-fee claims and the split.
 - In-app trading of graduated tokens on the CPMM pool. The token page links to Raydium for now.

@@ -14,6 +14,7 @@ import { dirname } from 'node:path';
 import { SOLANA_GENESIS } from '../solana/rpc-config.mjs';
 import { createElpidaSolana, decodeEvents, poolStats, quoteBuy, formatAmount, TOKEN_DECIMALS, TOKEN_SUPPLY, POOL_SIZE, STATUS_GRADUATED, STATUS_MIGRATED, STATUS_LOCKED, WSOL_MINT, TOKEN_PROGRAM, GRADUATION_GRACE_SECS, VENUE_RAYDIUM, RAYDIUM } from '../solana/client.mjs';
 import { supplyPercent } from '../core/curve-model.mjs';
+import { launchlabTables, syncLaunchlabPools, syncLaunchlabTrades } from './launchlab-sync.mjs';
 
 const MAX_U64 = (1n << 64n) - 1n;
 const json = value => JSON.stringify(value, (_, v) => typeof v === 'bigint' ? v.toString() : v);
@@ -124,12 +125,15 @@ export class SolanaIndexer {
    * `web3`: @solana/web3.js; `connection`: a Connection; `deployment`: { programId, pairs }; `network`: net registry entry.
    * `backfill`: how many past program transactions to read on first start; `spacingMs`: delay between transaction reads.
    */
-  constructor({ web3, connection, deployment, network, path = ':memory:', backfill = 1500, spacingMs = 120, metadataStore = null, pumpPerTick = 200 }) {
+  constructor({ web3, connection, deployment, network, path = ':memory:', backfill = 1500, spacingMs = 120, metadataStore = null, pumpPerTick = 200, launchlab = null }) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
-    this.web3 = web3; this.connection = connection; this.network = network; this.deployment = deployment;
-    this.client = createElpidaSolana(web3, new web3.PublicKey(deployment.programId), { cluster: network?.mainnet ? 'mainnet' : 'devnet' });
+    // Elpida's Raydium LaunchLab platform (15 December 2026): indexed beside the Elpida program, or alone (mainnet).
+    this.launchlab = launchlab;
+    if (!deployment && !launchlab) throw new Error('Nothing to index: no Solana deployment or LaunchLab platform.');
+    this.web3 = web3; this.connection = connection; this.network = network; this.deployment = deployment ?? null;
+    this.client = deployment ? createElpidaSolana(web3, new web3.PublicKey(deployment.programId), { cluster: network?.mainnet ? 'mainnet' : 'devnet' }) : null;
     // V2 test stock pairs (--v2-stocks) are named like the recorded pairs, so their tokens list as stock pairs.
-    this.pairs = new Map([...(deployment.pairs ?? []), ...(deployment.v2?.pairs ?? []), ...(deployment.v2?.stocks ?? [])].map(p => [p.config, p]));
+    this.pairs = new Map([...(deployment?.pairs ?? []), ...(deployment?.v2?.pairs ?? []), ...(deployment?.v2?.stocks ?? [])].map(p => [p.config, p]));
     this.backfill = backfill; this.spacingMs = spacingMs; this.holderCache = new Map(); this.lastError = null; this.lastSuccess = null; this.metadataStore = metadataStore; this.pumpPerTick = pumpPerTick; this.holderLookups = new Map();
     this.db = new DatabaseSync(path);
     this.db.exec(`PRAGMA journal_mode=WAL;
@@ -142,7 +146,9 @@ export class SolanaIndexer {
       CREATE INDEX IF NOT EXISTS trades_wallet_time ON trades(json_extract(data,'$.account'),timestamp,slot,idx);
       CREATE TABLE IF NOT EXISTS pump_cursor (pool TEXT PRIMARY KEY, signature TEXT NOT NULL, slot INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS token_meta (mint TEXT PRIMARY KEY, uri TEXT NOT NULL, data TEXT);`);
-    const identity = json({ cluster: network.cluster, programId: deployment.programId });
+    launchlabTables(this.db);
+    // The Elpida program's index keeps its identity when LaunchLab is added; a LaunchLab-only index is its own.
+    const identity = json(deployment ? { cluster: network.cluster, programId: deployment.programId } : { cluster: network.cluster, launchlab: launchlab.platformId });
     const prior = this.db.prepare('SELECT value FROM identity WHERE id=1').get();
     if (prior && prior.value !== identity) { this.db.close(); throw new Error('Solana index belongs to a different deployment.'); }
     this.db.prepare('INSERT OR IGNORE INTO identity VALUES(1,?)').run(identity);
@@ -407,11 +413,16 @@ export class SolanaIndexer {
     this.running = (async () => {
       let phase = 'transaction_history';
       try {
-        let added = await this.syncTrades();
-        try { added += await this.syncPumpTrades(); } catch (error) { this.phaseErrors = { ...this.phaseErrors, pumpswap_history: String(error.code ?? error.name ?? 'INDEX_ERROR').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 64) }; }
+        let added = this.deployment ? await this.syncTrades() : 0;
+        if (this.deployment) try { added += await this.syncPumpTrades(); } catch (error) { this.phaseErrors = { ...this.phaseErrors, pumpswap_history: String(error.code ?? error.name ?? 'INDEX_ERROR').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 64) }; }
+        let launchlabAdded = 0;
+        if (this.launchlab) {
+          try { launchlabAdded = await syncLaunchlabTrades(this); if (launchlabAdded) await syncLaunchlabPools(this); }
+          catch (error) { if (!this.deployment) throw error; this.phaseErrors = { ...this.phaseErrors, launchlab: String(error.code ?? error.name ?? 'INDEX_ERROR').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 64) }; }
+        }
         phase = 'pool_refresh';
         // Prices, market caps and DEX reserves move only with trades.
-        if (added) await this.syncPools();
+        if (added && this.deployment) await this.syncPools();
         this.lastError = null; this.lastErrorPhase = null; this.lastSuccess = new Date().toISOString();
       }
       catch (error) { this.lastErrorPhase = phase; this.lastError = rpcErrorCode(error); throw error; }
@@ -445,12 +456,20 @@ export class SolanaIndexer {
           }
           this.networkValidated = true;
         }
-        phase = 'pool_snapshot';
-        await this.syncPools(); phase = 'transaction_history';
-        await this.syncTrades(); phase = 'pool_refresh'; await this.syncPools();
-        // Optional phases are isolated: a PumpSwap backlog or an IPFS outage never blocks the others.
         this.phaseErrors = {};
-        for (const [name, run] of [['metadata', () => this.syncMetadata()], ['pumpswap_history', () => this.syncPumpTrades()]]) {
+        if (this.deployment) {
+          phase = 'pool_snapshot';
+          await this.syncPools(); phase = 'transaction_history';
+          await this.syncTrades(); phase = 'pool_refresh'; await this.syncPools();
+        }
+        // LaunchLab: required on a LaunchLab-only index, isolated beside the Elpida program.
+        if (this.launchlab) {
+          const runLaunchlab = async () => { await syncLaunchlabPools(this); await syncLaunchlabTrades(this); await syncLaunchlabPools(this); };
+          if (!this.deployment) { phase = 'launchlab'; await runLaunchlab(); }
+          else try { await runLaunchlab(); } catch (error) { this.phaseErrors.launchlab = String(error.code ?? error.name ?? 'INDEX_ERROR').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 64); }
+        }
+        // Optional phases are isolated: a PumpSwap backlog or an IPFS outage never blocks the others.
+        for (const [name, run] of [['metadata', () => this.syncMetadata()], ...(this.deployment ? [['pumpswap_history', () => this.syncPumpTrades()]] : [])]) {
           try { await run(); } catch (error) { this.phaseErrors[name] = String(error.code ?? error.name ?? 'INDEX_ERROR').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 64); }
         }
         this.lastError = null; this.lastErrorPhase = null; this.lastSuccess = new Date().toISOString();
@@ -522,7 +541,7 @@ export class SolanaIndexer {
       const totals = new Map();
       for (const { account } of accounts) {
         const data = account.data; if (data.length < 40) continue;
-        const ownerBytes = data.subarray(0, 32), amount = this.client.tokenAmount(Buffer.concat([Buffer.alloc(64), data.subarray(32, 40)]));
+        const ownerBytes = data.subarray(0, 32), amount = Buffer.from(data.subarray(32, 40)).readBigUInt64LE(0);
         if (amount <= 0n || !PublicKey.isOnCurve(ownerBytes)) continue; // program-owned vaults (curve, PumpSwap) are off-curve PDAs
         const owner = new PublicKey(ownerBytes).toBase58();
         totals.set(owner, (totals.get(owner) ?? 0n) + amount);
@@ -548,7 +567,7 @@ export class SolanaIndexer {
   useConnection(connection, host = null) { this.connection = connection; this.networkValidated = false; this.rpcHost = host; }
   status() {
     const cursor = this.db.prepare('SELECT signature, slot FROM cursor WHERE id=1').get();
-    return { network: this.network.key, programId: this.deployment.programId, tokens: this.db.prepare('SELECT COUNT(*) n FROM tokens').get().n, trades: this.db.prepare('SELECT COUNT(*) n FROM trades').get().n, cursorSlot: cursor?.slot ?? null, lastSuccess: this.lastSuccess, error: this.lastError, errorPhase: this.lastErrorPhase ?? null, rpc: this.rpcHost ?? null, phaseErrors: this.phaseErrors ?? {}, backend: 'SQLite WAL' };
+    return { network: this.network.key, programId: this.deployment?.programId ?? null, ...(this.launchlab ? { launchlabPlatform: this.launchlab.platformId } : {}), tokens: this.db.prepare('SELECT COUNT(*) n FROM tokens').get().n, trades: this.db.prepare('SELECT COUNT(*) n FROM trades').get().n, cursorSlot: cursor?.slot ?? null, lastSuccess: this.lastSuccess, error: this.lastError, errorPhase: this.lastErrorPhase ?? null, rpc: this.rpcHost ?? null, phaseErrors: this.phaseErrors ?? {}, backend: 'SQLite WAL' };
   }
   close() { this.db.close(); }
 }
