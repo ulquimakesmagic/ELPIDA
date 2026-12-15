@@ -250,9 +250,12 @@ export class LaunchLabKeeper {
 /** The keeper from the environment, or null when it is not configured. */
 export function configuredLaunchLabKeeper({ env, web3, connection, solanaNet, index, path, log, priceUsd }) {
   if (!env.ELPIDA_LAUNCHLAB_KEEPER_KEY || !solanaNet?.launchlab) return null;
-  if (!env.ELPIDA_LAUNCHLAB_TREASURY) throw new Error('ELPIDA_LAUNCHLAB_TREASURY is required with ELPIDA_LAUNCHLAB_KEEPER_KEY');
+  // Spaces, quotes or a line ending around the value (easy to add in a .env file) are not part of the address.
+  const treasury = String(env.ELPIDA_LAUNCHLAB_TREASURY ?? '').trim().replace(/^["']|["']$/g, '');
+  if (!treasury) throw new Error('ELPIDA_LAUNCHLAB_TREASURY is required with ELPIDA_LAUNCHLAB_KEEPER_KEY');
+  if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(treasury)) throw new Error('ELPIDA_LAUNCHLAB_TREASURY is not a Solana address (check the .env line for extra characters).');
   let payer;
   try { payer = web3.Keypair.fromSecretKey(Uint8Array.from(JSON.parse(env.ELPIDA_LAUNCHLAB_KEEPER_KEY))); } catch { throw new Error('ELPIDA_LAUNCHLAB_KEEPER_KEY must be a keypair JSON byte array'); }
-  return new LaunchLabKeeper({ web3, connection, launchlab: solanaNet.launchlab, network: solanaNet, payer, treasury: env.ELPIDA_LAUNCHLAB_TREASURY, index, path, log, priceUsd });
+  return new LaunchLabKeeper({ web3, connection, launchlab: solanaNet.launchlab, network: solanaNet, payer, treasury, index, path, log, priceUsd });
 }
 export { SOL };

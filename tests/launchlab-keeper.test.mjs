@@ -162,4 +162,6 @@ test('configuration: off without a key, refuses a key that is not the claim wall
   const env = { ELPIDA_LAUNCHLAB_KEEPER_KEY: JSON.stringify([...payer.secretKey]), ELPIDA_LAUNCHLAB_TREASURY: treasury.toBase58() };
   assert.ok(configuredLaunchLabKeeper({ env, web3, connection: {}, solanaNet: { launchlab }, index: idx }));
   assert.throws(() => configuredLaunchLabKeeper({ env, web3, connection: {}, solanaNet: { launchlab: { ...launchlab, feeRate: '7500', creatorFeeRate: '2500' } }, index: idx }), /set-fees/);
+  assert.equal(configuredLaunchLabKeeper({ env: { ...env, ELPIDA_LAUNCHLAB_TREASURY: ` "${treasury.toBase58()}"\r` }, web3, connection: {}, solanaNet: { launchlab }, index: idx }).treasury.toBase58(), treasury.toBase58(), 'spaces, quotes and a line ending are ignored');
+  assert.throws(() => configuredLaunchLabKeeper({ env: { ...env, ELPIDA_LAUNCHLAB_TREASURY: '<your Phantom address>' }, web3, connection: {}, solanaNet: { launchlab }, index: idx }), /not a Solana address/);
 });
