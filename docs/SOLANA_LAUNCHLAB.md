@@ -36,7 +36,7 @@ Malik decided on 15 December 2026 that Elpida's Solana launches go through **Ray
 | What | Where |
 |---|---|
 | Client: PDAs, decoders, curve maths, presets, instructions | `packages/solana/launchlab.mjs`, checked against Raydium's SDK in `tests/launchlab.test.mjs` |
-| Platform script: `configs`, `create`, `status` | `scripts/launchlab-platform.mjs` |
+| Platform script: `configs`, `create`, `set-fees`, `status`, `keygen` | `scripts/launchlab-platform.mjs` |
 | Platform record per cluster | `deployments/solana-<cluster>-launchlab.json` |
 | Server config (`net.launchlab`) and `/launchlab.mjs` | `apps/api/server.mjs` |
 | Browser: list, quote, buy, sell, launch | `apps/web/launchlab-wallet.mjs`, called from `apps/web/solana-wallet.mjs` |
@@ -53,10 +53,26 @@ Malik decided on 15 December 2026 that Elpida's Solana launches go through **Ray
 | Devnet | `5VjhesfacnYSDaY1B36kQy8qrkzcGMkTrP93J4cUohQT`, created 15 Dec 2026 | `FeUWF…KaH8`, the devnet deployer |
 | Mainnet | not created yet | see below |
 
-On mainnet the three roles are separate wallets:
-- a fresh admin wallet;
-- the keeper as claim wallet;
-- a Squads vault for the Fee Key NFTs.
+On mainnet the roles are separate wallets (Malik, 15 Dec 2026):
+- a fresh admin keypair, used to create the platform and change its fees, then kept offline;
+- the keeper as claim wallet: a separate keypair that only the server holds;
+- a Squads vault for the Fee Key NFTs, which also takes the $10 launch fees and the 20% treasury share.
+
+### Mainnet runbook
+
+Malik runs every step that signs. Nothing here runs from the site.
+
+1. **Squads vault.** Create it at app.squads.so. Use its **vault** address, not the multisig account address.
+2. **Keys.** Run `node scripts/launchlab-platform.mjs keygen --out <file>` twice: once for the admin, once for the keeper. It prints only the address. Fund the admin with about 0.02 SOL and the keeper with about 0.06 SOL, which covers its 0.05 SOL gas reserve.
+3. **CPMM config.** `configs --cluster mainnet` lists Raydium's mainnet CPMM fee configs. Pick the 1% one.
+4. **Platform.** `create --cluster mainnet --keypair <admin file> --claim-wallet <keeper address> --nft-wallet <vault> --treasury <vault> --fee-bps 100 --creator-fee-bps 0 --platform-lp-pct 10 --cp-config <id>`. Do a dry run first, then add `--yes`. The platform account's rent is about 0.003 SOL. The command writes `deployments/solana-mainnet-launchlab.json` with `launchFee`; commit it in a PR.
+5. **Server** (the mainnet site):
+   - `ELPIDA_SOLANA_CLUSTER=mainnet`;
+   - `SOLANA_RPC_URL` and `SOLANA_RPC_URLS`, comma-separated. The RPC proxy, the indexer and the keeper move to the next URL when one is rate-limited;
+   - `ELPIDA_LAUNCHLAB_KEEPER_KEY`, the keeper keypair JSON. The treasury defaults to the record's `launchFee.treasury`.
+6. **Test.** One small launch with a first buy, two or three trades, a fee sweep and a creator claim. Then check the vault received the launch fee and the 20%.
+
+The keeper is a hot wallet. Between sweeps it holds the 50% airdrop pool (for up to a month) and the creators' unclaimed 30%.
 
 ## Indexing
 

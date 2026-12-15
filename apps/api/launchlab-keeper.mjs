@@ -14,7 +14,8 @@
 //      so a restart resumes without paying anyone twice.
 // Every amount is in a SQLite ledger; nothing depends on the wallet's balance except a gas reserve it never spends.
 //
-// Environment: ELPIDA_LAUNCHLAB_KEEPER_KEY (the claim wallet's keypair JSON), ELPIDA_LAUNCHLAB_TREASURY (address).
+// Environment: ELPIDA_LAUNCHLAB_KEEPER_KEY (the claim wallet's keypair JSON), ELPIDA_LAUNCHLAB_TREASURY (address;
+// defaults to the record's launchFee.treasury).
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -251,8 +252,9 @@ export class LaunchLabKeeper {
 export function configuredLaunchLabKeeper({ env, web3, connection, solanaNet, index, path, log, priceUsd }) {
   if (!env.ELPIDA_LAUNCHLAB_KEEPER_KEY || !solanaNet?.launchlab) return null;
   // Spaces, quotes or a line ending around the value (easy to add in a .env file) are not part of the address.
-  const treasury = String(env.ELPIDA_LAUNCHLAB_TREASURY ?? '').trim().replace(/^["']|["']$/g, '');
-  if (!treasury) throw new Error('ELPIDA_LAUNCHLAB_TREASURY is required with ELPIDA_LAUNCHLAB_KEEPER_KEY');
+  // The treasury defaults to the platform record's launch-fee treasury (the Squads vault on mainnet).
+  const treasury = String(env.ELPIDA_LAUNCHLAB_TREASURY || solanaNet.launchlab.launchFee?.treasury || '').trim().replace(/^["']|["']$/g, '');
+  if (!treasury) throw new Error('ELPIDA_LAUNCHLAB_TREASURY is required with ELPIDA_LAUNCHLAB_KEEPER_KEY (or a launchFee.treasury in the platform record)');
   if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(treasury)) throw new Error('ELPIDA_LAUNCHLAB_TREASURY is not a Solana address (check the .env line for extra characters).');
   let payer;
   try { payer = web3.Keypair.fromSecretKey(Uint8Array.from(JSON.parse(env.ELPIDA_LAUNCHLAB_KEEPER_KEY))); } catch { throw new Error('ELPIDA_LAUNCHLAB_KEEPER_KEY must be a keypair JSON byte array'); }
