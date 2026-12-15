@@ -1,0 +1,152 @@
+// Elpida as a Raydium LaunchLab platform (Solana). Malik runs this on his PC; nothing here touches a key unless
+// --yes is given, and it never prints one.
+//
+//   node scripts/launchlab-platform.mjs configs --cluster devnet [--sol-usd 58]
+//       LaunchLab's SOL and USDC global configs on the cluster (Raydium's trade fee, migrate fee, limits), the
+//       CPMM fee configs a graduated pool can use, and whether Elpida's $3K and $20K curves fit.
+//   node scripts/launchlab-platform.mjs create --cluster devnet --keypair <admin keypair file> \
+//       --claim-wallet <address> --nft-wallet <address> --fee-bps 100 --creator-fee-bps 50 --platform-lp-pct 10 \
+//       --cp-config <CPMM AmmConfig address> [--name Elpida --web https://elpida.fun --img <logo url>] [--yes]
+//       Dry run without --yes. With --yes the admin key signs createPlatformConfig, the account is read back and
+//       deployments/solana-<cluster>-launchlab.json is written (commit it in a PR).
+//   node scripts/launchlab-platform.mjs status --cluster devnet --admin <address>
+//
+// Options: --rpc <url> (or SOLANA_RPC_URL). The admin wallet owns the platform (one platform per wallet); the claim
+// wallet signs fee claims (the keeper); the NFT wallet receives the Fee Key NFT of every graduated pool (a Squads
+// vault on mainnet).
+import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import * as web3 from '@solana/web3.js';
+import { createLaunchLab, elpidaCurve, curveMarketCaps, curveProblems, ELPIDA_PRESETS, FEE_DENOM, WSOL_MINT, LAUNCHLAB_PROGRAM, CPMM_PROGRAM } from '../packages/solana/launchlab.mjs';
+
+const USDC = { mainnet: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', devnet: '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU' };
+const CPMM_CONFIG_API = { mainnet: 'https://api-v3.raydium.io/main/cpmm-config', devnet: 'https://api-v3-devnet.raydium.io/main/cpmm-config' };
+const DEFAULT_RPC = { mainnet: 'https://api.mainnet-beta.solana.com', devnet: 'https://api.devnet.solana.com' };
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const { values: args, positionals: [command] } = parseArgs({ allowPositionals: true, options: {
+  cluster: { type: 'string', default: 'devnet' }, rpc: { type: 'string' }, keypair: { type: 'string' }, admin: { type: 'string' },
+  'claim-wallet': { type: 'string' }, 'nft-wallet': { type: 'string' }, 'fee-bps': { type: 'string' }, 'creator-fee-bps': { type: 'string' },
+  'platform-lp-pct': { type: 'string' }, 'cp-config': { type: 'string' }, name: { type: 'string', default: 'Elpida' },
+  web: { type: 'string', default: 'https://elpida.fun' }, img: { type: 'string', default: 'https://elpida.fun/logo.png' },
+  'sol-usd': { type: 'string' }, yes: { type: 'boolean', default: false },
+} });
+const cluster = args.cluster === 'mainnet-beta' ? 'mainnet' : args.cluster;
+if (!['mainnet', 'devnet'].includes(cluster)) throw new Error('--cluster must be mainnet or devnet');
+const connection = new web3.Connection(args.rpc ?? process.env.SOLANA_RPC_URL ?? DEFAULT_RPC[cluster], 'confirmed');
+const ll = createLaunchLab(web3, { cluster });
+const key = text => { try { return new web3.PublicKey(String(text).trim()); } catch { throw new Error(`Not a Solana address: ${text}`); } };
+const recordPath = `${root}deployments/solana-${cluster}-launchlab.json`;
+const pct = rate => `${(Number(rate) / Number(FEE_DENOM) * 100).toFixed(3).replace(/\.?0+$/, '')}%`;
+const sol = lamports => (Number(lamports) / 1e9).toLocaleString('en-US', { maximumFractionDigits: 4 });
+
+async function globalConfigs() {
+  const found = [];
+  for (const [label, mint] of [['SOL', WSOL_MINT], ['USDC', USDC[cluster]]]) for (let index = 0; index < 4; index++) {
+    const id = ll.globalConfig(mint, 0, index);
+    const info = await connection.getAccountInfo(id);
+    if (info && info.owner.equals(ll.programId)) found.push({ label, mint, index, id, config: ll.decodeGlobalConfig(info.data) });
+  }
+  return found;
+}
+
+async function solUsd() {
+  if (args['sol-usd']) return Number(args['sol-usd']);
+  try {
+    const res = await fetch('https://api.coingecko.com/api/v3/simple/price?ids=solana&vs_currencies=usd');
+    return (await res.json()).solana.usd;
+  } catch { throw new Error('Could not fetch the SOL price; pass --sol-usd'); }
+}
+
+async function configs() {
+  console.log(`LaunchLab ${cluster}: program ${ll.programId.toBase58()}`);
+  const price = await solUsd();
+  for (const { label, index, id, config: c } of await globalConfigs()) {
+    const decimals = label === 'SOL' ? 9 : 6;
+    const unit = n => (Number(n) / 10 ** decimals).toLocaleString('en-US', { maximumFractionDigits: 4 });
+    console.log(`\n${label} config #${index}: ${id.toBase58()}`);
+    console.log(`  Raydium trade fee ${pct(c.tradeFeeRate)}; migrate fee ${unit(c.migrateFee)} ${label}; minimum raise ${unit(c.minFundRaisingB)} ${label}`);
+    console.log(`  min sell ${pct(c.minSellRateA)} of supply; min left for the pool ${pct(c.minMigrateRateA)}; max locked ${pct(c.maxLockRate)}; max referral ${pct(c.maxShareFeeRate)}`);
+    for (const preset of Object.values(ELPIDA_PRESETS)) {
+      const quoteUsd = label === 'SOL' ? price : 1;
+      const curve = elpidaCurve(preset.id, { quoteUsd, quoteDecimals: decimals, migrateFee: c.migrateFee });
+      const caps = curveMarketCaps(curve, { migrateFee: c.migrateFee });
+      const usd = atoms => Math.round(atoms / 10 ** decimals * quoteUsd).toLocaleString('en-US');
+      const problems = curveProblems(curve, c);
+      console.log(`  ${preset.label} launchpad: raises ${unit(curve.totalFundRaisingB)} ${label}, sells ${Number(curve.totalSellA / 1_000_000n).toLocaleString('en-US')} tokens, $${usd(caps.start)} -> $${usd(caps.graduation)}${problems.length ? `  NOT VALID: ${problems.join('; ')}` : '  ok'}`);
+    }
+  }
+  console.log(`\nSOL price used: $${price}`);
+  try {
+    const res = await fetch(CPMM_CONFIG_API[cluster]);
+    const list = (await res.json()).data ?? [];
+    console.log(`\nCPMM fee configs (program ${CPMM_PROGRAM[cluster]}); a graduated pool trades at the one the platform picks:`);
+    for (const c of list) console.log(`  ${c.id}  trade fee ${pct(c.tradeFeeRate)}  (index ${c.index}, pool creation ${sol(c.createPoolFee)} SOL)`);
+  } catch (error) { console.log(`\nCould not list CPMM configs from ${CPMM_CONFIG_API[cluster]}: ${error.message}`); }
+}
+
+function plan() {
+  for (const name of ['claim-wallet', 'nft-wallet', 'fee-bps', 'creator-fee-bps', 'platform-lp-pct', 'cp-config'])
+    if (args[name] === undefined) throw new Error(`--${name} is required`);
+  const feeRate = BigInt(Math.round(Number(args['fee-bps']) * 100));
+  const creatorFeeRate = BigInt(Math.round(Number(args['creator-fee-bps']) * 100));
+  const platformScale = BigInt(Math.round(Number(args['platform-lp-pct']) * 10_000));
+  return { claimFeeWallet: key(args['claim-wallet']), lockNftWallet: key(args['nft-wallet']), cpConfigId: key(args['cp-config']),
+    feeRate, creatorFeeRate, platformScale, burnScale: FEE_DENOM - platformScale, name: args.name, web: args.web, img: args.img };
+}
+
+async function create() {
+  if (!args.keypair) throw new Error('--keypair <admin keypair file> is required');
+  const p = plan();
+  const admin = web3.Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(args.keypair, 'utf8'))));
+  const { instruction, platformId } = ll.createPlatformConfig({ admin: admin.publicKey, ...p });
+  const cp = await connection.getAccountInfo(p.cpConfigId);
+  if (!cp || !cp.owner.equals(new web3.PublicKey(CPMM_PROGRAM[cluster]))) throw new Error(`${p.cpConfigId.toBase58()} is not a CPMM fee config on ${cluster}`);
+  if (await connection.getAccountInfo(platformId)) throw new Error(`This admin already has a platform: ${platformId.toBase58()} (run status)`);
+  const balance = await connection.getBalance(admin.publicKey);
+  console.log(`Create the Elpida platform on LaunchLab ${cluster}:
+  admin          ${admin.publicKey.toBase58()} (balance ${sol(balance)} SOL)
+  platform       ${platformId.toBase58()}
+  fee claims     ${p.claimFeeWallet.toBase58()}
+  Fee Key NFTs   ${p.lockNftWallet.toBase58()}
+  platform fee   ${pct(p.feeRate)} of every curve trade; creator fee ${pct(p.creatorFeeRate)}
+  at graduation  ${pct(p.platformScale)} of the pool's LP locked for Elpida's Fee Key, ${pct(p.burnScale)} burned
+  CPMM config    ${p.cpConfigId.toBase58()}
+  branding       ${p.name} · ${p.web} · ${p.img}`);
+  if (!args.yes) { console.log('\nDry run. Add --yes to sign and send.'); return; }
+  const tx = new web3.Transaction().add(instruction);
+  const signature = await web3.sendAndConfirmTransaction(connection, tx, [admin], { commitment: 'confirmed' });
+  const info = await connection.getAccountInfo(platformId);
+  const onChain = ll.decodePlatformConfig(info.data);
+  const record = { cluster, launchlabProgram: LAUNCHLAB_PROGRAM[cluster], platformId: platformId.toBase58(), admin: admin.publicKey.toBase58(),
+    claimFeeWallet: onChain.platformClaimFeeWallet.toBase58(), lockNftWallet: onChain.platformLockNftWallet.toBase58(),
+    feeRate: String(onChain.feeRate), creatorFeeRate: String(onChain.creatorFeeRate), platformScale: String(onChain.platformScale), burnScale: String(onChain.burnScale),
+    cpConfigId: onChain.cpConfigId.toBase58(), name: onChain.name, web: onChain.web, img: onChain.img,
+    globalConfigs: Object.fromEntries((await globalConfigs()).filter(g => g.index === 0).map(g => [g.label, g.id.toBase58()])),
+    createdAt: new Date().toISOString(), createTx: signature };
+  writeFileSync(recordPath, `${JSON.stringify(record, null, 2)}\n`);
+  console.log(`\nCreated: ${signature}\nWrote ${recordPath}. Commit it on a branch and open a PR.`);
+}
+
+async function status() {
+  const adminKey = args.admin ? key(args.admin) : existsSync(recordPath) ? key(JSON.parse(readFileSync(recordPath, 'utf8')).admin) : null;
+  if (!adminKey) throw new Error('--admin <address> is required (no record yet)');
+  const platformId = ll.platform(adminKey);
+  const info = await connection.getAccountInfo(platformId);
+  if (!info) { console.log(`No platform for ${adminKey.toBase58()} on ${cluster} (would be ${platformId.toBase58()}).`); return; }
+  const p = ll.decodePlatformConfig(info.data);
+  console.log(`Platform ${platformId.toBase58()} (${p.name}, ${p.web})
+  fee claims ${p.platformClaimFeeWallet.toBase58()}; Fee Key NFTs ${p.platformLockNftWallet.toBase58()}
+  platform fee ${pct(p.feeRate)}; creator fee ${pct(p.creatorFeeRate)}; LP kept ${pct(p.platformScale)}, burned ${pct(p.burnScale)}
+  CPMM config ${p.cpConfigId.toBase58()}; curve rules ${p.restrictCurveParam ? 'on' : 'off'}; config allowlist ${p.restrictGlobalConfig ? 'on' : 'off'}`);
+  for (const [label, mint] of [['SOL', WSOL_MINT], ['USDC', USDC[cluster]]]) {
+    const vault = ll.platformFeeVault(platformId, mint);
+    const balance = await connection.getTokenAccountBalance(vault).catch(() => null);
+    console.log(`  unclaimed ${label} fees: ${balance ? balance.value.uiAmountString : '0'} (vault ${vault.toBase58()})`);
+  }
+}
+
+const commands = { configs, create, status };
+if (!commands[command]) { console.error('usage: node scripts/launchlab-platform.mjs configs|create|status --cluster devnet|mainnet …'); process.exit(1); }
+await commands[command]();
