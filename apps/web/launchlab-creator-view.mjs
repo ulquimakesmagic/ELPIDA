@@ -33,11 +33,11 @@ export function launchlabCreatorCard(ctx, token) {
       const signedAt = Date.now();
       const signature = await ctx.wallet.signText(creatorClaimMessage({ network, mint: token.address, signedAt }));
       action.replaceChildren(h('p.small.muted', 'Sending your fees…'));
-      const paid = await ctx.api('launchlab/creator-claim', { network, mint: token.address, wallet: ctx.wallet.address, signedAt, signature });
-      last = paid;
-      await load();
-    } catch (e) { error.textContent = errorText(e); await load(); }
-    finally { busy = false; }
+      last = await ctx.api('launchlab/creator-claim', { network, mint: token.address, wallet: ctx.wallet.address, signedAt, signature });
+    } catch (e) { error.textContent = errorText(e); }
+    // Not busy any more before redrawing, so the card shows the result (load skips the button while a claim runs).
+    busy = false;
+    await load();
   }
 
   async function load({ quiet = false } = {}) {
@@ -55,15 +55,17 @@ export function launchlabCreatorCard(ctx, token) {
     const done = last ? h('p.small', 'Sent ', h('strong', `${number(sol(last.lamports), 6)} SOL`), ` to ${short(last.wallet)}. `,
       ctx.wallet?.txUrl ? h('a', { href: ctx.wallet.txUrl(last.signature), target: '_blank', rel: 'noopener' }, 'View transaction') : null) : null;
     if (!s.enabled) { action.replaceChildren(h('p.small.muted', 'Claims open when Elpida\'s fee keeper runs on this network.')); return; }
-    if (s.unfinished && mine(s)) { action.replaceChildren(done ?? '', h('button.btn.btn-primary.btn-sm', { type: 'button', on: { click: () => claim(s) } }, 'Finish your last claim')); return; }
+    // replaceChildren turns null into the text "null": only real nodes go in.
+    const show = (...nodes) => action.replaceChildren(...nodes.filter(Boolean));
+    if (s.unfinished && mine(s)) { show(done, h('button.btn.btn-primary.btn-sm', { type: 'button', on: { click: () => claim(s) } }, 'Finish your last claim')); return; }
     if (mine(s)) {
       const enough = BigInt(s.claimable) >= BigInt(s.minimum);
-      action.replaceChildren(...(done ? [done] : []),
-        h('button.btn.btn-primary.btn-sm', { type: 'button', disabled: !enough, on: { click: () => claim(s) } }, `Claim ${number(sol(s.claimable), 6)} SOL`),
-        enough ? null : h('p.small.muted', `Claims start at ${number(sol(s.minimum), 3)} SOL.`));
+      show(done, enough
+        ? h('button.btn.btn-primary.btn-sm', { type: 'button', on: { click: () => claim(s) } }, `Claim ${number(sol(s.claimable), 6)} SOL`)
+        : h('p.small.muted', BigInt(s.claimable) > 0n || BigInt(s.pending) > 0n ? `Claims start at ${number(sol(s.minimum), 3)} SOL. New fees count after the hourly sweep.` : 'Nothing to claim yet. New fees count after the hourly sweep.'));
       return;
     }
-    action.replaceChildren(...(done ? [done] : []), h('p.small.muted', ctx.wallet?.address ? `Only the creator wallet ${short(s.creator)} can claim this token's fees.` : 'Connect the creator wallet to claim.'));
+    show(done, h('p.small.muted', ctx.wallet?.address ? `Only the creator wallet ${short(s.creator)} can claim this token's fees.` : 'Connect the creator wallet to claim.'));
   }
 
   load();
