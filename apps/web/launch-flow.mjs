@@ -599,7 +599,7 @@ export function renderLaunch(ctx) {
     const payment=h('select.select',{on:{change:e=>{draft.feeCurrency=e.target.value;save();drawEstimate();}}},h('option',{value:'native',selected:draft.feeCurrency!=='usdc'},nativeSymbol()+` · $${tierFeeUsd()} equivalent`),h('option',{value:'usdc',disabled:!usdcAvailable(),selected:draft.feeCurrency==='usdc'},`USDC · ${tierFeeUsd()} USDC`+(usdcAvailable()?'':' (unavailable on this network)')));
     if(draft.feeCurrency==='usdc'&&!usdcAvailable()){draft.feeCurrency='native';payment.value='native';drawEstimate();}
     return { body: [
-      tierFeeUsd() === 0 ? null : solanaLL() ? field({label:'Launch fee',control:h('p.small',`$${tierFeeUsd()} in SOL, sent to Elpida's treasury in the launch transaction.`),hint:'It keeps spam launches off Elpida and pays for running the site. A launch without it is not listed.'}) : field({label:'Pay launch fee with',control:payment,hint:'Independent of the trading pair. USDC payment does not change your token’s pool.'}),
+      solanaLL() && tierFeeUsd() > 0 ? field({label:'Launch fee',control:h('p.small',`$${tierFeeUsd()} in SOL, sent to Elpida's treasury in the launch transaction.`),hint:'It keeps spam launches off Elpida and pays for running the site. A launch without it is not listed.'}) : tierFeeUsd() === 0 ? null : field({label:'Pay launch fee with',control:payment,hint:'Independent of the trading pair. USDC payment does not change your token’s pool.'}),
       priceStatus,
       buyWith ? field({ label: 'Pay first purchase with', control: buyWith, hint: `Buyers always trade in ${pairSymbol()}. Paying in ${nativeSymbol()} adds one conversion confirmation before the launch.` }) : null,
       amountField,
