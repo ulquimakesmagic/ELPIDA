@@ -102,3 +102,16 @@ test('SOL amounts read as dollars when priced, SOL otherwise', () => {
   assert.equal(solValue({ usdReference: { usd: 50 } }, '1000').textContent, '<$0.01');
   assert.equal(solValue({}, '1500000000').textContent, '1.5 SOL');
 });
+
+test('USDC tokens: the card and the tag count in USDC (6 decimals, $1 each)', async () => {
+  const state = { creator: CREATOR, enabled: true, earned: '12500000', pending: '0', paid: '2500000', claimable: '10000000', minimum: '100000', asset: 'USDC', decimals: 6 };
+  const token = { launchlab: true, address: MINT, quoteSymbol: 'USDC', quoteDecimals: 6, usdReference: { usd: 1 } };
+  const tag = launchlabFeesTag({ api: async () => state }, token);
+  await settle();
+  assert.match(tag.textContent, /\$12\.5\b/);
+  assert.match(tag.title ?? tag.attrs.title, /Claimed: 2\.5 USDC; claimable now: 10 USDC/);
+  const card = launchlabCreatorCard({ api: async () => state, wallet: { address: 'someone-else', net: { key: 'solana-devnet' } } }, { ...token, network: 'solana-devnet' });
+  await settle();
+  assert.match(card.textContent, /\$10\b/);
+  assert.equal(solValue(token, '10000000', 'span', { symbol: 'USDC', decimals: 6 }).title ?? solValue(token, '10000000', 'span', { symbol: 'USDC', decimals: 6 }).attrs.title, '10 USDC');
+});

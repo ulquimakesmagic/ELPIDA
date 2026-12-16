@@ -40,7 +40,7 @@ function wallet({ lamports = 5_000_000_000n, price = {}, pool = poolBytes, recor
   Object.assign(w, {
     publicKey: me, address: me.toBase58(), net: { name: 'Solana Devnet', key: 'solana-devnet', cluster: 'devnet', launchlab: record, deployment: null }, onProgress: () => {},
     _connection: {
-      getMultipleAccountsInfo: async keys => keys.map(k => k.equals(poolState.platformId) ? owned(bytes('platformConfig')) : k.equals(configId) ? owned(bytes('globalConfig')) : null),
+      getMultipleAccountsInfo: async keys => keys.map(k => k.equals(poolState.platformId) ? owned(bytes('platformConfig')) : k.equals(configId) ? owned(bytes('globalConfig')) : k.equals(ll.pool(poolState.mintA, WSOL_MINT)) ? owned(pool) : null),
       getAccountInfo: async k => k.toBase58() === SOL_USD_PRICE_ACCOUNT ? owned(priceData(price), new web3.PublicKey(PYTH_RECEIVER)) : k.equals(ll.pool(poolState.mintA, WSOL_MINT)) ? owned(pool) : null,
       getBalance: async () => Number(lamports),
     },
@@ -210,4 +210,56 @@ test('a LaunchLab pool becomes a site token: progress, market cap and the Raydiu
   const graduated = tokenFromPool({ pool: { ...poolState, status: STATUS.trade }, poolId: ll.pool(poolState.mintA, WSOL_MINT), meta: null, rates, price: null });
   assert.equal(graduated.graduated, true); assert.equal(graduated.progress, 1);
   assert.match(graduated.dexUrl, /raydium\.io\/swap\/\?inputMint=sol&outputMint=/);
+});
+
+// 16 Dec 2026, USDC pairs: the launch form offers USDC, USDC tokens are bought and sold in USDC (no SOL wrapping), and a
+// USDC launch uses Raydium's USDC config and USDC as the pool's quote, with its curve priced at $1 per USDC.
+test('USDC pairs: offered in the launch form, traded in USDC without wrapping, launched on the USDC config', async () => {
+  const { USDC_MINT } = await import('../packages/solana/launchlab.mjs');
+  const USDC = new web3.PublicKey(USDC_MINT.devnet), usdcConfig = web3.Keypair.generate().publicKey;
+  const usdcRec = { ...rec, globalConfigs: { ...rec.globalConfigs, USDC: usdcConfig.toBase58() } };
+  const usdcPool = Buffer.from(poolBytes); USDC.toBuffer().copy(usdcPool, 237);
+  const { w, log, me } = wallet({ record: usdcRec });
+  const owned = (data, owner = PROGRAM) => ({ data, owner, lamports: 1, executable: false });
+  const usdcHeld = Buffer.alloc(165); usdcHeld.writeBigUInt64LE(100_000_000n, 64); // 100 USDC
+  const base = w._connection;
+  // Raydium's mainnet USDC config: no minimum raise (minFundRaisingB = 1), unlike the SOL vector's 24 SOL.
+  const usdcConfigBytes = Buffer.from(bytes('globalConfig')); usdcConfigBytes.writeBigUInt64LE(1n, 75);
+  w._connection = { ...base,
+    getMultipleAccountsInfo: async keys => keys.map(k => k.equals(poolState.platformId) ? owned(bytes('platformConfig')) : k.equals(configId) ? owned(bytes('globalConfig')) : k.equals(usdcConfig) ? owned(usdcConfigBytes)
+      : k.equals(ll.pool(poolState.mintA, USDC)) ? owned(usdcPool) : null),
+    getAccountInfo: async k => k.equals(ll.ata(me, USDC)) ? owned(usdcHeld, new web3.PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')) : base.getAccountInfo(k),
+  };
+  const s = await launchlabSetup(w, web3);
+  assert.deepEqual(s.quotes.map(q => q.symbol), ['SOL', 'USDC']);
+  await w.launchlabTiers();
+  const pairs = w.pairOptions('lowcap');
+  const usdc = pairs.usdc.assets[0];
+  assert.equal(usdc.id, 'launchlab-usdc'); assert.equal(usdc.symbol, 'USDC'); assert.equal(usdc.decimals, 6);
+  assert.equal(usdc.feeSymbol, 'SOL', 'the launch fee stays in SOL');
+  const usdcCurve = elpidaCurve('lowcap', { quoteUsd: 1, quoteDecimals: 6 });
+  assert.equal(usdc.curve.vq, Number(initialReserves(usdcCurve).virtualB) / 1e6);
+  assert.match(pairs.xstock.unavailable, /Tokenized stock pairs are not available on Raydium LaunchLab/);
+
+  await w.transact('buy', { token: poolState.mintA.toBase58(), amount: '25', slippage: '1', symbol: 'HOPE' });
+  const ixs = log.sent[0].instructions, buy = ixs.find(ix => discriminatorIs(ix, 'buyExactIn'));
+  assert.equal(buy.data.readBigUInt64LE(8), quoteBuy(poolState, 25_000_000n, rates).amountB, '25 USDC in USDC atoms');
+  assert.equal(buy.keys[6].pubkey.toBase58(), ll.ata(me, USDC).toBase58(), 'pays from the USDC token account');
+  assert.ok(!ixs.some(ix => ix.programId.equals(web3.SystemProgram.programId)), 'no SOL wrapped');
+  assert.ok(discriminatorIs(ixs.at(-1), 'buyExactIn'), 'nothing to unwrap');
+  await assert.rejects(w.transact('buy', { token: poolState.mintA.toBase58(), amount: '150', slippage: '1' }), /Not enough USDC/);
+  await w.transact('sell', { token: poolState.mintA.toBase58(), amount: '1000', slippage: '1' });
+  assert.ok(discriminatorIs(log.sent[1].instructions.at(-1), 'sellExactIn'), 'USDC proceeds stay USDC');
+
+  w.publishLaunchMetadata = async () => ({ uri: 'ipfs://bafyexample', storage: 'public-ipfs' });
+  const result = await w.transact('launch', { model: 'launchlab', tier: 'lowcap', pair: 'usdc', name: 'Hope Coin', symbol: 'HOPE', firstBuy: '20' });
+  const sent = log.sent.at(-1), init = sent.instructions.find(ix => discriminatorIs(ix, 'initializeV2'));
+  assert.equal(init.keys[2].pubkey.toBase58(), usdcConfig.toBase58(), 'Raydium\'s USDC config');
+  assert.equal(init.keys[7].pubkey.toBase58(), USDC.toBase58(), 'USDC is the quote');
+  const tail = init.data.subarray(init.data.length - 25 - 26, init.data.length - 25);
+  assert.equal(tail.readBigUInt64LE(17), usdcCurve.totalFundRaisingB, 'curve priced in USDC');
+  const firstBuy = sent.instructions.find(ix => discriminatorIs(ix, 'buyExactIn'));
+  assert.ok(firstBuy && !sent.instructions.some(ix => ix.data?.[0] === 17 || ix.data?.[0] === 9 && ix.keys.length === 3), 'no wrapping for the USDC first buy');
+  assert.match(sent.message, /USDC pair/);
+  assert.ok(result.token);
 });

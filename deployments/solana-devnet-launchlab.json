@@ -14,7 +14,8 @@
   "web": "https://elpida.fun",
   "img": "https://elpida.fun/assets/brand/apple-touch-icon.png",
   "globalConfigs": {
-    "SOL": "7ZR4zD7PYfY2XxoG1Gxcy2EgEeGYrpxrwzPuwdUBssEt"
+    "SOL": "7ZR4zD7PYfY2XxoG1Gxcy2EgEeGYrpxrwzPuwdUBssEt",
+    "USDC": "4wHbNkobu7iARU9MbCEqDSAq6JuQreGupG2Jsf2R3DFP"
   },
   "createdAt": "2026-12-15T15:23:33.893Z",
   "createTx": "2W5rYX4EwyyJ4yfakCVSs8VrUYqcku2ev1WuK6vLJgWpA7kEpExKGcuUraagxtPMe9xWF9QPE519BbZ1nUnvCj8h",
@@ -25,5 +26,8 @@
     "since": "2026-12-15T19:30:00.000Z"
   },
   "feesChangedAt": "2026-12-15T19:15:38.289Z",
-  "feesTx": "guWEnSvoGu62pW5DNAY1SugAh8gQDbpkMLp2tYKnzi32TTWv3oatPffYjhZ1ESvjtKsruLGPimPcRdJrfVhtrUJ"
+  "feesTx": "guWEnSvoGu62pW5DNAY1SugAh8gQDbpkMLp2tYKnzi32TTWv3oatPffYjhZ1ESvjtKsruLGPimPcRdJrfVhtrUJ",
+  "quoteMints": {
+    "USDC": "USDCoctVLVnvTXBEuP9s8hntucdJokbo17RwHuNXemT"
+  }
 }

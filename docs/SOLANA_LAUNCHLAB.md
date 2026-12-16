@@ -107,6 +107,21 @@ After each calendar month (UTC) it pays that month's trader airdrop with the EVM
 
 Every transaction is signed and its signature journaled before it is sent. After a timeout or a restart, the keeper asks the chain whether the transaction landed, so nobody is paid twice. The keeper keeps 0.05 SOL for gas and never pays that out.
 
+## USDC pairs (16 December 2026)
+
+Tokens pair with SOL or USDC. A pair is offered where the platform record lists Raydium's global config for it
+(`globalConfigs.USDC`: mainnet `8gj14w…`, devnet `4wHbNk…`, whose mint is Raydium's devnet USDC `USDCoct…`, not
+Circle's faucet mint). Raydium's USDC config charges the same 0.25% protocol fee and has no minimum raise, so the $3K and
+$20K curves fit; they are priced at $1 per USDC and need no SOL price, but the $10 launch fee is still paid in SOL.
+
+- Trading: USDC tokens are bought and sold from the wallet's USDC account (no wrapping); a little SOL pays network fees.
+- Index: each trade records its quote mint (`quoteMint`); trades version 3 re-reads the platform's history once.
+- Keeper: one ledger per asset (`asset` column; older rows are SOL). The USDC fee vault is swept on its own; the
+  treasury's 20% goes to its USDC account, a USDC token's creator is paid in USDC, and each asset has its own monthly
+  airdrop round (`YYYY-MM:USDC`), weighted by trading in that asset. USDC payouts may open recipients' USDC accounts,
+  so the claim wallet needs a little SOL for rent; minimums: 1 USDC per sweep, 0.10 USDC per creator payout.
+- Tokenized stock pairs need a Raydium global config per stock mint, which only Raydium can create.
+
 ## Not built yet
 
 - In-app trading of graduated tokens on the CPMM pool. The token page links to Raydium for now.

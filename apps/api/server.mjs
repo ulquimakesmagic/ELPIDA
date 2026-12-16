@@ -600,7 +600,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
           const network=url.searchParams.get('network')??'local',address=url.searchParams.get('token'),{index,sol}=indexedMarket(network,address);
           // Solana V2: the creator's lifetime 30% from the pool's own ledger (owed plus paid), in the pair asset.
           // Raydium LaunchLab: the token's creator fees from the keeper's per-token ledger (earned, counted or paid), in SOL.
-          if(sol&&index.token(address)?.launchlab){if(!launchlabKeeper)return send(200,{status:'unavailable'});const f=launchlabKeeper.creatorFees(address);return send(200,{status:'ready',indexedBlock:'latest',assets:[{symbol:'SOL',amount:String(Number(BigInt(f.earned)+BigInt(f.pending))/1e9)}]});}
+          if(sol&&index.token(address)?.launchlab){if(!launchlabKeeper)return send(200,{status:'unavailable'});const f=launchlabKeeper.creatorFees(address);return send(200,{status:'ready',indexedBlock:'latest',assets:[{symbol:f.asset??'SOL',amount:String(Number(BigInt(f.earned)+BigInt(f.pending))/10**Number(f.decimals??9))}]});}
           if(sol){const t=index.token(address);return send(200,t?.v2&&t.creatorFeesLifetime!=null?{status:'ready',indexedBlock:'latest',assets:[{symbol:t.quoteSymbol,amount:t.creatorFeesLifetime}]}:{status:'unavailable'});}
           // EVM V2: the hook's own ledger, owed plus paid to the creator. creatorFeeTotals only reads older curve events,
           // so Portfolio showed "Unavailable" for every V2 token (Malik, 30 Nov 2026).

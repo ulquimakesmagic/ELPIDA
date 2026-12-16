@@ -16,13 +16,17 @@
 //      first, a per-trader cap, creators excluded, dust carried to the next month), pushed in batches and journaled
 //      so a restart resumes without paying anyone twice.
 // Every amount is in a SQLite ledger; nothing depends on the wallet's balance except a gas reserve it never spends.
+// Quote assets (16 Dec 2026): tokens pair with SOL or USDC. Each asset has its own fee vault, and its own ledger here
+// (an `asset` column; SOL for rows from before): a USDC token's creator is paid in USDC, the treasury gets 20% of each
+// asset in that asset, and each asset's airdrop round is paid in it, weighted by that asset's trading. Amounts are in
+// the asset's smallest unit (lamports, or USDC's millionths) though older column names say lamports.
 //
 // Environment: ELPIDA_LAUNCHLAB_KEEPER_KEY (the claim wallet's keypair JSON), ELPIDA_LAUNCHLAB_TREASURY (address;
 // defaults to the record's launchFee.treasury).
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { createLaunchLab, WSOL_MINT } from '../../packages/solana/launchlab.mjs';
+import { createLaunchLab, launchlabQuotes, WSOL_MINT } from '../../packages/solana/launchlab.mjs';
 import { airdropRound } from '../../packages/core/v2-keeper-plan.mjs';
 import { schedule, countdown, roundStats } from '../../packages/core/v2-rounds.mjs';
 
@@ -54,6 +58,10 @@ export const splitClaim = lamports => {
 export const creatorShare = feeLamports => BigInt(feeLamports) * SPLIT.creators / SPLIT.of;
 // Trades this close before a claim may not have reached the vault the claim swept; they count after the next claim.
 const CLAIM_MARGIN_SECONDS = 60;
+/** Per-asset minimums (smallest units): a vault sweep, and a creator payout. SOL's come from the constructor. */
+const USDC_MINIMUMS = Object.freeze({ claim: 1_000_000n, creator: 100_000n });
+/** A round's id: the month for SOL (as before USDC pairs), `YYYY-MM:USDC` for another asset. */
+export const roundId = (month, symbol) => (symbol === 'SOL' ? month : `${month}:${symbol}`);
 
 export class LaunchLabKeeper {
   constructor({ web3, connection, launchlab, network, payer, treasury, index, path = ':memory:', log = () => {}, now = () => Date.now() / 1000, priceUsd,
@@ -70,6 +78,9 @@ export class LaunchLabKeeper {
     this.treasury = new web3.PublicKey(treasury);
     this.ll = createLaunchLab(web3, { cluster: network?.mainnet ? 'mainnet' : 'devnet', programId: launchlab.programId });
     this.platformId = new web3.PublicKey(launchlab.platformId);
+    this.quotes = launchlabQuotes(launchlab, network?.mainnet ? 'mainnet' : 'devnet').map(q => ({ ...q,
+      minClaim: q.wsol ? this.minClaimLamports : USDC_MINIMUMS.claim, minCreator: q.wsol ? this.minCreatorPayLamports : USDC_MINIMUMS.creator }));
+    this.sol = this.quotes.find(q => q.wsol);
     this.db = new DatabaseSync(path);
     this.db.exec(`PRAGMA journal_mode=WAL;
       CREATE TABLE IF NOT EXISTS claims (signature TEXT PRIMARY KEY, at INTEGER NOT NULL, lamports TEXT NOT NULL, treasury TEXT NOT NULL, creators TEXT NOT NULL, airdrop TEXT NOT NULL, treasury_sig TEXT);
@@ -80,14 +91,52 @@ export class LaunchLabKeeper {
       CREATE TABLE IF NOT EXISTS carried (wallet TEXT PRIMARY KEY, lamports TEXT NOT NULL);`);
     // The vault a claim swept (NULL: the platform's own fee vault).
     if (!this.db.prepare('PRAGMA table_info(claims)').all().some(c => c.name === 'vault')) this.db.exec('ALTER TABLE claims ADD COLUMN vault TEXT');
+    // The asset of each row (16 Dec 2026, USDC pairs); rows from before are SOL.
+    for (const table of ['claims', 'creator_payouts', 'rounds'])
+      if (!this.db.prepare(`PRAGMA table_info(${table})`).all().some(c => c.name === 'asset')) this.db.exec(`ALTER TABLE ${table} ADD COLUMN asset TEXT NOT NULL DEFAULT 'SOL'`);
+    // Dust carried to the next round, per asset (the first table was keyed by wallet alone, all SOL).
+    this.db.exec('CREATE TABLE IF NOT EXISTS carried_assets (asset TEXT NOT NULL, wallet TEXT NOT NULL, amount TEXT NOT NULL, PRIMARY KEY(asset, wallet))');
+    const old = this.db.prepare('SELECT wallet, lamports FROM carried').all();
+    if (old.length) { const put = this.db.prepare("INSERT OR IGNORE INTO carried_assets(asset, wallet, amount) VALUES('SOL',?,?)"); for (const r of old) put.run(r.wallet, r.lamports); this.db.exec('DELETE FROM carried'); }
   }
-  sum(sql) { return this.db.prepare(sql).all().reduce((a, r) => a + BigInt(r.v), 0n); }
-  /** Lamports kept for the airdrop and not yet sent or committed to a round. */
-  airdropAvailable() {
-    return this.sum('SELECT airdrop AS v FROM claims') - this.sum('SELECT lamports AS v FROM sends') - this.sum('SELECT lamports AS v FROM carried');
+  sum(sql, ...args) { return this.db.prepare(sql).all(...args).reduce((a, r) => a + BigInt(r.v), 0n); }
+  /** The quote asset by symbol (SOL by default). */
+  quote(symbol = 'SOL') { return this.quotes.find(q => q.symbol === symbol) ?? this.sol; }
+  /** The quote asset of a quote mint (trade rows from before USDC pairs have none: SOL). */
+  quoteOfMint(mint) { return mint ? this.quotes.find(q => q.mint === mint) ?? null : this.sol; }
+  /** Rounds (ids) of an asset. */
+  roundsOf(symbol) { return this.db.prepare('SELECT month FROM rounds WHERE asset=?').all(symbol).map(r => r.month); }
+  /** What sends of an asset add up to (sends are keyed by round id). */
+  sentOf(symbol, onlySigned = false) {
+    const ids = new Set(this.roundsOf(symbol));
+    return this.db.prepare(`SELECT month, lamports FROM sends${onlySigned ? ' WHERE signature IS NOT NULL' : ''}`).all().filter(r => ids.has(r.month)).reduce((a, r) => a + BigInt(r.lamports), 0n);
   }
-  /** Lamports reserved for creators and not paid or committed to a payout yet. */
-  creatorReserve() { return this.sum('SELECT creators AS v FROM claims') - this.sum('SELECT lamports AS v FROM creator_payouts'); }
+  carriedOf(symbol) { return this.sum('SELECT amount AS v FROM carried_assets WHERE asset=?', symbol); }
+  /** An asset's airdrop share kept and not yet sent or committed to a round. */
+  airdropAvailable(symbol = 'SOL') {
+    return this.sum('SELECT airdrop AS v FROM claims WHERE asset=?', symbol) - this.sentOf(symbol) - this.carriedOf(symbol);
+  }
+  /** An asset's creator share not paid or committed to a payout yet. */
+  creatorReserve(symbol = 'SOL') { return this.sum('SELECT creators AS v FROM claims WHERE asset=?', symbol) - this.sum('SELECT lamports AS v FROM creator_payouts WHERE asset=?', symbol); }
+  /** The claim wallet's holding of an asset (SOL: its lamports). */
+  async held(q) {
+    if (q.wsol) return this.balance();
+    const ata = this.ll.ata(this.payer.publicKey, q.mint);
+    return BigInt((await this.connection.getTokenAccountBalance(ata, 'confirmed').catch(() => null))?.value?.amount ?? 0);
+  }
+  /** Instructions sending `amount` of an asset from the claim wallet to `owner` (USDC: to its token account, created if missing). */
+  pay(q, owner, amount) {
+    const me = this.payer.publicKey, to = new this.web3.PublicKey(owner);
+    if (q.wsol) return [this.web3.SystemProgram.transfer({ fromPubkey: me, toPubkey: to, lamports: BigInt(amount) })];
+    return [this.ll.createAtaIdempotent(me, to, q.mint), this.ll.tokenTransfer({ source: this.ll.ata(me, q.mint), destination: this.ll.ata(to, q.mint), owner: me, amount: BigInt(amount) })];
+  }
+  /** The asset a token's trades are in (its pool's quote), from the index. */
+  tokenQuote(mint) {
+    const r = this.index.db.prepare("SELECT json_extract(data,'$.quoteMint') AS q FROM trades WHERE mint=? AND json_extract(data,'$.launchlab')=1 LIMIT 1").get(mint);
+    let t = null;
+    if (!r?.q) try { t = this.index.db.prepare("SELECT json_extract(data,'$.quoteAddress') AS q FROM tokens WHERE mint=?").get(mint); } catch { /* no token rows: SOL */ }
+    return this.quoteOfMint(r?.q ?? t?.q ?? null) ?? this.sol;
+  }
   /** Runs keeper work one piece at a time (the hourly tick and creator claims share one wallet and one ledger). */
   serial(fn) { const run = this.queue.then(fn, fn); this.queue = run.catch(() => {}); return run; }
 
@@ -96,7 +145,8 @@ export class LaunchLabKeeper {
    * minute before the last claim), `pending` the same for its later trades, `paid` what its creator has been sent.
    */
   creatorFees(mint) {
-    const last = this.db.prepare('SELECT MAX(at) AS at FROM claims').get()?.at ?? null;
+    const q = this.tokenQuote(mint);
+    const last = this.db.prepare('SELECT MAX(at) AS at FROM claims WHERE asset=?').get(q.symbol)?.at ?? null;
     const bound = last === null ? -Infinity : last - CLAIM_MARGIN_SECONDS;
     let swept = 0n, later = 0n;
     for (const r of this.index.db.prepare("SELECT timestamp, json_extract(data,'$.feeRaw') AS fee FROM trades WHERE mint=? AND json_extract(data,'$.launchlab')=1 AND timestamp >= ?").all(mint, this.creatorsSince)) {
@@ -106,7 +156,8 @@ export class LaunchLabKeeper {
     const paid = this.db.prepare('SELECT lamports AS v FROM creator_payouts WHERE mint=?').all(mint).reduce((a, r) => a + BigInt(r.v), 0n);
     const earned = creatorShare(swept), claimable = earned > paid ? earned - paid : 0n;
     return { mint, earned: String(earned), pending: String(creatorShare(later)), paid: String(paid), claimable: String(claimable),
-      minimum: String(this.minCreatorPayLamports), unfinished: Boolean(this.db.prepare('SELECT 1 FROM creator_payouts WHERE mint=? AND signature IS NULL').get(mint)) };
+      minimum: String(q.minCreator), unfinished: Boolean(this.db.prepare('SELECT 1 FROM creator_payouts WHERE mint=? AND signature IS NULL').get(mint)),
+      asset: q.symbol, decimals: q.decimals };
   }
 
   /**
@@ -116,24 +167,28 @@ export class LaunchLabKeeper {
    */
   payCreator(mint) { return this.serial(() => this.#payCreator(mint)); }
   async #payCreator(mint) {
-    const mintKey = new this.web3.PublicKey(mint), poolId = this.ll.pool(mintKey, WSOL_MINT);
-    const info = await this.connection.getAccountInfo(poolId, 'confirmed');
-    const pool = info && this.ll.decodePool(info.data);
+    const mintKey = new this.web3.PublicKey(mint);
+    // The token's pool: its quote is SOL or USDC, so look for both pools (only one exists).
+    const ids = this.quotes.map(q => ({ q, id: this.ll.pool(mintKey, q.mint) }));
+    const infos = await this.connection.getMultipleAccountsInfo(ids.map(x => x.id), 'confirmed');
+    const at = infos.findIndex(i => !!i);
+    const pool = at >= 0 && this.ll.decodePool(infos[at].data), q = at >= 0 ? ids[at].q : this.sol;
     if (!pool || !pool.platformId.equals(this.platformId) || !pool.mintA.equals(mintKey)) throw Object.assign(new Error('Not an Elpida LaunchLab token.'), { code: 'LAUNCHLAB_NOT_ELPIDA' });
     const creator = pool.creator.toBase58();
-    let row = this.db.prepare('SELECT id, wallet, lamports FROM creator_payouts WHERE mint=? AND signature IS NULL').get(mint);
+    let row = this.db.prepare('SELECT id, wallet, lamports, asset FROM creator_payouts WHERE mint=? AND signature IS NULL').get(mint);
     if (!row) {
-      const fees = this.creatorFees(mint), reserve = this.creatorReserve();
-      const lamports = BigInt(fees.claimable) < reserve ? BigInt(fees.claimable) : reserve;
-      if (lamports < this.minCreatorPayLamports) throw Object.assign(new Error('Nothing to claim yet.'), { code: 'LAUNCHLAB_NOTHING_TO_CLAIM', fees });
-      if (await this.balance() < lamports + this.gasReserveLamports) throw Object.assign(new Error('Claim wallet balance is below the payout plus the gas reserve.'), { code: 'LAUNCHLAB_KEEPER_LOW_BALANCE' });
-      const id = this.db.prepare('INSERT INTO creator_payouts(mint, wallet, lamports, at) VALUES(?,?,?,?)').run(mint, creator, String(lamports), Math.floor(this.now())).lastInsertRowid;
-      row = { id, wallet: creator, lamports: String(lamports) };
+      const fees = this.creatorFees(mint), reserve = this.creatorReserve(q.symbol);
+      const amount = BigInt(fees.claimable) < reserve ? BigInt(fees.claimable) : reserve;
+      if (amount < q.minCreator) throw Object.assign(new Error('Nothing to claim yet.'), { code: 'LAUNCHLAB_NOTHING_TO_CLAIM', fees });
+      const lowGas = await this.balance() < (q.wsol ? amount : 0n) + this.gasReserveLamports;
+      if (lowGas || (!q.wsol && await this.held(q) < amount)) throw Object.assign(new Error('Claim wallet balance is below the payout plus the gas reserve.'), { code: 'LAUNCHLAB_KEEPER_LOW_BALANCE' });
+      const id = this.db.prepare('INSERT INTO creator_payouts(mint, wallet, lamports, at, asset) VALUES(?,?,?,?,?)').run(mint, creator, String(amount), Math.floor(this.now()), q.symbol).lastInsertRowid;
+      row = { id, wallet: creator, lamports: String(amount), asset: q.symbol };
     }
-    const signature = await this.sendOnce(`creator:${row.id}`, [this.web3.SystemProgram.transfer({ fromPubkey: this.payer.publicKey, toPubkey: new this.web3.PublicKey(row.wallet), lamports: BigInt(row.lamports) })]);
+    const signature = await this.sendOnce(`creator:${row.id}`, this.pay(this.quote(row.asset), row.wallet, row.lamports));
     this.db.prepare('UPDATE creator_payouts SET signature=? WHERE id=?').run(signature, row.id);
-    this.log({ event: 'launchlab_creator_paid', network: this.network?.key, mint, lamports: row.lamports, signature });
-    return { mint, wallet: row.wallet, lamports: row.lamports, signature };
+    this.log({ event: 'launchlab_creator_paid', network: this.network?.key, mint, asset: row.asset, amount: row.lamports, signature });
+    return { mint, wallet: row.wallet, lamports: row.lamports, amount: row.lamports, asset: row.asset, decimals: this.quote(row.asset).decimals, signature };
   }
 
   /**
@@ -141,41 +196,48 @@ export class LaunchLabKeeper {
    * keeper holds for the trader airdrop, its size at the end of each day, and the monthly round's countdown.
    */
   summary(prices = {}, days = 400) {
-    const p = prices[this.network?.key], usd = p?.status === 'fresh' && p.usd > 0 ? p.usd : null;
+    const p = prices[this.network?.key], solUsd = p?.status === 'fresh' && p.usd > 0 ? p.usd : null;
     const DAY = 86_400, now = Math.floor(this.now()), today = now - now % DAY;
-    const claims = this.db.prepare('SELECT at, airdrop FROM claims').all().map(r => ({ at: r.at, v: BigInt(r.airdrop) }));
-    const paid = this.db.prepare("SELECT at, pool FROM rounds WHERE status='paid'").all().map(r => ({ at: r.at, v: BigInt(r.pool) }));
-    const sent = this.sum("SELECT lamports AS v FROM sends WHERE signature IS NOT NULL");
-    const held = claims.reduce((a, c) => a + c.v, 0n) - sent;
-    const first = claims.length ? Math.min(...claims.map(c => c.at)) : null;
-    const series = [];
-    if (first !== null) for (let d = Math.max(first - first % DAY, today - (days - 1) * DAY); d <= today; d += DAY) {
-      const end = d + DAY, size = claims.filter(c => c.at < end).reduce((a, c) => a + c.v, 0n) - paid.filter(r => r.at < end).reduce((a, r) => a + r.v, 0n);
-      series.push({ day: d, size: size > 0n ? size : 0n });
-    }
     const since = Date.parse(this.launchlab.feesChangedAt ?? this.launchlab.createdAt ?? '') / 1000 || now, g = new Date(since * 1000);
     const s = { period: 0, genesis: Date.UTC(g.getUTCFullYear(), g.getUTCMonth(), 1) / 1000, claimWindowRounds: 0 };
     const sched = schedule(s);
-    const rounds = this.db.prepare('SELECT month, at, pool, traders, status FROM rounds ORDER BY month DESC').all().map(r => {
-      const [y, m] = r.month.split('-').map(Number), start = Date.UTC(y, m - 1, 1) / 1000, round = sched.roundAt(start) ?? 0, total = BigInt(r.pool), done = r.status === 'paid';
-      return { round, asset: WSOL_MINT, total, recipients: r.traders, paidRecipients: done ? r.traders : 0, claimed: done ? total : 0n, unclaimed: 0n, failed: 0, expired: false,
-        postedAt: r.at, postTx: null, manifestURI: null, start, end: sched.end(round), pushed: true,
-        stats: roundStats(this.db.prepare('SELECT lamports FROM sends WHERE month=?').all(r.month).map(x => BigInt(x.lamports)), SOL) };
-    });
+    const assets = {}, sizes = [], rounds = [];
+    for (const q of this.quotes) {
+      assets[q.mint] = { symbol: q.symbol, decimals: q.decimals, usd: q.wsol ? solUsd : 1 };
+      const claims = this.db.prepare('SELECT at, airdrop FROM claims WHERE asset=?').all(q.symbol).map(r => ({ at: r.at, v: BigInt(r.airdrop) }));
+      const paid = this.db.prepare("SELECT at, pool FROM rounds WHERE status='paid' AND asset=?").all(q.symbol).map(r => ({ at: r.at, v: BigInt(r.pool) }));
+      const held = claims.reduce((a, c) => a + c.v, 0n) - this.sentOf(q.symbol, true);
+      const first = claims.length ? Math.min(...claims.map(c => c.at)) : null;
+      const series = [];
+      if (first !== null) for (let d = Math.max(first - first % DAY, today - (days - 1) * DAY); d <= today; d += DAY) {
+        const end = d + DAY, size = claims.filter(c => c.at < end).reduce((a, c) => a + c.v, 0n) - paid.filter(r => r.at < end).reduce((a, r) => a + r.v, 0n);
+        series.push({ day: d, size: size > 0n ? size : 0n });
+      }
+      // SOL always shows (the pool's main asset); another asset once it has fees.
+      if (q.wsol || claims.length) sizes.push({ asset: q.mint, size: held > 0n ? held : 0n, series });
+      for (const r of this.db.prepare('SELECT month, at, pool, traders, status FROM rounds WHERE asset=? ORDER BY month DESC').all(q.symbol)) {
+        const [y, m] = r.month.slice(0, 7).split('-').map(Number), start = Date.UTC(y, m - 1, 1) / 1000, round = sched.roundAt(start) ?? 0, total = BigInt(r.pool), done = r.status === 'paid';
+        rounds.push({ round, asset: q.mint, total, recipients: r.traders, paidRecipients: done ? r.traders : 0, claimed: done ? total : 0n, unclaimed: 0n, failed: 0, expired: false,
+          postedAt: r.at, postTx: null, manifestURI: null, start, end: sched.end(round), pushed: true,
+          stats: roundStats(this.db.prepare('SELECT lamports FROM sends WHERE month=?').all(r.month).map(x => BigInt(x.lamports)), 10n ** BigInt(q.decimals)) });
+      }
+    }
+    rounds.sort((a, b) => b.start - a.start);
     return {
       key: this.network?.key, name: this.network?.name ?? 'Solana', explorer: null, testnet: !this.network?.mainnet, launchlab: true,
-      assets: { [WSOL_MINT]: { symbol: 'SOL', decimals: 9, usd } },
-      fees: [],
-      airdrop: { schedule: s, countdown: countdown(sched, now), assets: [{ asset: WSOL_MINT, size: held > 0n ? held : 0n, series }], rounds },
+      assets, fees: [],
+      airdrop: { schedule: s, countdown: countdown(sched, now), assets: sizes, rounds },
       status: { lastSync: null, error: this.lastError ?? null },
     };
   }
 
   status() {
-    return { enabled: true, claimWallet: this.payer.publicKey.toBase58(), treasury: this.treasury.toBase58(), claimed: String(this.sum('SELECT lamports AS v FROM claims')),
-      toTreasury: String(this.sum('SELECT treasury AS v FROM claims WHERE treasury_sig IS NOT NULL')), airdropAvailable: String(this.airdropAvailable()),
-      creatorReserve: String(this.creatorReserve()), toCreators: String(this.sum('SELECT lamports AS v FROM creator_payouts WHERE signature IS NOT NULL')),
-      rounds: this.db.prepare('SELECT month, pool, traders, status FROM rounds ORDER BY month').all(), lastError: this.lastError ?? null };
+    const per = Object.fromEntries(this.quotes.map(q => [q.symbol, { claimed: String(this.sum('SELECT lamports AS v FROM claims WHERE asset=?', q.symbol)),
+      toTreasury: String(this.sum('SELECT treasury AS v FROM claims WHERE treasury_sig IS NOT NULL AND asset=?', q.symbol)), airdropAvailable: String(this.airdropAvailable(q.symbol)),
+      creatorReserve: String(this.creatorReserve(q.symbol)), toCreators: String(this.sum('SELECT lamports AS v FROM creator_payouts WHERE signature IS NOT NULL AND asset=?', q.symbol)) }]));
+    // The top-level amounts stay SOL's (as before USDC pairs); `assets` has every asset.
+    return { enabled: true, claimWallet: this.payer.publicKey.toBase58(), treasury: this.treasury.toBase58(), ...per.SOL, assets: per,
+      rounds: this.db.prepare('SELECT month, pool, traders, status, asset FROM rounds ORDER BY month').all(), lastError: this.lastError ?? null };
   }
 
   /**
@@ -209,20 +271,22 @@ export class LaunchLabKeeper {
    * Fee vaults other than the platform's own that Elpida's trades paid into, with what those trades put there and what
    * the keeper has swept from each: [{ vault, attributed, swept }].
    */
-  strayVaults() {
-    const own = this.ll.platformFeeVault(this.platformId, WSOL_MINT).toBase58(), byVault = new Map();
-    for (const r of this.index.db.prepare("SELECT json_extract(data,'$.feeVault') AS vault, json_extract(data,'$.feeRaw') AS fee FROM trades WHERE json_extract(data,'$.launchlab')=1 AND json_extract(data,'$.feeVault') IS NOT NULL").all()) {
-      if (r.vault === own) continue;
-      byVault.set(r.vault, (byVault.get(r.vault) ?? 0n) + BigInt(r.fee ?? 0));
+  strayVaults(symbol = null) {
+    const own = new Set(this.quotes.map(q => this.ll.platformFeeVault(this.platformId, q.mint).toBase58())), byVault = new Map();
+    for (const r of this.index.db.prepare("SELECT json_extract(data,'$.feeVault') AS vault, json_extract(data,'$.feeRaw') AS fee, json_extract(data,'$.quoteMint') AS quote FROM trades WHERE json_extract(data,'$.launchlab')=1 AND json_extract(data,'$.feeVault') IS NOT NULL").all()) {
+      const q = this.quoteOfMint(r.quote);
+      if (own.has(r.vault) || !q || (symbol && q.symbol !== symbol)) continue;
+      const v = byVault.get(r.vault) ?? { asset: q.symbol, attributed: 0n };
+      v.attributed += BigInt(r.fee ?? 0); byVault.set(r.vault, v);
     }
-    return [...byVault].map(([vault, attributed]) => ({ vault, attributed, swept: this.db.prepare('SELECT lamports AS v FROM claims WHERE vault=?').all(vault).reduce((a, r) => a + BigInt(r.v), 0n) }));
+    return [...byVault].map(([vault, { asset, attributed }]) => ({ vault, attributed, swept: this.db.prepare('SELECT lamports AS v FROM claims WHERE vault=?').all(vault).reduce((a, r) => a + BigInt(r.v), 0n), ...(asset !== 'SOL' ? { asset } : {}) }));
   }
 
   /** Records a landed claim and its split (idempotent by signature). */
-  recordClaim(signature, amount, vault = null) {
+  recordClaim(signature, amount, vault = null, symbol = 'SOL') {
     const { treasury, creators, airdrop } = splitClaim(amount);
-    this.db.prepare('INSERT OR IGNORE INTO claims(signature, at, lamports, treasury, creators, airdrop, vault) VALUES(?,?,?,?,?,?,?)').run(signature, Math.floor(this.now()), String(amount), String(treasury), String(creators), String(airdrop), vault);
-    this.log({ event: 'launchlab_fees_claimed', network: this.network?.key, lamports: String(amount), signature, ...(vault ? { vault } : {}) });
+    this.db.prepare('INSERT OR IGNORE INTO claims(signature, at, lamports, treasury, creators, airdrop, vault, asset) VALUES(?,?,?,?,?,?,?,?)').run(signature, Math.floor(this.now()), String(amount), String(treasury), String(creators), String(airdrop), vault, symbol);
+    this.log({ event: 'launchlab_fees_claimed', network: this.network?.key, ...(symbol === 'SOL' ? { lamports: String(amount) } : { asset: symbol, amount: String(amount) }), signature, ...(vault ? { vault } : {}) });
   }
 
   /**
@@ -230,102 +294,123 @@ export class LaunchLabKeeper {
    * A vault holding more (another platform's fees too, or trades not indexed yet) is left alone and logged.
    */
   async claimStray() {
-    // A stray claim sent before a timeout or restart: settle it first (vault and amount are in its journal key).
+    // A stray claim sent before a timeout or restart: settle it first (vault, amount and, for USDC, the asset are in its key).
     for (const { key } of this.db.prepare("SELECT key FROM pending WHERE key LIKE 'stray:%'").all()) {
-      const [, vault, amount] = key.split(':');
-      const signature = await this.sendOnce(key, this.strayInstructions(vault));
-      this.recordClaim(signature, BigInt(amount), vault);
+      const [, vault, amount, symbol = 'SOL'] = key.split(':');
+      const signature = await this.sendOnce(key, this.claimInstructions(this.quote(symbol), vault));
+      this.recordClaim(signature, BigInt(amount), vault, symbol);
     }
-    for (const { vault, attributed, swept } of this.strayVaults()) {
-      const owed = attributed - swept;
-      if (owed < this.minClaimLamports) continue;
+    for (const { vault, attributed, swept, asset = 'SOL' } of this.strayVaults()) {
+      const q = this.quote(asset), owed = attributed - swept;
+      if (owed < q.minClaim) continue;
       const held = BigInt((await this.connection.getTokenAccountBalance(new this.web3.PublicKey(vault), 'confirmed').catch(() => null))?.value?.amount ?? 0);
-      if (held < this.minClaimLamports) continue;
-      if (held > owed) { this.log({ event: 'launchlab_stray_vault_skipped', network: this.network?.key, vault, held: String(held), owed: String(owed) }); continue; }
-      const signature = await this.sendOnce(`stray:${vault}:${held}`, this.strayInstructions(vault));
-      this.recordClaim(signature, held, vault);
+      if (held < q.minClaim) continue;
+      if (held > owed) { this.log({ event: 'launchlab_stray_vault_skipped', network: this.network?.key, vault, asset, held: String(held), owed: String(owed) }); continue; }
+      const signature = await this.sendOnce(`stray:${vault}:${held}${q.wsol ? '' : `:${q.symbol}`}`, this.claimInstructions(q, vault));
+      this.recordClaim(signature, held, vault, q.symbol);
     }
   }
-  strayInstructions(vault) {
-    const me = this.payer.publicKey, claim = this.ll.claimPlatformFeeFromVault({ platformId: this.platformId, claimFeeWallet: me });
-    claim.keys[3] = { pubkey: new this.web3.PublicKey(vault), isWritable: true, isSigner: false };
-    return [this.ll.createAtaIdempotent(me, me, WSOL_MINT), claim, this.ll.unwrapSol(me)];
+  /** Sweep an asset's fee vault (the platform's own, or a stray one) into the claim wallet; SOL is unwrapped. */
+  claimInstructions(q, vault = null) {
+    const me = this.payer.publicKey, claim = this.ll.claimPlatformFeeFromVault({ platformId: this.platformId, claimFeeWallet: me, mintB: q.mint });
+    if (vault) claim.keys[3] = { pubkey: new this.web3.PublicKey(vault), isWritable: true, isSigner: false };
+    return [this.ll.createAtaIdempotent(me, me, q.mint), claim, ...(q.wsol ? [this.ll.unwrapSol(me)] : [])];
   }
 
   /** Claims the platform fee vault when it holds at least `minClaimLamports`, then pays the treasury what it is owed. */
   async claim() {
-    const vault = this.ll.platformFeeVault(this.platformId, WSOL_MINT);
-    const held = BigInt((await this.connection.getTokenAccountBalance(vault, 'confirmed').catch(() => null))?.value?.amount ?? 0);
-    // A claim sent before a timeout or restart is settled first (its amount is in its journal key); the vault is then
-    // empty if it landed, so the amount cannot be read again. An unlanded, expired one is sent again for that amount
-    // (anything that arrived since stays in the vault, or in the wallet unsplit, never paid out twice).
-    const pendingClaim = this.db.prepare("SELECT key FROM pending WHERE key LIKE 'claim:%'").get()?.key;
-    const amount = pendingClaim ? BigInt(pendingClaim.slice(6)) : held;
-    if (pendingClaim || held >= this.minClaimLamports) {
-      const me = this.payer.publicKey;
-      const signature = await this.sendOnce(pendingClaim ?? `claim:${held}`, [this.ll.createAtaIdempotent(me, me, WSOL_MINT), this.ll.claimPlatformFeeFromVault({ platformId: this.platformId, claimFeeWallet: me }), this.ll.unwrapSol(me)]);
-      this.recordClaim(signature, amount);
+    for (const q of this.quotes) {
+      const vault = this.ll.platformFeeVault(this.platformId, q.mint);
+      const held = BigInt((await this.connection.getTokenAccountBalance(vault, 'confirmed').catch(() => null))?.value?.amount ?? 0);
+      // A claim sent before a timeout or restart is settled first (its amount is in its journal key); the vault is then
+      // empty if it landed, so the amount cannot be read again. An unlanded, expired one is sent again for that amount
+      // (anything that arrived since stays in the vault, or in the wallet unsplit, never paid out twice).
+      // Keys: `claim:<amount>` for SOL (as before USDC pairs), `claim-<ASSET>:<amount>` for another asset.
+      const prefix = q.wsol ? 'claim:' : `claim-${q.symbol}:`;
+      const pendingClaim = this.db.prepare('SELECT key FROM pending WHERE key LIKE ?').get(`${prefix}%`)?.key;
+      const amount = pendingClaim ? BigInt(pendingClaim.slice(prefix.length)) : held;
+      if (pendingClaim || held >= q.minClaim) {
+        const signature = await this.sendOnce(pendingClaim ?? `${prefix}${held}`, this.claimInstructions(q));
+        this.recordClaim(signature, amount, null, q.symbol);
+      }
     }
     await this.claimStray();
-    // Treasury shares not sent yet (also after a restart between the claim and the transfer).
-    for (const row of this.db.prepare('SELECT signature, treasury FROM claims WHERE treasury_sig IS NULL').all()) {
-      const lamports = BigInt(row.treasury);
-      if (lamports > 0n) {
-        const sig = await this.sendOnce(`treasury:${row.signature}`, [this.web3.SystemProgram.transfer({ fromPubkey: this.payer.publicKey, toPubkey: this.treasury, lamports })]);
+    // Treasury shares not sent yet (also after a restart between the claim and the transfer), each in its asset.
+    for (const row of this.db.prepare('SELECT signature, treasury, asset FROM claims WHERE treasury_sig IS NULL').all()) {
+      const amount = BigInt(row.treasury);
+      if (amount > 0n) {
+        const sig = await this.sendOnce(`treasury:${row.signature}`, this.pay(this.quote(row.asset), this.treasury, amount));
         this.db.prepare('UPDATE claims SET treasury_sig=? WHERE signature=?').run(sig, row.signature);
-        this.log({ event: 'launchlab_treasury_paid', network: this.network?.key, lamports: String(lamports), signature: sig });
+        this.log({ event: 'launchlab_treasury_paid', network: this.network?.key, ...(row.asset === 'SOL' ? { lamports: String(amount) } : { asset: row.asset, amount: String(amount) }), signature: sig });
       } else this.db.prepare("UPDATE claims SET treasury_sig='none' WHERE signature=?").run(row.signature);
     }
   }
 
-  /** The previous month's trader airdrop: planned once (after the month settles), then sent in journaled batches. */
+  /**
+   * The previous month's trader airdrop, one round per asset (SOL rounds keep the month as their id): planned once
+   * (after the month settles), then sent in journaled batches.
+   */
   async airdrop() {
     const month = previousMonth(this.now());
     if (this.now() < month.end + this.settleSeconds) return;
-    if (!this.db.prepare('SELECT 1 FROM rounds WHERE month=?').get(month.id)) await this.planRound(month);
-    const round = this.db.prepare('SELECT status FROM rounds WHERE month=?').get(month.id);
-    if (round?.status !== 'sending') return;
-    // Batches are fixed when the round is planned, so a resumed batch is the same transaction's recipients.
-    const batches = this.db.prepare('SELECT DISTINCT batch FROM sends WHERE month=? AND signature IS NULL ORDER BY batch').all(month.id).map(r => r.batch);
-    let recipients = 0;
-    for (const b of batches) {
-      const batch = this.db.prepare('SELECT wallet, lamports FROM sends WHERE month=? AND batch=? ORDER BY wallet').all(month.id, b), total = batch.reduce((a, r) => a + BigInt(r.lamports), 0n);
-      const key = `airdrop:${month.id}:${b}`;
-      if (!this.db.prepare('SELECT 1 FROM pending WHERE key=?').get(key) && await this.balance() < total + this.gasReserveLamports) throw Object.assign(new Error('Claim wallet balance is below the airdrop batch plus the gas reserve.'), { code: 'LAUNCHLAB_KEEPER_LOW_BALANCE' });
-      const sig = await this.sendOnce(key, batch.map(r => this.web3.SystemProgram.transfer({ fromPubkey: this.payer.publicKey, toPubkey: new this.web3.PublicKey(r.wallet), lamports: BigInt(r.lamports) })));
-      this.db.prepare('UPDATE sends SET signature=? WHERE month=? AND batch=?').run(sig, month.id, b);
-      recipients += batch.length;
+    for (const q of this.quotes) {
+      const id = roundId(month.id, q.symbol);
+      if (!this.db.prepare('SELECT 1 FROM rounds WHERE month=?').get(id)) await this.planRound(month, q);
+      const round = this.db.prepare('SELECT status FROM rounds WHERE month=?').get(id);
+      if (round?.status !== 'sending') continue;
+      // Batches are fixed when the round is planned, so a resumed batch is the same transaction's recipients.
+      const batches = this.db.prepare('SELECT DISTINCT batch FROM sends WHERE month=? AND signature IS NULL ORDER BY batch').all(id).map(r => r.batch);
+      let recipients = 0;
+      for (const b of batches) {
+        const batch = this.db.prepare('SELECT wallet, lamports FROM sends WHERE month=? AND batch=? ORDER BY wallet').all(id, b), total = batch.reduce((a, r) => a + BigInt(r.lamports), 0n);
+        const key = `airdrop:${id}:${b}`;
+        if (!this.db.prepare('SELECT 1 FROM pending WHERE key=?').get(key)) {
+          // USDC sends may open recipients' token accounts (rent in SOL), so the gas reserve always applies in SOL.
+          const short = q.wsol ? await this.balance() < total + this.gasReserveLamports : await this.held(q) < total || await this.balance() < this.gasReserveLamports;
+          if (short) throw Object.assign(new Error('Claim wallet balance is below the airdrop batch plus the gas reserve.'), { code: 'LAUNCHLAB_KEEPER_LOW_BALANCE' });
+        }
+        const sig = await this.sendOnce(key, batch.flatMap(r => this.pay(q, r.wallet, r.lamports)));
+        this.db.prepare('UPDATE sends SET signature=? WHERE month=? AND batch=?').run(sig, id, b);
+        recipients += batch.length;
+      }
+      this.db.prepare("UPDATE rounds SET status='paid' WHERE month=?").run(id);
+      this.log({ event: 'launchlab_airdrop_paid', network: this.network?.key, month: month.id, asset: q.symbol, recipients });
     }
-    this.db.prepare("UPDATE rounds SET status='paid' WHERE month=?").run(month.id);
-    this.log({ event: 'launchlab_airdrop_paid', network: this.network?.key, month: month.id, recipients });
   }
 
-  async planRound(month) {
-    const pool = this.airdropAvailable() + this.sum('SELECT lamports AS v FROM carried');
-    const carried = new Map(this.db.prepare('SELECT wallet, lamports FROM carried').all().map(r => [r.wallet, BigInt(r.lamports)]));
-    const usd = await this.priceUsd?.();
+  async planRound(month, q = this.sol) {
+    const id = roundId(month.id, q.symbol), carriedTotal = this.carriedOf(q.symbol);
+    const pool = this.airdropAvailable(q.symbol) + carriedTotal;
+    const carried = new Map(this.db.prepare('SELECT wallet, amount FROM carried_assets WHERE asset=?').all(q.symbol).map(r => [r.wallet, BigInt(r.amount)]));
+    // Dollars per unit of the asset: SOL at the reference price, USDC at $1.
+    const usd = q.wsol ? await this.priceUsd?.() : 1;
+    const unit = 10 ** q.decimals;
+    // This asset's trades: weights come from trading in the asset paid out (rows from before USDC pairs are SOL).
     const trades = this.index.db.prepare("SELECT data, timestamp FROM trades WHERE timestamp >= ? AND timestamp < ? AND json_extract(data,'$.launchlab')=1").all(month.start, month.end)
-      .map(r => { const t = JSON.parse(r.data); return { account: t.account, timestamp: r.timestamp, feeRaw: t.feeRaw ?? 0, quoteDecimals: 9, asset: 'SOL', quoteUsd: usd ? Number(t.quoteRaw) / 1e9 * usd : 0 }; });
+      .map(r => ({ r, t: JSON.parse(r.data) })).filter(({ t }) => this.quoteOfMint(t.quoteMint ?? null)?.symbol === q.symbol)
+      .map(({ r, t }) => ({ account: t.account, timestamp: r.timestamp, feeRaw: t.feeRaw ?? 0, quoteDecimals: q.decimals, asset: q.symbol, quoteUsd: usd ? Number(t.quoteRaw) / unit * usd : 0 }));
     const creators = this.index.db.prepare('SELECT creator FROM ll_launches').all().map(r => r.creator);
-    const insert = this.db.prepare('INSERT INTO sends(month, wallet, lamports, batch) VALUES(?,?,?,?)'), keep = this.db.prepare('INSERT INTO carried(wallet, lamports) VALUES(?,?) ON CONFLICT(wallet) DO UPDATE SET lamports=excluded.lamports');
+    // USDC batches are smaller: each recipient may need a token account opened in the same transaction.
+    const size = q.wsol ? this.batchSize : Math.max(1, Math.floor(this.batchSize / 2));
+    const insert = this.db.prepare('INSERT INTO sends(month, wallet, lamports, batch) VALUES(?,?,?,?)'), keep = this.db.prepare('INSERT INTO carried_assets(asset, wallet, amount) VALUES(?,?,?) ON CONFLICT(asset, wallet) DO UPDATE SET amount=excluded.amount');
     if (!usd || pool <= 0n || !trades.length) {
-      this.db.prepare("INSERT INTO rounds(month, at, pool, traders, status) VALUES(?,?,?,?,'empty')").run(month.id, Math.floor(this.now()), String(pool), 0);
-      this.log({ event: 'launchlab_airdrop_empty', network: this.network?.key, month: month.id, reason: !usd ? 'no_price' : pool <= 0n ? 'no_funds' : 'no_trades' });
+      this.db.prepare("INSERT INTO rounds(month, at, pool, traders, status, asset) VALUES(?,?,?,?,'empty',?)").run(id, Math.floor(this.now()), String(pool), 0, q.symbol);
+      this.log({ event: 'launchlab_airdrop_empty', network: this.network?.key, month: month.id, asset: q.symbol, reason: !usd ? 'no_price' : pool <= 0n ? 'no_funds' : 'no_trades' });
       return;
     }
     // Funds already carried for small wallets are part of the pool; the round re-allocates the rest.
     const result = airdropRound({ trades, start: month.start, end: month.end, usdPerUnit: () => usd, firstSeen: w => this.index.firstSeen?.(w) ?? null,
-      pools: { SOL: pool - this.sum('SELECT lamports AS v FROM carried') }, carried: { SOL: carried }, decimals: { SOL: 9 }, creatorLinked: creators });
-    const { payouts, carried: next } = result.byAsset.SOL;
+      pools: { [q.symbol]: pool - carriedTotal }, carried: { [q.symbol]: carried }, decimals: { [q.symbol]: q.decimals }, creatorLinked: creators });
+    const { payouts, carried: next } = result.byAsset[q.symbol];
     this.db.exec('BEGIN');
     try {
-      this.db.exec('DELETE FROM carried');
-      for (const [wallet, lamports] of next) keep.run(wallet, String(lamports));
-      [...payouts].sort(([a], [b]) => (a < b ? -1 : 1)).forEach(([wallet, lamports], i) => insert.run(month.id, wallet, String(lamports), Math.floor(i / this.batchSize)));
-      this.db.prepare("INSERT INTO rounds(month, at, pool, traders, status) VALUES(?,?,?,?,'sending')").run(month.id, Math.floor(this.now()), String(pool), result.traders);
+      this.db.prepare('DELETE FROM carried_assets WHERE asset=?').run(q.symbol);
+      for (const [wallet, amount] of next) keep.run(q.symbol, wallet, String(amount));
+      [...payouts].sort(([a], [b]) => (a < b ? -1 : 1)).forEach(([wallet, amount], i) => insert.run(id, wallet, String(amount), Math.floor(i / size)));
+      this.db.prepare("INSERT INTO rounds(month, at, pool, traders, status, asset) VALUES(?,?,?,?,'sending',?)").run(id, Math.floor(this.now()), String(pool), result.traders, q.symbol);
       this.db.exec('COMMIT');
     } catch (error) { this.db.exec('ROLLBACK'); throw error; }
-    this.log({ event: 'launchlab_airdrop_planned', network: this.network?.key, month: month.id, pool: String(pool), recipients: payouts.size, traders: result.traders });
+    this.log({ event: 'launchlab_airdrop_planned', network: this.network?.key, month: month.id, asset: q.symbol, pool: String(pool), recipients: payouts.size, traders: result.traders });
   }
 
   tick() { return this.serial(() => this.#tick()); }

@@ -2,7 +2,9 @@
 // SolanaWallet (solana-wallet.mjs) calls these when the network has a LaunchLab record (`net.launchlab`, from
 // deployments/solana-<cluster>-launchlab.json). Tokens on Elpida's platform are listed, quoted, launched, bought and
 // sold here; curves graduate into a Raydium CPMM pool by themselves, and a graduated token trades on Raydium.
-import { createLaunchLab, decodeTokenMetadata, initialReserves, quoteBuy, quoteSell, elpidaCurve, curveMarketCaps, curveProblems, ELPIDA_PRESETS, STATUS, TOKEN_DECIMALS, TOKEN_SUPPLY, WSOL_MINT, LAUNCH_COMPUTE_UNITS, TRADE_COMPUTE_UNITS, FEE_DENOM } from '/launchlab.mjs';
+// Pairs (16 December 2026): SOL, or USDC where the platform record lists Raydium's USDC global config. A USDC token is
+// bought and sold in USDC (no wrapping); its launch fee is still paid in SOL, like every LaunchLab launch.
+import { createLaunchLab, decodeTokenMetadata, initialReserves, quoteBuy, quoteSell, elpidaCurve, curveMarketCaps, curveProblems, launchlabQuotes, ELPIDA_PRESETS, STATUS, TOKEN_DECIMALS, TOKEN_SUPPLY, WSOL_MINT, LAUNCH_COMPUTE_UNITS, TRADE_COMPUTE_UNITS, FEE_DENOM } from '/launchlab.mjs';
 import { parseAmount, formatAmount, parsePriceUpdate, SOL_USD_PRICE_ACCOUNT, SOL_USD_FEED_ID, PYTH_RECEIVER } from '/elpida-solana.mjs';
 
 const SOL_DECIMALS = 9;
@@ -12,20 +14,29 @@ const PRICE_MAX_AGE = 120, PRICE_MAX_CONF_BPS = 200;
 const nowSeconds = () => Date.now() / 1000;
 const chunks = (list, size) => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, i * size + size));
 
-/** Reads Elpida's platform and the SOL global config once per wallet; null when the network has no LaunchLab record. */
+/** Reads Elpida's platform and its quote assets' global configs once per wallet; null when the network has no LaunchLab record. */
 export async function launchlabSetup(w, web3) {
   if (w._ll) return w._ll;
   const rec = w.net?.launchlab;
   if (!rec) return null;
   const ll = createLaunchLab(web3, { cluster: w.net.mainnet ? 'mainnet' : 'devnet', programId: rec.programId });
-  const platformId = new web3.PublicKey(rec.platformId), configId = new web3.PublicKey(rec.globalConfigs.SOL);
-  const [platformInfo, configInfo] = await w.connection.getMultipleAccountsInfo([platformId, configId]);
-  if (!platformInfo?.owner.equals(ll.programId) || !configInfo?.owner.equals(ll.programId)) throw new Error(`Elpida's Raydium LaunchLab platform could not be read on ${w.net.name}. Refresh and try again.`);
-  const platform = ll.decodePlatformConfig(platformInfo.data), config = ll.decodeGlobalConfig(configInfo.data);
-  w._ll = { ll, rec, platformId, configId, platform, config, pools: new Map(),
-    rates: { protocolFeeRate: config.tradeFeeRate, platformFeeRate: platform.feeRate, creatorFeeRate: platform.creatorFeeRate, shareFeeRate: 0n } };
+  const platformId = new web3.PublicKey(rec.platformId);
+  const listed = launchlabQuotes(rec, w.net.mainnet ? 'mainnet' : 'devnet');
+  const [platformInfo, ...configInfos] = await w.connection.getMultipleAccountsInfo([platformId, ...listed.map(q => new web3.PublicKey(q.configId))]);
+  if (!platformInfo?.owner.equals(ll.programId) || !configInfos[0]?.owner.equals(ll.programId)) throw new Error(`Elpida's Raydium LaunchLab platform could not be read on ${w.net.name}. Refresh and try again.`);
+  const platform = ll.decodePlatformConfig(platformInfo.data);
+  // A quote whose config cannot be read is left out (SOL is always first and required above).
+  const quotes = listed.map((q, i) => (configInfos[i]?.owner.equals(ll.programId) ? (() => {
+    const config = ll.decodeGlobalConfig(configInfos[i].data);
+    return { ...q, configKey: new web3.PublicKey(q.configId), config,
+      rates: { protocolFeeRate: config.tradeFeeRate, platformFeeRate: platform.feeRate, creatorFeeRate: platform.creatorFeeRate, shareFeeRate: 0n } };
+  })() : null)).filter(Boolean);
+  const sol = quotes[0];
+  w._ll = { ll, rec, platformId, configId: sol.configKey, platform, config: sol.config, quotes, pools: new Map(), rates: sol.rates };
   return w._ll;
 }
+/** A quote asset by symbol or mint ('SOL' when not given). */
+export const quoteOf = (s, key = 'SOL') => s.quotes.find(q => q.symbol === key || q.mint === String(key) || q.pair === key) ?? null;
 
 /** Total trading fee in basis points (Raydium + Elpida + creator). */
 export const feeBpsOf = rates => Number((rates.protocolFeeRate + rates.platformFeeRate + rates.creatorFeeRate) * 10_000n / FEE_DENOM);
@@ -64,26 +75,29 @@ const priceOf = (pool, quoteDecimals = SOL_DECIMALS) => {
   const a = Number(BigInt(pool.virtualA) - BigInt(pool.realA)), b = Number(BigInt(pool.virtualB) + BigInt(pool.realB));
   return b / a * 10 ** (TOKEN_DECIMALS - quoteDecimals);
 };
-export const raydiumSwapUrl = mint => `https://raydium.io/swap/?inputMint=sol&outputMint=${mint}`;
+export const raydiumSwapUrl = (mint, q = null) => `https://raydium.io/swap/?inputMint=${!q || q.wsol ? 'sol' : q.mint}&outputMint=${mint}`;
 export const raydiumLaunchUrl = mint => `https://raydium.io/launchpad/token/?mint=${mint}`;
 
-/** One site token from a LaunchLab pool. */
-export function tokenFromPool({ pool, poolId, meta, balance = 0n, rates, price, addressUrl = a => a }) {
-  const address = pool.mintA.toBase58(), spot = priceOf(pool);
+/** One site token from a LaunchLab pool (`quote`: its pool's quote asset; SOL when not given). */
+export function tokenFromPool({ pool, poolId, meta, balance = 0n, rates, price, addressUrl = a => a, quote = null }) {
+  const q = quote ?? { symbol: 'SOL', pair: 'native', mint: WSOL_MINT, decimals: SOL_DECIMALS, wsol: true }, D = q.decimals;
+  const address = pool.mintA.toBase58(), spot = priceOf(pool, D);
+  // USDC is priced at $1; SOL at the SOL/USD price.
+  const usdReference = q.wsol ? price : { symbol: 'USDC', usd: 1, status: 'fresh', source: 'USDC', updatedAt: Math.floor(nowSeconds()) };
   const complete = pool.status !== STATUS.fund, graduated = pool.status === STATUS.trade;
   const remainingBuy = complete ? 0n : quoteBuy(pool, 2n ** 63n, rates).amountB;
   return {
     address, pool: poolId.toBase58(), name: meta?.name || address.slice(0, 6), symbol: meta?.symbol || '???', creator: pool.creator.toBase58(), reward: pool.creator.toBase58(),
-    created: null, metadata: meta?.uri ? { uri: meta.uri } : {}, pair: 'native', url: addressUrl(address), decimals: TOKEN_DECIMALS, quoteSymbol: 'SOL', quoteDecimals: SOL_DECIMALS,
-    launchlab: true, dex: 'Raydium', venue: graduated ? 'Raydium' : 'Raydium LaunchLab', usdReference: price,
-    reserve: formatAmount(pool.realB, SOL_DECIMALS), sold: formatAmount(pool.realA, TOKEN_DECIMALS), circulatingSupply: formatAmount(pool.realA, TOKEN_DECIMALS),
+    created: null, metadata: meta?.uri ? { uri: meta.uri } : {}, pair: q.pair, url: addressUrl(address), decimals: TOKEN_DECIMALS, quoteSymbol: q.symbol, quoteDecimals: D, quoteAddress: q.mint,
+    launchlab: true, dex: 'Raydium', venue: graduated ? 'Raydium' : 'Raydium LaunchLab', usdReference,
+    reserve: formatAmount(pool.realB, D), sold: formatAmount(pool.realA, TOKEN_DECIMALS), circulatingSupply: formatAmount(pool.realA, TOKEN_DECIMALS),
     saleCap: formatAmount(pool.totalSellA, TOKEN_DECIMALS), supply: formatAmount(pool.supply ?? TOKEN_SUPPLY, TOKEN_DECIMALS), balance: formatAmount(balance, TOKEN_DECIMALS),
     spotPrice: spot, marketCap: spot * Number(pool.supply ?? TOKEN_SUPPLY) / 10 ** TOKEN_DECIMALS,
-    progress: graduated ? 1 : Math.min(1, Number(pool.realB) / Number(pool.totalFundRaisingB)), remainingBuy: formatAmount(remainingBuy, SOL_DECIMALS),
+    progress: graduated ? 1 : Math.min(1, Number(pool.realB) / Number(pool.totalFundRaisingB)), remainingBuy: formatAmount(remainingBuy, D),
     feeBps: feeBpsOf(rates), antiSnipeActive: false, complete, graduated, migrationPending: pool.status === STATUS.migrate,
-    raised: formatAmount(pool.realB, SOL_DECIMALS), raiseTarget: formatAmount(pool.totalFundRaisingB, SOL_DECIMALS),
-    creatorFees: '0', protocolFees: formatAmount(pool.platformFee, SOL_DECIMALS), liquidityLocked: true,
-    ...(graduated ? { dexUrl: raydiumSwapUrl(address) } : {}),
+    raised: formatAmount(pool.realB, D), raiseTarget: formatAmount(pool.totalFundRaisingB, D),
+    creatorFees: '0', protocolFees: formatAmount(pool.platformFee, D), liquidityLocked: true,
+    ...(graduated ? { dexUrl: raydiumSwapUrl(address, q) } : {}),
   };
 }
 
@@ -93,16 +107,17 @@ export async function launchlabTokens(w, web3, { readOnly = false } = {}) {
   if (!s) return [];
   const [accounts, unlisted] = await Promise.all([w.connection.getProgramAccounts(s.ll.programId, { filters: s.ll.poolFilters(s.platformId) }), unlistedLaunches(w)]);
   const pools = accounts.map(({ pubkey, account }) => ({ pubkey, pool: s.ll.decodePool(account.data) }))
-    .filter(({ pool }) => pool.mintB.toBase58() === WSOL_MINT && pool.platformId.equals(s.platformId) && !unlisted.has(pool.mintA.toBase58()));
+    .map(x => ({ ...x, quote: quoteOf(s, x.pool.mintB.toBase58()) }))
+    .filter(({ pool, quote }) => quote && pool.platformId.equals(s.platformId) && !unlisted.has(pool.mintA.toBase58()));
   const many = async keys => (await Promise.all(chunks(keys, 100).map(c => w.connection.getMultipleAccountsInfo(c)))).flat();
   const metas = pools.length ? await many(pools.map(({ pool }) => s.ll.metadata(pool.mintA))) : [];
   const owned = !readOnly && w.publicKey && pools.length ? await many(pools.map(({ pool }) => s.ll.ata(w.publicKey, pool.mintA))) : [];
   const price = w.price?.usd ? w.price : await launchlabPrice(w, web3).catch(() => null);
   s.pools.clear();
-  const tokens = pools.map(({ pubkey, pool }, i) => {
-    s.pools.set(pool.mintA.toBase58(), { poolId: pubkey, pool });
+  const tokens = pools.map(({ pubkey, pool, quote }, i) => {
+    s.pools.set(pool.mintA.toBase58(), { poolId: pubkey, pool, quote });
     const data = owned[i]?.data, balance = data && data.length >= 72 ? new DataView(data.buffer, data.byteOffset).getBigUint64(64, true) : 0n;
-    return tokenFromPool({ pool, poolId: pubkey, meta: metas[i] ? decodeTokenMetadata(metas[i].data) : null, balance, rates: s.rates, price, addressUrl: a => w.addressUrl?.(a) ?? a });
+    return tokenFromPool({ pool, poolId: pubkey, meta: metas[i] ? decodeTokenMetadata(metas[i].data) : null, balance, rates: quote.rates, price, quote, addressUrl: a => w.addressUrl?.(a) ?? a });
   });
   await Promise.all(tokens.map(async t => { const details = await tokenDetails(w, t.metadata?.uri); if (details) t.metadata = { ...details, uri: t.metadata.uri }; }));
   return tokens;
@@ -136,13 +151,29 @@ export async function launchlabHas(w, web3, token) {
 async function freshPool(w, web3, token) {
   const s = await launchlabSetup(w, web3);
   const known = s.pools.get(String(token));
-  const poolId = known?.poolId ?? s.ll.pool(new web3.PublicKey(token), WSOL_MINT);
-  const info = await w.connection.getAccountInfo(poolId);
-  if (!info?.owner.equals(s.ll.programId)) throw new Error('Token not found. Refresh the launchpad.');
-  const pool = s.ll.decodePool(info.data);
-  if (!pool.platformId.equals(s.platformId)) throw new Error('This token was not launched on Elpida.');
-  s.pools.set(String(token), { poolId, pool });
-  return { s, poolId, pool };
+  // Not listed yet: its pool is the SOL or the USDC one (only one exists).
+  const ids = known ? [known.poolId] : s.quotes.map(q => s.ll.pool(new web3.PublicKey(token), q.mint));
+  const infos = await w.connection.getMultipleAccountsInfo(ids);
+  const at = infos.findIndex(i => i?.owner.equals(s.ll.programId));
+  if (at < 0) throw new Error('Token not found. Refresh the launchpad.');
+  const poolId = ids[at], pool = s.ll.decodePool(infos[at].data), quote = quoteOf(s, pool.mintB.toBase58());
+  if (!pool.platformId.equals(s.platformId) || !quote) throw new Error('This token was not launched on Elpida.');
+  s.pools.set(String(token), { poolId, pool, quote });
+  return { s, poolId, pool, quote };
+}
+
+/** The wallet's balance of a quote asset (SOL: lamports; USDC: its token account). */
+async function quoteHeld(w, s, q) {
+  if (q.wsol) return BigInt(await w.connection.getBalance(w.publicKey));
+  const info = await w.connection.getAccountInfo(s.ll.ata(w.publicKey, q.mint));
+  return info?.data && info.data.length >= 72 ? new DataView(info.data.buffer, info.data.byteOffset).getBigUint64(64, true) : 0n;
+}
+/** Balances of the platform's non-SOL quote assets, keyed by mint and by the launch form's asset id. */
+export async function launchlabQuoteBalances(w, web3) {
+  const s = await launchlabSetup(w, web3), out = {};
+  if (!s || !w.publicKey) return out;
+  for (const q of s.quotes.filter(q => !q.wsol)) { const v = formatAmount(await quoteHeld(w, s, q), q.decimals); out[q.mint] = v; out[`launchlab-${q.symbol.toLowerCase()}`] = v; }
+  return out;
 }
 
 const slippageBps = body => {
@@ -153,39 +184,47 @@ const slippageBps = body => {
 
 /** A buy or sell quote on the curve, in the site's quote shape. */
 export async function launchlabQuote(w, web3, { token, side, amount }) {
-  const { s, pool } = await freshPool(w, web3, token);
-  if (pool.status !== STATUS.fund) return { out: '0', fee: '0', venue: 'Raydium', graduated: true, dexUrl: raydiumSwapUrl(token), feeBps: feeBpsOf(s.rates) };
-  const feeBps = feeBpsOf(s.rates);
+  const { pool, quote } = await freshPool(w, web3, token), D = quote.decimals, rates = quote.rates;
+  if (pool.status !== STATUS.fund) return { out: '0', fee: '0', venue: 'Raydium', graduated: true, dexUrl: raydiumSwapUrl(token, quote), feeBps: feeBpsOf(rates) };
+  const feeBps = feeBpsOf(rates);
   if (side === 'buy') {
-    const q = quoteBuy(pool, parseAmount(amount, SOL_DECIMALS), s.rates);
+    const q = quoteBuy(pool, parseAmount(amount, D), rates);
     const fee = q.fees.platformFee + q.fees.creatorFee + q.fees.protocolFee + q.fees.shareFee;
-    return { out: formatAmount(q.amountA, TOKEN_DECIMALS), fee: formatAmount(fee, SOL_DECIMALS), spend: formatAmount(q.amountB, SOL_DECIMALS), completesCurve: q.capped || q.amountA === pool.totalSellA - pool.realA, feeBps, antiSnipeActive: false };
+    return { out: formatAmount(q.amountA, TOKEN_DECIMALS), fee: formatAmount(fee, D), spend: formatAmount(q.amountB, D), completesCurve: q.capped || q.amountA === pool.totalSellA - pool.realA, feeBps, antiSnipeActive: false };
   }
-  const q = quoteSell(pool, parseAmount(amount, TOKEN_DECIMALS), s.rates);
+  const q = quoteSell(pool, parseAmount(amount, TOKEN_DECIMALS), rates);
   const fee = q.fees.platformFee + q.fees.creatorFee + q.fees.protocolFee + q.fees.shareFee;
-  return { out: formatAmount(q.amountB, SOL_DECIMALS), fee: formatAmount(fee, SOL_DECIMALS), feeBps, antiSnipeActive: false };
+  return { out: formatAmount(q.amountB, D), fee: formatAmount(fee, D), feeBps, antiSnipeActive: false };
 }
 
 /** Buy or sell on the curve: one transaction, SOL wrapped for the trade and unwrapped after. */
 export async function launchlabTrade(w, web3, action, body) {
-  const { s, poolId, pool } = await freshPool(w, web3, body.token);
+  const { s, poolId, pool, quote } = await freshPool(w, web3, body.token), D = quote.decimals, rates = quote.rates;
   if (pool.status === STATUS.migrate) throw new Error('This curve is complete and Raydium is moving it into its pool. Trading opens there in a moment.');
-  if (pool.status === STATUS.trade) throw new Error(`This token has graduated. Trade it on Raydium: ${raydiumSwapUrl(body.token)}`);
+  if (pool.status === STATUS.trade) throw new Error(`This token has graduated. Trade it on Raydium: ${raydiumSwapUrl(body.token, quote)}`);
   const bps = slippageBps(body), owner = w.publicKey, symbol = body.symbol ?? 'the token';
+  const lamports = BigInt(await w.connection.getBalance(owner)), faucet = w.net.mainnet ? '' : ' Get devnet SOL at faucet.solana.com.';
   let ixs;
   if (action === 'buy') {
-    const spend = parseAmount(body.amount, SOL_DECIMALS);
-    const q = quoteBuy(pool, spend, s.rates);
+    const spend = parseAmount(body.amount, D);
+    const q = quoteBuy(pool, spend, rates);
     if (q.amountA <= 0n) throw new Error('This amount is too small to buy any tokens.');
-    const lamports = BigInt(await w.connection.getBalance(owner));
-    if (lamports < q.amountB + GAS_RESERVE) throw new Error(`Not enough SOL on ${w.net.name}.${w.net.mainnet ? '' : ' Get devnet SOL at faucet.solana.com.'}`);
-    ixs = [s.ll.computeBudget(TRADE_COMPUTE_UNITS), ...s.ll.wrapSol(owner, q.amountB), s.ll.createAtaIdempotent(owner, owner, pool.mintA),
-      s.ll.buyExactIn({ poolId, poolState: pool, owner, amountB: q.amountB, minAmountA: q.amountA * (10_000n - bps) / 10_000n }), s.ll.unwrapSol(owner)];
+    if (quote.wsol) {
+      if (lamports < q.amountB + GAS_RESERVE) throw new Error(`Not enough SOL on ${w.net.name}.${faucet}`);
+      ixs = [s.ll.computeBudget(TRADE_COMPUTE_UNITS), ...s.ll.wrapSol(owner, q.amountB), s.ll.createAtaIdempotent(owner, owner, pool.mintA),
+        s.ll.buyExactIn({ poolId, poolState: pool, owner, amountB: q.amountB, minAmountA: q.amountA * (10_000n - bps) / 10_000n }), s.ll.unwrapSol(owner)];
+    } else {
+      if (await quoteHeld(w, s, quote) < q.amountB) throw new Error(`Not enough ${quote.symbol} on ${w.net.name}.`);
+      if (lamports < GAS_RESERVE) throw new Error(`Keep a little SOL for network fees on ${w.net.name}.${faucet}`);
+      ixs = [s.ll.computeBudget(TRADE_COMPUTE_UNITS), s.ll.createAtaIdempotent(owner, owner, pool.mintA),
+        s.ll.buyExactIn({ poolId, poolState: pool, owner, amountB: q.amountB, minAmountA: q.amountA * (10_000n - bps) / 10_000n })];
+    }
   } else if (action === 'sell') {
     const tokens = parseAmount(body.amount, TOKEN_DECIMALS);
-    const q = quoteSell(pool, tokens, s.rates);
-    ixs = [s.ll.computeBudget(TRADE_COMPUTE_UNITS), s.ll.createAtaIdempotent(owner, owner, WSOL_MINT),
-      s.ll.sellExactIn({ poolId, poolState: pool, owner, amountA: tokens, minAmountB: q.amountB * (10_000n - bps) / 10_000n }), s.ll.unwrapSol(owner)];
+    const q = quoteSell(pool, tokens, rates);
+    if (!quote.wsol && lamports < GAS_RESERVE) throw new Error(`Keep a little SOL for network fees on ${w.net.name}.${faucet}`);
+    ixs = [s.ll.computeBudget(TRADE_COMPUTE_UNITS), s.ll.createAtaIdempotent(owner, owner, quote.mint),
+      s.ll.sellExactIn({ poolId, poolState: pool, owner, amountA: tokens, minAmountB: q.amountB * (10_000n - bps) / 10_000n }), ...(quote.wsol ? [s.ll.unwrapSol(owner)] : [])];
   } else throw new Error('Unknown action.');
   const signature = await w.sendInstructions(ixs, [], 'Confirm the trade in your wallet…');
   return { hash: signature, message: `${action === 'buy' ? 'Bought' : 'Sold'} ${symbol} on ${w.net.name}.` };
@@ -203,14 +242,22 @@ export function launchFeeLamports(fee, priceUsd) {
   return lamports > BigInt(fee.minLamports ?? 0) ? lamports : BigInt(fee.minLamports ?? 0);
 }
 
+/**
+ * Elpida's two launchpads on LaunchLab. `curve` and `problems` are the SOL pair's, priced at the SOL price; `byQuote`
+ * has each quote asset's (USDC is $1, so its curve needs no price, but the SOL launch fee still does).
+ */
 export function launchlabTiers(s, priceUsd) {
   return Object.values(ELPIDA_PRESETS).map(p => {
-    const curve = priceUsd ? elpidaCurve(p.id, { quoteUsd: priceUsd, migrateFee: s.config.migrateFee }) : null;
     const short = usd => (usd >= 1000 ? `$${Number((usd / 1000).toFixed(2))}K` : `$${usd}`);
     const fee = launchFeeLamports(s.rec.launchFee, priceUsd);
+    const byQuote = Object.fromEntries((s.quotes ?? [{ symbol: 'SOL', wsol: true, decimals: SOL_DECIMALS, config: s.config }]).map(q => {
+      const usd = q.wsol ? priceUsd : 1;
+      const curve = usd ? elpidaCurve(p.id, { quoteUsd: usd, quoteDecimals: q.decimals, migrateFee: q.config.migrateFee }) : null;
+      return [q.symbol, { curve, problems: curve ? curveProblems(curve, q.config) : ['SOL price unavailable'] }];
+    }));
     return { id: p.id, label: p.label, graduationLabel: short(p.graduationMcapUsd), startUsd: p.startMcapUsd, graduationUsd: p.graduationMcapUsd,
-      launchFeeUsd: s.rec.launchFee?.usd ?? 0, launchFeeLamports: fee, launchFeeSol: fee === null ? null : Number(fee) / 1e9, curve,
-      problems: curve ? curveProblems(curve, s.config) : ['SOL price unavailable'] };
+      launchFeeUsd: s.rec.launchFee?.usd ?? 0, launchFeeLamports: fee, launchFeeSol: fee === null ? null : Number(fee) / 1e9, curve: byQuote.SOL.curve,
+      problems: byQuote.SOL.problems, byQuote };
   });
 }
 
@@ -227,45 +274,57 @@ export async function launchlabLaunch(w, web3, body, { publishMetadata }) {
   if (price.status !== 'fresh') throw new Error('No fresh SOL/USD price right now (on-chain or from Elpida). Wait a moment and try again. Nothing was submitted.');
   const tier = launchlabTiers(s, price.usd).find(t => t.id === (body.tier ?? 'lowcap'));
   if (!tier) throw new Error('Choose a starting market cap.');
-  if (tier.problems.length) throw new Error(`The ${tier.label} launchpad does not fit Raydium's limits at today's SOL price (${tier.problems.join('; ')}). Nothing was submitted.`);
-  const firstBuy = parseAmount(body.firstBuy || '0', SOL_DECIMALS, true);
+  const quote = quoteOf(s, body.pair === 'usdc' ? 'USDC' : 'SOL');
+  if (!quote) throw new Error(`USDC pairs are not available on ${w.net.name} yet. Choose SOL.`);
+  const pick = tier.byQuote?.[quote.symbol] ?? { curve: tier.curve, problems: tier.problems }, D = quote.decimals;
+  if (pick.problems.length) throw new Error(`The ${tier.label} launchpad does not fit Raydium's limits${quote.wsol ? ' at today\'s SOL price' : ''} (${pick.problems.join('; ')}). Nothing was submitted.`);
+  const firstBuy = parseAmount(body.firstBuy || '0', D, true);
   if (firstBuy < 0n) throw new Error('Enter zero or a positive creator buy.');
   const owner = w.publicKey;
   const fee = tier.launchFeeLamports ?? 0n, feeUsd = s.rec.launchFee?.usd ?? 0;
   const lamports = BigInt(await w.connection.getBalance(owner));
-  if (lamports < firstBuy + fee + 50_000_000n) throw new Error(`Not enough SOL on ${w.net.name}: ${fee ? `the $${feeUsd} launch fee (${Number(fee) / 1e9} SOL) and ` : ''}about 0.05 SOL for the new accounts and fees on top of your first buy.`);
+  if (lamports < (quote.wsol ? firstBuy : 0n) + fee + 50_000_000n) throw new Error(`Not enough SOL on ${w.net.name}: ${fee ? `the $${feeUsd} launch fee (${Number(fee) / 1e9} SOL) and ` : ''}about 0.05 SOL for the new accounts and fees${quote.wsol ? ' on top of your first buy' : ''}.`);
+  if (!quote.wsol && firstBuy > 0n && await quoteHeld(w, s, quote) < firstBuy) throw new Error(`You need ${formatAmount(firstBuy, D)} ${quote.symbol} for your first buy.`);
   const published = await publishMetadata({ name, symbol });
   const mint = web3.Keypair.generate();
-  const { instruction, poolId } = s.ll.initializeV2({ payer: owner, creator: owner, configId: s.configId, platformId: s.platformId, mintA: mint.publicKey, name, symbol, uri: published.uri, curve: tier.curve });
+  const { instruction, poolId } = s.ll.initializeV2({ payer: owner, creator: owner, quoteMint: quote.mint, configId: quote.configKey ?? s.configId, platformId: s.platformId, mintA: mint.publicKey, name, symbol, uri: published.uri, curve: pick.curve });
   // With a first buy the transaction has eight instructions, whose default budget (200K units each) already covers
   // LAUNCH_COMPUTE_UNITS; leaving the compute budget instruction out keeps room under Solana's 1,232 bytes for the fee.
   const ixs = firstBuy > 0n ? [instruction] : [s.ll.computeBudget(LAUNCH_COMPUTE_UNITS), instruction];
   // The launch fee goes to the treasury in the same transaction: a launch without it is not listed on Elpida.
   if (fee > 0n) ixs.push(web3.SystemProgram.transfer({ fromPubkey: owner, toPubkey: new web3.PublicKey(s.rec.launchFee.treasury), lamports: fee }));
   if (firstBuy > 0n) {
-    const { virtualA, virtualB } = initialReserves({ ...tier.curve, migrateFee: s.config.migrateFee });
-    const fresh = { virtualA, virtualB, realA: 0n, realB: 0n, totalSellA: tier.curve.totalSellA, totalFundRaisingB: tier.curve.totalFundRaisingB, mintA: mint.publicKey,
-      mintB: new web3.PublicKey(WSOL_MINT), configId: s.configId, platformId: s.platformId, creator: owner,
-      vaultA: s.ll.vault(poolId, mint.publicKey), vaultB: s.ll.vault(poolId, WSOL_MINT) };
-    const q = quoteBuy(fresh, firstBuy, s.rates);
-    ixs.push(...s.ll.wrapSol(owner, q.amountB), s.ll.createAtaIdempotent(owner, owner, mint.publicKey),
-      s.ll.buyExactIn({ poolId, poolState: fresh, owner, amountB: q.amountB, minAmountA: q.amountA * 9_950n / 10_000n }), s.ll.unwrapSol(owner));
+    const { virtualA, virtualB } = initialReserves({ ...pick.curve, migrateFee: quote.config?.migrateFee ?? s.config.migrateFee });
+    const fresh = { virtualA, virtualB, realA: 0n, realB: 0n, totalSellA: pick.curve.totalSellA, totalFundRaisingB: pick.curve.totalFundRaisingB, mintA: mint.publicKey,
+      mintB: new web3.PublicKey(quote.mint), configId: quote.configKey ?? s.configId, platformId: s.platformId, creator: owner,
+      vaultA: s.ll.vault(poolId, mint.publicKey), vaultB: s.ll.vault(poolId, quote.mint) };
+    const q = quoteBuy(fresh, firstBuy, quote.rates ?? s.rates);
+    ixs.push(...(quote.wsol ? s.ll.wrapSol(owner, q.amountB) : []), s.ll.createAtaIdempotent(owner, owner, mint.publicKey),
+      s.ll.buyExactIn({ poolId, poolState: fresh, owner, amountB: q.amountB, minAmountA: q.amountA * 9_950n / 10_000n }), ...(quote.wsol ? [s.ll.unwrapSol(owner)] : []));
   }
-  const caps = curveMarketCaps(tier.curve, { migrateFee: s.config.migrateFee });
-  const signature = await w.sendInstructions(ixs, [mint], `Confirm your token launch in your wallet (starts at about $${Math.round(caps.start / 1e9 * price.usd).toLocaleString('en-US')}, ${fee ? `$${feeUsd} launch fee` : 'no launch fee'})…`);
+  const caps = curveMarketCaps(pick.curve, { migrateFee: quote.config?.migrateFee ?? s.config.migrateFee });
+  const startUsd = caps.start / 10 ** D * (quote.wsol ? price.usd : 1);
+  const signature = await w.sendInstructions(ixs, [mint], `Confirm your token launch in your wallet (${quote.symbol} pair, starts at about $${Math.round(startUsd).toLocaleString('en-US')}, ${fee ? `$${feeUsd} launch fee` : 'no launch fee'})…`);
   return { hash: signature, token: mint.publicKey.toBase58(), metadataPublished: true, metadataStorage: published.storage,
     message: `Your token is live on ${w.net.name} through Raydium LaunchLab. It graduates into a Raydium pool at about $${tier.graduationUsd.toLocaleString('en-US')}.` };
 }
 
-/** The launch form's SOL pair for a LaunchLab tier: the curve in whole units, for its first-buy estimate. */
-export function launchlabPairOptions(tier, rates) {
-  const unavailable = 'Raydium LaunchLab launches on Elpida pair with SOL.';
-  const none = { assets: [], unavailable };
+/** The launch form's SOL and USDC pairs for a LaunchLab tier: each curve in whole units, for its first-buy estimate. */
+export function launchlabPairOptions(tier, rates, s = null) {
+  const none = { assets: [], unavailable: 'Raydium LaunchLab launches on Elpida pair with SOL or USDC.' };
+  const usdcQuote = s?.quotes?.find(q => q.symbol === 'USDC') ?? null;
+  const asset = (id, symbol, name, decimals, curve, r, extra = {}) => {
+    const { virtualA, virtualB } = initialReserves(curve);
+    return { id, symbol, name, decimals, launchlab: true, feeAmount: String(tier.launchFeeSol ?? 0), feeSymbol: 'SOL', usdPriced: true, ...extra,
+      curve: { vq: Number(virtualB) / 10 ** decimals, vt: Number(virtualA) / 10 ** TOKEN_DECIMALS, cap: Number(curve.totalSellA) / 10 ** TOKEN_DECIMALS, feeBps: feeBpsOf(r) } };
+  };
   if (!tier?.curve) return { native: { assets: [], unavailable: 'The SOL price is unavailable right now. Refresh in a moment.' }, usdc: none, xstock: none, token: none };
-  const { virtualA, virtualB } = initialReserves(tier.curve);
+  const usdcCurve = tier.byQuote?.USDC?.curve;
   return {
-    native: { assets: [{ id: 'launchlab-sol', symbol: 'SOL', name: 'SOL (wrapped automatically)', decimals: SOL_DECIMALS, wsol: true, launchlab: true, feeAmount: String(tier.launchFeeSol ?? 0), feeSymbol: 'SOL', usdPriced: true,
-      curve: { vq: Number(virtualB) / 1e9, vt: Number(virtualA) / 10 ** TOKEN_DECIMALS, cap: Number(tier.curve.totalSellA) / 10 ** TOKEN_DECIMALS, feeBps: feeBpsOf(rates) } }] },
-    usdc: none, xstock: none, token: none,
+    native: { assets: [asset('launchlab-sol', 'SOL', 'SOL (wrapped automatically)', SOL_DECIMALS, tier.curve, rates, { wsol: true })] },
+    usdc: usdcQuote && usdcCurve && !tier.byQuote.USDC.problems.length
+      ? { assets: [asset('launchlab-usdc', 'USDC', 'USDC', usdcQuote.decimals, usdcCurve, usdcQuote.rates, { address: usdcQuote.mint })] }
+      : { assets: [], unavailable: 'USDC pairs are not available on this network yet.' },
+    xstock: { assets: [], unavailable: 'Tokenized stock pairs are not available on Raydium LaunchLab yet.' }, token: none,
   };
 }
