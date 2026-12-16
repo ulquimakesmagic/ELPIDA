@@ -6,7 +6,7 @@ import {prepareUploadProof} from './upload-proof.mjs';
 import { PAIR_LIMITS, SOLANA_LAUNCH_KINDS, usdReferenceFor } from '/pairs.mjs';
 import { withWalletTimeout, walletErrorText } from './wallet.mjs';
 import { pendingConversion } from './launch-conversion.mjs';
-import { launchlabSetup, launchlabTokens, launchlabPrice, launchlabQuote, launchlabTrade, launchlabLaunch, launchlabHas, launchlabTiers, launchlabPairOptions, launchlabQuoteBalances } from './launchlab-wallet.mjs';
+import { launchlabSetup, launchlabTokens, launchlabPrice, launchlabQuote, launchlabTrade, launchlabLaunch, launchlabHas, launchlabTiers, launchlabPairOptions, launchlabQuoteBalances, refreshStocks } from './launchlab-wallet.mjs';
 
 import { injectedSolanaWallets, standardSolanaWallets, standardSolanaProvider } from './wallet-discovery.mjs';
 const SOL_CHOICE = 'elpida:solana-wallet';
@@ -425,7 +425,8 @@ export class SolanaWallet {
   async launchlabTiers() {
     const s = await launchlabSetup(this, web3);
     if (!s) return [];
-    this.price = await launchlabPrice(this, web3).catch(() => ({ status: 'unavailable' }));
+    // Stock quotes: their mints and Ondo prices are read again, so a pause or a stale price shows in the form.
+    [this.price] = await Promise.all([launchlabPrice(this, web3).catch(() => ({ status: 'unavailable' })), refreshStocks(this, web3, s).catch(() => {})]);
     return (this.llTiers = launchlabTiers(s, this.price.status === 'fresh' ? this.price.usd : null));
   }
   async launchlabState({ readOnly = false } = {}) {

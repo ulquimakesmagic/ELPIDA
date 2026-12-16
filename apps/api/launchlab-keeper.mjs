@@ -26,7 +26,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { createLaunchLab, launchlabQuotes, WSOL_MINT } from '../../packages/solana/launchlab.mjs';
+import { createLaunchLab, launchlabQuotes, WSOL_MINT, TOKEN_PROGRAM } from '../../packages/solana/launchlab.mjs';
 import { airdropRound } from '../../packages/core/v2-keeper-plan.mjs';
 import { schedule, countdown, roundStats } from '../../packages/core/v2-rounds.mjs';
 
@@ -60,6 +60,8 @@ export const creatorShare = feeLamports => BigInt(feeLamports) * SPLIT.creators 
 const CLAIM_MARGIN_SECONDS = 60;
 /** Per-asset minimums (smallest units): a vault sweep, and a creator payout. SOL's come from the constructor. */
 const USDC_MINIMUMS = Object.freeze({ claim: 1_000_000n, creator: 100_000n });
+/** Ondo stocks (9 decimals, a few hundred dollars a share): 0.005 of a share per sweep, 0.001 per creator payout. */
+const STOCK_MINIMUMS = Object.freeze({ claim: 5_000_000n, creator: 1_000_000n });
 /** A round's id: the month for SOL (as before USDC pairs), `YYYY-MM:USDC` for another asset. */
 export const roundId = (month, symbol) => (symbol === 'SOL' ? month : `${month}:${symbol}`);
 
@@ -79,7 +81,8 @@ export class LaunchLabKeeper {
     this.ll = createLaunchLab(web3, { cluster: network?.mainnet ? 'mainnet' : 'devnet', programId: launchlab.programId });
     this.platformId = new web3.PublicKey(launchlab.platformId);
     this.quotes = launchlabQuotes(launchlab, network?.mainnet ? 'mainnet' : 'devnet').map(q => ({ ...q,
-      minClaim: q.wsol ? this.minClaimLamports : USDC_MINIMUMS.claim, minCreator: q.wsol ? this.minCreatorPayLamports : USDC_MINIMUMS.creator }));
+      minClaim: q.wsol ? this.minClaimLamports : q.stock ? STOCK_MINIMUMS.claim : USDC_MINIMUMS.claim,
+      minCreator: q.wsol ? this.minCreatorPayLamports : q.stock ? STOCK_MINIMUMS.creator : USDC_MINIMUMS.creator }));
     this.sol = this.quotes.find(q => q.wsol);
     this.db = new DatabaseSync(path);
     this.db.exec(`PRAGMA journal_mode=WAL;
@@ -121,15 +124,23 @@ export class LaunchLabKeeper {
   /** The claim wallet's holding of an asset (SOL: its lamports). */
   async held(q) {
     if (q.wsol) return this.balance();
-    const ata = this.ll.ata(this.payer.publicKey, q.mint);
+    const ata = this.ll.ata(this.payer.publicKey, q.mint, this.program(q));
     return BigInt((await this.connection.getTokenAccountBalance(ata, 'confirmed').catch(() => null))?.value?.amount ?? 0);
   }
   /** Instructions sending `amount` of an asset from the claim wallet to `owner` (USDC: to its token account, created if missing). */
   pay(q, owner, amount) {
     const me = this.payer.publicKey, to = new this.web3.PublicKey(owner);
     if (q.wsol) return [this.web3.SystemProgram.transfer({ fromPubkey: me, toPubkey: to, lamports: BigInt(amount) })];
+    if (q.stock) {
+      // Token-2022 (Ondo stocks): TransferChecked, with the mint and its decimals, between Token-2022 accounts.
+      const program = this.program(q);
+      return [this.ll.createAtaIdempotent(me, to, q.mint, program), this.ll.tokenTransferChecked({ source: this.ll.ata(me, q.mint, program), mint: new this.web3.PublicKey(q.mint),
+        destination: this.ll.ata(to, q.mint, program), owner: me, amount: BigInt(amount), decimals: q.decimals, program })];
+    }
     return [this.ll.createAtaIdempotent(me, to, q.mint), this.ll.tokenTransfer({ source: this.ll.ata(me, q.mint), destination: this.ll.ata(to, q.mint), owner: me, amount: BigInt(amount) })];
   }
+  /** The token program of an asset's accounts (Token-2022 for Ondo stocks). */
+  program(q) { return new this.web3.PublicKey(q.tokenProgram ?? TOKEN_PROGRAM); }
   /** The asset a token's trades are in (its pool's quote), from the index. */
   tokenQuote(mint) {
     const r = this.index.db.prepare("SELECT json_extract(data,'$.quoteMint') AS q FROM trades WHERE mint=? AND json_extract(data,'$.launchlab')=1 LIMIT 1").get(mint);
@@ -203,7 +214,9 @@ export class LaunchLabKeeper {
     const sched = schedule(s);
     const assets = {}, sizes = [], rounds = [];
     for (const q of this.quotes) {
-      assets[q.mint] = { symbol: q.symbol, decimals: q.decimals, usd: q.wsol ? solUsd : 1 };
+      // Stocks are valued by their Ondo feed (prices.solanaStocks, from /api/solana-stock-prices), or not at all.
+      const stockUsd = prices.solanaStocks?.[q.mint]?.status === 'fresh' ? prices.solanaStocks[q.mint].usd : null;
+      assets[q.mint] = { symbol: q.symbol, decimals: q.decimals, usd: q.wsol ? solUsd : q.stock ? stockUsd : 1 };
       const claims = this.db.prepare('SELECT at, airdrop FROM claims WHERE asset=?').all(q.symbol).map(r => ({ at: r.at, v: BigInt(r.airdrop) }));
       const paid = this.db.prepare("SELECT at, pool FROM rounds WHERE status='paid' AND asset=?").all(q.symbol).map(r => ({ at: r.at, v: BigInt(r.pool) }));
       const held = claims.reduce((a, c) => a + c.v, 0n) - this.sentOf(q.symbol, true);
@@ -312,9 +325,10 @@ export class LaunchLabKeeper {
   }
   /** Sweep an asset's fee vault (the platform's own, or a stray one) into the claim wallet; SOL is unwrapped. */
   claimInstructions(q, vault = null) {
-    const me = this.payer.publicKey, claim = this.ll.claimPlatformFeeFromVault({ platformId: this.platformId, claimFeeWallet: me, mintB: q.mint });
+    const me = this.payer.publicKey, program = this.program(q);
+    const claim = this.ll.claimPlatformFeeFromVault({ platformId: this.platformId, claimFeeWallet: me, mintB: q.mint, quoteTokenProgram: program });
     if (vault) claim.keys[3] = { pubkey: new this.web3.PublicKey(vault), isWritable: true, isSigner: false };
-    return [this.ll.createAtaIdempotent(me, me, q.mint), claim, ...(q.wsol ? [this.ll.unwrapSol(me)] : [])];
+    return [this.ll.createAtaIdempotent(me, me, q.mint, program), claim, ...(q.wsol ? [this.ll.unwrapSol(me)] : [])];
   }
 
   /** Claims the platform fee vault when it holds at least `minClaimLamports`, then pays the treasury what it is owed. */

@@ -11,6 +11,7 @@ import { createElysiumRelay } from './elysium-relay.mjs';
 import { readTreasuries, operatorAddresses, cachedLoader } from './admin-overview.mjs';
 import { SiteAnalytics, cleanEvent, telemetryLimiter, restrictedJurisdictions } from './site-analytics.mjs';
 import { createElpidaSolana, creatorRowDue, v2Owed } from '../../packages/solana/client.mjs';
+import { reviewedStockQuotes } from '../../packages/solana/stock-quotes.mjs';
 import { PriceKeeper } from './price-keeper.mjs';
 import {configuredGraduationKeeper} from './graduation-keeper.mjs';
 import {configuredBuybackKeeper} from './buyback-keeper.mjs';
@@ -203,6 +204,8 @@ const vendorFiles = new Map([
   ['/vendor/pumpswap.mjs', fileURLToPath(new URL('../web/vendor/pumpswap.mjs', import.meta.url))],
   ['/elpida-solana.mjs', fileURLToPath(new URL('../../packages/solana/client.mjs', import.meta.url))],
   ['/launchlab.mjs', fileURLToPath(new URL('../../packages/solana/launchlab.mjs', import.meta.url))],
+  // launchlab.mjs imports './stock-quotes.mjs', which the browser asks for at the root.
+  ['/stock-quotes.mjs', fileURLToPath(new URL('../../packages/solana/stock-quotes.mjs', import.meta.url))],
   ['/pairs.mjs', fileURLToPath(new URL('../../packages/core/pairs.mjs', import.meta.url))],
   ['/stock-catalog.mjs', fileURLToPath(new URL('../../packages/core/stock-catalog.mjs', import.meta.url))],
   ['/dex-router.mjs', fileURLToPath(new URL('../../packages/core/dex-router.mjs', import.meta.url))],
@@ -282,6 +285,7 @@ export function solanaConfig() {
  */
 const launchFeeOf = f => (f && Number.isFinite(Number(f.usd)) && Number(f.usd) > 0 && Number(f.usd) <= 1000 && base58.test(f.treasury ?? '') && /^\d{1,12}$/.test(String(f.minLamports)) && Number.isFinite(Date.parse(f.since))
   ? { usd: Number(f.usd), treasury: f.treasury, minLamports: String(f.minLamports), since: new Date(f.since).toISOString() } : null);
+const stockQuotesOf = list => { const out = reviewedStockQuotes(list); return out.length ? { stockQuotes: out } : {}; };
 export function launchlabConfig(cluster) {
   const file = fileURLToPath(new URL(`../../deployments/solana-${cluster}-launchlab.json`, import.meta.url));
   if (!existsSync(file)) return null;
@@ -295,6 +299,8 @@ export function launchlabConfig(cluster) {
       // browser, the index and the keeper read the record from here, so without them USDC stays off everywhere.
       globalConfigs: { SOL: r.globalConfigs.SOL, ...(base58.test(r.globalConfigs?.USDC ?? '') ? { USDC: r.globalConfigs.USDC } : {}) },
       ...(base58.test(r.quoteMints?.USDC ?? '') ? { quoteMints: { USDC: r.quoteMints.USDC } } : {}),
+      // Tokenized stock pairs: only Ondo's reviewed Solana mints, each with the config Raydium made for it.
+      ...stockQuotesOf(r.stockQuotes),
       feeRate: rate(r.feeRate), creatorFeeRate: rate(r.creatorFeeRate), platformScale: rate(r.platformScale),
       feesChangedAt: Number.isFinite(Date.parse(r.feesChangedAt)) ? new Date(r.feesChangedAt).toISOString() : null,
       // Elpida's launch fee (Malik, 15 December 2026): paid to the treasury inside the launch transaction; launches
@@ -701,6 +707,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
         }
         if (url.pathname === '/api/rewards') return send(200,await runtime.rewards.dashboard());
         if(url.pathname==='/api/prices')return send(200,priceSnapshot());
+        if(url.pathname==='/api/solana-stock-prices')return send(200,stockPrices.solanaStocks());
         if(url.pathname==='/api/public/analytics'){
           const sources=analyticsSources();
           try{return send(200,protocolAnalytics({sources,prices:priceSnapshot(),period:url.searchParams.get('period')??'7d',network:url.searchParams.get('network')??'all'}));}catch(error){return send(400,{error:error.message});}
@@ -722,7 +729,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
           const evm = v2Rewards.summary(prices, undefined, key => publicIndex.listings(key).filter(t => t.deploymentModel === 'v2-hook'));
           const sol = toJson(solanaRewards?.summary(prices) ?? null);
           // Solana on Raydium LaunchLab (16 Dec 2026): the keeper's trader airdrop joins the pool.
-          const ll = sol ? null : toJson(launchlabKeeper?.summary?.(prices) ?? null);
+          const ll = sol ? null : toJson(launchlabKeeper?.summary?.({ ...prices, solanaStocks: stockPrices.solanaStocks() }) ?? null);
           const chains = [...(evm.chains ?? []), ...(sol ? [sol] : []), ...(ll ? [ll] : [])];
           const publicStatus = { includeDetails: false };
           return send(200, { ...evm, deployed: chains.length > 0, chains,

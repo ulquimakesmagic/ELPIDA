@@ -17,11 +17,16 @@
 //   node scripts/launchlab-platform.mjs set-fees --cluster devnet --keypair <admin keypair file> --fee-bps 100 --creator-fee-bps 0 [--yes]
 //       Changes the platform and creator fee (every other setting is kept); dry run without --yes; updates the record.
 //   node scripts/launchlab-platform.mjs status --cluster devnet --admin <address>
+//   node scripts/launchlab-platform.mjs stocks [--cluster mainnet]
+//       Ondo's Solana stocks as quote assets (read only): each mint's safety check, whether Raydium registered it for
+//       CPMM (so a curve can graduate), and which LaunchLab global configs exist for it. When Raydium has made one, it
+//       prints the `stockQuotes` entries to add to deployments/solana-mainnet-launchlab.json (in a PR).
 //
 // Options: --rpc <url> (or SOLANA_RPC_URL). The admin wallet owns the platform (one platform per wallet); the claim
 // wallet signs fee claims (the keeper); the NFT wallet receives the Fee Key NFT of every graduated pool (a Squads
 // vault on mainnet).
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { ONDO_SOLANA_STOCKS, stockMintCheck, stockConfigCandidates } from '../packages/solana/stock-quotes.mjs';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import * as web3 from '@solana/web3.js';
@@ -196,6 +201,28 @@ async function setFees() {
   console.log(`\nDone: ${signature}\nUpdated ${recordPath}. Commit it on a branch and open a PR.`);
 }
 
-const commands = { configs, create, status, 'set-fees': setFees, keygen };
-if (!commands[command]) { console.error('usage: node scripts/launchlab-platform.mjs configs|create|set-fees|status|keygen --cluster devnet|mainnet …'); process.exit(1); }
+async function stocks() {
+  if (cluster !== 'mainnet') throw new Error('Ondo stocks are on mainnet only: pass --cluster mainnet');
+  const read = async keys => { const out = []; for (let i = 0; i < keys.length; i += 10) out.push(...await connection.getMultipleAccountsInfo(keys.slice(i, i + 10))); return out; };
+  const entries = [];
+  for (const stock of ONDO_SOLANA_STOCKS) {
+    const mint = key(stock.mint), candidates = stockConfigCandidates(ll, mint);
+    const registry = web3.PublicKey.findProgramAddressSync([Buffer.from('support_mint'), mint.toBytes()], key(CPMM_PROGRAM.mainnet))[0];
+    const [mintInfo, registryInfo, ...configInfos] = await read([mint, registry, ...candidates.map(c => c.address)]);
+    const check = mintInfo ? stockMintCheck(mintInfo.data, mintInfo.owner.toBase58()) : { problems: ['mint not found'], multiplier: null };
+    const found = candidates.filter((c, i) => configInfos[i]?.owner.equals(ll.programId)).map(c => ({ ...c, config: ll.decodeGlobalConfig(configInfos[candidates.indexOf(c)].data) }));
+    console.log(`\n${stock.symbol}  ${stock.mint}`);
+    console.log(`  mint: ${check.problems.length ? `NOT usable (${check.problems.join('; ')})` : 'ok'}${check.multiplier ? `, shares per token ${check.multiplier}` : ''}`);
+    console.log(`  Raydium CPMM registry: ${registryInfo ? 'registered (a curve can graduate)' : 'not registered'}`);
+    if (!found.length) console.log('  LaunchLab config: none yet (Raydium creates it)');
+    for (const c of found) {
+      console.log(`  LaunchLab config ${c.address.toBase58()} (curve ${c.curveType}, index ${c.index}): trade fee ${pct(c.config.tradeFeeRate)}`);
+      if (c.curveType === 0 && !entries.some(e => e.mint === stock.mint)) entries.push({ mint: stock.mint, configId: c.address.toBase58() });
+    }
+  }
+  console.log(entries.length ? `\nAdd to ${recordPath} (in a PR):\n"stockQuotes": ${JSON.stringify(entries, null, 2)}` : '\nNo stock has a constant-product LaunchLab config yet; stock pairs stay off.');
+}
+
+const commands = { configs, create, status, 'set-fees': setFees, keygen, stocks };
+if (!commands[command]) { console.error('usage: node scripts/launchlab-platform.mjs configs|create|set-fees|status|keygen|stocks --cluster devnet|mainnet …'); process.exit(1); }
 await commands[command]();

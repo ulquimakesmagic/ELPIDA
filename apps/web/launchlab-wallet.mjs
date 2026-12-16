@@ -4,7 +4,8 @@
 // sold here; curves graduate into a Raydium CPMM pool by themselves, and a graduated token trades on Raydium.
 // Pairs (16 December 2026): SOL, or USDC where the platform record lists Raydium's USDC global config. A USDC token is
 // bought and sold in USDC (no wrapping); its launch fee is still paid in SOL, like every LaunchLab launch.
-import { createLaunchLab, decodeTokenMetadata, initialReserves, quoteBuy, quoteSell, elpidaCurve, curveMarketCaps, curveProblems, launchlabQuotes, ELPIDA_PRESETS, STATUS, TOKEN_DECIMALS, TOKEN_SUPPLY, WSOL_MINT, LAUNCH_COMPUTE_UNITS, TRADE_COMPUTE_UNITS, FEE_DENOM } from '/launchlab.mjs';
+import { createLaunchLab, TOKEN_PROGRAM, decodeTokenMetadata, initialReserves, quoteBuy, quoteSell, elpidaCurve, curveMarketCaps, curveProblems, launchlabQuotes, ELPIDA_PRESETS, STATUS, TOKEN_DECIMALS, TOKEN_SUPPLY, WSOL_MINT, LAUNCH_COMPUTE_UNITS, TRADE_COMPUTE_UNITS, FEE_DENOM } from '/launchlab.mjs';
+import { stockMintCheck } from '/stock-quotes.mjs';
 import { parseAmount, formatAmount, parsePriceUpdate, SOL_USD_PRICE_ACCOUNT, SOL_USD_FEED_ID, PYTH_RECEIVER } from '/elpida-solana.mjs';
 
 const SOL_DECIMALS = 9;
@@ -33,8 +34,33 @@ export async function launchlabSetup(w, web3) {
   })() : null)).filter(Boolean);
   const sol = quotes[0];
   w._ll = { ll, rec, platformId, configId: sol.configKey, platform, config: sol.config, quotes, pools: new Map(), rates: sol.rates };
+  await refreshStocks(w, web3, w._ll).catch(() => {});
   return w._ll;
 }
+
+/**
+ * Tokenized stock quotes (Ondo's Token-2022 mints): read each mint and its dollar price again. A stock is usable only
+ * with no mint problems (paused, hook, frozen accounts, unreviewed extension) and a fresh Ondo feed price; otherwise
+ * `q.problems` says why and its pair stays off. `only` limits the read to one quote (before a launch or a trade).
+ */
+export async function refreshStocks(w, web3, s, only = null) {
+  const stocks = s.quotes.filter(q => q.stock && (!only || q === only));
+  if (!stocks.length) return s;
+  const [infos, prices] = await Promise.all([w.connection.getMultipleAccountsInfo(stocks.map(q => new web3.PublicKey(q.mint))),
+    typeof fetch === 'function' ? fetch('/api/solana-stock-prices', { cache: 'no-store' }).then(r => (r.ok ? r.json() : {})).catch(() => ({})) : {}]);
+  stocks.forEach((q, i) => {
+    const check = infos[i] ? stockMintCheck(infos[i].data, infos[i].owner.toBase58()) : { problems: ['mint account not found'], multiplier: null };
+    const p = prices?.[q.mint], age = nowSeconds() - Number(p?.updatedAt);
+    const fresh = p?.status === 'fresh' && Number(p.usd) > 0 && age <= Number(p.maxAge ?? 0);
+    Object.assign(q, { problems: [...check.problems, ...(fresh ? [] : ['no fresh price'])], multiplier: check.multiplier,
+      usd: fresh ? Number(p.usd) : null, priceRef: fresh ? { symbol: q.symbol, usd: Number(p.usd), status: 'fresh', source: p.source, updatedAt: Number(p.updatedAt), maxAge: Number(p.maxAge) } : null });
+  });
+  return s;
+}
+/** A quote's dollar price: SOL's from `solUsd`, USDC $1, a stock's from its Ondo feed (null when not fresh). */
+export const quoteUsdOf = (q, solUsd) => (q.wsol ? solUsd : q.stock ? q.usd ?? null : 1);
+/** Why a stock quote cannot be used right now, as a sentence; '' when it can (or it is not a stock). */
+const stockBlocked = q => (q?.stock && q.problems?.length ? `${q.symbol} pairs are paused: ${q.problems.join(', ')}.` : '');
 /** A quote asset by symbol or mint ('SOL' when not given). */
 export const quoteOf = (s, key = 'SOL') => s.quotes.find(q => q.symbol === key || q.mint === String(key) || q.pair === key) ?? null;
 
@@ -83,13 +109,14 @@ export function tokenFromPool({ pool, poolId, meta, balance = 0n, rates, price, 
   const q = quote ?? { symbol: 'SOL', pair: 'native', mint: WSOL_MINT, decimals: SOL_DECIMALS, wsol: true }, D = q.decimals;
   const address = pool.mintA.toBase58(), spot = priceOf(pool, D);
   // USDC is priced at $1; SOL at the SOL/USD price.
-  const usdReference = q.wsol ? price : { symbol: 'USDC', usd: 1, status: 'fresh', source: 'USDC', updatedAt: Math.floor(nowSeconds()) };
+  const usdReference = q.wsol ? price : q.stock ? q.priceRef ?? { symbol: q.symbol, status: 'unavailable', source: `${q.symbol} Ondo price feed` }
+    : { symbol: 'USDC', usd: 1, status: 'fresh', source: 'USDC', updatedAt: Math.floor(nowSeconds()) };
   const complete = pool.status !== STATUS.fund, graduated = pool.status === STATUS.trade;
   const remainingBuy = complete ? 0n : quoteBuy(pool, 2n ** 63n, rates).amountB;
   return {
     address, pool: poolId.toBase58(), name: meta?.name || address.slice(0, 6), symbol: meta?.symbol || '???', creator: pool.creator.toBase58(), reward: pool.creator.toBase58(),
     created: null, metadata: meta?.uri ? { uri: meta.uri } : {}, pair: q.pair, url: addressUrl(address), decimals: TOKEN_DECIMALS, quoteSymbol: q.symbol, quoteDecimals: D, quoteAddress: q.mint,
-    launchlab: true, dex: 'Raydium', venue: graduated ? 'Raydium' : 'Raydium LaunchLab', usdReference,
+    launchlab: true, dex: 'Raydium', venue: graduated ? 'Raydium' : 'Raydium LaunchLab', usdReference, ...(q.stock ? { stock: { provider: 'Ondo', symbol: q.symbol, real: true } } : {}),
     reserve: formatAmount(pool.realB, D), sold: formatAmount(pool.realA, TOKEN_DECIMALS), circulatingSupply: formatAmount(pool.realA, TOKEN_DECIMALS),
     saleCap: formatAmount(pool.totalSellA, TOKEN_DECIMALS), supply: formatAmount(pool.supply ?? TOKEN_SUPPLY, TOKEN_DECIMALS), balance: formatAmount(balance, TOKEN_DECIMALS),
     spotPrice: spot, marketCap: spot * Number(pool.supply ?? TOKEN_SUPPLY) / 10 ** TOKEN_DECIMALS,
@@ -165,7 +192,7 @@ async function freshPool(w, web3, token) {
 /** The wallet's balance of a quote asset (SOL: lamports; USDC: its token account). */
 async function quoteHeld(w, s, q) {
   if (q.wsol) return BigInt(await w.connection.getBalance(w.publicKey));
-  const info = await w.connection.getAccountInfo(s.ll.ata(w.publicKey, q.mint));
+  const info = await w.connection.getAccountInfo(s.ll.ata(w.publicKey, q.mint, q.tokenProgram ?? TOKEN_PROGRAM));
   return info?.data && info.data.length >= 72 ? new DataView(info.data.buffer, info.data.byteOffset).getBigUint64(64, true) : 0n;
 }
 /** Balances of the platform's non-SOL quote assets, keyed by mint and by the launch form's asset id. */
@@ -200,6 +227,8 @@ export async function launchlabQuote(w, web3, { token, side, amount }) {
 /** Buy or sell on the curve: one transaction, SOL wrapped for the trade and unwrapped after. */
 export async function launchlabTrade(w, web3, action, body) {
   const { s, poolId, pool, quote } = await freshPool(w, web3, body.token), D = quote.decimals, rates = quote.rates;
+  if (quote.stock) { await refreshStocks(w, web3, s, quote); const blocked = stockBlocked(quote); if (blocked && !quote.problems.every(p => p === 'no fresh price')) throw new Error(`${blocked} Nothing was submitted.`); }
+  const program = quote.tokenProgram ?? TOKEN_PROGRAM;
   if (pool.status === STATUS.migrate) throw new Error('This curve is complete and Raydium is moving it into its pool. Trading opens there in a moment.');
   if (pool.status === STATUS.trade) throw new Error(`This token has graduated. Trade it on Raydium: ${raydiumSwapUrl(body.token, quote)}`);
   const bps = slippageBps(body), owner = w.publicKey, symbol = body.symbol ?? 'the token';
@@ -217,14 +246,14 @@ export async function launchlabTrade(w, web3, action, body) {
       if (await quoteHeld(w, s, quote) < q.amountB) throw new Error(`Not enough ${quote.symbol} on ${w.net.name}.`);
       if (lamports < GAS_RESERVE) throw new Error(`Keep a little SOL for network fees on ${w.net.name}.${faucet}`);
       ixs = [s.ll.computeBudget(TRADE_COMPUTE_UNITS), s.ll.createAtaIdempotent(owner, owner, pool.mintA),
-        s.ll.buyExactIn({ poolId, poolState: pool, owner, amountB: q.amountB, minAmountA: q.amountA * (10_000n - bps) / 10_000n })];
+        s.ll.buyExactIn({ poolId, poolState: pool, owner, amountB: q.amountB, minAmountA: q.amountA * (10_000n - bps) / 10_000n, quoteTokenProgram: program })];
     }
   } else if (action === 'sell') {
     const tokens = parseAmount(body.amount, TOKEN_DECIMALS);
     const q = quoteSell(pool, tokens, rates);
     if (!quote.wsol && lamports < GAS_RESERVE) throw new Error(`Keep a little SOL for network fees on ${w.net.name}.${faucet}`);
-    ixs = [s.ll.computeBudget(TRADE_COMPUTE_UNITS), s.ll.createAtaIdempotent(owner, owner, quote.mint),
-      s.ll.sellExactIn({ poolId, poolState: pool, owner, amountA: tokens, minAmountB: q.amountB * (10_000n - bps) / 10_000n }), ...(quote.wsol ? [s.ll.unwrapSol(owner)] : [])];
+    ixs = [s.ll.computeBudget(TRADE_COMPUTE_UNITS), s.ll.createAtaIdempotent(owner, owner, quote.mint, program),
+      s.ll.sellExactIn({ poolId, poolState: pool, owner, amountA: tokens, minAmountB: q.amountB * (10_000n - bps) / 10_000n, quoteTokenProgram: program }), ...(quote.wsol ? [s.ll.unwrapSol(owner)] : [])];
   } else throw new Error('Unknown action.');
   const signature = await w.sendInstructions(ixs, [], 'Confirm the trade in your wallet…');
   return { hash: signature, message: `${action === 'buy' ? 'Bought' : 'Sold'} ${symbol} on ${w.net.name}.` };
@@ -251,9 +280,9 @@ export function launchlabTiers(s, priceUsd) {
     const short = usd => (usd >= 1000 ? `$${Number((usd / 1000).toFixed(2))}K` : `$${usd}`);
     const fee = launchFeeLamports(s.rec.launchFee, priceUsd);
     const byQuote = Object.fromEntries((s.quotes ?? [{ symbol: 'SOL', wsol: true, decimals: SOL_DECIMALS, config: s.config }]).map(q => {
-      const usd = q.wsol ? priceUsd : 1;
+      const usd = quoteUsdOf(q, priceUsd);
       const curve = usd ? elpidaCurve(p.id, { quoteUsd: usd, quoteDecimals: q.decimals, migrateFee: q.config.migrateFee }) : null;
-      return [q.symbol, { curve, problems: curve ? curveProblems(curve, q.config) : ['SOL price unavailable'] }];
+      return [q.symbol, { curve, problems: [...(curve ? curveProblems(curve, q.config) : [`${q.symbol} price unavailable`]), ...(q.stock && curve ? q.problems ?? [] : [])] }];
     }));
     return { id: p.id, label: p.label, graduationLabel: short(p.graduationMcapUsd), startUsd: p.startMcapUsd, graduationUsd: p.graduationMcapUsd,
       launchFeeUsd: s.rec.launchFee?.usd ?? 0, launchFeeLamports: fee, launchFeeSol: fee === null ? null : Number(fee) / 1e9, curve: byQuote.SOL.curve,
@@ -274,9 +303,11 @@ export async function launchlabLaunch(w, web3, body, { publishMetadata }) {
   if (price.status !== 'fresh') throw new Error('No fresh SOL/USD price right now (on-chain or from Elpida). Wait a moment and try again. Nothing was submitted.');
   const tier = launchlabTiers(s, price.usd).find(t => t.id === (body.tier ?? 'lowcap'));
   if (!tier) throw new Error('Choose a starting market cap.');
-  const quote = quoteOf(s, body.pair === 'usdc' ? 'USDC' : 'SOL');
-  if (!quote) throw new Error(`USDC pairs are not available on ${w.net.name} yet. Choose SOL.`);
-  const pick = tier.byQuote?.[quote.symbol] ?? { curve: tier.curve, problems: tier.problems }, D = quote.decimals;
+  const quote = body.pair === 'xstock' ? s.quotes.find(q => q.stock && (q.mint === body.quoteAsset || q.symbol === body.quoteAsset)) ?? null : quoteOf(s, body.pair === 'usdc' ? 'USDC' : 'SOL');
+  if (!quote) throw new Error(body.pair === 'xstock' ? `That stock pair is not available on ${w.net.name} yet. Choose SOL or USDC.` : `USDC pairs are not available on ${w.net.name} yet. Choose SOL.`);
+  if (quote.stock) { await refreshStocks(w, web3, s, quote); if (quote.problems.length) throw new Error(`${stockBlocked(quote)} Nothing was submitted.`); }
+  const program = quote.tokenProgram ?? TOKEN_PROGRAM;
+  const pick = (quote.stock ? launchlabTiers(s, price.usd).find(t => t.id === tier.id) : tier).byQuote?.[quote.symbol] ?? { curve: tier.curve, problems: tier.problems }, D = quote.decimals;
   if (pick.problems.length) throw new Error(`The ${tier.label} launchpad does not fit Raydium's limits${quote.wsol ? ' at today\'s SOL price' : ''} (${pick.problems.join('; ')}). Nothing was submitted.`);
   const firstBuy = parseAmount(body.firstBuy || '0', D, true);
   if (firstBuy < 0n) throw new Error('Enter zero or a positive creator buy.');
@@ -287,7 +318,7 @@ export async function launchlabLaunch(w, web3, body, { publishMetadata }) {
   if (!quote.wsol && firstBuy > 0n && await quoteHeld(w, s, quote) < firstBuy) throw new Error(`You need ${formatAmount(firstBuy, D)} ${quote.symbol} for your first buy.`);
   const published = await publishMetadata({ name, symbol });
   const mint = web3.Keypair.generate();
-  const { instruction, poolId } = s.ll.initializeV2({ payer: owner, creator: owner, quoteMint: quote.mint, configId: quote.configKey ?? s.configId, platformId: s.platformId, mintA: mint.publicKey, name, symbol, uri: published.uri, curve: pick.curve });
+  const { instruction, poolId } = s.ll.initializeV2({ payer: owner, creator: owner, quoteMint: quote.mint, quoteTokenProgram: program, configId: quote.configKey ?? s.configId, platformId: s.platformId, mintA: mint.publicKey, name, symbol, uri: published.uri, curve: pick.curve });
   // With a first buy the transaction has eight instructions, whose default budget (200K units each) already covers
   // LAUNCH_COMPUTE_UNITS; leaving the compute budget instruction out keeps room under Solana's 1,232 bytes for the fee.
   const ixs = firstBuy > 0n ? [instruction] : [s.ll.computeBudget(LAUNCH_COMPUTE_UNITS), instruction];
@@ -300,13 +331,27 @@ export async function launchlabLaunch(w, web3, body, { publishMetadata }) {
       vaultA: s.ll.vault(poolId, mint.publicKey), vaultB: s.ll.vault(poolId, quote.mint) };
     const q = quoteBuy(fresh, firstBuy, quote.rates ?? s.rates);
     ixs.push(...(quote.wsol ? s.ll.wrapSol(owner, q.amountB) : []), s.ll.createAtaIdempotent(owner, owner, mint.publicKey),
-      s.ll.buyExactIn({ poolId, poolState: fresh, owner, amountB: q.amountB, minAmountA: q.amountA * 9_950n / 10_000n }), ...(quote.wsol ? [s.ll.unwrapSol(owner)] : []));
+      s.ll.buyExactIn({ poolId, poolState: fresh, owner, amountB: q.amountB, minAmountA: q.amountA * 9_950n / 10_000n, quoteTokenProgram: program }), ...(quote.wsol ? [s.ll.unwrapSol(owner)] : []));
   }
   const caps = curveMarketCaps(pick.curve, { migrateFee: quote.config?.migrateFee ?? s.config.migrateFee });
-  const startUsd = caps.start / 10 ** D * (quote.wsol ? price.usd : 1);
+  const startUsd = caps.start / 10 ** D * quoteUsdOf(quote, price.usd);
   const signature = await w.sendInstructions(ixs, [mint], `Confirm your token launch in your wallet (${quote.symbol} pair, starts at about $${Math.round(startUsd).toLocaleString('en-US')}, ${fee ? `$${feeUsd} launch fee` : 'no launch fee'})…`);
   return { hash: signature, token: mint.publicKey.toBase58(), metadataPublished: true, metadataStorage: published.storage,
     message: `Your token is live on ${w.net.name} through Raydium LaunchLab. It graduates into a Raydium pool at about $${tier.graduationUsd.toLocaleString('en-US')}.` };
+}
+
+/**
+ * The launch form's stock pairs: Ondo stocks with a Raydium config, a clean mint and a fresh price. Until Raydium
+ * makes a config for one, the group explains that (16 December 2026: none yet).
+ */
+function stockGroup(tier, s, asset) {
+  const stocks = (s?.quotes ?? []).filter(q => q.stock);
+  if (!stocks.length) return { assets: [], unavailable: 'Tokenized stock pairs are waiting on Raydium: LaunchLab needs a config for each Ondo stock before Elpida can pair with it.' };
+  const assets = stocks.filter(q => !q.problems?.length && tier.byQuote?.[q.symbol]?.curve && !tier.byQuote[q.symbol].problems.length)
+    .map(q => asset(`launchlab-${q.symbol.toLowerCase()}`, q.symbol, q.stock.name, q.decimals, tier.byQuote[q.symbol].curve, q.rates, { address: q.mint, stock: { provider: 'ondo' }, usd: q.usd }));
+  if (assets.length) return { assets };
+  const why = stocks.map(stockBlocked).filter(Boolean)[0];
+  return { assets: [], unavailable: why || 'Stock pairs do not fit Raydium\'s limits at today\'s prices.' };
 }
 
 /** The launch form's SOL and USDC pairs for a LaunchLab tier: each curve in whole units, for its first-buy estimate. */
@@ -325,6 +370,6 @@ export function launchlabPairOptions(tier, rates, s = null) {
     usdc: usdcQuote && usdcCurve && !tier.byQuote.USDC.problems.length
       ? { assets: [asset('launchlab-usdc', 'USDC', 'USDC', usdcQuote.decimals, usdcCurve, usdcQuote.rates, { address: usdcQuote.mint })] }
       : { assets: [], unavailable: 'USDC pairs are not available on this network yet.' },
-    xstock: { assets: [], unavailable: 'Tokenized stock pairs are not available on Raydium LaunchLab yet.' }, token: none,
+    xstock: stockGroup(tier, s, asset), token: none,
   };
 }

@@ -19,6 +19,8 @@ export const CPMM_PROGRAM = Object.freeze({
   mainnet: 'CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C',
   devnet: 'DRaycpLY18LhpbydsBWbVJtxpNv9oXPgjRSfpF2bWpYb',
 });
+import { ondoStockByMint } from './stock-quotes.mjs';
+
 export const TOKEN_PROGRAM = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
 export const TOKEN_2022_PROGRAM = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
 export const ATA_PROGRAM = 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL';
@@ -38,8 +40,14 @@ export const USDC_MINT = Object.freeze({ mainnet: 'EPjFWdd5AufqSSqeM2qN1xzybapC8
  */
 export function launchlabQuotes(rec, cluster = 'devnet') {
   const net = cluster === 'mainnet' || cluster === 'mainnet-beta' ? 'mainnet' : 'devnet';
-  const out = [{ symbol: 'SOL', pair: 'native', mint: WSOL_MINT, decimals: 9, configId: rec?.globalConfigs?.SOL ?? null, wsol: true }];
-  if (rec?.globalConfigs?.USDC) out.push({ symbol: 'USDC', pair: 'usdc', mint: rec.quoteMints?.USDC ?? USDC_MINT[net], decimals: 6, configId: rec.globalConfigs.USDC, wsol: false });
+  const out = [{ symbol: 'SOL', pair: 'native', mint: WSOL_MINT, decimals: 9, configId: rec?.globalConfigs?.SOL ?? null, wsol: true, tokenProgram: TOKEN_PROGRAM }];
+  if (rec?.globalConfigs?.USDC) out.push({ symbol: 'USDC', pair: 'usdc', mint: rec.quoteMints?.USDC ?? USDC_MINT[net], decimals: 6, configId: rec.globalConfigs.USDC, wsol: false, tokenProgram: TOKEN_PROGRAM });
+  // Tokenized stocks: only Ondo's reviewed mints, on mainnet, once Raydium has made a config for them (stock-quotes.mjs).
+  if (net === 'mainnet') for (const sq of Array.isArray(rec?.stockQuotes) ? rec.stockQuotes : []) {
+    const stock = ondoStockByMint(sq?.mint);
+    if (stock && sq.configId && !out.some(q => q.mint === stock.mint)) out.push({ symbol: stock.symbol, pair: 'xstock', mint: stock.mint, decimals: stock.decimals,
+      configId: sq.configId, wsol: false, tokenProgram: TOKEN_2022_PROGRAM, stock: { provider: 'Ondo', name: stock.name, feed: stock.feed } });
+  }
   return out.filter(q => q.configId);
 }
 /** The quote asset of a pool's quote mint, or null when Elpida does not launch with it. */
@@ -357,6 +365,9 @@ export function createLaunchLab(web3, { cluster = 'devnet', programId: programId
     /** SPL Token `Transfer` of `amount` atoms from `source` to `destination` token accounts, signed by `owner`. */
     tokenTransfer: ({ source, destination, owner, amount, program = tokenProgram }) => new TransactionInstruction({ programId: key(program),
       keys: [meta(source, true), meta(destination, true), meta(owner, false, true)], data: data(concat(Uint8Array.of(3), u64(amount))) }),
+    /** `TransferChecked` (Token or Token-2022): required for Token-2022 mints, and it names the mint and decimals. */
+    tokenTransferChecked: ({ source, mint, destination, owner, amount, decimals, program = tokenProgram }) => new TransactionInstruction({ programId: key(program),
+      keys: [meta(source, true), meta(mint), meta(destination, true), meta(owner, false, true)], data: data(concat(Uint8Array.of(12), u64(amount), Uint8Array.of(decimals))) }),
     /** Close the owner's wrapped-SOL account so what is left arrives as SOL. */
     unwrapSol: owner => new TransactionInstruction({ programId: tokenProgram, keys: [meta(ata(owner, wsol), true), meta(owner, true), meta(owner, false, true)], data: data(Uint8Array.of(9)) }),
     computeBudget: (units = TRADE_COMPUTE_UNITS) => new TransactionInstruction({ programId: key(COMPUTE_BUDGET_PROGRAM), keys: [], data: data(concat(Uint8Array.of(2), u32le(units))) }),
