@@ -120,7 +120,27 @@ $20K curves fit; they are priced at $1 per USDC and need no SOL price, but the $
   treasury's 20% goes to its USDC account, a USDC token's creator is paid in USDC, and each asset has its own monthly
   airdrop round (`YYYY-MM:USDC`), weighted by trading in that asset. USDC payouts may open recipients' USDC accounts,
   so the claim wallet needs a little SOL for rent; minimums: 1 USDC per sweep, 0.10 USDC per creator payout.
-- Tokenized stock pairs need a Raydium global config per stock mint, which only Raydium can create.
+- Tokenized stock pairs need a Raydium global config per stock mint, which only Raydium can create (below).
+
+## Tokenized stock pairs (16 December 2026, waiting on Raydium)
+
+Ondo's Solana stocks can be quote assets: TSLAon, NVDAon and AAPLon (`packages/solana/stock-quotes.mjs`, mints read on
+chain on 16 December 2026; Token-2022, 9 decimals). Everything is built and **off** until Raydium creates a LaunchLab
+global config for a stock. Raydium has already registered TSLAon for CPMM and CLMM (the `support_mint` accounts
+exist), so a curve paired with it can graduate. Our request went to Raydium through their contact form on 16 December.
+
+- Check: `node scripts/launchlab-platform.mjs stocks --cluster mainnet` (read only) shows each mint's safety check,
+  its CPMM registration and any LaunchLab configs. When one exists it prints the `stockQuotes` entries to add to
+  `deployments/solana-mainnet-launchlab.json` (in a PR). The server passes on only reviewed Ondo mints.
+- Safety: the mint is read before the launch form offers a stock, and again before every launch and trade. The pair is
+  refused if Ondo has paused transfers, switched on a transfer hook, made new accounts start frozen, or added an
+  extension we have not reviewed. Ondo also holds a freeze authority over every account, the pool's vault included;
+  that cannot be checked in advance and is the main risk of a stock pair.
+- Price: each stock is priced by the same stock's Ondo feed on BNB Chain (`/api/solana-stock-prices`). Without a fresh
+  reading the launch form does not offer the stock (its curve cannot be sized); trading continues.
+- Trading and launching use Token-2022 accounts for the stock; the $10 launch fee is still paid in SOL.
+- Keeper: the stock's fee vault is swept like USDC's, and payouts use `TransferChecked` (Token-2022). Minimums: 0.005
+  of a share per sweep, 0.001 per creator payout.
 
 ## Not built yet
 

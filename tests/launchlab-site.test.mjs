@@ -248,7 +248,7 @@ test('USDC pairs: offered in the launch form, traded in USDC without wrapping, l
   assert.equal(usdc.feeSymbol, 'SOL', 'the launch fee stays in SOL');
   const usdcCurve = elpidaCurve('lowcap', { quoteUsd: 1, quoteDecimals: 6 });
   assert.equal(usdc.curve.vq, Number(initialReserves(usdcCurve).virtualB) / 1e6);
-  assert.match(pairs.xstock.unavailable, /Tokenized stock pairs are not available on Raydium LaunchLab/);
+  assert.match(pairs.xstock.unavailable, /Tokenized stock pairs are waiting on Raydium/);
 
   await w.transact('buy', { token: poolState.mintA.toBase58(), amount: '25', slippage: '1', symbol: 'HOPE' });
   const ixs = log.sent[0].instructions, buy = ixs.find(ix => discriminatorIs(ix, 'buyExactIn'));
