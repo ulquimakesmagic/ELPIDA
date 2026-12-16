@@ -45,6 +45,7 @@ test('a buy, a sell and a launch-with-first-buy are read from the vault balances
   const ids = { programId: launchlab.programId, platformId: launchlab.platformId };
   const buy = launchlabActivity(tradeTx({ vaultA: [900n, 800n], vaultB: [1_000n, 1_990n], fees: [7n, 3n] }), ids);
   assert.deepEqual(buy.trades.map(t => [t.side, t.tokenRaw, t.quoteRaw, t.feeRaw, t.account]), [['buy', 100n, 1_000n, 10n, trader.toBase58()]]);
+  assert.equal(buy.trades[0].feeVault, feeVaults[0].toBase58(), 'records the platform fee vault the trade paid (bots may pass their own, 16 Dec)');
   const sell = launchlabActivity(tradeTx({ kind: 'sellExactIn', vaultA: [800n, 850n], vaultB: [1_990n, 1_500n], fees: [4n, 1n] }), ids);
   assert.deepEqual(sell.trades.map(t => [t.side, t.tokenRaw, t.quoteRaw]), [['sell', 50n, 485n]]);
   const launch = launchlabActivity(tradeTx({ launch: true, vaultA: [null, 982_041_699_941_929n], vaultB: [0n, 990_000_000n], fees: [7_500_000n, 2_500_000n] }), ids);
@@ -154,4 +155,18 @@ test('version 1 transactions (mainnet bots, 16 Dec 2026) are read and indexed; a
   assert.equal(index.lastError, null);
   assert.deepEqual(index.trades(pool.mintA.toBase58()).map(t => [t.side, t.launch]), [['buy', false], ['buy', true]], 'the v1 bot trade is indexed after the launch');
   assert.ok(asked.every(v => v === 1), 'every read accepts version 1');
+});
+
+test('trade rows of version 1 are read again once (16 Dec: each trade records its fee vault)', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { launchlabTables, LAUNCHLAB_TRADES_VERSION } = await import('../packages/indexer/launchlab-sync.mjs');
+  const db = new DatabaseSync(':memory:');
+  db.exec('CREATE TABLE ll_cursor (id INTEGER PRIMARY KEY CHECK(id=1), signature TEXT NOT NULL, slot INTEGER NOT NULL)');
+  db.prepare('INSERT INTO ll_cursor VALUES(1,?,?)').run('OLD', 5);
+  launchlabTables(db);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM ll_cursor').get().n, 0, 'the cursor restarts once');
+  assert.equal(db.prepare("SELECT value FROM ll_meta WHERE key='trades'").get().value, String(LAUNCHLAB_TRADES_VERSION));
+  db.prepare('INSERT INTO ll_cursor VALUES(1,?,?)').run('NEW', 9);
+  launchlabTables(db);
+  assert.equal(db.prepare('SELECT signature FROM ll_cursor').get().signature, 'NEW', 'and only once');
 });

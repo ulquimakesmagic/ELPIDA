@@ -18,23 +18,24 @@ function index() {
   const db = new DatabaseSync(':memory:');
   db.exec('CREATE TABLE trades (signature TEXT, idx INTEGER, mint TEXT, slot INTEGER, timestamp INTEGER, data TEXT)'); launchlabTables(db);
   const firstSeen = new Map();
-  return { db, firstSeen: w => firstSeen.get(w) ?? null, addTrade(account, timestamp, quoteSol, launchlabTrade = true, mint = 'MINT') {
-    db.prepare('INSERT INTO trades VALUES(?,?,?,?,?,?)').run(`s${timestamp}${account}${mint}`, 0, mint, 1, timestamp, JSON.stringify({ account, quoteRaw: String(BigInt(Math.round(quoteSol * 1e9))), feeRaw: String(BigInt(Math.round(quoteSol * 1e7))), launchlab: launchlabTrade || undefined }));
+  return { db, firstSeen: w => firstSeen.get(w) ?? null, addTrade(account, timestamp, quoteSol, launchlabTrade = true, mint = 'MINT', feeVault = undefined) {
+    db.prepare('INSERT INTO trades VALUES(?,?,?,?,?,?)').run(`s${timestamp}${account}${mint}${feeVault ?? ''}`, 0, mint, 1, timestamp, JSON.stringify({ account, quoteRaw: String(BigInt(Math.round(quoteSol * 1e9))), feeRaw: String(BigInt(Math.round(quoteSol * 1e7))), launchlab: launchlabTrade || undefined, feeVault }));
     if (!firstSeen.has(account)) firstSeen.set(account, timestamp - 30 * DAY);
   } };
 }
 function chain({ vault = 0n, lamports = 10n * 1_000_000_000n } = {}) {
   const sent = [], landed = new Map();
   const connection = {
-    vault, lamports, height: 100, timeoutAfterLanding: 0, pools: new Map(),
+    vault, lamports, height: 100, timeoutAfterLanding: 0, pools: new Map(), balances: new Map(),
     getAccountInfo: async address => (connection.pools.has(address.toBase58()) ? { data: connection.pools.get(address.toBase58()) } : null),
-    getTokenAccountBalance: async () => ({ value: { amount: String(connection.vault) } }), getBalance: async () => Number(connection.lamports),
+    getTokenAccountBalance: async address => ({ value: { amount: String(connection.balances.get(address.toBase58()) ?? connection.vault) } }), getBalance: async () => Number(connection.lamports),
     getLatestBlockhash: async () => ({ blockhash: web3.Keypair.generate().publicKey.toBase58(), lastValidBlockHeight: connection.height + 150 }),
     getBlockHeight: async () => connection.height,
     sendRawTransaction: async raw => {
       const tx = web3.Transaction.from(raw), signature = bs58(tx.signature);
       sent.push(tx.instructions); landed.set(signature, true);
-      if (tx.instructions.some(ix => ix.data.length >= 8 && ix.data[0] === 117 && ix.data[1] === 241)) connection.vault = 0n; // the claim empties the vault
+      const claimIx = tx.instructions.find(ix => ix.data.length >= 8 && ix.data[0] === 117 && ix.data[1] === 241); // the claim empties the vault it names
+      if (claimIx) { const v = claimIx.keys[3].pubkey.toBase58(); if (connection.balances.has(v)) connection.balances.set(v, 0n); else connection.vault = 0n; }
       connection.lamports -= transfers(tx.instructions).reduce((a, [, v]) => a + v, 0n);
       return signature;
     },
@@ -166,4 +167,45 @@ test('configuration: off without a key, refuses a key that is not the claim wall
   const vault = web3.Keypair.generate().publicKey.toBase58();
   assert.equal(configuredLaunchLabKeeper({ env: { ELPIDA_LAUNCHLAB_KEEPER_KEY: env.ELPIDA_LAUNCHLAB_KEEPER_KEY }, web3, connection: {}, solanaNet: { launchlab: { ...launchlab, launchFee: { treasury: vault } } }, index: idx }).treasury.toBase58(), vault, 'the treasury defaults to the record\'s launch-fee treasury');
   assert.throws(() => configuredLaunchLabKeeper({ env: { ...env, ELPIDA_LAUNCHLAB_TREASURY: '<your Phantom address>' }, web3, connection: {}, solanaNet: { launchlab }, index: idx }), /not a Solana address/);
+});
+
+// 16 Dec 2026, PEPE on mainnet: a bot made its own WSOL account owned by LaunchLab's fee authority and passed it as the
+// platform fee vault on 11 trades (0.0457 SOL of Elpida's 1%). LaunchLab let it, and lets the platform's claim wallet
+// sweep it. The keeper sweeps such a vault only when all it holds came from Elpida's indexed trades.
+test('stray fee vaults: swept when they hold only Elpida\'s fees, skipped when they hold more, never swept twice', async () => {
+  const idx = index(), c = chain();
+  const stray = web3.Keypair.generate().publicKey.toBase58(), mixed = web3.Keypair.generate().publicKey.toBase58();
+  idx.addTrade('BOT', DEC + 10, 2.5, true, 'MINT', stray);   // fee 0.025 SOL
+  idx.addTrade('BOT', DEC + 20, 2.0, true, 'MINT', stray);   // fee 0.02 SOL
+  idx.addTrade('BOT', DEC + 30, 3.0, true, 'MINT', mixed);   // fee 0.03 SOL
+  idx.addTrade('A', DEC + 40, 1.0, true, 'MINT', ll.platformFeeVault(platformId, WSOL_MINT).toBase58()); // the platform's own vault
+  c.connection.balances.set(stray, 45_000_000n);
+  c.connection.balances.set(mixed, 90_000_000n);             // more than Elpida's trades put there
+  const logs = [];
+  const { k } = keeper({ now: DEC + DAY, idx, c, log: e => logs.push(e) });
+  c.connection.timeoutAfterLanding = 1;                       // the stray claim lands but its confirmation times out
+  await k.tick(); await k.tick(); await k.tick();
+  const claims = c.sent.map(ixs => ixs.find(ix => ix.data[0] === 117 && ix.data[1] === 241)).filter(Boolean);
+  assert.deepEqual(claims.map(ix => ix.keys[3].pubkey.toBase58()), [stray], 'only the stray vault Elpida owns all of, once');
+  assert.equal(c.connection.balances.get(mixed), 90_000_000n, 'the mixed vault is left alone');
+  assert.ok(logs.some(e => e.event === 'launchlab_stray_vault_skipped' && e.vault === mixed));
+  assert.equal(k.status().claimed, '45000000');
+  assert.equal(k.status().creatorReserve, '13500000');
+  assert.deepEqual(c.sent.flatMap(transfers).filter(([to]) => to === treasury.toBase58()), [[treasury.toBase58(), 9_000_000n]]);
+  assert.deepEqual(k.strayVaults().find(v => v.vault === stray), { vault: stray, attributed: 45_000_000n, swept: 45_000_000n });
+});
+
+// 16 Dec 2026: Solana was missing from the analytics reward pool ("Not live yet") although the keeper holds its airdrop.
+test('the keeper\'s summary puts Solana\'s trader airdrop in the analytics pool: size, daily sizes and the monthly countdown', async () => {
+  const { k, c } = keeper({ now: DEC + 2 * DAY + 5 });
+  c.connection.vault = 70_000_000n; await k.claim();
+  const s = k.summary({ 'solana-devnet': { status: 'fresh', usd: 100 } });
+  assert.equal(s.key, 'solana-devnet');
+  assert.deepEqual(s.assets[WSOL_MINT], { symbol: 'SOL', decimals: 9, usd: 100 });
+  assert.equal(s.airdrop.assets[0].size, 35_000_000n, 'the 50% the keeper keeps for traders');
+  assert.deepEqual(s.airdrop.assets[0].series.at(-1), { day: DEC + 2 * DAY, size: 35_000_000n });
+  assert.equal(s.airdrop.countdown.started, true);
+  assert.equal(s.airdrop.countdown.endsAt, JAN, 'the round ends with the month');
+  assert.deepEqual(s.airdrop.rounds, []);
+  assert.equal(k.summary({}).assets[WSOL_MINT].usd, null, 'no price: no dollars');
 });

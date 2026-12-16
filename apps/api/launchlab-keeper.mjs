@@ -4,7 +4,10 @@
 // LaunchLab's platform fee (creator fee 0%): LaunchLab's own creator fee pools a wallet's fees from every token it made
 // on any LaunchLab platform, and Malik wants creators to claim per token. The fee collects in the platform fee vault,
 // and this keeper, holding the platform's claim wallet:
-//   1. claims it (claimPlatformFeeFromVault) and unwraps it to SOL in the claim wallet;
+//   1. claims it (claimPlatformFeeFromVault) and unwraps it to SOL in the claim wallet; some bots send the platform
+//      fee to a WSOL account of their own owned by LaunchLab's fee authority, which LaunchLab accepts: those "stray"
+//      vaults are swept too, but only when everything in one came from Elpida's trades (the index records each trade's
+//      fee vault), so another platform's fees are never taken;
 //   2. sends 20% to the treasury at once, reserves 30% for creators and keeps 50% for the trader airdrop;
 //   3. pays a token's creator, when asked (payCreator), 30% of the fees of that token's trades that a claim has
 //      already swept, minus what that creator was paid for it before, always to the pool's creator on chain;
@@ -21,6 +24,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { createLaunchLab, WSOL_MINT } from '../../packages/solana/launchlab.mjs';
 import { airdropRound } from '../../packages/core/v2-keeper-plan.mjs';
+import { schedule, countdown, roundStats } from '../../packages/core/v2-rounds.mjs';
 
 export const SPLIT = Object.freeze({ airdrop: 50n, creators: 30n, treasury: 20n, of: 100n });
 /** The platform fee rates (millionths) the split assumes: 1% platform, 0% LaunchLab creator fee. */
@@ -74,6 +78,8 @@ export class LaunchLabKeeper {
       CREATE TABLE IF NOT EXISTS sends (month TEXT NOT NULL, wallet TEXT NOT NULL, lamports TEXT NOT NULL, batch INTEGER NOT NULL DEFAULT 0, signature TEXT, PRIMARY KEY(month, wallet));
       CREATE TABLE IF NOT EXISTS pending (key TEXT PRIMARY KEY, signature TEXT NOT NULL, last_valid INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS carried (wallet TEXT PRIMARY KEY, lamports TEXT NOT NULL);`);
+    // The vault a claim swept (NULL: the platform's own fee vault).
+    if (!this.db.prepare('PRAGMA table_info(claims)').all().some(c => c.name === 'vault')) this.db.exec('ALTER TABLE claims ADD COLUMN vault TEXT');
   }
   sum(sql) { return this.db.prepare(sql).all().reduce((a, r) => a + BigInt(r.v), 0n); }
   /** Lamports kept for the airdrop and not yet sent or committed to a round. */
@@ -130,6 +136,41 @@ export class LaunchLabKeeper {
     return { mint, wallet: row.wallet, lamports: row.lamports, signature };
   }
 
+  /**
+   * This network in /api/public/v2-rewards (the analytics reward pool), in the EVM rewards index's shape: the SOL the
+   * keeper holds for the trader airdrop, its size at the end of each day, and the monthly round's countdown.
+   */
+  summary(prices = {}, days = 400) {
+    const p = prices[this.network?.key], usd = p?.status === 'fresh' && p.usd > 0 ? p.usd : null;
+    const DAY = 86_400, now = Math.floor(this.now()), today = now - now % DAY;
+    const claims = this.db.prepare('SELECT at, airdrop FROM claims').all().map(r => ({ at: r.at, v: BigInt(r.airdrop) }));
+    const paid = this.db.prepare("SELECT at, pool FROM rounds WHERE status='paid'").all().map(r => ({ at: r.at, v: BigInt(r.pool) }));
+    const sent = this.sum("SELECT lamports AS v FROM sends WHERE signature IS NOT NULL");
+    const held = claims.reduce((a, c) => a + c.v, 0n) - sent;
+    const first = claims.length ? Math.min(...claims.map(c => c.at)) : null;
+    const series = [];
+    if (first !== null) for (let d = Math.max(first - first % DAY, today - (days - 1) * DAY); d <= today; d += DAY) {
+      const end = d + DAY, size = claims.filter(c => c.at < end).reduce((a, c) => a + c.v, 0n) - paid.filter(r => r.at < end).reduce((a, r) => a + r.v, 0n);
+      series.push({ day: d, size: size > 0n ? size : 0n });
+    }
+    const since = Date.parse(this.launchlab.feesChangedAt ?? this.launchlab.createdAt ?? '') / 1000 || now, g = new Date(since * 1000);
+    const s = { period: 0, genesis: Date.UTC(g.getUTCFullYear(), g.getUTCMonth(), 1) / 1000, claimWindowRounds: 0 };
+    const sched = schedule(s);
+    const rounds = this.db.prepare('SELECT month, at, pool, traders, status FROM rounds ORDER BY month DESC').all().map(r => {
+      const [y, m] = r.month.split('-').map(Number), start = Date.UTC(y, m - 1, 1) / 1000, round = sched.roundAt(start) ?? 0, total = BigInt(r.pool), done = r.status === 'paid';
+      return { round, asset: WSOL_MINT, total, recipients: r.traders, paidRecipients: done ? r.traders : 0, claimed: done ? total : 0n, unclaimed: 0n, failed: 0, expired: false,
+        postedAt: r.at, postTx: null, manifestURI: null, start, end: sched.end(round), pushed: true,
+        stats: roundStats(this.db.prepare('SELECT lamports FROM sends WHERE month=?').all(r.month).map(x => BigInt(x.lamports)), SOL) };
+    });
+    return {
+      key: this.network?.key, name: this.network?.name ?? 'Solana', explorer: null, testnet: !this.network?.mainnet, launchlab: true,
+      assets: { [WSOL_MINT]: { symbol: 'SOL', decimals: 9, usd } },
+      fees: [],
+      airdrop: { schedule: s, countdown: countdown(sched, now), assets: [{ asset: WSOL_MINT, size: held > 0n ? held : 0n, series }], rounds },
+      status: { lastSync: null, error: this.lastError ?? null },
+    };
+  }
+
   status() {
     return { enabled: true, claimWallet: this.payer.publicKey.toBase58(), treasury: this.treasury.toBase58(), claimed: String(this.sum('SELECT lamports AS v FROM claims')),
       toTreasury: String(this.sum('SELECT treasury AS v FROM claims WHERE treasury_sig IS NOT NULL')), airdropAvailable: String(this.airdropAvailable()),
@@ -164,6 +205,53 @@ export class LaunchLabKeeper {
   }
   async balance() { return BigInt(await this.connection.getBalance(this.payer.publicKey, 'confirmed')); }
 
+  /**
+   * Fee vaults other than the platform's own that Elpida's trades paid into, with what those trades put there and what
+   * the keeper has swept from each: [{ vault, attributed, swept }].
+   */
+  strayVaults() {
+    const own = this.ll.platformFeeVault(this.platformId, WSOL_MINT).toBase58(), byVault = new Map();
+    for (const r of this.index.db.prepare("SELECT json_extract(data,'$.feeVault') AS vault, json_extract(data,'$.feeRaw') AS fee FROM trades WHERE json_extract(data,'$.launchlab')=1 AND json_extract(data,'$.feeVault') IS NOT NULL").all()) {
+      if (r.vault === own) continue;
+      byVault.set(r.vault, (byVault.get(r.vault) ?? 0n) + BigInt(r.fee ?? 0));
+    }
+    return [...byVault].map(([vault, attributed]) => ({ vault, attributed, swept: this.db.prepare('SELECT lamports AS v FROM claims WHERE vault=?').all(vault).reduce((a, r) => a + BigInt(r.v), 0n) }));
+  }
+
+  /** Records a landed claim and its split (idempotent by signature). */
+  recordClaim(signature, amount, vault = null) {
+    const { treasury, creators, airdrop } = splitClaim(amount);
+    this.db.prepare('INSERT OR IGNORE INTO claims(signature, at, lamports, treasury, creators, airdrop, vault) VALUES(?,?,?,?,?,?,?)').run(signature, Math.floor(this.now()), String(amount), String(treasury), String(creators), String(airdrop), vault);
+    this.log({ event: 'launchlab_fees_claimed', network: this.network?.key, lamports: String(amount), signature, ...(vault ? { vault } : {}) });
+  }
+
+  /**
+   * Sweeps stray fee vaults: a vault holding no more than Elpida's trades put there and the keeper has not swept yet.
+   * A vault holding more (another platform's fees too, or trades not indexed yet) is left alone and logged.
+   */
+  async claimStray() {
+    // A stray claim sent before a timeout or restart: settle it first (vault and amount are in its journal key).
+    for (const { key } of this.db.prepare("SELECT key FROM pending WHERE key LIKE 'stray:%'").all()) {
+      const [, vault, amount] = key.split(':');
+      const signature = await this.sendOnce(key, this.strayInstructions(vault));
+      this.recordClaim(signature, BigInt(amount), vault);
+    }
+    for (const { vault, attributed, swept } of this.strayVaults()) {
+      const owed = attributed - swept;
+      if (owed < this.minClaimLamports) continue;
+      const held = BigInt((await this.connection.getTokenAccountBalance(new this.web3.PublicKey(vault), 'confirmed').catch(() => null))?.value?.amount ?? 0);
+      if (held < this.minClaimLamports) continue;
+      if (held > owed) { this.log({ event: 'launchlab_stray_vault_skipped', network: this.network?.key, vault, held: String(held), owed: String(owed) }); continue; }
+      const signature = await this.sendOnce(`stray:${vault}:${held}`, this.strayInstructions(vault));
+      this.recordClaim(signature, held, vault);
+    }
+  }
+  strayInstructions(vault) {
+    const me = this.payer.publicKey, claim = this.ll.claimPlatformFeeFromVault({ platformId: this.platformId, claimFeeWallet: me });
+    claim.keys[3] = { pubkey: new this.web3.PublicKey(vault), isWritable: true, isSigner: false };
+    return [this.ll.createAtaIdempotent(me, me, WSOL_MINT), claim, this.ll.unwrapSol(me)];
+  }
+
   /** Claims the platform fee vault when it holds at least `minClaimLamports`, then pays the treasury what it is owed. */
   async claim() {
     const vault = this.ll.platformFeeVault(this.platformId, WSOL_MINT);
@@ -176,10 +264,9 @@ export class LaunchLabKeeper {
     if (pendingClaim || held >= this.minClaimLamports) {
       const me = this.payer.publicKey;
       const signature = await this.sendOnce(pendingClaim ?? `claim:${held}`, [this.ll.createAtaIdempotent(me, me, WSOL_MINT), this.ll.claimPlatformFeeFromVault({ platformId: this.platformId, claimFeeWallet: me }), this.ll.unwrapSol(me)]);
-      const { treasury, creators, airdrop } = splitClaim(amount);
-      this.db.prepare('INSERT OR IGNORE INTO claims(signature, at, lamports, treasury, creators, airdrop) VALUES(?,?,?,?,?,?)').run(signature, Math.floor(this.now()), String(amount), String(treasury), String(creators), String(airdrop));
-      this.log({ event: 'launchlab_fees_claimed', network: this.network?.key, lamports: String(amount), signature });
+      this.recordClaim(signature, amount);
     }
+    await this.claimStray();
     // Treasury shares not sent yet (also after a restart between the claim and the transfer).
     for (const row of this.db.prepare('SELECT signature, treasury FROM claims WHERE treasury_sig IS NULL').all()) {
       const lamports = BigInt(row.treasury);

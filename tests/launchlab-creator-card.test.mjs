@@ -17,7 +17,7 @@ class FakeNode {
 }
 globalThis.Node = FakeNode;
 globalThis.document = { createElement: t => new FakeNode(t), createElementNS: (_, t) => new FakeNode(t), createTextNode: t => new FakeNode('#text', t), addEventListener: () => {}, removeEventListener: () => {}, visibilityState: 'hidden' };
-const { launchlabCreatorCard } = await import('../apps/web/launchlab-creator-view.mjs');
+const { launchlabCreatorCard, launchlabFeesTag, solValue } = await import('../apps/web/launchlab-creator-view.mjs');
 
 const CREATOR = '6KK6gHfwQ9J9iXRyYkrjNCn4X91EHPMHJGZCr2GZLdT9', MINT = '97wqZ4dkW1PtWXSzLKy4SFZVckXzDZcx5KKQtQGzgZa7';
 const settle = () => new Promise(r => setImmediate(r));
@@ -38,33 +38,67 @@ function setup({ wallet = CREATOR, view }) {
   return { card: launchlabCreatorCard(ctx, { launchlab: true, address: MINT, network: 'solana-devnet' }), calls };
 }
 
-test('the creator claims this token\'s fees and sees what was sent, with a transaction link', async () => {
+test('the creator claims this token\'s fees from the Allocations row and sees what was sent (EVM layout, 16 Dec)', async () => {
   const { card, calls } = setup({});
   await settle();
   assert.doesNotMatch(card.textContent, /null/);
+  assert.match(card.textContent, /Allocations/);
+  assert.match(card.textContent, /The creator's 30% share of every fee goes to this wallet/);
+  assert.match(card.textContent, /100%/);
   const button = card.find(n => n.tag === 'button');
-  assert.match(button.textContent, /Claim 0\.079968 SOL/);
+  assert.match(button.textContent, /Claim share/);
+  assert.equal(button.disabled, false);
   button.listeners.click();
   await settle(); await settle();
   const post = calls.find(([path]) => path === 'launchlab/creator-claim');
   assert.deepEqual(Object.keys(post[1]).sort(), ['mint', 'network', 'signature', 'signedAt', 'wallet']);
   assert.equal(post[1].mint, MINT);
   assert.match(card.textContent, /Sent\s+0\.079968 SOL/);
+  assert.match(card.textContent, /Claimed/);
   assert.ok(card.find(n => n.tag === 'a' && (n.href ?? n.attrs.href) === 'https://explorer/tx/PAYOUT'), 'links the payout');
-  assert.equal(card.find(n => n.tag === 'button'), null, 'nothing left to claim: no button');
-  assert.match(card.textContent, /Nothing to claim yet/);
+  assert.equal(card.find(n => n.tag === 'button').disabled, true, 'nothing left to claim: the button is disabled');
   assert.doesNotMatch(card.textContent, /null/);
 });
 
-test('below the minimum or for another wallet there is no button and no stray text', async () => {
+test('below the minimum or for another wallet the Claim share button is disabled, with the reason as its title', async () => {
   const small = setup({ view: { claimable: '500', pending: '0' } });
   await settle();
-  assert.equal(small.card.find(n => n.tag === 'button'), null);
-  assert.match(small.card.textContent, /Claims start at 0\.001 SOL/);
+  const b = small.card.find(n => n.tag === 'button');
+  assert.equal(b.disabled, true);
+  assert.match(b.title ?? b.attrs.title, /Claims start at 0\.001 SOL/);
   assert.doesNotMatch(small.card.textContent, /null/);
   const other = setup({ wallet: 'FeUWFps7CYtrXNXosirwJCfFQM5Na6PamEV6hpFcKaH8' });
   await settle();
-  assert.equal(other.card.find(n => n.tag === 'button'), null);
-  assert.match(other.card.textContent, /Only the creator wallet/);
+  const o = other.card.find(n => n.tag === 'button');
+  assert.equal(o.disabled, true);
+  assert.match(o.title ?? o.attrs.title, /Connect the allocated wallet/);
   assert.doesNotMatch(other.card.textContent, /null/);
+});
+
+test('fees waiting for the sweep show under the amount', async () => {
+  const { card } = setup({ view: { pending: '2000000000' } });
+  await settle();
+  assert.match(card.textContent, /Next sweep \+/);
+  assert.match(card.textContent, /2 SOL/);
+});
+
+test('the Creator fees tag beside Share shows the lifetime total in dollars, hidden until the keeper runs', async () => {
+  const state = { creator: CREATOR, enabled: true, earned: '2000000000', pending: '500000000', paid: '1000000000', claimable: '1000000000', minimum: '1000000' };
+  const tag = launchlabFeesTag({ api: async () => state }, { launchlab: true, address: MINT, usdReference: { usd: 100 } });
+  await settle();
+  assert.equal(tag.hidden, false);
+  assert.match(tag.textContent, /Creator fees/);
+  assert.match(tag.textContent, /\$250/, '2.5 SOL lifetime at $100');
+  assert.match(tag.title ?? tag.attrs.title, /Claimed: 1 SOL; claimable now: 1 SOL; waiting for the next fee sweep: 0\.5 SOL/);
+  const off = launchlabFeesTag({ api: async () => ({ enabled: false }) }, { launchlab: true, address: MINT });
+  await settle();
+  assert.equal(off.hidden, true);
+  assert.equal(launchlabFeesTag({}, { address: MINT }), null, 'not a LaunchLab token');
+  assert.equal(launchlabCreatorCard({}, { address: MINT }), null);
+});
+
+test('SOL amounts read as dollars when priced, SOL otherwise', () => {
+  assert.match(solValue({ usdReference: { usd: 50 } }, '20000000000').textContent, /^\$1,?000/);
+  assert.equal(solValue({ usdReference: { usd: 50 } }, '1000').textContent, '<$0.01');
+  assert.equal(solValue({}, '1500000000').textContent, '1.5 SOL');
 });

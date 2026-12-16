@@ -7,6 +7,9 @@
 // - Trades: every LaunchLab trade and launch on the platform lists the platform account, so one cursor over
 //   getSignaturesForAddress(platform) finds them all. Each trade is read from the pool vaults' token-balance changes
 //   (plus the platform and creator fee vaults for what the trader paid or received), like the DEX swaps.
+// - Fee vaults: LaunchLab accepts any WSOL account owned by its fee-vault authority as a trade's platform fee vault,
+//   and some bots pass one they made themselves (PEPE, 15 Dec 2026: 11 trades, 0.0457 SOL). Each trade records the
+//   vault its fee went to (`feeVault`), so the keeper can sweep those too (apps/api/launchlab-keeper.mjs).
 import { createLaunchLab, decodeTokenMetadata, quoteBuy, STATUS, TOKEN_DECIMALS, TOKEN_SUPPLY, WSOL_MINT } from '../solana/launchlab.mjs';
 import { getTransactionAnyVersion } from '../solana/transactions.mjs';
 
@@ -67,7 +70,7 @@ export function launchlabActivity(tx, { programId, platformId, supply = TOKEN_SU
     const dA = postA - preA, dB = delta(t.vaultB), fees = t.feeVaults.reduce((sum, v) => sum + delta(v), 0n);
     const buy = dA < 0n && dB > 0n, sell = dA > 0n && dB < 0n;
     if (!buy && !sell) continue;
-    trades.push({ pool: t.pool, side: buy ? 'buy' : 'sell', account: t.account, tokenRaw: buy ? -dA : dA, quoteRaw: buy ? dB + fees : -dB - fees, feeRaw: fees, launch: launched.has(t.pool) });
+    trades.push({ pool: t.pool, side: buy ? 'buy' : 'sell', account: t.account, tokenRaw: buy ? -dA : dA, quoteRaw: buy ? dB + fees : -dB - fees, feeRaw: fees, feeVault: t.feeVaults[0] ?? null, launch: launched.has(t.pool) });
   }
   return { launches, trades };
 }
@@ -75,11 +78,22 @@ export function launchlabActivity(tx, { programId, platformId, supply = TOKEN_SU
 const SOL_DECIMALS = 9;
 const fmt = (units, decimals) => { const v = BigInt(units), neg = v < 0n, a = neg ? -v : v, s = a.toString().padStart(decimals + 1, '0'); const out = `${s.slice(0, -decimals)}.${s.slice(-decimals)}`.replace(/\.?0+$/, ''); return neg ? `-${out}` : out; };
 
+/** The shape of LaunchLab trade rows; a higher version re-reads the platform's history once. */
+export const LAUNCHLAB_TRADES_VERSION = 2;
+
 /** Creates the LaunchLab tables on an indexer's database. */
 export function launchlabTables(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS ll_cursor (id INTEGER PRIMARY KEY CHECK(id=1), signature TEXT NOT NULL, slot INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS ll_launches (mint TEXT PRIMARY KEY, pool TEXT NOT NULL, creator TEXT NOT NULL, signature TEXT NOT NULL, timestamp INTEGER NOT NULL, fee_lamports TEXT NOT NULL DEFAULT '0');`);
   if (!db.prepare('PRAGMA table_info(ll_launches)').all().some(c => c.name === 'fee_lamports')) db.exec("ALTER TABLE ll_launches ADD COLUMN fee_lamports TEXT NOT NULL DEFAULT '0'");
+  // Version 2 (16 Dec 2026): trades record their fee vault. Older rows are read again once (the cursor restarts and
+  // each trade's row is replaced), so fees already sent to a bot's vault are known.
+  db.exec('CREATE TABLE IF NOT EXISTS ll_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+  const version = Number(db.prepare("SELECT value FROM ll_meta WHERE key='trades'").get()?.value ?? 1);
+  if (version < LAUNCHLAB_TRADES_VERSION) {
+    db.exec('DELETE FROM ll_cursor');
+    db.prepare("INSERT INTO ll_meta(key, value) VALUES('trades', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(LAUNCHLAB_TRADES_VERSION));
+  }
 }
 
 /**
@@ -158,7 +172,7 @@ export async function syncLaunchlabTrades(ix) {
     before = page.at(-1).signature;
   }
   if (!fresh.length) return 0;
-  const insert = ix.db.prepare('INSERT OR IGNORE INTO trades(signature, idx, mint, slot, timestamp, data) VALUES(?,?,?,?,?,?)');
+  const insert = ix.db.prepare('INSERT INTO trades(signature, idx, mint, slot, timestamp, data) VALUES(?,?,?,?,?,?) ON CONFLICT(signature, idx) DO UPDATE SET data=excluded.data WHERE trades.data IS NOT excluded.data');
   const saveLaunch = ix.db.prepare('INSERT OR IGNORE INTO ll_launches(mint, pool, creator, signature, timestamp, fee_lamports) VALUES(?,?,?,?,?,?)');
   const move = ix.db.prepare('INSERT INTO ll_cursor(id, signature, slot) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET signature=excluded.signature, slot=excluded.slot');
   let added = 0, refreshed = false;
@@ -180,7 +194,7 @@ export async function syncLaunchlabTrades(ix) {
         if (!mint) return;
         added += Number(insert.run(sig.signature, idx, mint, sig.slot, time, json({
           hash: sig.signature, token: mint, side: t.side, account: t.account, quoteRaw: t.quoteRaw, tokenRaw: t.tokenRaw,
-          quoteAmount: fmt(t.quoteRaw, SOL_DECIMALS), tokenAmount: fmt(t.tokenRaw, TOKEN_DECIMALS), feeRaw: t.feeRaw,
+          quoteAmount: fmt(t.quoteRaw, SOL_DECIMALS), tokenAmount: fmt(t.tokenRaw, TOKEN_DECIMALS), feeRaw: t.feeRaw, feeVault: t.feeVault,
           priceQuote: t.tokenRaw > 0n ? Number(t.quoteRaw) / 1e9 / (Number(t.tokenRaw) / 10 ** TOKEN_DECIMALS) : null, launch: t.launch, timestamp: time, slot: sig.slot, launchlab: true,
         })).changes);
       });
