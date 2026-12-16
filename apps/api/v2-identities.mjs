@@ -48,8 +48,9 @@ export class V2Identities {
   /** `signerFor(networkKey)`: the V2 keeper on that network as { signer, chainId }, or null. */
   /** `solanaKeeper()`: the Solana V2 keeper (operator of creator vaults; `bindCreatorRow`), or null. */
   /** `fetcher`: fetch for the GitHub checks; `githubToken` (optional, ELPIDA_GITHUB_TOKEN) lifts GitHub's 60-an-hour limit. */
-  constructor({ signerFor, solanaKeeper = () => null, x = new XVerification(), dnsResolver = resolveTxt, now = () => Date.now(), fetcher = (...a) => fetch(...a), githubToken = process.env.ELPIDA_GITHUB_TOKEN }) {
-    Object.assign(this, { signerFor, solanaKeeper, x, dnsResolver, now, fetcher, githubToken });
+  /** `launchlabKeeper()`: the Raydium LaunchLab keeper (creator splits of LaunchLab tokens; `splitRow`, `bindRow`), or null. */
+  constructor({ signerFor, solanaKeeper = () => null, launchlabKeeper = () => null, x = new XVerification(), dnsResolver = resolveTxt, now = () => Date.now(), fetcher = (...a) => fetch(...a), githubToken = process.env.ELPIDA_GITHUB_TOKEN }) {
+    Object.assign(this, { signerFor, solanaKeeper, launchlabKeeper, x, dnsResolver, now, fetcher, githubToken });
     this.challenges = new Map();
   }
 
@@ -73,6 +74,15 @@ export class V2Identities {
 
   /** Solana: an X or website row of a creator vault (`vault`: the token's mint) operated by this server's keeper. */
   async solanaRow(mint, index) {
+    // Raydium LaunchLab tokens (16 Dec 2026): the split in the token's metadata, kept by the LaunchLab keeper.
+    const ll = this.launchlabKeeper?.();
+    if (ll && BASE58.test(String(mint ?? '')) && Number.isInteger(index) && index >= 0 && index <= 7 && ll.tokenCreator?.(String(mint))) {
+      const r = await ll.splitRow(String(mint), index);
+      if (!r) throw new Error('Allocation not found.');
+      if (!['x', 'domain', 'github'].includes(r.kind)) throw new Error('Wallet allocations need no verification.');
+      if (r.kind === 'github' && !githubTarget(r.target)) throw new Error('That GitHub allocation is not a valid account or repository.');
+      return { solana: true, launchlab: true, mint: String(mint), chainId: 'solana', kind: r.kind, target: r.target, wallet: r.wallet ?? ZeroAddress };
+    }
     const keeper = this.solanaKeeper();
     if (!keeper?.enabled) throw new Error('The Elpida keeper is not running on Solana, so ownership cannot be verified yet.');
     if (!BASE58.test(String(mint ?? '')) || !Number.isInteger(index) || index < 0 || index > 7) throw new Error('Choose an allocation of a V2 token.');
@@ -190,6 +200,7 @@ export class V2Identities {
   async bind(c) {
     const row = await this.row(c.network, c.vault, c.index);
     if (row.wallet !== ZeroAddress) throw new Error('This allocation already pays a verified wallet.');
+    if (row.launchlab) { await this.launchlabKeeper().bindRow(c.vault, c.index, c.wallet); return; }
     if (row.solana) { await this.solanaKeeper().bindCreatorRow(c.vault, c.index, c.wallet); return; }
     await (await row.contract.bind(c.index, c.wallet)).wait();
   }

@@ -206,6 +206,7 @@ const vendorFiles = new Map([
   ['/launchlab.mjs', fileURLToPath(new URL('../../packages/solana/launchlab.mjs', import.meta.url))],
   // launchlab.mjs imports './stock-quotes.mjs', which the browser asks for at the root.
   ['/stock-quotes.mjs', fileURLToPath(new URL('../../packages/solana/stock-quotes.mjs', import.meta.url))],
+  ['/creator-split-doc.mjs', fileURLToPath(new URL('../../packages/core/creator-split-doc.mjs', import.meta.url))],
   ['/pairs.mjs', fileURLToPath(new URL('../../packages/core/pairs.mjs', import.meta.url))],
   ['/stock-catalog.mjs', fileURLToPath(new URL('../../packages/core/stock-catalog.mjs', import.meta.url))],
   ['/dex-router.mjs', fileURLToPath(new URL('../../packages/core/dex-router.mjs', import.meta.url))],
@@ -451,7 +452,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   // set and the deployment recorded `v2`.
   // Raydium LaunchLab keeper (15 December 2026): claims Elpida's platform fees and splits them 50% monthly trader airdrop, 30% to each token's creator, 20% treasury.
   let launchlabKeeper=null,launchlabTimer=null;
-  if(port!==0&&solanaIndex?.launchlab)try{launchlabKeeper=configuredLaunchLabKeeper({env:process.env,web3:solanaWeb3,connection:solanaIndex.connection,solanaNet,index:solanaIndex,path:dataFile(`launchlab-keeper-${solanaNet.cluster}.sqlite`),log:e=>console.log(JSON.stringify(e)),
+  if(port!==0&&solanaIndex?.launchlab)try{launchlabKeeper=configuredLaunchLabKeeper({env:process.env,web3:solanaWeb3,connection:solanaIndex.connection,solanaNet,index:solanaIndex,metadataDocument:uri=>metadataStore.document(uri),path:dataFile(`launchlab-keeper-${solanaNet.cluster}.sqlite`),log:e=>console.log(JSON.stringify(e)),
     priceUsd:()=>{const p=priceSnapshot()[solanaNet.key];return p?.status==='fresh'&&p.usd>0?p.usd:null;}});
     if(launchlabKeeper){solanaFollowers.add(launchlabKeeper);launchlabTimer=setInterval(()=>launchlabKeeper.tick(),3_600_000);launchlabTimer.unref?.();setTimeout(()=>launchlabKeeper.tick(),60_000).unref?.();console.log(JSON.stringify({event:'launchlab_keeper_started',network:solanaNet.key,claimWallet:launchlabKeeper.payer.publicKey.toBase58()}));}
   }catch(error){console.log(JSON.stringify({event:'launchlab_keeper_disabled',network:solanaNet.key,reason:String(error.message).slice(0,160)}));}
@@ -467,7 +468,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
     return {evm,solana:{network:solanaNet.key,name:solanaNet.name,state:solanaV2Keeper.enabled?'running':sol.state,address,balance,runs:solanaV2Keeper.enabled?sol.runs:[],jobs:solanaV2Keeper.enabled?sol.jobs??[]:[],airdropNext:sol.airdropNext??null,holderNext:sol.holderNext??null}};
   };
   // V2 X and website allocations: ownership checks, then the network's V2 keeper (the verifier) binds the payout wallet.
-  const v2Identities=new V2Identities({signerFor:key=>{const w=v2Keeper.workers?.find(x=>x.chain===key);return w?{signer:w.signer,chainId:w.net.chainId}:null;},solanaKeeper:()=>solanaV2Keeper});
+  const v2Identities=new V2Identities({signerFor:key=>{const w=v2Keeper.workers?.find(x=>x.chain===key);return w?{signer:w.signer,chainId:w.net.chainId}:null;},solanaKeeper:()=>solanaV2Keeper,launchlabKeeper:()=>launchlabKeeper});
   let v2Keeper={enabled:false,status:()=>({enabled:false,state:'not_configured'}),manifest:()=>null,close:async()=>{}};
   queueMicrotask(()=>{if(port===0)return;try{v2Keeper=configuredV2Keeper({env:process.env,networks:evmNetworks,indexFor:(key,factory)=>publicIndex.v2Index(key,factory),prices:()=>priceSnapshot(),stockUsd:(key,asset)=>{const r=stockPrices.reference(key,asset);return r?.status==='fresh'?r.usd:null;},path:dataFile('v2-keeper.sqlite'),publicUrl:process.env.ELPIDA_PUBLIC_URL||'https://elpida.fun',log:e=>console.log(JSON.stringify(e))});if(v2Keeper.enabled){v2Keeper.start();console.log(JSON.stringify({event:'v2_keeper_started',keeper:v2Keeper.address}));}}catch(error){console.log(JSON.stringify({event:'subsystem_unavailable',subsystem:'v2Keeper',degraded:true,message:String(error.message).slice(0,120)}));}});
   const flywheelKeeper=port===0?{summary:()=>({enabled:false,state:'not_configured'}),close:async()=>{}}:soft('flywheelKeeper',()=>configuredFlywheelKeeper({env:process.env,publicIndex,dexes:testnetDexes,path:dataFile('flywheel-keeper.sqlite'),log:e=>console.log(JSON.stringify(e))}),()=>({summary:()=>({enabled:false,state:'unavailable'}),close:async()=>{}}));
@@ -720,7 +721,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
         }
         if(url.pathname==='/api/public/tokenized-equity'){const view=tokenizedEquity.describeNetwork(url.searchParams.get('network')??'',url.searchParams.get('provider'));return view?send(200,{...view,live:false,note:'Tokenized stocks are disabled until each capability is verified with the provider. Nothing here is an official partnership.'}):send(404,{error:'No tokenized-stock provider is designated for this network.'});}
         if(url.pathname==='/api/public/launchlab/unlisted'){res.setHeader('Cache-Control','public, max-age=30');return send(200,solanaIndex?.launchlab&&url.searchParams.get('network')===solanaIndex.network.key?solanaIndex.unlistedLaunches():[]);}
-        if(url.pathname.startsWith('/api/public/launchlab/creator-fees/')){if(chatLimit(false))return send(429,{error:'Busy. Retry shortly.'});res.setHeader('Cache-Control','no-store');try{return send(200,launchlabClaims.view(decodeURIComponent(url.pathname.slice('/api/public/launchlab/creator-fees/'.length))));}catch(error){return send(error.status??500,{error:error.status?error.message:'Creator fees are unavailable.'});}}
+        if(url.pathname.startsWith('/api/public/launchlab/creator-fees/')){if(chatLimit(false))return send(429,{error:'Busy. Retry shortly.'});res.setHeader('Cache-Control','no-store');try{return send(200,await launchlabClaims.view(decodeURIComponent(url.pathname.slice('/api/public/launchlab/creator-fees/'.length))));}catch(error){return send(error.status??500,{error:error.status?error.message:'Creator fees are unavailable.'});}}
         if(url.pathname==='/api/graduation/status')return send(200,graduationKeeper.status());
         if(url.pathname==='/api/buyback/status')return send(200,buybackKeeper.status());
         if(url.pathname==='/api/public/flywheel')return send(200,flywheelKeeper.summary());

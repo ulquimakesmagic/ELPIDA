@@ -272,3 +272,18 @@ test('USDC pairs: offered in the launch form, traded in USDC without wrapping, l
   assert.match(sent.message, /USDC pair/);
   assert.ok(result.token);
 });
+
+// 16 Dec 2026, creator splits on Solana: the form's recipients become the split saved in the token's metadata; the
+// creator alone at 100% saves nothing (the default).
+test('a LaunchLab launch saves the creator split in the token metadata; the creator alone saves none', async () => {
+  const friend = web3.Keypair.generate().publicKey.toBase58();
+  const { w, log, me } = wallet();
+  w.publishLaunchMetadata = async (body, details) => { log.published.push(details); return { uri: 'ipfs://bafkreiexample', storage: 'public-ipfs' }; };
+  await w.transact('launch', { model: 'launchlab', tier: 'lowcap', name: 'Hope Coin', symbol: 'HOPE', firstBuy: '0.5',
+    creatorSplit: [{ kind: 'wallet', target: '', bps: 7_000 }, { kind: 'wallet', target: friend, bps: 2_000 }, { kind: 'x', target: 'elpidadotfun', bps: 1_000 }] });
+  assert.deepEqual(log.published[0].creatorSplit, { version: 1, rows: [{ kind: 'wallet', target: me.toBase58(), bps: 7_000 }, { kind: 'wallet', target: friend, bps: 2_000 }, { kind: 'x', target: 'elpidadotfun', bps: 1_000 }] });
+  await w.transact('launch', { model: 'launchlab', tier: 'lowcap', name: 'Hope Coin', symbol: 'HOPE', firstBuy: '0.5', creatorSplit: [{ kind: 'wallet', target: '', bps: 10_000 }] });
+  assert.deepEqual(log.published[1], { name: 'Hope Coin', symbol: 'HOPE' });
+  await assert.rejects(w.transact('launch', { model: 'launchlab', tier: 'lowcap', name: 'Hope Coin', symbol: 'HOPE', firstBuy: '0.5', creatorSplit: [{ kind: 'wallet', target: '', bps: 5_000 }] }), /total 100%/);
+  assert.equal(log.published.length, 2, 'a bad split stops the launch before anything is published');
+});
