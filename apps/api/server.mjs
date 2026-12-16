@@ -717,7 +717,9 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
           const prices = priceSnapshot();
           const evm = v2Rewards.summary(prices, undefined, key => publicIndex.listings(key).filter(t => t.deploymentModel === 'v2-hook'));
           const sol = toJson(solanaRewards?.summary(prices) ?? null);
-          const chains = [...(evm.chains ?? []), ...(sol ? [sol] : [])];
+          // Solana on Raydium LaunchLab (16 Dec 2026): the keeper's trader airdrop joins the pool.
+          const ll = sol ? null : toJson(launchlabKeeper?.summary?.(prices) ?? null);
+          const chains = [...(evm.chains ?? []), ...(sol ? [sol] : []), ...(ll ? [ll] : [])];
           const publicStatus = { includeDetails: false };
           return send(200, { ...evm, deployed: chains.length > 0, chains,
             keeper: { ...v2Keeper.status(publicStatus), solana: solanaV2Keeper.status(publicStatus) } });

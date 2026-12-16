@@ -1,7 +1,9 @@
 // Creator fees for Raydium LaunchLab tokens on the token page (Malik, 15 December 2026: creators claim per token).
-// The creator's 30% of Elpida's 1% fee on this token's curve trades: what counts after the hourly fee sweep, what is
-// still waiting for it and what was paid. The creator wallet signs one message to claim this token's fees; the keeper
-// pays them to the creator recorded in the token's pool, and each token is claimed on its own.
+// Shown like an EVM V2 token whose creator share goes to one wallet (Malik, 16 December: "exactly as it is on EVM"):
+// an Allocations card with the creator wallet at 100%, what it can collect, what it has claimed and a Claim share
+// button, plus a "Creator fees" tag beside Share with the lifetime total. The creator's 30% of Elpida's 1% fee counts
+// once the keeper's fee sweep has collected it; the creator wallet signs one message to claim this token's fees, and
+// the keeper pays them to the creator recorded in the token's pool, each token on its own.
 import { h, short, number, errorText, icon } from './ui.mjs';
 import { keepFresh } from './creator-split.mjs';
 
@@ -10,29 +12,35 @@ export const creatorClaimMessage = ({ network, mint, signedAt }) =>
   `Elpida: claim my creator fees for token ${mint} on ${network}.\nSigned at ${new Date(signedAt).toISOString()}.\nThe fees are paid to the token's creator wallet.`;
 
 const sol = lamports => Number(BigInt(lamports ?? 0)) / 1e9;
+const big = v => BigInt(v ?? 0);
+const usdOf = token => Number(token?.usdReference?.usd ?? 0);
+/** A SOL amount as dollars (the SOL amount in the title), like the EVM allocation rows. */
+export function solValue(token, lamports, tag = 'span.split-amount') {
+  const amount = sol(lamports), usd = usdOf(token), detail = `${number(amount, 6)} SOL`;
+  if (!(usd > 0)) return h(tag, { title: detail }, detail);
+  const v = amount * usd;
+  return h(tag, { title: detail }, v > 0 && v < 0.01 ? '<$0.01' : `$${number(v, 2)}`);
+}
+
+const feesUrl = token => `public/launchlab/creator-fees/${encodeURIComponent(token.address)}`;
 
 export function launchlabCreatorCard(ctx, token) {
   if (!token?.launchlab) return null;
   const network = token.network ?? ctx.wallet?.net?.key;
-  const body = h('div.stack'), action = h('div.stack'), error = h('p.error-text', { role: 'alert' });
-  const card = h('section.tk-card.tk-fees', { 'aria-label': 'Creator fees' }, h('h2.tk-h', icon('coins', 'icon-sm'), 'Creator fees'),
-    h('p.small.muted', 'This token\'s creator gets 30% of Elpida\'s 1% fee on every curve trade, claimed here for this token only.'), body, action, error);
-  const usd = () => Number(token.usdReference?.usd ?? 0);
-  const value = lamports => {
-    const amount = sol(lamports);
-    return usd() > 0 ? [h('strong', `$${number(amount * usd(), 2)}`), h('small.muted', ` · ${number(amount, 6)} SOL`)] : [h('strong', `${number(amount, 6)} SOL`)];
-  };
+  const body = h('div.stack'), error = h('p.error-text', { role: 'alert' });
+  const card = h('section.tk-card.tk-split.tk-alloc', { id: 'allocations', 'aria-label': 'Allocations' },
+    h('div.tk-alloc-head', h('h2.tk-h', icon('coins', 'icon-sm'), 'Allocations')), body, error);
   const mine = s => !!ctx.wallet?.address && ctx.wallet.address === s.creator && String(ctx.wallet?.net?.key ?? '') === network;
-  let busy = false, last = null;
+  let busy = false, last = null, state = null;
 
   async function claim(s) {
     if (busy) return;
     busy = true; error.textContent = '';
-    action.replaceChildren(h('p.small.muted', 'Sign the claim message in your wallet…'));
+    draw(s, 'Sign the claim message in your wallet…');
     try {
       const signedAt = Date.now();
       const signature = await ctx.wallet.signText(creatorClaimMessage({ network, mint: token.address, signedAt }));
-      action.replaceChildren(h('p.small.muted', 'Sending your fees…'));
+      draw(s, 'Sending your fees…');
       last = await ctx.api('launchlab/creator-claim', { network, mint: token.address, wallet: ctx.wallet.address, signedAt, signature });
     } catch (e) { error.textContent = errorText(e); }
     // Not busy any more before redrawing, so the card shows the result (load skips the button while a claim runs).
@@ -40,35 +48,67 @@ export function launchlabCreatorCard(ctx, token) {
     await load();
   }
 
+  function button(s) {
+    const enough = big(s.claimable) >= big(s.minimum), own = mine(s);
+    const title = !s.enabled ? 'Claims open when Elpida\'s fee keeper runs on this network.'
+      : !own ? 'Connect the allocated wallet on this network to claim.'
+        : s.unfinished ? 'Your last claim did not finish. Press to complete it.'
+          : big(s.claimable) === 0n ? 'Nothing to collect yet.'
+            : !enough ? `Claims start at ${number(sol(s.minimum), 3)} SOL.` : undefined;
+    return h('button.btn.btn-secondary.btn-sm', { type: 'button', disabled: busy || !s.enabled || !own || (!s.unfinished && !enough), title,
+      on: { click: () => claim(s) } }, s.unfinished && own ? 'Finish claim' : 'Claim share');
+  }
+
+  function draw(s, note = null) {
+    // replaceChildren turns null into the text "null": only real nodes go in.
+    const nodes = [
+      h('p.small.muted', "The creator's 30% share of every fee goes to this wallet. Connect this wallet to claim."),
+      h('ul.split-list', h('li',
+        h('span', { title: s.creator }, h('span.mono', short(s.creator)), h('span.verified-tick', { title: 'The pool\'s creator, fixed at launch', 'aria-label': 'Verified' }, icon('badge-check', 'icon-xs'))),
+        h('span.split-share', '100%'),
+        h('span.split-amounts', solValue(token, s.claimable),
+          big(s.paid) > 0n ? h('small.split-claimed', 'Claimed ', solValue(token, s.paid, 'span')) : null,
+          big(s.pending) > 0n ? h('small.split-claimed', { title: 'Fees from the latest trades count once the keeper\'s fee sweep collects them (about hourly).' }, 'Next sweep +', solValue(token, s.pending, 'span')) : null),
+        button(s))),
+      note ? h('p.small.muted', note) : null,
+      last && !note ? h('p.small', 'Sent ', h('strong', `${number(sol(last.lamports), 6)} SOL`), ` to ${short(last.wallet)}. `,
+        ctx.wallet?.txUrl ? h('a', { href: ctx.wallet.txUrl(last.signature), target: '_blank', rel: 'noopener' }, 'View transaction') : null) : null,
+    ];
+    body.replaceChildren(...nodes.filter(Boolean));
+  }
+
   async function load({ quiet = false } = {}) {
     if (quiet && busy) return;
-    let s;
-    try { s = await ctx.api(`public/launchlab/creator-fees/${encodeURIComponent(token.address)}`); }
-    catch { if (!quiet) body.replaceChildren(h('p.small.muted', 'Creator fees are unavailable right now.')); return; }
-    const rows = [h('dt', 'Creator'), h('dd', { title: s.creator }, short(s.creator))];
-    if (s.enabled) rows.push(
-      h('dt', 'Claimable now'), h('dd', ...value(s.claimable)),
-      h('dt', 'Waiting for the next fee sweep'), h('dd', ...value(s.pending)),
-      h('dt', 'Already paid'), h('dd', ...value(s.paid)));
-    body.replaceChildren(h('dl.kv', ...rows));
-    if (busy) return;
-    const done = last ? h('p.small', 'Sent ', h('strong', `${number(sol(last.lamports), 6)} SOL`), ` to ${short(last.wallet)}. `,
-      ctx.wallet?.txUrl ? h('a', { href: ctx.wallet.txUrl(last.signature), target: '_blank', rel: 'noopener' }, 'View transaction') : null) : null;
-    if (!s.enabled) { action.replaceChildren(h('p.small.muted', 'Claims open when Elpida\'s fee keeper runs on this network.')); return; }
-    // replaceChildren turns null into the text "null": only real nodes go in.
-    const show = (...nodes) => action.replaceChildren(...nodes.filter(Boolean));
-    if (s.unfinished && mine(s)) { show(done, h('button.btn.btn-primary.btn-sm', { type: 'button', on: { click: () => claim(s) } }, 'Finish your last claim')); return; }
-    if (mine(s)) {
-      const enough = BigInt(s.claimable) >= BigInt(s.minimum);
-      show(done, enough
-        ? h('button.btn.btn-primary.btn-sm', { type: 'button', on: { click: () => claim(s) } }, `Claim ${number(sol(s.claimable), 6)} SOL`)
-        : h('p.small.muted', BigInt(s.claimable) > 0n || BigInt(s.pending) > 0n ? `Claims start at ${number(sol(s.minimum), 3)} SOL. New fees count after the hourly sweep.` : 'Nothing to claim yet. New fees count after the hourly sweep.'));
-      return;
-    }
-    show(done, h('p.small.muted', ctx.wallet?.address ? `Only the creator wallet ${short(s.creator)} can claim this token's fees.` : 'Connect the creator wallet to claim.'));
+    try { state = await ctx.api(feesUrl(token)); }
+    catch { if (!quiet && !state) body.replaceChildren(h('p.small.muted', 'Creator fees are unavailable right now.')); return; }
+    if (!busy) draw(state);
   }
 
   load();
   keepFresh(card, load, 30_000);
   return card;
+}
+
+/**
+ * "Creator fees" beside Share for LaunchLab tokens, like EVM V2 tokens: the lifetime total (claimed, claimable and
+ * waiting for the sweep). Pressing it scrolls to the Allocations card.
+ */
+export function launchlabFeesTag(ctx, token) {
+  if (!token?.launchlab) return null;
+  const amount = h('span.tk-tag-amount', '…');
+  const tag = h('a.tk-tag.tk-tag-claim', { href: `#/token/${token.address}`, hidden: true,
+    on: { click: e => { e.preventDefault(); document.getElementById('allocations')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); } } },
+  icon('coins', 'icon-xs'), h('span', 'Creator fees'), amount);
+  async function load() {
+    try {
+      const s = await ctx.api(feesUrl(token));
+      if (!s?.enabled) { tag.hidden = true; return; }
+      const lifetime = big(s.earned) + big(s.pending);
+      amount.textContent = solValue(token, lifetime, 'span').textContent;
+      tag.title = `Lifetime creator fees: ${number(sol(lifetime), 6)} SOL. Claimed: ${number(sol(s.paid), 6)} SOL; claimable now: ${number(sol(s.claimable), 6)} SOL; waiting for the next fee sweep: ${number(sol(s.pending), 6)} SOL.`;
+      tag.hidden = false;
+    } catch { /* keep the last value */ }
+  }
+  load().then(() => keepFresh(tag, load, 30_000));
+  return tag;
 }

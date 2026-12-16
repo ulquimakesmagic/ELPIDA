@@ -9,7 +9,7 @@ export function paidUsdc(data) {
     if(c.status?.error || !c.airdrop?.rounds) return null;
     for(const r of c.airdrop.rounds) {
       if(!Number(r.claimed)) continue;
-      const asset=c.assets?.[r.asset.toLowerCase()];
+      const asset=c.assets?.[r.asset]??c.assets?.[r.asset.toLowerCase()]; // Solana mints are case-sensitive
       if(!asset) return null;
       if(asset.symbol==='USDC') total+=Number(r.claimed)/10**asset.decimals;
     }

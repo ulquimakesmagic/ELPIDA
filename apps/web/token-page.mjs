@@ -24,7 +24,7 @@ import {filterByWho,topTraders,safetyChecks,quickAmounts,walletHolders,ownFeeBps
 import { creatorSplitCard, creatorStrategyCard, identityAllocationCard, claimFeesTag, creatorWalletCard } from './creator-split.mjs';
 const PAGE_SIZE = 20;
 import { solanaCreatorVaultCard, solanaClaimTag } from './solana-creator-vault-view.mjs';
-import { launchlabCreatorCard } from './launchlab-creator-view.mjs';
+import { launchlabCreatorCard, launchlabFeesTag } from './launchlab-creator-view.mjs';
 import { tokenLockCard } from './token-lock.mjs';
 export { exceedsRemaining };
 
@@ -96,7 +96,9 @@ export function renderToken(ctx, address, { previousPage } = {}) {
   // Solana V2 tokens (16 Nov): the same, from the creator vault or the creator wallet (solana-creator-vault-view.mjs).
   const v2Allocations=(token?.deploymentModel==='v2-hook'&&!String(token.network??'').startsWith('solana'))||!!token?.solanaV2;
   const creatorFeesStat=h('section.tk-card.tk-fees',{'aria-label':'Creator fees',title:'Lifetime creator fees, including claimed amounts. LP fees include collected and currently collectible fees. Assets are shown separately.'},h('h2.tk-h','Creator fees'),creatorFeesTotal,h('p.hint','Lifetime total, including amounts already claimed.'),h('a.btn.btn-secondary.btn-sm',{href:'#/rewards'},'Claim fees',icon('arrow-right','icon-sm')));
-  const liquidityNote=isV2Token(token)?`The ${q} actually in the locked pool, paid in by buyers. A new token's pool starts with its tokens and no ${q}; some scanners count the token side too and show about the market cap as liquidity.`:'Actual quote assets in the curve or pool. Virtual reserves are excluded.';
+  // LaunchLab (16 Dec, PEPE: $0 here, $9 on GMGN): the curve's real SOL is what buyers paid in and did not take out.
+  // Scanners read the vault balance, which also holds Raydium's uncollected 0.25% protocol fee, and count it on both sides.
+  const liquidityNote=token?.launchlab?'The SOL buyers have paid into the bonding curve and not taken back out. Scanners such as GMGN read the whole vault, which also holds Raydium\'s uncollected protocol fee, and count it twice (both sides of the pool), so they can show more.':isV2Token(token)?`The ${q} actually in the locked pool, paid in by buyers. A new token's pool starts with its tokens and no ${q}; some scanners count the token side too and show about the market cap as liquidity.`:'Actual quote assets in the curve or pool. Virtual reserves are excluded.';
 
   const chartIdentity = `${chainKey}:${token.address}`;
   const sameToken = previousPage?.dataset.chartIdentity === chartIdentity;
@@ -159,7 +161,7 @@ export function renderToken(ctx, address, { previousPage } = {}) {
       isV2Token(token) ? h('span.tk-tag', { title: 'Base trading fee' },
         `${ctx.wallet?.net?.mainnet ? 'ELPIDA' : 'V2 test'} · ${(ownFeeBps(token) / 100).toFixed(2)}% fee`)
         : isV4Token(token) ? h('span.tk-tag', 'Model 11 test') : null,
-      kothTag(ctx, token), claimFeesTag(ctx, token), solanaClaimTag(ctx, token),
+      kothTag(ctx, token), claimFeesTag(ctx, token), solanaClaimTag(ctx, token), launchlabFeesTag(ctx, token),
       copyButton(`${location.origin}/token/${encodeURIComponent(chainKey)}/${token.address}`, 'Share token')));
   if(ctx.mode==='testnet'&&!solana){
     const walletToken={...token,network:ctx.wallet.net.key};
