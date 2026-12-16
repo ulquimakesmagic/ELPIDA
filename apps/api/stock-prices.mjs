@@ -6,7 +6,6 @@
 // packages/core/stock-prices.mjs (#346: the reference shape and a cache that keeps the last good reading). Reads only.
 import { Contract } from 'ethers';
 import { StockReferences } from '../../packages/core/stock-prices.mjs';
-import { ONDO_SOLANA_STOCKS } from '../../packages/solana/stock-quotes.mjs';
 
 const FEED = ['function latestRoundData() view returns (uint80,int256,uint256,uint256,uint80)', 'function decimals() view returns (uint8)'];
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
@@ -41,26 +40,19 @@ export class StockPrices {
   start() { const run = () => this.refresh().catch(() => {}); run(); this.timer = setInterval(run, this.refreshMs); this.timer.unref?.(); return this; }
   stop() { clearInterval(this.timer); }
   /**
-   * Dollar prices of Ondo's Solana stocks, by mint (16 December 2026). Ondo has no price account on Solana that we
-   * have reviewed, so each is priced by the same stock's Ondo feed on an EVM chain we already read (`feed` in
-   * stock-quotes.mjs), matched by symbol. A stock without a fresh reading is left out, and its pair stays off.
+   * The freshest reading of a stock by symbol on any network we read (the EVM fallback for Ondo's Solana stocks that
+   * Pyth does not cover; solana-stock-prices.mjs). Null when no network lists it or none has a fresh reading.
    */
-  solanaStocks() {
-    const out = {};
-    for (const s of ONDO_SOLANA_STOCKS) {
-      const evm = [...this.stocksOf(s.feed).values()].find(x => String(x.symbol).toLowerCase() === s.symbol.toLowerCase());
-      const ref = evm ? this.reference(s.feed, evm.address) : null;
-      if (ref) out[s.mint] = { symbol: s.symbol, usd: ref.usd, updatedAt: ref.updatedAt, maxAge: ref.maxAge, status: ref.status, source: `${s.symbol} Ondo price feed on ${s.feed}` };
+  bySymbol(symbol) {
+    for (const network of this.networks) {
+      const s = [...this.stocksOf(network).values()].find(x => String(x.symbol).toLowerCase() === String(symbol).toLowerCase());
+      const ref = s ? this.reference(network, s.address) : null;
+      if (ref?.status === 'fresh') return { usd: ref.usd, updatedAt: ref.updatedAt, maxAge: ref.maxAge, source: `${s.symbol} Ondo price feed on ${network}` };
     }
-    return out;
+    return null;
   }
   /** A listing row with a real stock pair marked 'xstock' and given its dollar rate. Other rows unchanged. */
   decorate(key, t) {
-    // A LaunchLab token paired with an Ondo Solana stock: priced by that stock's feed (solanaStocks).
-    if (t?.launchlab && t.pair === 'xstock') {
-      const p = this.solanaStocks()[t.quoteAddress];
-      return { ...t, stock: { ...(t.stock ?? {}), provider: 'Ondo', symbol: t.quoteSymbol, real: true, ...(p ? { price: p.usd, updatedAt: p.updatedAt, maxAge: p.maxAge } : {}) } };
-    }
     if (!t || t.pair === 'native' || t.pair === 'usdc' || !this.isStock(key, t.quoteAddress)) return t;
     const ref = this.reference(key, t.quoteAddress), s = this.stocksOf(key).get(String(t.quoteAddress).toLowerCase());
     return { ...t, pair: 'xstock', stock: { ...(t.stock ?? {}), provider: s.provider ?? null, symbol: s.symbol, feed: s.feed, real: true, ...(ref ? { price: ref.usd, updatedAt: ref.updatedAt, maxAge: ref.maxAge } : {}) }, ...(ref ? { usdReference: ref } : {}) };

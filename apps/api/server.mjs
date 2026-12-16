@@ -28,6 +28,7 @@ import {scannerFeed,scannerToken} from './scanner-feed.mjs';
 import {createSwap,swapTokens,swapFeeFor,KYBER_CHAINS} from './swap.mjs';
 import {latestUpdate as pythLatestUpdate,PYTH_ID} from './pyth-hermes.mjs';
 import {StockPrices} from './stock-prices.mjs';
+import { SolanaStockPrices } from './solana-stock-prices.mjs';
 import {testnetDexes} from '../../packages/core/uniswap.mjs';
 import { FeedRelay } from './feed-relay.mjs';
 import { testDexArtifacts } from './test-dex-artifacts.mjs';
@@ -426,7 +427,9 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   // Real stocks as pair assets on mainnet (21 Nov): marked 'xstock' in listings, with dollars from their approved feed.
   const stockPrices=new StockPrices({networks:port===0?[]:evmNetworks.filter(n=>n.mainnet).map(n=>n.key),listFor:stockListFor,providerFor:key=>publicIndex.providerFor(key),log:line=>console.log(line)});
   if(port!==0)stockPrices.start();
-  publicIndex.decorate=(key,t)=>stockPrices.decorate(key,t);
+  // Ondo stocks on Solana (16 Dec 2026): Pyth × Ondo's multiplier, or the EVM feed; set up once the Solana index is.
+  let solanaStockPrices=new SolanaStockPrices();
+  publicIndex.decorate=(key,t)=>t?.launchlab?solanaStockPrices.decorate(t):stockPrices.decorate(key,t);
   const swapListFor=key=>{try{return JSON.parse(readFileSync(fileURLToPath(new URL(`../../config/swap/${key}.json`,import.meta.url)),'utf8'));}catch{return null;}};
   const robinhoodIcons=createRobinhoodStockIcons({fetchImpl:injectedRobinhoodFetch??fetch,log:e=>console.log(JSON.stringify(e)),listed:a=>(stockListFor('robinhood-mainnet')?.stocks??[]).some(x=>String(x.address).toLowerCase()===a)});
   const swapTokensFor=key=>{const n=evmNetworks.find(x=>x.key===key&&x.mainnet);return n?swapTokens(n,stockListFor(key),swapListFor(key)):[];};
@@ -451,6 +454,8 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   // set and the deployment recorded `v2`.
   // Raydium LaunchLab keeper (15 December 2026): claims Elpida's platform fees and splits them 50% monthly trader airdrop, 30% to each token's creator, 20% treasury.
   let launchlabKeeper=null,launchlabTimer=null;
+  // Ondo stock prices for the stocks in the record (mainnet only: Ondo's stocks exist there).
+  if(port!==0&&solanaIndex?.launchlab&&solanaNet.cluster==='mainnet'){const stockEntries=solanaNet.launchlab.stockQuotes??[];if(stockEntries.length)solanaStockPrices=new SolanaStockPrices({entries:()=>stockEntries,connection:solanaIndex.connection,web3:solanaWeb3,evm:symbol=>stockPrices.bySymbol(symbol),log:e=>console.log(JSON.stringify(e))}).start();}
   if(port!==0&&solanaIndex?.launchlab)try{launchlabKeeper=configuredLaunchLabKeeper({env:process.env,web3:solanaWeb3,connection:solanaIndex.connection,solanaNet,index:solanaIndex,path:dataFile(`launchlab-keeper-${solanaNet.cluster}.sqlite`),log:e=>console.log(JSON.stringify(e)),
     priceUsd:()=>{const p=priceSnapshot()[solanaNet.key];return p?.status==='fresh'&&p.usd>0?p.usd:null;}});
     if(launchlabKeeper){solanaFollowers.add(launchlabKeeper);launchlabTimer=setInterval(()=>launchlabKeeper.tick(),3_600_000);launchlabTimer.unref?.();setTimeout(()=>launchlabKeeper.tick(),60_000).unref?.();console.log(JSON.stringify({event:'launchlab_keeper_started',network:solanaNet.key,claimWallet:launchlabKeeper.payer.publicKey.toBase58()}));}
@@ -707,7 +712,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
         }
         if (url.pathname === '/api/rewards') return send(200,await runtime.rewards.dashboard());
         if(url.pathname==='/api/prices')return send(200,priceSnapshot());
-        if(url.pathname==='/api/solana-stock-prices')return send(200,stockPrices.solanaStocks());
+        if(url.pathname==='/api/solana-stock-prices')return send(200,solanaStockPrices.snapshot());
         if(url.pathname==='/api/public/analytics'){
           const sources=analyticsSources();
           try{return send(200,protocolAnalytics({sources,prices:priceSnapshot(),period:url.searchParams.get('period')??'7d',network:url.searchParams.get('network')??'all'}));}catch(error){return send(400,{error:error.message});}
@@ -729,7 +734,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
           const evm = v2Rewards.summary(prices, undefined, key => publicIndex.listings(key).filter(t => t.deploymentModel === 'v2-hook'));
           const sol = toJson(solanaRewards?.summary(prices) ?? null);
           // Solana on Raydium LaunchLab (16 Dec 2026): the keeper's trader airdrop joins the pool.
-          const ll = sol ? null : toJson(launchlabKeeper?.summary?.({ ...prices, solanaStocks: stockPrices.solanaStocks() }) ?? null);
+          const ll = sol ? null : toJson(launchlabKeeper?.summary?.({ ...prices, solanaStocks: solanaStockPrices.snapshot() }) ?? null);
           const chains = [...(evm.chains ?? []), ...(sol ? [sol] : []), ...(ll ? [ll] : [])];
           const publicStatus = { includeDetails: false };
           return send(200, { ...evm, deployed: chains.length > 0, chains,

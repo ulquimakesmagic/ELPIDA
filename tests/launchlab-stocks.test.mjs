@@ -5,21 +5,26 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+const require = createRequire(import.meta.url);
 import * as web3 from '@solana/web3.js';
 import { DatabaseSync } from 'node:sqlite';
 import './helpers/browser-modules.mjs';
-import { ONDO_SOLANA_STOCKS, stockMintCheck, mintExtensions, reviewedStockQuotes, stockConfigCandidates, ondoStockBySymbol, EXT } from '../packages/solana/stock-quotes.mjs';
+import { stockMintCheck, mintExtensions, reviewedStockQuotes, stockConfigCandidates, stockMetadata, ondoInTokenList, pythFeedFor, ondoTicker, ONDO_MINT_AUTHORITY, EXT } from '../packages/solana/stock-quotes.mjs';
 import { createLaunchLab, launchlabQuotes, decodePool, IX, LAUNCHLAB_PROGRAM, WSOL_MINT, TOKEN_2022_PROGRAM, TOKEN_PROGRAM, elpidaCurve } from '../packages/solana/launchlab.mjs';
 import { DISCRIMINATORS, SOL_USD_FEED_ID, SOL_USD_PRICE_ACCOUNT, PYTH_RECEIVER } from '../packages/solana/client.mjs';
 import { LaunchLabKeeper } from '../apps/api/launchlab-keeper.mjs';
 import { launchlabTables } from '../packages/indexer/launchlab-sync.mjs';
 import { StockPrices } from '../apps/api/stock-prices.mjs';
+import { SolanaStockPrices, STOCK_MAX_AGE } from '../apps/api/solana-stock-prices.mjs';
 
 globalThis.solanaWeb3 = web3;
 const { SolanaWallet } = await import('../apps/web/solana-wallet.mjs');
 const { launchlabSetup, quoteUsdOf } = await import('../apps/web/launchlab-wallet.mjs');
 
-const TSLA = ondoStockBySymbol('TSLAon'), TSLA_KEY = new web3.PublicKey(TSLA.mint), T22 = new web3.PublicKey(TOKEN_2022_PROGRAM);
+const TSLA = { symbol: 'TSLAon', name: 'Tesla (Ondo Tokenized)', mint: 'KeGv7bsfR4MheC1CkmnAVceoApjrkvBhHYjWb67ondo', decimals: 9 }, TSLA_KEY = new web3.PublicKey(TSLA.mint), T22 = new web3.PublicKey(TOKEN_2022_PROGRAM);
 const mintBytes = () => Buffer.from(readFileSync(new URL('./fixtures/tslaon-solana-mint.b64', import.meta.url), 'utf8'), 'base64');
 // TSLAon's extensions, in account order: scaledUiAmount, metadataPointer, pausable, defaultAccountState,
 // confidentialTransferMint, transferHook, tokenMetadata. Offsets of the values used below.
@@ -30,6 +35,17 @@ test('TSLAon\'s real mainnet mint passes the stock check', () => {
   assert.deepEqual([...mintExtensions(data).keys()], [EXT.scaledUiAmount, EXT.metadataPointer, EXT.pausable, EXT.defaultAccountState, EXT.confidentialTransferMint, EXT.transferHook, EXT.tokenMetadata]);
   assert.deepEqual(stockMintCheck(data, TOKEN_2022_PROGRAM), { problems: [], multiplier: 1 });
   assert.equal(data[44], TSLA.decimals);
+  assert.deepEqual(stockMetadata(data), { name: 'Tesla (Ondo Tokenized)', symbol: 'TSLAon' });
+  assert.ok(new web3.PublicKey(data.subarray(4, 36)).equals(new web3.PublicKey(ONDO_MINT_AUTHORITY)), 'Ondo\'s mint authority');
+});
+
+test('a mint that is not Ondo\'s is refused, whatever the record says', () => {
+  const d = mintBytes(); d[10] ^= 1;
+  assert.deepEqual(stockMintCheck(d, TOKEN_2022_PROGRAM).problems, ['not minted by Ondo']);
+  const e = mintBytes(); e[0] = 0;
+  assert.deepEqual(stockMintCheck(e, TOKEN_2022_PROGRAM).problems, ['not minted by Ondo'], 'no mint authority');
+  const f = mintBytes(); f[44] = 6;
+  assert.deepEqual(stockMintCheck(f, TOKEN_2022_PROGRAM).problems, ['6 decimals, not 9']);
 });
 
 test('a paused stock, an active hook, frozen new accounts or an unreviewed extension turn the pair off', () => {
@@ -42,8 +58,8 @@ test('a paused stock, an active hook, frozen new accounts or an unreviewed exten
   assert.deepEqual(stockMintCheck(Buffer.alloc(100)).problems, ['mint account could not be read']);
   const truncated = mintBytes().subarray(0, 300);
   assert.equal(mintExtensions(truncated), null, 'an entry running past the end is not trusted');
-  const plain = Buffer.alloc(82); plain[45] = 1;
-  assert.deepEqual(stockMintCheck(plain).problems, [], 'a plain mint has nothing to refuse');
+  const plain = Buffer.alloc(82); mintBytes().copy(plain, 0, 0, 82);
+  assert.deepEqual(stockMintCheck(plain).problems, [], 'a plain Ondo-shaped mint has no extension to refuse');
 });
 
 test('a scheduled share multiplier applies from its time', () => {
@@ -54,17 +70,27 @@ test('a scheduled share multiplier applies from its time', () => {
   assert.equal(stockMintCheck(d, TOKEN_2022_PROGRAM).multiplier, 1, 'not yet');
 });
 
-test('stock quotes come only from reviewed Ondo mints with a config, on mainnet, as Token-2022', () => {
-  const config = web3.Keypair.generate().publicKey.toBase58();
-  const rec = { globalConfigs: { SOL: config }, stockQuotes: [{ mint: TSLA.mint, configId: config }, { mint: web3.Keypair.generate().publicKey.toBase58(), configId: config }, { mint: ondoStockBySymbol('NVDAon').mint }] };
-  assert.deepEqual(reviewedStockQuotes(rec.stockQuotes), [{ mint: TSLA.mint, configId: config }]);
+test('stock quotes come from well-formed Ondo record entries, on mainnet, as Token-2022', () => {
+  const config = web3.Keypair.generate().publicKey.toBase58(), other = web3.Keypair.generate().publicKey.toBase58();
+  const entries = [{ mint: TSLA.mint, configId: config, symbol: 'TSLAon', name: 'Tesla (Ondo Tokenized)' }, { mint: other, configId: config, symbol: 'FAKEon' },
+    { mint: TSLA.mint, configId: config, symbol: 'TSLAon' }, { mint: 'gEGtLTPNQ7jcg25zTetkbmF7teoDLcrfTnQfmn2ondo', configId: config, symbol: 'NVDA' }, { mint: '123mYEnRLM2LLYsJW3K6oyYh8uP1fngj732iG638ondo', symbol: 'AAPLon' }];
+  assert.deepEqual(reviewedStockQuotes(entries), [{ mint: TSLA.mint, configId: config, symbol: 'TSLAon', name: 'Tesla (Ondo Tokenized)' }], 'Ondo mint, symbol and config; no duplicates');
   assert.deepEqual(reviewedStockQuotes(null), []);
+  const rec = { globalConfigs: { SOL: config }, stockQuotes: entries };
   const quotes = launchlabQuotes(rec, 'mainnet');
   assert.deepEqual(quotes.map(q => [q.symbol, q.pair, q.decimals, q.tokenProgram]), [['SOL', 'native', 9, TOKEN_PROGRAM], ['TSLAon', 'xstock', 9, TOKEN_2022_PROGRAM]]);
-  assert.equal(quotes[1].stock.provider, 'Ondo');
+  assert.deepEqual(quotes[1].stock, { provider: 'Ondo', name: 'Tesla (Ondo Tokenized)' });
   assert.deepEqual(launchlabQuotes(rec, 'devnet').map(q => q.symbol), ['SOL'], 'Ondo stocks exist on mainnet only');
-  assert.equal(ONDO_SOLANA_STOCKS.length, 3);
-  assert.ok(ONDO_SOLANA_STOCKS.every(s => s.mint.endsWith('ondo') && s.decimals === 9));
+});
+
+test('Ondo stocks are found in Jupiter\'s list and matched to Pyth\'s equity feeds', () => {
+  const T22s = TOKEN_2022_PROGRAM;
+  assert.deepEqual(ondoInTokenList([{ id: TSLA.mint, tokenProgram: T22s }, { id: TSLA.mint, tokenProgram: TOKEN_PROGRAM }, { id: WSOL_MINT, tokenProgram: T22s }, null]), [TSLA.mint]);
+  assert.equal(ondoTicker('TSLAon'), 'TSLA');
+  const feeds = new Map([['EQUITY.US.TSLA/USD', '0x01'], ['EQUITY.US.BRK-B/USD', '0x02']]);
+  assert.equal(pythFeedFor('TSLAon', feeds), '0x01');
+  assert.equal(pythFeedFor('BRK.Bon', feeds), '0x02', 'class shares as Pyth writes them');
+  assert.equal(pythFeedFor('ZZZon', feeds), null);
 });
 
 test('the twelve LaunchLab config addresses a stock could get, and TransferChecked', () => {
@@ -85,7 +111,7 @@ test('the keeper sweeps and pays a stock in Token-2022 with TransferChecked, and
   const db = new DatabaseSync(':memory:');
   db.exec('CREATE TABLE trades (signature TEXT, idx INTEGER, mint TEXT, slot INTEGER, timestamp INTEGER, data TEXT)'); launchlabTables(db);
   const launchlab = { programId: LAUNCHLAB_PROGRAM.mainnet, platformId: web3.Keypair.generate().publicKey.toBase58(), claimFeeWallet: payer.publicKey.toBase58(),
-    globalConfigs: { SOL: config }, stockQuotes: [{ mint: TSLA.mint, configId: config }], feeRate: '10000', creatorFeeRate: '0' };
+    globalConfigs: { SOL: config }, stockQuotes: [{ mint: TSLA.mint, configId: config, symbol: 'TSLAon', name: TSLA.name }], feeRate: '10000', creatorFeeRate: '0' };
   const k = new LaunchLabKeeper({ web3, connection: {}, launchlab, network: { key: 'solana-mainnet', mainnet: true }, payer, treasury: web3.Keypair.generate().publicKey,
     index: { db, firstSeen: () => null }, now: () => 1_800_000_000, priceUsd: async () => 100 });
   const q = k.quote('TSLAon');
@@ -105,19 +131,49 @@ test('the keeper sweeps and pays a stock in Token-2022 with TransferChecked, and
   assert.equal(k.summary({}).assets[TSLA.mint].usd, null, 'no price, no dollar value');
 });
 
-test('Solana stocks are priced by the same stock\'s Ondo feed on BNB Chain, and stock-paired listings carry it', async () => {
-  const NOW = 1_800_000_000, QUOTE = '0xf2a06e0000000000000000000000000000000001';
-  const sp = new StockPrices({ networks: ['bnb-mainnet'], now: () => NOW, providerFor: () => ({}),
-    listFor: key => (key === 'bnb-mainnet' ? { stocks: [{ symbol: 'TSLAon', address: QUOTE, feed: '0xf2A06e0000000000000000000000000000000002', maxAge: 345_600 }] } : { stocks: [] }) });
-  assert.deepEqual(sp.solanaStocks(), {}, 'no reading yet: no price');
-  sp.read = async () => ({ price: 431.5, updatedAt: NOW - 60, maxAge: 345_600, source: 'TSLAon feed' });
-  await sp.refs.refresh([{ network: 'bnb-mainnet', quote: QUOTE }]);
-  const p = sp.solanaStocks();
-  assert.deepEqual(Object.keys(p), [TSLA.mint]);
-  assert.equal(p[TSLA.mint].usd, 431.5); assert.equal(p[TSLA.mint].status, 'fresh');
-  const t = sp.decorate('solana-mainnet', { launchlab: true, pair: 'xstock', quoteAddress: TSLA.mint, quoteSymbol: 'TSLAon' });
-  assert.deepEqual(t.stock, { provider: 'Ondo', symbol: 'TSLAon', real: true, price: 431.5, updatedAt: NOW - 60, maxAge: 345_600 });
-  assert.equal(sp.decorate('solana-mainnet', { launchlab: true, pair: 'xstock', quoteAddress: 'other', quoteSymbol: 'X' }).stock.price, undefined);
+test('Solana stocks are priced by Pyth × Ondo\'s multiplier, or the EVM feed, and stock-paired listings carry it', async () => {
+  const NOW = Math.floor(Date.now() / 1000), PYTH = 'ab'.repeat(32);
+  const NVDA = { mint: 'gEGtLTPNQ7jcg25zTetkbmF7teoDLcrfTnQfmn2ondo', symbol: 'NVDAon' }, ZZZ = { mint: '123mYEnRLM2LLYsJW3K6oyYh8uP1fngj732iG638ondo', symbol: 'ZZZon' };
+  const tsla = mintBytes(); tsla.writeDoubleLE(1.25, 170 + 32); tsla.writeDoubleLE(1.25, 170 + 48); // a 1.25 multiplier (current and scheduled)
+  const accounts = new Map([[TSLA.mint, tsla], [NVDA.mint, mintBytes()], [ZZZ.mint, mintBytes()]]);
+  const connection = { getMultipleAccountsInfo: async keys => keys.map(k => (accounts.has(k.toBase58()) ? { data: accounts.get(k.toBase58()), owner: T22 } : null)) };
+  const asked = [];
+  const fetchImpl = async url => {
+    asked.push(String(url));
+    if (String(url).includes('/price_feeds')) return { ok: true, status: 200, json: async () => [{ id: PYTH, attributes: { symbol: 'Equity.US.TSLA/USD' } }, { id: 'cd'.repeat(32), attributes: { symbol: 'Equity.US.NVDA/USD' } }] };
+    return { ok: true, status: 200, json: async () => ({ binary: { data: ['00'] }, parsed: [
+      { id: PYTH, price: { price: '40000000000', conf: '1000000', expo: -8, publish_time: NOW - 30 } },
+      { id: 'cd'.repeat(32), price: { price: '20000000000', conf: '9000000000', expo: -8, publish_time: NOW - 30 } }] }) };
+  };
+  const sp = new SolanaStockPrices({ entries: () => [{ ...TSLA }, NVDA, ZZZ], connection, web3, fetchImpl,
+    evm: symbol => (symbol === 'ZZZon' ? { usd: 12, updatedAt: NOW - 100, maxAge: 345_600, source: 'ZZZon Ondo price feed on bnb-mainnet' } : null) });
+  assert.equal(await sp.refresh(), 2);
+  const p = sp.snapshot();
+  assert.equal(p[TSLA.mint].usd, 500, '$400 a share × 1.25 shares per token');
+  assert.equal(p[TSLA.mint].status, 'fresh'); assert.equal(p[TSLA.mint].maxAge, STOCK_MAX_AGE);
+  assert.equal(p[NVDA.mint], undefined, 'a reading with a 45% confidence band is not used, and NVDAon has no EVM fallback here');
+  assert.equal(p[ZZZ.mint].usd, 12, 'no Pyth feed: the EVM Ondo feed');
+  assert.equal(asked.filter(u => u.includes('/price_feeds')).length, 1);
+  await sp.refresh();
+  assert.equal(asked.filter(u => u.includes('/price_feeds')).length, 1, 'the feed list is read once a day');
+  const t = sp.decorate({ launchlab: true, pair: 'xstock', quoteAddress: TSLA.mint, quoteSymbol: 'TSLAon' });
+  assert.deepEqual(t.stock, { provider: 'Ondo', symbol: 'TSLAon', real: true, price: 500, updatedAt: NOW - 30, maxAge: STOCK_MAX_AGE });
+  assert.equal(sp.decorate({ launchlab: true, pair: 'native' }).stock, undefined);
+  const old = new SolanaStockPrices({ entries: () => [TSLA], now: () => NOW + STOCK_MAX_AGE + 60 });
+  old.values = sp.values;
+  assert.equal(old.snapshot()[TSLA.mint].status, 'stale');
+  assert.deepEqual(new SolanaStockPrices().snapshot(), {});
+  assert.equal(await new SolanaStockPrices({ entries: () => [TSLA] }).refresh(), 0, 'no connection, nothing read');
+
+  // The EVM fallback: the freshest reading of the symbol on a network we read.
+  const QUOTE = '0xf2a06e0000000000000000000000000000000001';
+  const evm = new StockPrices({ networks: ['bnb-mainnet'], now: () => NOW, providerFor: () => ({}),
+    listFor: () => ({ stocks: [{ symbol: 'TSLAon', address: QUOTE, feed: '0xf2A06e0000000000000000000000000000000002', maxAge: 345_600 }] }) });
+  assert.equal(evm.bySymbol('TSLAon'), null);
+  evm.read = async () => ({ price: 431.5, updatedAt: NOW - 60, maxAge: 345_600, source: 'TSLAon feed' });
+  await evm.refs.refresh([{ network: 'bnb-mainnet', quote: QUOTE }]);
+  assert.deepEqual(evm.bySymbol('tslaon'), { usd: 431.5, updatedAt: NOW - 60, maxAge: 345_600, source: 'TSLAon Ondo price feed on bnb-mainnet' });
+  assert.equal(evm.bySymbol('NVDAon'), null);
 });
 
 // The browser wallet on mainnet with a stand-in TSLAon config.
@@ -136,7 +192,7 @@ function priceData(usd = 58) {
 }
 function stockWallet({ mint = mintBytes(), stockUsd = 430, held = 2_000_000_000n } = {}) {
   const solConfig = web3.Keypair.generate().publicKey, stockConfig = web3.Keypair.generate().publicKey, me = web3.Keypair.generate().publicKey;
-  const record = { programId: LAUNCHLAB_PROGRAM.devnet, platformId: poolState.platformId.toBase58(), globalConfigs: { SOL: solConfig.toBase58() }, stockQuotes: [{ mint: TSLA.mint, configId: stockConfig.toBase58() }] };
+  const record = { programId: LAUNCHLAB_PROGRAM.devnet, platformId: poolState.platformId.toBase58(), globalConfigs: { SOL: solConfig.toBase58() }, stockQuotes: [{ mint: TSLA.mint, configId: stockConfig.toBase58(), symbol: 'TSLAon', name: TSLA.name }] };
   const ll = createLaunchLab(web3, { cluster: 'mainnet', programId: record.programId });
   const owned = (data, owner = PROGRAM) => ({ data, owner, lamports: 1, executable: false });
   const stockPool = Buffer.from(poolBytes); TSLA_KEY.toBuffer().copy(stockPool, 237);
@@ -223,4 +279,8 @@ test('the platform script checks stocks on mainnet only, before reading anything
   let out = '';
   try { execFileSync(process.execPath, [script, 'stocks', '--cluster', 'devnet', '--rpc', 'https://127.0.0.1:9'], { encoding: 'utf8', stdio: 'pipe' }); } catch (e) { out = `${e.stdout}${e.stderr}`; }
   assert.match(out, /Ondo stocks are on mainnet only/);
+  const { mkdtempSync, writeFileSync } = require('node:fs'), dir = mkdtempSync(join(tmpdir(), 'll-stocks-')), file = join(dir, 'list.json');
+  writeFileSync(file, JSON.stringify([{ id: WSOL_MINT, tokenProgram: TOKEN_PROGRAM }]));
+  const empty = execFileSync(process.execPath, [script, 'stocks', '--cluster', 'mainnet', '--rpc', 'https://127.0.0.1:9', '--list', file], { encoding: 'utf8', stdio: 'pipe' });
+  assert.match(empty, /0 Ondo stocks/); assert.match(empty, /stock pairs stay off/);
 });
