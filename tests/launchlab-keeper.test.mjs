@@ -136,7 +136,9 @@ test('creators claim per token: each token pays only its own fees, only to its p
   assert.equal(k.creatorFees(mintA.toBase58()).pending, '6000000');
   c.connection.vault = 70_000_000n; await k.tick(); // sweeps the 0.07 SOL of fees
   idx.addTrade(trader, DEC + DAY + 10, 10, true, mintA.toBase58()); // after the claim: pending, not claimable yet
-  assert.deepEqual(k.creatorFees(mintA.toBase58()), { mint: mintA.toBase58(), earned: '6000000', pending: '30000000', paid: '0', claimable: '6000000', minimum: '1000000', unfinished: false, asset: 'SOL', decimals: 9 });
+  const { rows, split, ...fees } = k.creatorFees(mintA.toBase58());
+  assert.deepEqual(fees, { mint: mintA.toBase58(), earned: '6000000', pending: '30000000', paid: '0', claimable: '6000000', minimum: '1000000', unfinished: false, asset: 'SOL', decimals: 9 });
+  assert.equal(rows.length, 1); assert.equal(rows[0].bps, 10_000); assert.equal(rows[0].claimable, '6000000');
   c.connection.timeoutAfterLanding = 1; // lands, but the confirmation times out
   await assert.rejects(k.payCreator(mintA.toBase58()));
   const paidA = await k.payCreator(mintA.toBase58()); // resumes the journaled payout instead of paying again
@@ -259,4 +261,51 @@ test('USDC pairs: fees swept, split and paid in USDC, each asset on its own ledg
   const s = k2.summary({ 'solana-devnet': { status: 'fresh', usd: 100 } });
   assert.deepEqual(s.assets[USDC], { symbol: 'USDC', decimals: 6, usd: 1 });
   assert.ok(s.airdrop.rounds.some(r => r.asset === USDC));
+});
+
+// 16 Dec 2026, creator splits on Solana: the split saved in the token's metadata (whose IPFS address is on chain) decides
+// who is paid. Wallet rows claim their part; X, website and GitHub rows are held until bound to a verified wallet.
+test('a token\'s creator split from its metadata: each row earns its share, identity rows wait for a verified wallet', async () => {
+  const idx = index(), c = chain(), creator = web3.Keypair.generate().publicKey, friend = web3.Keypair.generate().publicKey, owner = web3.Keypair.generate().publicKey;
+  const mint = web3.Keypair.generate().publicKey, plain = web3.Keypair.generate().publicKey, broken = web3.Keypair.generate().publicKey, other = web3.Keypair.generate().publicKey;
+  for (const m of [mint, plain, broken, other]) addPool(c, { mint: m, creator });
+  idx.db.exec('CREATE TABLE tokens (mint TEXT PRIMARY KEY, created INTEGER NOT NULL, data TEXT NOT NULL)');
+  const URI = 'ipfs://bafkreisplit', PLAIN = 'ipfs://bafkreiplain', BAD = 'ipfs://bafkreibroken';
+  const token = (m, uri) => idx.db.prepare('INSERT INTO tokens VALUES(?,?,?)').run(m.toBase58(), 1, JSON.stringify({ launchlab: true, creator: creator.toBase58(), metadataURI: uri }));
+  token(mint, URI); token(plain, PLAIN); token(broken, BAD); token(other, 'ipfs://QmNotRawSoNotTrusted');
+  const split = { version: 1, rows: [{ kind: 'wallet', target: creator.toBase58(), bps: 6_000 }, { kind: 'wallet', target: friend.toBase58(), bps: 3_000 }, { kind: 'x', target: 'elpidadotfun', bps: 1_000 }] };
+  let down = true;
+  const docs = { [URI]: { schema: 'elpida-token-v1', creatorSplit: split }, [PLAIN]: { schema: 'elpida-token-v1' }, [BAD]: { schema: 'elpida-token-v1', creatorSplit: { version: 1, rows: [{ kind: 'wallet', target: friend.toBase58(), bps: 5_000 }] } } };
+  const logs = [];
+  const trader = web3.Keypair.generate().publicKey.toBase58();
+  idx.addTrade(trader, DEC + 100, 10, true, mint.toBase58()); // 0.1 SOL fee: the creators' 30% is 0.03 SOL
+  const { k } = keeper({ now: DEC + DAY, idx, c, log: e => logs.push(e), metadataDocument: async uri => { if (uri === URI && down) throw new Error('gateway timeout'); return docs[uri]; } });
+  c.connection.vault = 100_000_000n; await k.tick();
+  // While the metadata cannot be read nobody is paid by a guess, and nothing is kept.
+  await assert.rejects(k.payCreator(mint.toBase58()), e => e.code === 'LAUNCHLAB_SPLIT_UNAVAILABLE');
+  assert.equal(k.cachedSplit(mint.toBase58()), null);
+  down = false;
+  assert.equal((await k.splitOf(mint.toBase58())).source, 'metadata');
+  const fees = k.creatorFees(mint.toBase58());
+  assert.deepEqual(fees.rows.map(r => [r.kind, r.bps, r.claimable, r.wallet]), [['wallet', 6_000, '18000000', creator.toBase58()], ['wallet', 3_000, '9000000', friend.toBase58()], ['x', 1_000, '3000000', null]]);
+  assert.equal(fees.claimable, '30000000');
+  const paid = await k.payCreator(mint.toBase58(), 1);
+  assert.equal(paid.wallet, friend.toBase58()); assert.equal(paid.lamports, '9000000'); assert.equal(paid.row, 1);
+  assert.deepEqual(c.sent.at(-1).filter(ix => ix.programId.equals(web3.SystemProgram.programId)).map(ix => ix.keys[1].pubkey.toBase58()), [friend.toBase58()]);
+  await assert.rejects(k.payCreator(mint.toBase58(), 1), e => e.code === 'LAUNCHLAB_NOTHING_TO_CLAIM', 'each row is paid once');
+  assert.equal(k.creatorFees(mint.toBase58()).rows[0].claimable, '18000000', 'the creator\'s row is untouched');
+  await assert.rejects(k.payCreator(mint.toBase58(), 2), e => e.code === 'LAUNCHLAB_NOT_VERIFIED');
+  await assert.rejects(k.payCreator(mint.toBase58(), 5), e => e.code === 'LAUNCHLAB_NO_ROW');
+  // The X owner verified (v2-identities) and chose a wallet: bound once, then paid there.
+  assert.deepEqual(await k.splitRow(mint.toBase58(), 2), { kind: 'x', target: 'elpidadotfun', bps: 1_000, index: 2, wallet: null });
+  await assert.rejects(k.bindRow(mint.toBase58(), 0, owner.toBase58()), /need no verification/);
+  await k.bindRow(mint.toBase58(), 2, owner.toBase58());
+  await assert.rejects(k.bindRow(mint.toBase58(), 2, friend.toBase58()), /already pays/);
+  assert.equal((await k.payCreator(mint.toBase58(), 2)).wallet, owner.toBase58());
+  // No split in the metadata, or a metadata address whose bytes cannot be checked: the creator alone, 100%.
+  assert.deepEqual((await k.splitOf(plain.toBase58())).split.rows, [{ kind: 'wallet', target: creator.toBase58(), bps: 10_000 }]);
+  assert.equal((await k.splitOf(other.toBase58())).source, 'creator');
+  // A split that does not add up to 100% is not used (logged), and the creator is paid.
+  assert.equal((await k.splitOf(broken.toBase58())).source, 'creator');
+  assert.ok(logs.some(e => e.event === 'launchlab_split_invalid'));
 });

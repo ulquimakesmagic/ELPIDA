@@ -27,6 +27,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { createLaunchLab, launchlabQuotes, WSOL_MINT, TOKEN_PROGRAM } from '../../packages/solana/launchlab.mjs';
+import { checkedSplit, creatorOnly } from '../../packages/core/creator-split-doc.mjs';
 import { airdropRound } from '../../packages/core/v2-keeper-plan.mjs';
 import { schedule, countdown, roundStats } from '../../packages/core/v2-rounds.mjs';
 
@@ -66,14 +67,14 @@ const STOCK_MINIMUMS = Object.freeze({ claim: 5_000_000n, creator: 1_000_000n })
 export const roundId = (month, symbol) => (symbol === 'SOL' ? month : `${month}:${symbol}`);
 
 export class LaunchLabKeeper {
-  constructor({ web3, connection, launchlab, network, payer, treasury, index, path = ':memory:', log = () => {}, now = () => Date.now() / 1000, priceUsd,
+  constructor({ web3, connection, launchlab, network, payer, treasury, index, path = ':memory:', log = () => {}, now = () => Date.now() / 1000, priceUsd, metadataDocument = null,
     minClaimLamports = 10_000_000n, minCreatorPayLamports = 1_000_000n, gasReserveLamports = 50_000_000n, batchSize = 10, settleSeconds = 3_600 }) {
     if (!launchlab || !payer || !treasury || !index) throw new Error('LaunchLab keeper needs the platform record, its claim wallet, a treasury and the index.');
     if (payer.publicKey.toBase58() !== launchlab.claimFeeWallet) throw new Error('ELPIDA_LAUNCHLAB_KEEPER_KEY is not the platform\'s fee-claim wallet.');
     if (String(launchlab.feeRate) !== EXPECTED_FEES.feeRate || String(launchlab.creatorFeeRate) !== EXPECTED_FEES.creatorFeeRate)
       throw new Error('The LaunchLab platform must charge a 1% platform fee and a 0% creator fee: run scripts/launchlab-platform.mjs set-fees --fee-bps 100 --creator-fee-bps 0 first.');
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
-    Object.assign(this, { web3, connection, launchlab, network, payer, index, log, now, priceUsd, minClaimLamports: BigInt(minClaimLamports), minCreatorPayLamports: BigInt(minCreatorPayLamports), gasReserveLamports: BigInt(gasReserveLamports), batchSize, settleSeconds });
+    Object.assign(this, { web3, connection, launchlab, network, payer, index, log, now, priceUsd, metadataDocument, minClaimLamports: BigInt(minClaimLamports), minCreatorPayLamports: BigInt(minCreatorPayLamports), gasReserveLamports: BigInt(gasReserveLamports), batchSize, settleSeconds });
     // Creators earn from trades made once the platform charged 1% / 0% (before that LaunchLab paid them its creator fee).
     this.creatorsSince = launchlab.feesChangedAt ? Math.floor(Date.parse(launchlab.feesChangedAt) / 1000) : 0;
     this.queue = Promise.resolve();
@@ -97,6 +98,11 @@ export class LaunchLabKeeper {
     // The asset of each row (16 Dec 2026, USDC pairs); rows from before are SOL.
     for (const table of ['claims', 'creator_payouts', 'rounds'])
       if (!this.db.prepare(`PRAGMA table_info(${table})`).all().some(c => c.name === 'asset')) this.db.exec(`ALTER TABLE ${table} ADD COLUMN asset TEXT NOT NULL DEFAULT 'SOL'`);
+    // Creator splits (16 Dec 2026): each token's split as read from its metadata (fixed at launch), the wallets its X,
+    // website and GitHub recipients verified, and the recipient row of each creator payout (0: the creator, as before).
+    this.db.exec(`CREATE TABLE IF NOT EXISTS splits (mint TEXT PRIMARY KEY, json TEXT NOT NULL, source TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS split_bindings (mint TEXT NOT NULL, idx INTEGER NOT NULL, wallet TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(mint, idx));`);
+    if (!this.db.prepare('PRAGMA table_info(creator_payouts)').all().some(c => c.name === 'idx')) this.db.exec('ALTER TABLE creator_payouts ADD COLUMN idx INTEGER NOT NULL DEFAULT 0');
     // Dust carried to the next round, per asset (the first table was keyed by wallet alone, all SOL).
     this.db.exec('CREATE TABLE IF NOT EXISTS carried_assets (asset TEXT NOT NULL, wallet TEXT NOT NULL, amount TEXT NOT NULL, PRIMARY KEY(asset, wallet))');
     const old = this.db.prepare('SELECT wallet, lamports FROM carried').all();
@@ -164,11 +170,78 @@ export class LaunchLabKeeper {
       const fee = BigInt(r.fee ?? 0);
       if (r.timestamp <= bound) swept += fee; else later += fee;
     }
-    const paid = this.db.prepare('SELECT lamports AS v FROM creator_payouts WHERE mint=?').all(mint).reduce((a, r) => a + BigInt(r.v), 0n);
-    const earned = creatorShare(swept), claimable = earned > paid ? earned - paid : 0n;
-    return { mint, earned: String(earned), pending: String(creatorShare(later)), paid: String(paid), claimable: String(claimable),
+    const earned = creatorShare(swept), pending = creatorShare(later);
+    // Each recipient's part of the creator's 30%, by its share of the split (the creator alone: one row at 100%).
+    const cached = this.cachedSplit(mint), split = cached?.split ?? creatorOnly(this.tokenCreator(mint) ?? '');
+    const paidBy = new Map(this.db.prepare('SELECT idx, lamports FROM creator_payouts WHERE mint=?').all(mint).map(r => [r.idx, 0n]));
+    for (const r of this.db.prepare('SELECT idx, lamports FROM creator_payouts WHERE mint=?').all(mint)) paidBy.set(r.idx, (paidBy.get(r.idx) ?? 0n) + BigInt(r.lamports));
+    const bindings = new Map(this.db.prepare('SELECT idx, wallet FROM split_bindings WHERE mint=?').all(mint).map(r => [r.idx, r.wallet]));
+    const rows = split.rows.map((r, idx) => {
+      const rowEarned = earned * BigInt(r.bps) / 10_000n, paid = paidBy.get(idx) ?? 0n;
+      return { index: idx, kind: r.kind, target: r.target, bps: r.bps, wallet: r.kind === 'wallet' ? r.target : bindings.get(idx) ?? null,
+        earned: String(rowEarned), pending: String(pending * BigInt(r.bps) / 10_000n), paid: String(paid), claimable: String(rowEarned > paid ? rowEarned - paid : 0n) };
+    });
+    const paid = [...paidBy.values()].reduce((a, v) => a + v, 0n);
+    const claimable = rows.reduce((a, r) => a + BigInt(r.claimable), 0n);
+    return { mint, earned: String(earned), pending: String(pending), paid: String(paid), claimable: String(claimable),
       minimum: String(q.minCreator), unfinished: Boolean(this.db.prepare('SELECT 1 FROM creator_payouts WHERE mint=? AND signature IS NULL').get(mint)),
-      asset: q.symbol, decimals: q.decimals };
+      asset: q.symbol, decimals: q.decimals, rows, split: cached ? cached.source : 'loading' };
+  }
+
+  /** The token's creator as indexed (the pool's creator). */
+  tokenCreator(mint) {
+    try { return this.index.db.prepare("SELECT json_extract(data,'$.creator') AS c FROM tokens WHERE mint=?").get(mint)?.c ?? null; } catch { return null; }
+  }
+  cachedSplit(mint) {
+    const r = this.db.prepare('SELECT json, source FROM splits WHERE mint=?').get(mint);
+    return r ? { split: JSON.parse(r.json), source: r.source } : null;
+  }
+  /**
+   * A token's creator split, read once from its metadata and kept: the metadata's IPFS address (a hash of its bytes)
+   * is in the token's on-chain metadata, so the split cannot change after launch. Only a raw-hash address (bafkre…)
+   * is trusted, since its bytes are checked against it; a token whose metadata has no split pays its creator 100%.
+   * Throws (and keeps nothing) while the metadata cannot be read, so nobody is paid by a guess.
+   */
+  async splitOf(mint, poolCreator = null) {
+    const cached = this.cachedSplit(mint);
+    if (cached) return cached;
+    let uri = null;
+    try { uri = this.index.db.prepare("SELECT json_extract(data,'$.metadataURI') AS u FROM tokens WHERE mint=?").get(mint)?.u ?? null; } catch { uri = null; }
+    const creator = this.tokenCreator(mint) ?? poolCreator;
+    if (!creator) throw Object.assign(new Error('Not an Elpida LaunchLab token.'), { code: 'LAUNCHLAB_NOT_ELPIDA' });
+    let split = creatorOnly(creator), source = 'creator';
+    if (/^ipfs:\/\/bafkre[a-z2-7]+$/.test(String(uri ?? '')) && this.metadataDocument) {
+      let doc;
+      try { doc = await this.metadataDocument(uri); } catch (error) { throw Object.assign(new Error(`The token's metadata cannot be read right now: ${error.message}`), { code: 'LAUNCHLAB_SPLIT_UNAVAILABLE' }); }
+      if (doc?.creatorSplit != null) {
+        try { split = checkedSplit(doc.creatorSplit); source = 'metadata'; }
+        catch (error) { this.log({ event: 'launchlab_split_invalid', network: this.network?.key, mint, error: error.message }); }
+      }
+    }
+    this.db.prepare('INSERT OR IGNORE INTO splits(mint, json, source) VALUES(?,?,?)').run(mint, JSON.stringify(split), source);
+    return this.cachedSplit(mint);
+  }
+  /** Reads the split of every indexed token that has none yet (each hourly tick). */
+  async loadSplits() {
+    let mints = [];
+    try { mints = this.index.db.prepare("SELECT mint FROM tokens WHERE json_extract(data,'$.launchlab')=1").all().map(r => r.mint); } catch { mints = []; }
+    for (const mint of mints) if (!this.cachedSplit(mint)) await this.splitOf(mint).catch(() => {});
+  }
+  /** An X, website or GitHub recipient of a token's split, with the wallet it verified (or null). */
+  async splitRow(mint, idx) {
+    const { split } = await this.splitOf(mint);
+    const r = split.rows[idx];
+    if (!r) return null;
+    return { ...r, index: idx, wallet: r.kind === 'wallet' ? r.target : this.db.prepare('SELECT wallet FROM split_bindings WHERE mint=? AND idx=?').get(mint, idx)?.wallet ?? null };
+  }
+  /** Binds the payout wallet an X, website or GitHub recipient verified, once. */
+  async bindRow(mint, idx, wallet) {
+    const r = await this.splitRow(mint, idx);
+    if (!r || r.kind === 'wallet') throw new Error('Wallet allocations need no verification.');
+    if (r.wallet) throw new Error('This allocation already pays a verified wallet.');
+    if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(wallet))) throw new Error('Invalid payout wallet.');
+    this.db.prepare('INSERT INTO split_bindings(mint, idx, wallet, at) VALUES(?,?,?,?)').run(mint, idx, String(wallet), Math.floor(this.now()));
+    this.log({ event: 'launchlab_split_bound', network: this.network?.key, mint, row: idx, kind: r.kind, target: r.target, wallet });
   }
 
   /**
@@ -176,8 +249,8 @@ export class LaunchLabKeeper {
    * (never to whoever asked). The payout is journaled before it is sent, so a timeout or restart resumes it instead of
    * paying again. Codes: LAUNCHLAB_NOT_ELPIDA, LAUNCHLAB_NOTHING_TO_CLAIM, LAUNCHLAB_KEEPER_LOW_BALANCE.
    */
-  payCreator(mint) { return this.serial(() => this.#payCreator(mint)); }
-  async #payCreator(mint) {
+  payCreator(mint, idx = 0) { return this.serial(() => this.#payCreator(mint, Number(idx))); }
+  async #payCreator(mint, idx) {
     const mintKey = new this.web3.PublicKey(mint);
     // The token's pool: its quote is SOL or USDC, so look for both pools (only one exists).
     const ids = this.quotes.map(q => ({ q, id: this.ll.pool(mintKey, q.mint) }));
@@ -185,21 +258,28 @@ export class LaunchLabKeeper {
     const at = infos.findIndex(i => !!i);
     const pool = at >= 0 && this.ll.decodePool(infos[at].data), q = at >= 0 ? ids[at].q : this.sol;
     if (!pool || !pool.platformId.equals(this.platformId) || !pool.mintA.equals(mintKey)) throw Object.assign(new Error('Not an Elpida LaunchLab token.'), { code: 'LAUNCHLAB_NOT_ELPIDA' });
-    const creator = pool.creator.toBase58();
-    let row = this.db.prepare('SELECT id, wallet, lamports, asset FROM creator_payouts WHERE mint=? AND signature IS NULL').get(mint);
+    const { split, source } = await this.splitOf(mint, pool.creator.toBase58());
+    const recipient = split.rows[idx];
+    if (!Number.isInteger(idx) || !recipient) throw Object.assign(new Error('No such allocation.'), { code: 'LAUNCHLAB_NO_ROW' });
+    // A token without a split pays the creator recorded in its pool on chain; a split row pays its wallet or the wallet
+    // its X, website or GitHub owner verified.
+    const payee = source === 'creator' ? pool.creator.toBase58() : (await this.splitRow(mint, idx)).wallet;
+    if (!payee) throw Object.assign(new Error('This allocation is held until its owner verifies.'), { code: 'LAUNCHLAB_NOT_VERIFIED' });
+    let row = this.db.prepare('SELECT id, wallet, lamports, asset FROM creator_payouts WHERE mint=? AND idx=? AND signature IS NULL').get(mint, idx);
     if (!row) {
       const fees = this.creatorFees(mint), reserve = this.creatorReserve(q.symbol);
-      const amount = BigInt(fees.claimable) < reserve ? BigInt(fees.claimable) : reserve;
+      const due = BigInt(fees.rows[idx]?.claimable ?? 0);
+      const amount = due < reserve ? due : reserve;
       if (amount < q.minCreator) throw Object.assign(new Error('Nothing to claim yet.'), { code: 'LAUNCHLAB_NOTHING_TO_CLAIM', fees });
       const lowGas = await this.balance() < (q.wsol ? amount : 0n) + this.gasReserveLamports;
       if (lowGas || (!q.wsol && await this.held(q) < amount)) throw Object.assign(new Error('Claim wallet balance is below the payout plus the gas reserve.'), { code: 'LAUNCHLAB_KEEPER_LOW_BALANCE' });
-      const id = this.db.prepare('INSERT INTO creator_payouts(mint, wallet, lamports, at, asset) VALUES(?,?,?,?,?)').run(mint, creator, String(amount), Math.floor(this.now()), q.symbol).lastInsertRowid;
-      row = { id, wallet: creator, lamports: String(amount), asset: q.symbol };
+      const id = this.db.prepare('INSERT INTO creator_payouts(mint, wallet, lamports, at, asset, idx) VALUES(?,?,?,?,?,?)').run(mint, payee, String(amount), Math.floor(this.now()), q.symbol, idx).lastInsertRowid;
+      row = { id, wallet: payee, lamports: String(amount), asset: q.symbol };
     }
     const signature = await this.sendOnce(`creator:${row.id}`, this.pay(this.quote(row.asset), row.wallet, row.lamports));
     this.db.prepare('UPDATE creator_payouts SET signature=? WHERE id=?').run(signature, row.id);
-    this.log({ event: 'launchlab_creator_paid', network: this.network?.key, mint, asset: row.asset, amount: row.lamports, signature });
-    return { mint, wallet: row.wallet, lamports: row.lamports, amount: row.lamports, asset: row.asset, decimals: this.quote(row.asset).decimals, signature };
+    this.log({ event: 'launchlab_creator_paid', network: this.network?.key, mint, row: idx, asset: row.asset, amount: row.lamports, signature });
+    return { mint, row: idx, wallet: row.wallet, lamports: row.lamports, amount: row.lamports, asset: row.asset, decimals: this.quote(row.asset).decimals, signature };
   }
 
   /**
@@ -429,13 +509,14 @@ export class LaunchLabKeeper {
 
   tick() { return this.serial(() => this.#tick()); }
   async #tick() {
+    await this.loadSplits();
     try { await this.claim(); await this.airdrop(); this.lastError = null; }
     catch (error) { this.lastError = String(error.code ?? error.name ?? 'KEEPER_ERROR').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 64); this.log({ event: 'launchlab_keeper_error', network: this.network?.key, code: this.lastError }); }
   }
 }
 
 /** The keeper from the environment, or null when it is not configured. */
-export function configuredLaunchLabKeeper({ env, web3, connection, solanaNet, index, path, log, priceUsd }) {
+export function configuredLaunchLabKeeper({ env, web3, connection, solanaNet, index, path, log, priceUsd, metadataDocument = null }) {
   if (!env.ELPIDA_LAUNCHLAB_KEEPER_KEY || !solanaNet?.launchlab) return null;
   // Spaces, quotes or a line ending around the value (easy to add in a .env file) are not part of the address.
   // The treasury defaults to the platform record's launch-fee treasury (the Squads vault on mainnet).
@@ -444,6 +525,6 @@ export function configuredLaunchLabKeeper({ env, web3, connection, solanaNet, in
   if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(treasury)) throw new Error('ELPIDA_LAUNCHLAB_TREASURY is not a Solana address (check the .env line for extra characters).');
   let payer;
   try { payer = web3.Keypair.fromSecretKey(Uint8Array.from(JSON.parse(env.ELPIDA_LAUNCHLAB_KEEPER_KEY))); } catch { throw new Error('ELPIDA_LAUNCHLAB_KEEPER_KEY must be a keypair JSON byte array'); }
-  return new LaunchLabKeeper({ web3, connection, launchlab: solanaNet.launchlab, network: solanaNet, payer, treasury, index, path, log, priceUsd });
+  return new LaunchLabKeeper({ web3, connection, launchlab: solanaNet.launchlab, network: solanaNet, payer, treasury, index, path, log, priceUsd, metadataDocument });
 }
 export { SOL };

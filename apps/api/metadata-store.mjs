@@ -1,3 +1,4 @@
+import { checkedSplit } from '../../packages/core/creator-split-doc.mjs';
 import {createHash} from 'node:crypto';
 import {mkdirSync,existsSync,readFileSync,writeFileSync,readdirSync,statSync,renameSync} from 'node:fs';
 import {join,resolve} from 'node:path';
@@ -103,6 +104,8 @@ export class MetadataStore {
       return {uri:fields[kind],type};
     }));
     const document={schema:'elpida-token-v1',name,symbol,...fields};
+    // A LaunchLab creator split (16 Dec 2026): stored in the document, so the on-chain URI (its hash) fixes it at launch.
+    if (body.creatorSplit != null) document.creatorSplit = checkedSplit(body.creatorSplit);
     if (artwork.size) {
       document.brandingVersion = 'v1';
       if (artwork.get('image').type !== 'image/png') document.animatedImage = true;
@@ -122,8 +125,26 @@ export class MetadataStore {
     }
     return {uri,public:publicMode,metadata:await this.resolve(uri)};
   }
+  /** The token metadata document at `uri`, exactly as stored (its bytes checked against the content identifier). */
+  async document(uri){
+    if(typeof uri!=='string'||!uri.startsWith('ipfs://')||!validCid(uri.slice(7)))throw new Error('Only an IPFS metadata content identifier is supported.');
+    const { document } = await this.load(uri);
+    return document;
+  }
   async resolve(uri){
     if(typeof uri!=='string'||!uri.startsWith('ipfs://')||!validCid(uri.slice(7)))throw new Error('Only an IPFS metadata content identifier is supported.');
+    const { document } = await this.load(uri);
+    const asset = ref => {
+      if (typeof ref !== 'string' || !ref.startsWith('ipfs://')) return typeof ref === 'string' && ref.startsWith('/') ? '' : ref;
+      const id = ref.slice(7);
+      if (!validCid(id)) throw new Error('Invalid image content identifier.');
+      return this.getPublic(id) ? '/api/content/'+id : this.gateway+id;
+    };
+    const { brandingCrop, ...fields } = document;
+    const details=normalizeMetadata({...fields,image:asset(fields.image),banner:asset(fields.banner)});
+    return {...details,name:String(document.name??'').slice(0,40),symbol:String(document.symbol??'').slice(0,10)};
+  }
+  async load(uri){
     const cid=uri.slice(7);let record=this.get(cid);
     if(!record){
       let response;
@@ -142,14 +163,6 @@ export class MetadataStore {
     if(record.type!=='application/json')throw new Error('The content is not token metadata.');
     const document=JSON.parse(Buffer.from(record.data,'base64').toString());
     if(document.schema!=='elpida-token-v1')throw new Error('Unsupported token metadata format.');
-    const asset = ref => {
-      if (typeof ref !== 'string' || !ref.startsWith('ipfs://')) return typeof ref === 'string' && ref.startsWith('/') ? '' : ref;
-      const id = ref.slice(7);
-      if (!validCid(id)) throw new Error('Invalid image content identifier.');
-      return this.getPublic(id) ? '/api/content/'+id : this.gateway+id;
-    };
-    const { brandingCrop, ...fields } = document;
-    const details=normalizeMetadata({...fields,image:asset(fields.image),banner:asset(fields.banner)});
-    return {...details,name:String(document.name??'').slice(0,40),symbol:String(document.symbol??'').slice(0,10)};
+    return { document };
   }
 }

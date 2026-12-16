@@ -51,7 +51,7 @@ test('the creator claims this token\'s fees from the Allocations row and sees wh
   button.listeners.click();
   await settle(); await settle();
   const post = calls.find(([path]) => path === 'launchlab/creator-claim');
-  assert.deepEqual(Object.keys(post[1]).sort(), ['mint', 'network', 'signature', 'signedAt', 'wallet']);
+  assert.deepEqual(Object.keys(post[1]).sort(), ['mint', 'network', 'row', 'signature', 'signedAt', 'wallet']);
   assert.equal(post[1].mint, MINT);
   assert.match(card.textContent, /Sent\s+0\.079968 SOL/);
   assert.match(card.textContent, /Claimed/);
@@ -131,4 +131,27 @@ test('the Rewards page shows what a LaunchLab creator can claim now, from the ke
   const down = launchlabRewardFigure({ api: async () => { throw new Error('x'); } }, token);
   await settle();
   assert.match(down.textContent, /Unavailable/);
+});
+
+// 16 Dec 2026, creator splits on Solana: one row per recipient; the connected allocated wallet claims its own row, and
+// an X, website or GitHub row offers verification instead.
+test('a split shows every recipient; a wallet claims its own row; an unverified X row offers verification', async () => {
+  const FRIEND = 'FeUWFps7CYtrXNXosirwJCfFQM5Na6PamEV6hpFcKaH8';
+  const rows = [
+    { index: 0, kind: 'wallet', target: CREATOR, wallet: CREATOR, bps: 6_000, earned: '6000000', pending: '0', paid: '0', claimable: '6000000' },
+    { index: 1, kind: 'wallet', target: FRIEND, wallet: FRIEND, bps: 3_000, earned: '3000000', pending: '0', paid: '0', claimable: '3000000' },
+    { index: 2, kind: 'x', target: 'elpidadotfun', wallet: null, bps: 1_000, earned: '1000000', pending: '0', paid: '0', claimable: '1000000' }];
+  const { card, calls } = setup({ wallet: FRIEND, view: { rows, claimable: '10000000', split: 'metadata' } });
+  await settle();
+  assert.match(card.textContent, /split between these recipients, fixed for good at launch/);
+  assert.match(card.textContent, /60%/); assert.match(card.textContent, /30%/); assert.match(card.textContent, /@elpidadotfun/); assert.match(card.textContent, /not verified/);
+  const buttons = [];
+  card.find(n => { if (n.tag === 'button') buttons.push(n); return false; });
+  assert.deepEqual(buttons.map(b => [b.textContent.trim(), b.disabled]), [['Claim share', true], ['Claim share', false], ['Verify ownership', false]]);
+  buttons[1].listeners.click();
+  await settle(); await settle();
+  const post = calls.find(([path]) => path === 'launchlab/creator-claim');
+  assert.equal(post[1].row, 1); assert.equal(post[1].wallet, FRIEND);
+  assert.match(calls.find(([p]) => p === 'sign')[1], /claim allocation 2 of the creator fees/);
+  assert.doesNotMatch(card.textContent, /null/);
 });
