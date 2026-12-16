@@ -1,4 +1,8 @@
 export const UHD=3840;
+// 5K and 8K exports (Malik, 16 Dec 2026). The live preview stays at 4K at most; links stay at 4K (URL limit).
+export const UHD5=5120,UHD8=7680;
+export const EXPORT_EDGES=[1600,2400,UHD,UHD5,UHD8];
+export const edgeLabel=edge=>edge===UHD8?'8K · ':edge===UHD5?'5K · ':edge===UHD?'4K · ':'';
 export function dimensions(ratio,edge=UHD){
   const [x,y]=ratio.split(':').map(Number);
   const scale=edge/Math.max(x,y);

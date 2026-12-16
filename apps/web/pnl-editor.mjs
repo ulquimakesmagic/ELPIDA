@@ -4,7 +4,7 @@ import {aspect,fontFamilies,preset,styles,ratios,saveTemplate,templateNames,load
 import {history,hit,bounds,clamp,reorder,imageSettings} from './pnl-layers.mjs';
 import {compose,decodeImage} from './pnl-images.mjs';
 import {render,art} from './pnl-render.mjs';
-import {UHD,dimensions,encode,filename,pixels} from './pnl-output.mjs';
+import {UHD,EXPORT_EDGES,edgeLabel,dimensions,encode,filename,pixels} from './pnl-output.mjs';
 import {snapshot,download,copyImage,shareUrl} from './pnl-export.mjs';
 
 const btn=(name,click,cls='')=>h('button'+cls,{type:'button',on:{click}},name);
@@ -38,7 +38,7 @@ export function openStudio(input){
     commit();if(model.background.asset)auto();
   },'Aspect ratio');
   const preview=options({desktop:'Desktop',mobile:'Mobile'},'desktop',v=>{stage.dataset.preview=v;paint();},'Preview size');
-  const quality=options({1600:'',2400:'',[UHD]:''},UHD,()=>{report('');paint();},'Export long edge');
+  const quality=options(Object.fromEntries(EXPORT_EDGES.map(e=>[e,''])),UHD,()=>{report('');paint();},'Export long edge');
   const output=()=>snapshot(scene(),Number(quality.value));
   const nameToggle=h('input',{type:'checkbox',on:{change:()=>visibility(['identity'],nameToggle.checked)}});
   const amountToggle=h('input',{type:'checkbox',on:{change:()=>visibility(privateAmounts,amountToggle.checked)}});
@@ -67,7 +67,7 @@ export function openStudio(input){
       report('Copied '+pixels(image)+' PNG.');
     })),
     btn('Copy card link',attempt(async()=>{
-      const edge=Number(quality.value),size=pixels(dimensions(model.ratio,edge));
+      const edge=Math.min(Number(quality.value),UHD),size=pixels(dimensions(model.ratio,edge));
       report('Encoding '+size+' card…');
       const url=shareUrl(scene(),edge);
       // Pass a promise to the clipboard during the original user gesture on Safari.
@@ -105,7 +105,7 @@ export function openStudio(input){
     frame=requestAnimationFrame(()=>{
       frame=0;
       // Drag with a smaller buffer, then repaint at the exact output size on release.
-      const a=aspect(model.ratio),edge=drag?1600:Number(quality.value);
+      const a=aspect(model.ratio),edge=drag?1600:Math.min(Number(quality.value),UHD);
       const {width:w,height}=dimensions(model.ratio,edge);
       if(canvas.width!==w||canvas.height!==height){canvas.width=w;canvas.height=height;}
       canvas.style.setProperty('--ratio',a);
@@ -115,7 +115,7 @@ export function openStudio(input){
   function sync(){
     for(const opt of quality.options){
       const edge=Number(opt.value);
-      opt.textContent=(edge===UHD?'4K · ':'')+pixels(dimensions(model.ratio,edge));
+      opt.textContent=edgeLabel(edge)+pixels(dimensions(model.ratio,edge));
     }
     undo.disabled=!stack.canUndo;redo.disabled=!stack.canRedo;ratio.value=model.ratio;
     const amounts=model.layers.filter(l=>privateAmounts.includes(l.id));
