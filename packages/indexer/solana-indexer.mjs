@@ -15,6 +15,7 @@ import { SOLANA_GENESIS } from '../solana/rpc-config.mjs';
 import { createElpidaSolana, decodeEvents, poolStats, quoteBuy, formatAmount, TOKEN_DECIMALS, TOKEN_SUPPLY, POOL_SIZE, STATUS_GRADUATED, STATUS_MIGRATED, STATUS_LOCKED, WSOL_MINT, TOKEN_PROGRAM, GRADUATION_GRACE_SECS, VENUE_RAYDIUM, RAYDIUM } from '../solana/client.mjs';
 import { supplyPercent } from '../core/curve-model.mjs';
 import { launchlabTables, syncLaunchlabPools, syncLaunchlabTrades } from './launchlab-sync.mjs';
+import { getTransactionAnyVersion } from '../solana/transactions.mjs';
 
 const MAX_U64 = (1n << 64n) - 1n;
 const json = value => JSON.stringify(value, (_, v) => typeof v === 'bigint' ? v.toString() : v);
@@ -301,7 +302,7 @@ export class SolanaIndexer {
       for (const sig of fresh.reverse().slice(0, this.pumpPerTick)) {
         let trade = null, tx;
         if (!sig.err) {
-          tx = await this.connection.getTransaction(sig.signature, { commitment: 'confirmed', maxSupportedTransactionVersion: 0 });
+          tx = await getTransactionAnyVersion(this.connection, sig.signature);
           if (!tx?.meta) { const error = new Error('Transaction details not available yet.'); error.code = 'TRANSACTION_PENDING'; throw error; }
           if (!tx.meta.err) trade = (raydium ? raydiumSwapTrade : pumpSwapTrade)(tx, { pool: a.pool.toBase58(), poolBase: a.poolBase.toBase58(), poolQuote: a.poolQuote.toBase58() });
         }
@@ -356,7 +357,7 @@ export class SolanaIndexer {
       let transactionAdded = 0;
       let events = [], tx;
       if (!sig.err) {
-        tx = await this.connection.getTransaction(sig.signature, { commitment: 'confirmed', maxSupportedTransactionVersion: 0 });
+        tx = await getTransactionAnyVersion(this.connection, sig.signature);
         // A listed signature may precede transaction availability on this RPC.
         // Preserve the checkpoint so a later tick retries rather than losing history.
         if (!tx?.meta) {

@@ -7,6 +7,8 @@ import { readFileSync } from 'node:fs';
 import * as web3 from '@solana/web3.js';
 import { SolanaIndexer } from '../packages/indexer/solana-indexer.mjs';
 import { launchlabActivity, launchListed } from '../packages/indexer/launchlab-sync.mjs';
+import { getTransactionAnyVersion, MAX_TRANSACTION_VERSION } from '../packages/solana/transactions.mjs';
+import bs58 from 'bs58';
 import { createLaunchLab, decodePool, IX, LAUNCHLAB_PROGRAM, WSOL_MINT } from '../packages/solana/launchlab.mjs';
 
 const vectors = JSON.parse(readFileSync(new URL('./fixtures/launchlab-sdk-vectors.json', import.meta.url)));
@@ -113,3 +115,43 @@ for (const [label, gain, listed] of [['paid', 172_000_000n, true], ['unpaid', 0n
     assert.deepEqual(index.unlistedLaunches(), listed ? [] : [pool.mintA.toBase58()]);
   });
 }
+
+/** tradeTx as the RPC returns it in JSON, as a version 1 transaction (16 Dec 2026: most mainnet bot trades are v1). */
+function asRpcJson(tx, version = 1) {
+  const m = tx.transaction.message;
+  return { ...tx, version, transaction: { signatures: ['SIG'], message: { accountKeys: m.accountKeys.map(k => k.toBase58()), header: { numRequiredSignatures: 1, numReadonlySignedAccounts: 0, numReadonlyUnsignedAccounts: 5 },
+    recentBlockhash: '11111111111111111111111111111111', instructions: m.instructions.map(ix => ({ ...ix, data: bs58.encode(Uint8Array.from(ix.data)), stackHeight: 1 })),
+    ...(version === 1 ? { transactionConfig: { computeUnitLimit: 200000, heapSize: null, loadedAccountsDataSizeLimit: null, priorityFee: 0 } } : {}) } },
+    meta: { ...tx.meta, loadedAddresses: { writable: [], readonly: [] }, status: { Ok: null } } };
+}
+
+test('version 1 transactions (mainnet bots, 16 Dec 2026) are read and indexed; asking for version 0 is what stalled mainnet', async () => {
+  assert.equal(MAX_TRANSACTION_VERSION, 1);
+  const owned = data => ({ data, owner: PROGRAM, lamports: 1, executable: false });
+  const launch = asRpcJson(tradeTx({ launch: true, vaultA: [null, 999_000_000_000_000n], vaultB: [0n, 990_000_000n], fees: [10_000_000n, 0n] }), 'legacy');
+  const bot = asRpcJson(tradeTx({ vaultA: [999_000_000_000_000n, 998_000_000_000_000n], vaultB: [990_000_000n, 1_980_000_000n], fees: [10_000_000n, 0n] }), 1);
+  bot.blockTime += 30;
+  const txs = { LAUNCH: launch, BOT: bot }, asked = [];
+  const connection = {
+    getGenesisHash: async () => '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
+    getMultipleAccountsInfo: async keys => keys.map(k => k.equals(pool.platformId) ? owned(bytes('platformConfig')) : k.equals(configId) ? owned(bytes('globalConfig')) : null),
+    getProgramAccounts: async program => (program.equals(PROGRAM) ? [{ pubkey: poolId, account: owned(poolBytes) }] : []),
+    getSignaturesForAddress: async (address, { until }) => (address.equals(pool.platformId) && !until ? [{ signature: 'BOT', slot: 11, blockTime: bot.blockTime }, { signature: 'LAUNCH', slot: 10, blockTime: launch.blockTime }] : []),
+    // A real RPC: a v1 transaction is refused unless the client accepts version 1.
+    _rpcRequest: async (method, [signature, options]) => {
+      asked.push(options.maxSupportedTransactionVersion);
+      const tx = txs[signature];
+      if (tx.version === 1 && !(options.maxSupportedTransactionVersion >= 1)) return { error: { code: -32015, message: 'Transaction version (1) is not supported by the requesting client.' } };
+      return { result: tx };
+    },
+  };
+  const old = { ...connection, getTransaction: async (s, o) => { const r = await connection._rpcRequest('getTransaction', [s, { ...o, maxSupportedTransactionVersion: 0 }]); if (r.error) throw Object.assign(new Error(r.error.message), { code: r.error.code }); return r.result; } };
+  await assert.rejects(old.getTransaction('BOT', {}), e => e.code === -32015, 'the RPC refuses a version 0 client');
+  assert.equal((await getTransactionAnyVersion(connection, 'BOT')).version, 1);
+  asked.length = 0;
+  const index = new SolanaIndexer({ web3, connection, deployment: null, launchlab, network: { ...network, key: 'solana-mainnet', cluster: 'mainnet', mainnet: true }, spacingMs: 0 });
+  await index.sync();
+  assert.equal(index.lastError, null);
+  assert.deepEqual(index.trades(pool.mintA.toBase58()).map(t => [t.side, t.launch]), [['buy', false], ['buy', true]], 'the v1 bot trade is indexed after the launch');
+  assert.ok(asked.every(v => v === 1), 'every read accepts version 1');
+});
