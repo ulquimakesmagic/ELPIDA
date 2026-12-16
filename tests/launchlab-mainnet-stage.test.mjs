@@ -8,7 +8,9 @@ import { keccak256, toUtf8Bytes } from 'ethers';
 test('metadata staging is offered for a LaunchLab-only Solana mainnet and still needs public pinning there', async t => {
   const saved = { cluster: process.env.ELPIDA_SOLANA_CLUSTER, pinata: process.env.PINATA_JWT };
   process.env.ELPIDA_SOLANA_CLUSTER = 'mainnet'; delete process.env.PINATA_JWT;
-  const { startServer, solanaConfig } = await import(`../apps/api/server.mjs?mainnet-stage=${Date.now()}`);
+  // A plain import (no ?query): a second module URL splits server.mjs in the coverage report, which dropped function
+  // coverage from 82.97% to 80.14% on 16 Dec. The cluster is read when the server starts, so this still runs as mainnet.
+  const { startServer, solanaConfig } = await import('../apps/api/server.mjs');
   const net = solanaConfig();
   assert.equal(net.key, 'solana-mainnet'); assert.equal(net.deployment, null); assert.ok(net.launchlab?.platformId);
   const app = await startServer({ port: 0, seed: false, publicUrl: 'https://elpida-preview.up.railway.app' });
