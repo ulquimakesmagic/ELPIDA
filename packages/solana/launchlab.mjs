@@ -26,6 +26,24 @@ export const MPL_TOKEN_METADATA = 'metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s';
 export const SYSTEM_PROGRAM = '11111111111111111111111111111111';
 export const RENT_SYSVAR = 'SysvarRent111111111111111111111111111111111';
 export const WSOL_MINT = 'So11111111111111111111111111111111111111112';
+/**
+ * USDC on each cluster, as the LaunchLab USDC global configs use it (16 Dec 2026: mainnet config 8gj14w…, devnet 4wHbNk…,
+ * whose mint is Raydium's devnet USDC, not Circle's faucet mint).
+ */
+export const USDC_MINT = Object.freeze({ mainnet: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', devnet: 'USDCoctVLVnvTXBEuP9s8hntucdJokbo17RwHuNXemT' });
+
+/**
+ * The quote assets Elpida's LaunchLab platform launches with on a cluster: SOL always, USDC when the platform record
+ * lists Raydium's USDC global config. `pair` is the site's pair kind ('native' | 'usdc').
+ */
+export function launchlabQuotes(rec, cluster = 'devnet') {
+  const net = cluster === 'mainnet' || cluster === 'mainnet-beta' ? 'mainnet' : 'devnet';
+  const out = [{ symbol: 'SOL', pair: 'native', mint: WSOL_MINT, decimals: 9, configId: rec?.globalConfigs?.SOL ?? null, wsol: true }];
+  if (rec?.globalConfigs?.USDC) out.push({ symbol: 'USDC', pair: 'usdc', mint: rec.quoteMints?.USDC ?? USDC_MINT[net], decimals: 6, configId: rec.globalConfigs.USDC, wsol: false });
+  return out.filter(q => q.configId);
+}
+/** The quote asset of a pool's quote mint, or null when Elpida does not launch with it. */
+export const launchlabQuoteOf = (rec, cluster, mintB) => launchlabQuotes(rec, cluster).find(q => q.mint === String(mintB)) ?? null;
 
 /** LaunchLab requires 6-decimal base tokens; Elpida keeps its 1B supply. */
 export const TOKEN_DECIMALS = 6;
@@ -336,6 +354,9 @@ export function createLaunchLab(web3, { cluster = 'devnet', programId: programId
     wrapSol: (owner, lamports) => [createAtaIdempotent(owner, owner, wsol),
       new TransactionInstruction({ programId: system, keys: [meta(owner, true, true), meta(ata(owner, wsol), true)], data: data(concat(u32le(2), u64(lamports))) }),
       new TransactionInstruction({ programId: tokenProgram, keys: [meta(ata(owner, wsol), true)], data: data(Uint8Array.of(17)) })],
+    /** SPL Token `Transfer` of `amount` atoms from `source` to `destination` token accounts, signed by `owner`. */
+    tokenTransfer: ({ source, destination, owner, amount, program = tokenProgram }) => new TransactionInstruction({ programId: key(program),
+      keys: [meta(source, true), meta(destination, true), meta(owner, false, true)], data: data(concat(Uint8Array.of(3), u64(amount))) }),
     /** Close the owner's wrapped-SOL account so what is left arrives as SOL. */
     unwrapSol: owner => new TransactionInstruction({ programId: tokenProgram, keys: [meta(ata(owner, wsol), true), meta(owner, true), meta(owner, false, true)], data: data(Uint8Array.of(9)) }),
     computeBudget: (units = TRADE_COMPUTE_UNITS) => new TransactionInstruction({ programId: key(COMPUTE_BUDGET_PROGRAM), keys: [], data: data(concat(Uint8Array.of(2), u32le(units))) }),

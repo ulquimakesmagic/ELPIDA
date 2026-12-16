@@ -170,3 +170,29 @@ test('trade rows of version 1 are read again once (16 Dec: each trade records it
   launchlabTables(db);
   assert.equal(db.prepare('SELECT signature FROM ll_cursor').get().signature, 'NEW', 'and only once');
 });
+
+// 16 Dec 2026, USDC pairs: a USDC pool is listed with USDC as its quote (6 decimals), and its trades are in USDC and name
+// their quote mint, so the keeper can keep a USDC ledger.
+test('USDC pools: listed as USDC pairs, their trades read in USDC and tagged with the quote mint', async () => {
+  const { USDC_MINT } = await import('../packages/solana/launchlab.mjs');
+  const USDC = new web3.PublicKey(USDC_MINT.devnet), usdcConfig = web3.Keypair.generate().publicKey;
+  const rec = { ...launchlab, globalConfigs: { ...launchlab.globalConfigs, USDC: usdcConfig.toBase58() } };
+  const usdcPool = Buffer.from(poolBytes); USDC.toBuffer().copy(usdcPool, 237);
+  const owned = data => ({ data, owner: PROGRAM, lamports: 1, executable: false });
+  const tx = tradeTx({ vaultA: [999_000_000_000_000n, 998_000_000_000_000n], vaultB: [10_000_000n, 35_000_000n], fees: [250_000n, 0n] });
+  tx.transaction.message.accountKeys[10] = USDC; // the quote mint in the buy's accounts
+  const connection = {
+    getGenesisHash: async () => 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG',
+    getMultipleAccountsInfo: async keys => keys.map(k => k.equals(pool.platformId) ? owned(bytes('platformConfig')) : k.equals(configId) ? owned(bytes('globalConfig')) : null),
+    getProgramAccounts: async program => (program.equals(PROGRAM) ? [{ pubkey: poolId, account: owned(usdcPool) }] : []),
+    getSignaturesForAddress: async (address, { until }) => (address.equals(pool.platformId) && !until ? [{ signature: 'BUY', slot: 11, blockTime: tx.blockTime }] : []),
+    getTransaction: async () => tx,
+  };
+  const index = new SolanaIndexer({ web3, connection, deployment: null, launchlab: rec, network, spacingMs: 0 });
+  await index.sync();
+  assert.equal(index.lastError, null);
+  const token = index.token(pool.mintA.toBase58());
+  assert.deepEqual([token.pair, token.quoteSymbol, token.quoteDecimals, token.quoteAddress], ['usdc', 'USDC', 6, USDC.toBase58()]);
+  const [trade] = index.trades(token.address);
+  assert.deepEqual([trade.side, trade.quoteAmount, trade.quoteMint, trade.quoteSymbol], ['buy', '25.25', USDC.toBase58(), 'USDC'], '25 USDC plus the 0.25 USDC fee');
+});

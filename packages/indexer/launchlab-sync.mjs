@@ -10,7 +10,9 @@
 // - Fee vaults: LaunchLab accepts any WSOL account owned by its fee-vault authority as a trade's platform fee vault,
 //   and some bots pass one they made themselves (PEPE, 15 Dec 2026: 11 trades, 0.0457 SOL). Each trade records the
 //   vault its fee went to (`feeVault`), so the keeper can sweep those too (apps/api/launchlab-keeper.mjs).
-import { createLaunchLab, decodeTokenMetadata, quoteBuy, STATUS, TOKEN_DECIMALS, TOKEN_SUPPLY, WSOL_MINT } from '../solana/launchlab.mjs';
+// - Quote assets (16 Dec 2026): pools pair with SOL or USDC (launchlabQuotes). Tokens and trades carry their pool's
+//   quote symbol and decimals; trade rows also name the quote mint (`quoteMint`) for the keeper's per-asset ledger.
+import { createLaunchLab, decodeTokenMetadata, quoteBuy, launchlabQuoteOf, STATUS, TOKEN_DECIMALS, TOKEN_SUPPLY } from '../solana/launchlab.mjs';
 import { getTransactionAnyVersion } from '../solana/transactions.mjs';
 
 const json = value => JSON.stringify(value, (_, v) => typeof v === 'bigint' ? v.toString() : v);
@@ -60,7 +62,7 @@ export function launchlabActivity(tx, { programId, platformId, supply = TOKEN_SU
     if (!ix.kind.startsWith('buy') && !ix.kind.startsWith('sell')) continue;
     if (ix.accounts[3] !== platformId) continue;
     const pool = ix.accounts[4];
-    if (!byPool.has(pool)) byPool.set(pool, { pool, account: ix.accounts[0], vaultA: ix.accounts[7], vaultB: ix.accounts[8], feeVaults: ix.accounts.slice(-2) });
+    if (!byPool.has(pool)) byPool.set(pool, { pool, account: ix.accounts[0], vaultA: ix.accounts[7], vaultB: ix.accounts[8], quoteMint: ix.accounts[10], feeVaults: ix.accounts.slice(-2) });
   }
   const trades = [];
   for (const t of byPool.values()) {
@@ -70,24 +72,23 @@ export function launchlabActivity(tx, { programId, platformId, supply = TOKEN_SU
     const dA = postA - preA, dB = delta(t.vaultB), fees = t.feeVaults.reduce((sum, v) => sum + delta(v), 0n);
     const buy = dA < 0n && dB > 0n, sell = dA > 0n && dB < 0n;
     if (!buy && !sell) continue;
-    trades.push({ pool: t.pool, side: buy ? 'buy' : 'sell', account: t.account, tokenRaw: buy ? -dA : dA, quoteRaw: buy ? dB + fees : -dB - fees, feeRaw: fees, feeVault: t.feeVaults[0] ?? null, launch: launched.has(t.pool) });
+    trades.push({ pool: t.pool, side: buy ? 'buy' : 'sell', account: t.account, tokenRaw: buy ? -dA : dA, quoteRaw: buy ? dB + fees : -dB - fees, feeRaw: fees, feeVault: t.feeVaults[0] ?? null, quoteMint: t.quoteMint ?? null, launch: launched.has(t.pool) });
   }
   return { launches, trades };
 }
 
-const SOL_DECIMALS = 9;
 const fmt = (units, decimals) => { const v = BigInt(units), neg = v < 0n, a = neg ? -v : v, s = a.toString().padStart(decimals + 1, '0'); const out = `${s.slice(0, -decimals)}.${s.slice(-decimals)}`.replace(/\.?0+$/, ''); return neg ? `-${out}` : out; };
 
 /** The shape of LaunchLab trade rows; a higher version re-reads the platform's history once. */
-export const LAUNCHLAB_TRADES_VERSION = 2;
+export const LAUNCHLAB_TRADES_VERSION = 3;
 
 /** Creates the LaunchLab tables on an indexer's database. */
 export function launchlabTables(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS ll_cursor (id INTEGER PRIMARY KEY CHECK(id=1), signature TEXT NOT NULL, slot INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS ll_launches (mint TEXT PRIMARY KEY, pool TEXT NOT NULL, creator TEXT NOT NULL, signature TEXT NOT NULL, timestamp INTEGER NOT NULL, fee_lamports TEXT NOT NULL DEFAULT '0');`);
   if (!db.prepare('PRAGMA table_info(ll_launches)').all().some(c => c.name === 'fee_lamports')) db.exec("ALTER TABLE ll_launches ADD COLUMN fee_lamports TEXT NOT NULL DEFAULT '0'");
-  // Version 2 (16 Dec 2026): trades record their fee vault. Older rows are read again once (the cursor restarts and
-  // each trade's row is replaced), so fees already sent to a bot's vault are known.
+  // Version 2 (16 Dec 2026): trades record their fee vault; version 3 their quote mint (USDC pairs). Older rows are read
+  // again once (the cursor restarts and each trade's row is replaced), so fees already sent to a bot's vault are known.
   db.exec('CREATE TABLE IF NOT EXISTS ll_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
   const version = Number(db.prepare("SELECT value FROM ll_meta WHERE key='trades'").get()?.value ?? 1);
   if (version < LAUNCHLAB_TRADES_VERSION) {
@@ -118,7 +119,8 @@ export async function syncLaunchlabPools(ix) {
     ix.llRates = { protocolFeeRate: c.tradeFeeRate, platformFeeRate: p.feeRate, creatorFeeRate: p.creatorFeeRate, shareFeeRate: 0n };
   }
   const accounts = await ix.connection.getProgramAccounts(ll.programId, { commitment: 'confirmed', filters: ll.poolFilters(platformId) });
-  const pools = accounts.map(({ pubkey, account }) => ({ pubkey, pool: ll.decodePool(account.data) })).filter(({ pool }) => pool.platformId.equals(platformId) && pool.mintB.toBase58() === WSOL_MINT);
+  const quoteOf = pool => launchlabQuoteOf(rec, ix.network?.mainnet ? 'mainnet' : 'devnet', pool.mintB.toBase58());
+  const pools = accounts.map(({ pubkey, account }) => ({ pubkey, pool: ll.decodePool(account.data) })).filter(({ pool }) => pool.platformId.equals(platformId) && quoteOf(pool));
   // Names and symbols from Metaplex, once per token (immutable); the URI joins token_meta for logos and retention.
   const known = new Map(ix.db.prepare('SELECT mint, uri FROM token_meta').all().map(r => [r.mint, r.uri]));
   ix.llNames ??= new Map();
@@ -136,19 +138,20 @@ export async function syncLaunchlabPools(ix) {
     for (const { pubkey, pool } of pools) {
       const mint = pool.mintA.toBase58(), meta = ix.llNames.get(mint), launch = launchOf.get(mint), first = devBuy.get(mint);
       if (meta?.uri && !known.has(mint)) { saveMeta.run(mint, meta.uri); known.set(mint, meta.uri); }
-      const a = Number(pool.virtualA - pool.realA), b = Number(pool.virtualB + pool.realB), price = b / a * 10 ** (TOKEN_DECIMALS - SOL_DECIMALS);
+      const q = quoteOf(pool), D = q.decimals;
+      const a = Number(pool.virtualA - pool.realA), b = Number(pool.virtualB + pool.realB), price = b / a * 10 ** (TOKEN_DECIMALS - D);
       const complete = pool.status !== STATUS.fund, graduated = pool.status === STATUS.trade;
       const created = launch?.timestamp ?? 0;
       upsert.run(mint, created, json({
         address: mint, pool: pubkey.toBase58(), config: pool.configId.toBase58(), name: meta?.name || mint.slice(0, 6), symbol: meta?.symbol || '???',
-        creator: pool.creator.toBase58(), reward: pool.creator.toBase58(), created: created * 1000, pair: 'native', quoteSymbol: 'SOL', quoteDecimals: SOL_DECIMALS, decimals: TOKEN_DECIMALS,
+        creator: pool.creator.toBase58(), reward: pool.creator.toBase58(), created: created * 1000, pair: q.pair, quoteSymbol: q.symbol, quoteDecimals: D, quoteAddress: q.mint, decimals: TOKEN_DECIMALS,
         launchlab: true, dex: 'Raydium', venue: graduated ? 'Raydium' : 'Raydium LaunchLab', model: 'launchlab', ...(launchListed(launch, rec.launchFee) ? {} : { unlisted: true }),
-        reserve: fmt(pool.realB, SOL_DECIMALS), sold: fmt(pool.realA, TOKEN_DECIMALS), circulatingSupply: fmt(pool.supply, TOKEN_DECIMALS), saleCap: fmt(pool.totalSellA, TOKEN_DECIMALS), supply: fmt(pool.supply, TOKEN_DECIMALS),
+        reserve: fmt(pool.realB, D), sold: fmt(pool.realA, TOKEN_DECIMALS), circulatingSupply: fmt(pool.supply, TOKEN_DECIMALS), saleCap: fmt(pool.totalSellA, TOKEN_DECIMALS), supply: fmt(pool.supply, TOKEN_DECIMALS),
         spotPrice: price, marketCap: price * Number(pool.supply) / 10 ** TOKEN_DECIMALS, progress: graduated ? 1 : Math.min(1, Number(pool.realB) / Number(pool.totalFundRaisingB)),
-        remainingBuy: complete ? '0' : fmt(quoteBuy(pool, 2n ** 63n, ix.llRates).amountB, SOL_DECIMALS), raised: fmt(pool.realB, SOL_DECIMALS), raiseTarget: fmt(pool.totalFundRaisingB, SOL_DECIMALS),
+        remainingBuy: complete ? '0' : fmt(quoteBuy(pool, 2n ** 63n, ix.llRates).amountB, D), raised: fmt(pool.realB, D), raiseTarget: fmt(pool.totalFundRaisingB, D),
         feeBps: Number((ix.llRates.protocolFeeRate + ix.llRates.platformFeeRate + ix.llRates.creatorFeeRate) / 100n), complete, graduated, migrationPending: pool.status === STATUS.migrate, liquidityLocked: true,
-        protocolFees: fmt(pool.platformFee, SOL_DECIMALS), creatorFees: '0', metadataURI: meta?.uri ?? known.get(mint) ?? '',
-        ...(graduated ? { dexUrl: `https://raydium.io/swap/?inputMint=sol&outputMint=${mint}` } : {}),
+        protocolFees: fmt(pool.platformFee, D), creatorFees: '0', metadataURI: meta?.uri ?? known.get(mint) ?? '',
+        ...(graduated ? { dexUrl: `https://raydium.io/swap/?inputMint=${q.wsol ? 'sol' : q.mint}&outputMint=${mint}` } : {}),
         ...(launch ? { launchHash: launch.signature } : {}),
         ...(first ? (() => { const raw = JSON.parse(first.data).tokenRaw; return { devBoughtRaw: raw, devBoughtPct: Number(BigInt(raw) * 10_000n / pool.supply) / 100 }; })() : {}),
       }));
@@ -156,6 +159,7 @@ export async function syncLaunchlabPools(ix) {
     ix.db.exec('COMMIT');
   } catch (error) { ix.db.exec('ROLLBACK'); throw error; }
   ix.llPools = new Map(pools.map(({ pubkey, pool }) => [pubkey.toBase58(), pool.mintA.toBase58()]));
+  ix.llQuotes = new Map(pools.map(({ pubkey, pool }) => [pubkey.toBase58(), quoteOf(pool)]));
   return pools.length;
 }
 
@@ -192,10 +196,11 @@ export async function syncLaunchlabTrades(ix) {
       activity.trades.forEach((t, idx) => {
         const mint = ix.llPools?.get(t.pool);
         if (!mint) return;
+        const q = ix.llQuotes?.get(t.pool) ?? launchlabQuoteOf(rec, ix.network?.mainnet ? 'mainnet' : 'devnet', t.quoteMint), D = q?.decimals ?? 9;
         added += Number(insert.run(sig.signature, idx, mint, sig.slot, time, json({
           hash: sig.signature, token: mint, side: t.side, account: t.account, quoteRaw: t.quoteRaw, tokenRaw: t.tokenRaw,
-          quoteAmount: fmt(t.quoteRaw, SOL_DECIMALS), tokenAmount: fmt(t.tokenRaw, TOKEN_DECIMALS), feeRaw: t.feeRaw, feeVault: t.feeVault,
-          priceQuote: t.tokenRaw > 0n ? Number(t.quoteRaw) / 1e9 / (Number(t.tokenRaw) / 10 ** TOKEN_DECIMALS) : null, launch: t.launch, timestamp: time, slot: sig.slot, launchlab: true,
+          quoteAmount: fmt(t.quoteRaw, D), tokenAmount: fmt(t.tokenRaw, TOKEN_DECIMALS), feeRaw: t.feeRaw, feeVault: t.feeVault, quoteMint: q?.mint ?? t.quoteMint, quoteSymbol: q?.symbol ?? 'SOL', quoteDecimals: D,
+          priceQuote: t.tokenRaw > 0n ? Number(t.quoteRaw) / 10 ** D / (Number(t.tokenRaw) / 10 ** TOKEN_DECIMALS) : null, launch: t.launch, timestamp: time, slot: sig.slot, launchlab: true,
         })).changes);
       });
       move.run(sig.signature, sig.slot);

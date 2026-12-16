@@ -11,12 +11,14 @@ import { keepFresh } from './creator-split.mjs';
 export const creatorClaimMessage = ({ network, mint, signedAt }) =>
   `Elpida: claim my creator fees for token ${mint} on ${network}.\nSigned at ${new Date(signedAt).toISOString()}.\nThe fees are paid to the token's creator wallet.`;
 
-const sol = lamports => Number(BigInt(lamports ?? 0)) / 1e9;
+// Amounts are in the token's quote asset (SOL, or USDC for USDC pairs; the API says which and its decimals).
+const assetOf = (token, s) => ({ symbol: s?.asset ?? token?.quoteSymbol ?? 'SOL', decimals: Number(s?.decimals ?? token?.quoteDecimals ?? 9) });
+const units = (amount, decimals = 9) => Number(BigInt(amount ?? 0)) / 10 ** decimals;
 const big = v => BigInt(v ?? 0);
-const usdOf = token => Number(token?.usdReference?.usd ?? 0);
-/** A SOL amount as dollars (the SOL amount in the title), like the EVM allocation rows. */
-export function solValue(token, lamports, tag = 'span.split-amount') {
-  const amount = sol(lamports), usd = usdOf(token), detail = `${number(amount, 6)} SOL`;
+const usdOf = (token, symbol) => (symbol === 'USDC' ? 1 : Number(token?.usdReference?.usd ?? 0));
+/** An amount of the quote asset as dollars (the amount itself in the title), like the EVM allocation rows. */
+export function solValue(token, lamports, tag = 'span.split-amount', asset = { symbol: 'SOL', decimals: 9 }) {
+  const amount = units(lamports, asset.decimals), usd = usdOf(token, asset.symbol), detail = `${number(amount, 6)} ${asset.symbol}`;
   if (!(usd > 0)) return h(tag, { title: detail }, detail);
   const v = amount * usd;
   return h(tag, { title: detail }, v > 0 && v < 0.01 ? '<$0.01' : `$${number(v, 2)}`);
@@ -49,29 +51,31 @@ export function launchlabCreatorCard(ctx, token) {
   }
 
   function button(s) {
+    const a = assetOf(token, s);
     const enough = big(s.claimable) >= big(s.minimum), own = mine(s);
     const title = !s.enabled ? 'Claims open when Elpida\'s fee keeper runs on this network.'
       : !own ? 'Connect the allocated wallet on this network to claim.'
         : s.unfinished ? 'Your last claim did not finish. Press to complete it.'
           : big(s.claimable) === 0n ? 'Nothing to collect yet.'
-            : !enough ? `Claims start at ${number(sol(s.minimum), 3)} SOL.` : undefined;
+            : !enough ? `Claims start at ${number(units(s.minimum, a.decimals), 3)} ${a.symbol}.` : undefined;
     return h('button.btn.btn-secondary.btn-sm', { type: 'button', disabled: busy || !s.enabled || !own || (!s.unfinished && !enough), title,
       on: { click: () => claim(s) } }, s.unfinished && own ? 'Finish claim' : 'Claim share');
   }
 
   function draw(s, note = null) {
+    const a = assetOf(token, s), v = (amount, tag) => solValue(token, amount, tag, a);
     // replaceChildren turns null into the text "null": only real nodes go in.
     const nodes = [
       h('p.small.muted', "The creator's 30% share of every fee goes to this wallet. Connect this wallet to claim."),
       h('ul.split-list', h('li',
         h('span', { title: s.creator }, h('span.mono', short(s.creator)), h('span.verified-tick', { title: 'The pool\'s creator, fixed at launch', 'aria-label': 'Verified' }, icon('badge-check', 'icon-xs'))),
         h('span.split-share', '100%'),
-        h('span.split-amounts', solValue(token, s.claimable),
-          big(s.paid) > 0n ? h('small.split-claimed', 'Claimed ', solValue(token, s.paid, 'span')) : null,
-          big(s.pending) > 0n ? h('small.split-claimed', { title: 'Fees from the latest trades count once the keeper\'s fee sweep collects them (about hourly).' }, 'Next sweep +', solValue(token, s.pending, 'span')) : null),
+        h('span.split-amounts', v(s.claimable),
+          big(s.paid) > 0n ? h('small.split-claimed', 'Claimed ', v(s.paid, 'span')) : null,
+          big(s.pending) > 0n ? h('small.split-claimed', { title: 'Fees from the latest trades count once the keeper\'s fee sweep collects them (about hourly).' }, 'Next sweep +', v(s.pending, 'span')) : null),
         button(s))),
       note ? h('p.small.muted', note) : null,
-      last && !note ? h('p.small', 'Sent ', h('strong', `${number(sol(last.lamports), 6)} SOL`), ` to ${short(last.wallet)}. `,
+      last && !note ? h('p.small', 'Sent ', h('strong', `${number(units(last.amount ?? last.lamports, Number(last.decimals ?? a.decimals)), 6)} ${last.asset ?? a.symbol}`), ` to ${short(last.wallet)}. `,
         ctx.wallet?.txUrl ? h('a', { href: ctx.wallet.txUrl(last.signature), target: '_blank', rel: 'noopener' }, 'View transaction') : null) : null,
     ];
     body.replaceChildren(...nodes.filter(Boolean));
@@ -103,9 +107,9 @@ export function launchlabFeesTag(ctx, token) {
     try {
       const s = await ctx.api(feesUrl(token));
       if (!s?.enabled) { tag.hidden = true; return; }
-      const lifetime = big(s.earned) + big(s.pending);
-      amount.textContent = solValue(token, lifetime, 'span').textContent;
-      tag.title = `Lifetime creator fees: ${number(sol(lifetime), 6)} SOL. Claimed: ${number(sol(s.paid), 6)} SOL; claimable now: ${number(sol(s.claimable), 6)} SOL; waiting for the next fee sweep: ${number(sol(s.pending), 6)} SOL.`;
+      const lifetime = big(s.earned) + big(s.pending), a = assetOf(token, s), f = x => `${number(units(x, a.decimals), 6)} ${a.symbol}`;
+      amount.textContent = solValue(token, lifetime, 'span', a).textContent;
+      tag.title = `Lifetime creator fees: ${f(lifetime)}. Claimed: ${f(s.paid)}; claimable now: ${f(s.claimable)}; waiting for the next fee sweep: ${f(s.pending)}.`;
       tag.hidden = false;
     } catch { /* keep the last value */ }
   }

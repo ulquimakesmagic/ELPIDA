@@ -24,5 +24,8 @@
     "treasury": "Nf5y966JVW5ErRt5yuqGDsCbCmX53eCv3wkmeUPUY7E",
     "minLamports": "20000000",
     "since": "2026-12-15T21:42:10.192Z"
+  },
+  "quoteMints": {
+    "USDC": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
   }
 }

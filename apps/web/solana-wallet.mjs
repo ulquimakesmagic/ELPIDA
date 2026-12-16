@@ -6,7 +6,7 @@ import {prepareUploadProof} from './upload-proof.mjs';
 import { PAIR_LIMITS, SOLANA_LAUNCH_KINDS, usdReferenceFor } from '/pairs.mjs';
 import { withWalletTimeout, walletErrorText } from './wallet.mjs';
 import { pendingConversion } from './launch-conversion.mjs';
-import { launchlabSetup, launchlabTokens, launchlabPrice, launchlabQuote, launchlabTrade, launchlabLaunch, launchlabHas, launchlabTiers, launchlabPairOptions } from './launchlab-wallet.mjs';
+import { launchlabSetup, launchlabTokens, launchlabPrice, launchlabQuote, launchlabTrade, launchlabLaunch, launchlabHas, launchlabTiers, launchlabPairOptions, launchlabQuoteBalances } from './launchlab-wallet.mjs';
 
 import { injectedSolanaWallets, standardSolanaWallets, standardSolanaProvider } from './wallet-discovery.mjs';
 const SOL_CHOICE = 'elpida:solana-wallet';
@@ -262,8 +262,8 @@ export class SolanaWallet {
   }
   /** Launchable trading assets by kind, the same structure as every other network (packages/core/pairs.mjs). */
   pairOptions(tierId) {
-    // Raydium LaunchLab (15 December 2026): SOL only, on the chosen tier's curve.
-    if (this.launchlab && this.llTiers) return launchlabPairOptions(this.llTiers.find(t => t.id === tierId) ?? this.llTiers[0], this._ll.rates);
+    // Raydium LaunchLab: SOL (15 December 2026) and USDC (16 December), on the chosen tier's curves.
+    if (this.launchlab && this.llTiers) return launchlabPairOptions(this.llTiers.find(t => t.id === tierId) ?? this.llTiers[0], this._ll.rates, this._ll);
     // Where ELPIDA V2 is set up it is the only launch model (9 November 2026), so its pairs are the ones offered.
     const v2 = !!this.deployment?.v2?.config, all = [...(this.configs?.values() ?? [])].filter(cfg => !!cfg.v2 === v2);
     const asset = cfg => {
@@ -439,7 +439,9 @@ export class SolanaWallet {
     } catch {}
     if (readOnly) return { tokens, balance: '0', nativeBalance: '0', disconnected: true, launchlab: true };
     const sol = formatAmount(BigInt(await this.connection.getBalance(this.publicKey)), 9);
-    return { wallet: this.address, balance: sol, balanceSymbol: 'SOL', nativeBalance: sol, nativeSymbol: 'SOL', tokens, activity: [], launchlab: true,
+    // USDC for USDC pairs: keyed by its mint (token page) and by the launch form's asset id.
+    const pairBalances = await launchlabQuoteBalances(this, web3).catch(() => ({}));
+    return { wallet: this.address, balance: sol, balanceSymbol: 'SOL', nativeBalance: sol, nativeSymbol: 'SOL', tokens, activity: [], launchlab: true, pairBalances,
       pricing: { launchFee: String(this.llTiers?.[0]?.launchFeeSol ?? 0), usdPriced: true, startFdv: null, symbol: 'SOL', matches: true, owner: false, price: this.price }, treasuryBalance: '0' };
   }
   /** Stages a launch's details the way every Elpida launch does; returns { uri, storage, metadata }. */

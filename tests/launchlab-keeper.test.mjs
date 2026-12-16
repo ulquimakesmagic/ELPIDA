@@ -7,7 +7,7 @@ import * as web3 from '@solana/web3.js';
 import { DatabaseSync } from 'node:sqlite';
 import { LaunchLabKeeper, splitClaim, creatorShare, previousMonth, configuredLaunchLabKeeper } from '../apps/api/launchlab-keeper.mjs';
 import { launchlabTables } from '../packages/indexer/launchlab-sync.mjs';
-import { createLaunchLab, IX, LAUNCHLAB_PROGRAM, WSOL_MINT } from '../packages/solana/launchlab.mjs';
+import { createLaunchLab, IX, LAUNCHLAB_PROGRAM, WSOL_MINT, USDC_MINT } from '../packages/solana/launchlab.mjs';
 
 const payer = web3.Keypair.generate(), treasury = web3.Keypair.generate().publicKey, platformId = web3.Keypair.generate().publicKey;
 const launchlab = { programId: LAUNCHLAB_PROGRAM.devnet, platformId: platformId.toBase58(), claimFeeWallet: payer.publicKey.toBase58(), globalConfigs: { SOL: web3.Keypair.generate().publicKey.toBase58() }, feeRate: '10000', creatorFeeRate: '0', feesChangedAt: null };
@@ -28,6 +28,7 @@ function chain({ vault = 0n, lamports = 10n * 1_000_000_000n } = {}) {
   const connection = {
     vault, lamports, height: 100, timeoutAfterLanding: 0, pools: new Map(), balances: new Map(),
     getAccountInfo: async address => (connection.pools.has(address.toBase58()) ? { data: connection.pools.get(address.toBase58()) } : null),
+    getMultipleAccountsInfo: async addresses => Promise.all(addresses.map(a => connection.getAccountInfo(a))),
     getTokenAccountBalance: async address => ({ value: { amount: String(connection.balances.get(address.toBase58()) ?? connection.vault) } }), getBalance: async () => Number(connection.lamports),
     getLatestBlockhash: async () => ({ blockhash: web3.Keypair.generate().publicKey.toBase58(), lastValidBlockHeight: connection.height + 150 }),
     getBlockHeight: async () => connection.height,
@@ -51,12 +52,12 @@ function keeper({ now, idx = index(), c = chain(), ...rest } = {}) {
   return { k, c, idx };
 }
 /** A LaunchLab PoolState account (429 bytes) with the fields the keeper reads. */
-function poolAccount({ mint, creator, platform = platformId }) {
+function poolAccount({ mint, creator, platform = platformId, quote = WSOL_MINT }) {
   const data = Buffer.alloc(429);
-  platform.toBuffer().copy(data, 173); mint.toBuffer().copy(data, 205); new web3.PublicKey(WSOL_MINT).toBuffer().copy(data, 237); creator.toBuffer().copy(data, 333);
+  platform.toBuffer().copy(data, 173); mint.toBuffer().copy(data, 205); new web3.PublicKey(quote).toBuffer().copy(data, 237); creator.toBuffer().copy(data, 333);
   return data;
 }
-function addPool(c, { mint, creator, platform }) { c.connection.pools.set(ll.pool(mint, WSOL_MINT).toBase58(), poolAccount({ mint, creator, platform })); }
+function addPool(c, { mint, creator, platform, quote = WSOL_MINT }) { c.connection.pools.set(ll.pool(mint, quote).toBase58(), poolAccount({ mint, creator, platform, quote })); }
 const transfers = instructions => instructions.filter(ix => ix.programId.equals(web3.SystemProgram.programId)).map(ix => [ix.keys[1].pubkey.toBase58(), ix.data.readBigUInt64LE(4)]);
 
 test('the 1% platform fee splits 20% treasury, 30% creators, 50% airdrop', () => {
@@ -135,7 +136,7 @@ test('creators claim per token: each token pays only its own fees, only to its p
   assert.equal(k.creatorFees(mintA.toBase58()).pending, '6000000');
   c.connection.vault = 70_000_000n; await k.tick(); // sweeps the 0.07 SOL of fees
   idx.addTrade(trader, DEC + DAY + 10, 10, true, mintA.toBase58()); // after the claim: pending, not claimable yet
-  assert.deepEqual(k.creatorFees(mintA.toBase58()), { mint: mintA.toBase58(), earned: '6000000', pending: '30000000', paid: '0', claimable: '6000000', minimum: '1000000', unfinished: false });
+  assert.deepEqual(k.creatorFees(mintA.toBase58()), { mint: mintA.toBase58(), earned: '6000000', pending: '30000000', paid: '0', claimable: '6000000', minimum: '1000000', unfinished: false, asset: 'SOL', decimals: 9 });
   c.connection.timeoutAfterLanding = 1; // lands, but the confirmation times out
   await assert.rejects(k.payCreator(mintA.toBase58()));
   const paidA = await k.payCreator(mintA.toBase58()); // resumes the journaled payout instead of paying again
@@ -208,4 +209,54 @@ test('the keeper\'s summary puts Solana\'s trader airdrop in the analytics pool:
   assert.equal(s.airdrop.countdown.endsAt, JAN, 'the round ends with the month');
   assert.deepEqual(s.airdrop.rounds, []);
   assert.equal(k.summary({}).assets[WSOL_MINT].usd, null, 'no price: no dollars');
+});
+
+// 16 Dec 2026, USDC pairs: a USDC token's fees are swept from the USDC fee vault and split in USDC: the treasury gets
+// 20% in USDC, the token's creator is paid in USDC, and the month's USDC airdrop goes to USDC traders, in USDC.
+test('USDC pairs: fees swept, split and paid in USDC, each asset on its own ledger', async () => {
+  const usdcRec = { ...launchlab, globalConfigs: { ...launchlab.globalConfigs, USDC: web3.Keypair.generate().publicKey.toBase58() } };
+  const USDC = USDC_MINT.devnet, idx = index(), c = chain();
+  const me = payer.publicKey, creator = web3.Keypair.generate().publicKey, mint = web3.Keypair.generate().publicKey;
+  addPool(c, { mint, creator, quote: USDC });
+  const usdcVault = ll.platformFeeVault(platformId, USDC).toBase58(), myUsdc = ll.ata(me, USDC).toBase58();
+  c.connection.balances.set(usdcVault, 50_000_000n);           // $50 of Elpida's 1% in the USDC vault
+  c.connection.balances.set(myUsdc, 1_000_000_000n);          // the claim wallet's USDC (the mock does not move tokens)
+  const traders = Array.from({ length: 3 }, () => web3.Keypair.generate().publicKey.toBase58());
+  const put = idx.db.prepare('INSERT INTO trades VALUES(?,?,?,?,?,?)');
+  // $5,000 of USDC trades (fee $50), two active days per trader.
+  traders.forEach((t, i) => [DEC + 2 * DAY, DEC + 5 * DAY].forEach((at, j) => put.run(`u${i}${j}`, 0, mint.toBase58(), 1, at,
+    JSON.stringify({ account: t, quoteRaw: String(833_333_333n), feeRaw: String(8_333_333n), launchlab: true, quoteMint: USDC, feeVault: usdcVault }))));
+  const { k } = keeper({ now: DEC + 20 * DAY, idx, c, launchlab: usdcRec });
+  await k.tick();
+  assert.equal(k.status().lastError, null);
+  const tokenTransfers = c.sent.flat().filter(ix => ix.programId.toBase58() === 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' && ix.data[0] === 3)
+    .map(ix => [ix.keys[1].pubkey.toBase58(), ix.data.readBigUInt64LE(1)]);
+  assert.deepEqual(tokenTransfers, [[ll.ata(treasury, USDC).toBase58(), 10_000_000n]], 'the treasury gets 20% in USDC');
+  assert.ok(c.sent.flat().some(ix => ix.data[0] === 117 && ix.keys[3].pubkey.toBase58() === usdcVault && ix.keys[5].pubkey.toBase58() === USDC), 'swept the USDC fee vault');
+  assert.equal(k.status().assets.USDC.claimed, '50000000');
+  assert.equal(k.status().assets.USDC.airdropAvailable, '25000000');
+  assert.equal(k.status().claimed, '0', 'SOL untouched');
+  const fees = k.creatorFees(mint.toBase58());
+  assert.equal(fees.asset, 'USDC'); assert.equal(fees.decimals, 6); assert.equal(fees.claimable, '14999999');
+  const paid = await k.payCreator(mint.toBase58());
+  assert.equal(paid.asset, 'USDC'); assert.equal(paid.wallet, creator.toBase58());
+  const last = c.sent.at(-1);
+  assert.ok(last.some(ix => ix.programId.toBase58() === 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'), 'opens the creator\'s USDC account if missing');
+  assert.equal(last.find(ix => ix.data[0] === 3).keys[1].pubkey.toBase58(), ll.ata(creator, USDC).toBase58());
+  assert.equal(transfers(last).length, 0, 'no SOL sent to the creator');
+  // January: December's rounds. SOL had no fees (empty round); USDC pays its traders in USDC.
+  const jan = keeper({ now: JAN + 2 * 3_600, idx, c, launchlab: usdcRec }).k;
+  jan.db.close?.();
+  const k2 = new LaunchLabKeeper({ web3, connection: c.connection, launchlab: usdcRec, network: { key: 'solana-devnet' }, payer, treasury, index: idx, now: () => JAN + 2 * 3_600, priceUsd: async () => 100, settleSeconds: 3_600 });
+  // Same ledger as k (in memory): carry k's rows over.
+  for (const t of ['claims', 'creator_payouts']) for (const r of k.db.prepare(`SELECT * FROM ${t}`).all()) k2.db.prepare(`INSERT INTO ${t}(${Object.keys(r).join(',')}) VALUES(${Object.keys(r).map(() => '?').join(',')})`).run(...Object.values(r));
+  await k2.tick();
+  const rounds = k2.status().rounds;
+  assert.deepEqual(rounds.map(r => [r.month, r.asset, r.status]), [['2026-12', 'SOL', 'empty'], ['2026-12:USDC', 'USDC', 'paid']]);
+  const drops = c.sent.at(-1).filter(ix => ix.data[0] === 3 && ix.programId.toBase58().startsWith('Tokenkeg')).map(ix => ix.keys[1].pubkey.toBase58());
+  assert.equal(drops.length, 3);
+  assert.ok(drops.every(a => traders.some(t => ll.ata(new web3.PublicKey(t), USDC).toBase58() === a)), 'USDC traders, paid in USDC');
+  const s = k2.summary({ 'solana-devnet': { status: 'fresh', usd: 100 } });
+  assert.deepEqual(s.assets[USDC], { symbol: 'USDC', decimals: 6, usd: 1 });
+  assert.ok(s.airdrop.rounds.some(r => r.asset === USDC));
 });
