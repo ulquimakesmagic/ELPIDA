@@ -64,7 +64,7 @@ test('the /learn guides, the FAQ and llms.txt carry no testnet wording on the ma
 test('a mainnet V2 launch needs only the V2 launchpad; the server serves mainnet USD oracles', async () => {
   const flow = readFileSync(new URL('../apps/web/launch-flow.mjs', import.meta.url), 'utf8');
   assert.match(flow, /draft\.chain !== 'local' && v2Chosen\(\) \? connected\(\)/);
-  assert.match(flow, /!ctx\.wallet\.deployment && !\(n\.kind !== 'solana' && v2Offered\(\)\)/);
+  assert.match(flow, /!ctx\.wallet\.deployment && !ctx\.wallet\.launchlab && !\(n\.kind !== 'solana' && v2Offered\(\)\)/);
   assert.match(flow, /ctx\.wallet\.price\?\?ctx\.config\.prices\?\.\[draft\.chain\]/);
   assert.match(flow, /ELPIDA V2\$\{net\(\)\?\.mainnet \? '' : ' test'\}/);
   assert.match(readFileSync(new URL('../apps/api/curve-runtime.mjs', import.meta.url), 'utf8'), /oracles:usdOracles\(process\.env,evmNetworks\)/);

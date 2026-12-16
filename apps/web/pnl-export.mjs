@@ -4,6 +4,8 @@ import {dimensions,encode,filename,linkImage} from './pnl-output.mjs';
 export function snapshot(scene,edge){
   const canvas=document.createElement('canvas');
   Object.assign(canvas,dimensions(scene.model.ratio,edge));
+  // Some phones cannot draw an 8K canvas (iOS caps canvas area): say so instead of failing silently.
+  if(!canvas.getContext('2d'))throw Error('This device cannot draw a card this large. Choose 4K.');
   render(canvas,scene);
   return canvas;
 }

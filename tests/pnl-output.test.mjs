@@ -32,3 +32,15 @@ test('the encoder handles unsupported WebP, oversized links and failed PNGs expl
   await assert.rejects(linkImage({toBlob(done,type){done({type,size:maxCardChars});}}),/Share the PNG/);
   await assert.rejects(encode({toBlob(done){done(null);}}),/Unable to encode/);
 });
+
+// 16 Dec 2026: Malik asked for 4K to 8K cards. 5K and 8K exports; 4K stays the default.
+test('PnL cards export at 5K and 8K too, labelled', async () => {
+  const { EXPORT_EDGES, edgeLabel, UHD } = await import('../apps/web/pnl-output.mjs');
+  assert.deepEqual(EXPORT_EDGES, [1600, 2400, 3840, 5120, 7680]);
+  assert.deepEqual(dimensions('16:9', 7680), { width: 7680, height: 4320 });
+  assert.deepEqual(dimensions('16:9', 5120), { width: 5120, height: 2880 });
+  assert.equal(edgeLabel(7680) + pixels(dimensions('16:9', 7680)), '8K · 7680 × 4320');
+  assert.equal(edgeLabel(5120), '5K · ');
+  assert.equal(edgeLabel(UHD), '4K · ');
+  assert.equal(edgeLabel(2400), '');
+});
