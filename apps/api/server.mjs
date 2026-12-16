@@ -291,7 +291,11 @@ export function launchlabConfig(cluster) {
     if (r.cluster !== cluster || !keys.every(k => base58.test(k ?? ''))) return null;
     const rate = v => (/^\d{1,7}$/.test(String(v)) ? String(v) : '0');
     return { programId: r.launchlabProgram, platformId: r.platformId, cpConfigId: r.cpConfigId, claimFeeWallet: r.claimFeeWallet,
-      globalConfigs: { SOL: r.globalConfigs.SOL }, feeRate: rate(r.feeRate), creatorFeeRate: rate(r.creatorFeeRate), platformScale: rate(r.platformScale),
+      // USDC pairs (16 December 2026): Raydium's USDC config and mint pass through when the record lists them; the
+      // browser, the index and the keeper read the record from here, so without them USDC stays off everywhere.
+      globalConfigs: { SOL: r.globalConfigs.SOL, ...(base58.test(r.globalConfigs?.USDC ?? '') ? { USDC: r.globalConfigs.USDC } : {}) },
+      ...(base58.test(r.quoteMints?.USDC ?? '') ? { quoteMints: { USDC: r.quoteMints.USDC } } : {}),
+      feeRate: rate(r.feeRate), creatorFeeRate: rate(r.creatorFeeRate), platformScale: rate(r.platformScale),
       feesChangedAt: Number.isFinite(Date.parse(r.feesChangedAt)) ? new Date(r.feesChangedAt).toISOString() : null,
       // Elpida's launch fee (Malik, 15 December 2026): paid to the treasury inside the launch transaction; launches
       // since `since` that paid less than `minLamports` are not listed.

@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import * as web3 from '@solana/web3.js';
 import './helpers/browser-modules.mjs';
 import { DISCRIMINATORS, SOL_USD_FEED_ID, SOL_USD_PRICE_ACCOUNT, PYTH_RECEIVER } from '../packages/solana/client.mjs';
-import { createLaunchLab, quoteBuy, quoteSell, initialReserves, elpidaCurve, decodePool, IX, POOL_PLATFORM_OFFSET, LAUNCHLAB_PROGRAM, WSOL_MINT, STATUS } from '../packages/solana/launchlab.mjs';
+import { createLaunchLab, quoteBuy, quoteSell, initialReserves, elpidaCurve, decodePool, IX, POOL_PLATFORM_OFFSET, LAUNCHLAB_PROGRAM, WSOL_MINT, STATUS, launchlabQuotes } from '../packages/solana/launchlab.mjs';
 
 globalThis.solanaWeb3 = web3;
 const { SolanaWallet } = await import('../apps/web/solana-wallet.mjs');
@@ -52,7 +52,7 @@ const rates = { protocolFeeRate: 2500n, platformFeeRate: 10000n, creatorFeeRate:
 
 test('the server serves the LaunchLab record for its cluster, addresses and rates only', () => {
   const devnet = launchlabConfig('devnet');
-  assert.deepEqual(Object.keys(devnet).sort(), ['claimFeeWallet', 'cpConfigId', 'creatorFeeRate', 'feeRate', 'feesChangedAt', 'globalConfigs', 'launchFee', 'platformId', 'platformScale', 'programId']);
+  assert.deepEqual(Object.keys(devnet).sort(), ['claimFeeWallet', 'cpConfigId', 'creatorFeeRate', 'feeRate', 'feesChangedAt', 'globalConfigs', 'launchFee', 'platformId', 'platformScale', 'programId', 'quoteMints']);
   assert.deepEqual(devnet.launchFee, { usd: 10, treasury: 'FeUWFps7CYtrXNXosirwJCfFQM5Na6PamEV6hpFcKaH8', minLamports: '20000000', since: '2026-12-15T19:30:00.000Z' });
   assert.equal(devnet.platformId, '5VjhesfacnYSDaY1B36kQy8qrkzcGMkTrP93J4cUohQT');
   assert.equal(devnet.feesChangedAt, '2026-12-15T19:15:38.289Z', 'creators earn per token from this time');
@@ -63,6 +63,15 @@ test('the server serves the LaunchLab record for its cluster, addresses and rate
   assert.equal(mainnet.claimFeeWallet, '9AxynqkQPL8DT3w7cZPp4NKMvcNADKAatuh8A1aY6FSu', 'the keeper, not the admin');
   assert.deepEqual([mainnet.feeRate, mainnet.creatorFeeRate], ['10000', '0']);
   assert.deepEqual(mainnet.launchFee, { usd: 10, treasury: 'Nf5y966JVW5ErRt5yuqGDsCbCmX53eCv3wkmeUPUY7E', minLamports: '20000000', since: '2026-12-15T21:42:10.192Z' }, 'the Squads vault');
+  // 16 Dec 2026: USDC was missing from the served record, so the launch form said "USDC pairs are not available" on
+  // mainnet and the index and keeper ignored USDC pools. The record now carries Raydium's USDC config and mint.
+  assert.deepEqual(mainnet.globalConfigs, { SOL: '6s1xP3hpbAfFoNtUNF8mfHsjr2Bd97JxFJRWLbL6aHuX', USDC: '8gj14w8vkNZjJTPak6e96Uf1sY438WKheH4s5dHyxiRw' });
+  assert.deepEqual(mainnet.quoteMints, { USDC: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' });
+  assert.deepEqual(devnet.globalConfigs.USDC, '4wHbNkobu7iARU9MbCEqDSAq6JuQreGupG2Jsf2R3DFP');
+  assert.deepEqual(launchlabQuotes(mainnet, 'mainnet').map(q => [q.symbol, q.mint, q.configId]), [
+    ['SOL', 'So11111111111111111111111111111111111111112', '6s1xP3hpbAfFoNtUNF8mfHsjr2Bd97JxFJRWLbL6aHuX'],
+    ['USDC', 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', '8gj14w8vkNZjJTPak6e96Uf1sY438WKheH4s5dHyxiRw']]);
+  assert.deepEqual(launchlabQuotes(devnet, 'devnet').map(q => [q.symbol, q.mint]), [['SOL', 'So11111111111111111111111111111111111111112'], ['USDC', 'USDCoctVLVnvTXBEuP9s8hntucdJokbo17RwHuNXemT']]);
   const prev = process.env.ELPIDA_SOLANA_CLUSTER; delete process.env.ELPIDA_SOLANA_CLUSTER;
   try { assert.equal(solanaConfig().launchlab?.platformId, devnet.platformId); } finally { if (prev !== undefined) process.env.ELPIDA_SOLANA_CLUSTER = prev; }
 });
