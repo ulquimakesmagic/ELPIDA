@@ -8,6 +8,7 @@
 //   getSignaturesForAddress(platform) finds them all. Each trade is read from the pool vaults' token-balance changes
 //   (plus the platform and creator fee vaults for what the trader paid or received), like the DEX swaps.
 import { createLaunchLab, decodeTokenMetadata, quoteBuy, STATUS, TOKEN_DECIMALS, TOKEN_SUPPLY, WSOL_MINT } from '../solana/launchlab.mjs';
+import { getTransactionAnyVersion } from '../solana/transactions.mjs';
 
 const json = value => JSON.stringify(value, (_, v) => typeof v === 'bigint' ? v.toString() : v);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -164,7 +165,7 @@ export async function syncLaunchlabTrades(ix) {
   for (const sig of fresh.reverse()) {
     let activity = { launches: [], trades: [] }, tx = null;
     if (!sig.err) {
-      tx = await ix.connection.getTransaction(sig.signature, { commitment: 'confirmed', maxSupportedTransactionVersion: 0 });
+      tx = await getTransactionAnyVersion(ix.connection, sig.signature);
       if (!tx?.meta) throw Object.assign(new Error('Transaction details not available yet.'), { code: 'TRANSACTION_PENDING' });
       if (!tx.meta.err) activity = launchlabActivity(tx, { programId: rec.programId, platformId: rec.platformId, treasury: rec.launchFee?.treasury ?? null });
     }
