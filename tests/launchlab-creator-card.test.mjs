@@ -17,7 +17,7 @@ class FakeNode {
 }
 globalThis.Node = FakeNode;
 globalThis.document = { createElement: t => new FakeNode(t), createElementNS: (_, t) => new FakeNode(t), createTextNode: t => new FakeNode('#text', t), addEventListener: () => {}, removeEventListener: () => {}, visibilityState: 'hidden' };
-const { launchlabCreatorCard } = await import('../apps/web/launchlab-creator-view.mjs');
+const { launchlabCreatorCard, launchlabFeesTag, solValue } = await import('../apps/web/launchlab-creator-view.mjs');
 
 const CREATOR = '6KK6gHfwQ9J9iXRyYkrjNCn4X91EHPMHJGZCr2GZLdT9', MINT = '97wqZ4dkW1PtWXSzLKy4SFZVckXzDZcx5KKQtQGzgZa7';
 const settle = () => new Promise(r => setImmediate(r));
@@ -80,4 +80,25 @@ test('fees waiting for the sweep show under the amount', async () => {
   await settle();
   assert.match(card.textContent, /Next sweep \+/);
   assert.match(card.textContent, /2 SOL/);
+});
+
+test('the Creator fees tag beside Share shows the lifetime total in dollars, hidden until the keeper runs', async () => {
+  const state = { creator: CREATOR, enabled: true, earned: '2000000000', pending: '500000000', paid: '1000000000', claimable: '1000000000', minimum: '1000000' };
+  const tag = launchlabFeesTag({ api: async () => state }, { launchlab: true, address: MINT, usdReference: { usd: 100 } });
+  await settle();
+  assert.equal(tag.hidden, false);
+  assert.match(tag.textContent, /Creator fees/);
+  assert.match(tag.textContent, /\$250/, '2.5 SOL lifetime at $100');
+  assert.match(tag.title ?? tag.attrs.title, /Claimed: 1 SOL; claimable now: 1 SOL; waiting for the next fee sweep: 0\.5 SOL/);
+  const off = launchlabFeesTag({ api: async () => ({ enabled: false }) }, { launchlab: true, address: MINT });
+  await settle();
+  assert.equal(off.hidden, true);
+  assert.equal(launchlabFeesTag({}, { address: MINT }), null, 'not a LaunchLab token');
+  assert.equal(launchlabCreatorCard({}, { address: MINT }), null);
+});
+
+test('SOL amounts read as dollars when priced, SOL otherwise', () => {
+  assert.match(solValue({ usdReference: { usd: 50 } }, '20000000000').textContent, /^\$1,?000/);
+  assert.equal(solValue({ usdReference: { usd: 50 } }, '1000').textContent, '<$0.01');
+  assert.equal(solValue({}, '1500000000').textContent, '1.5 SOL');
 });
