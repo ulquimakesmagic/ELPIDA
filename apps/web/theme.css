@@ -310,7 +310,8 @@ dialog::backdrop { background: var(--scrim); }
 .top-search input::-webkit-search-cancel-button { filter: grayscale(1); opacity: .6; }
 .top-search kbd { font: 500 10px/1 var(--font-sans); color: var(--muted); padding: 5px 7px; border-radius: 7px; background: rgba(255, 255, 255, .04); border: .67px solid var(--line-faint); white-space: nowrap; }
 .top-search:focus-within kbd { display: none; }
-.last-sale { display: flex; align-items: center; gap: 14px; flex: 1 1 auto; min-width: 0; }
+/* Basis 0 so the ticker, not the search box, gives up the room (16 Dec 2026: the search read "Search tol" at 1280px). */
+.last-sale { display: flex; align-items: center; gap: 14px; flex: 1 1 0; min-width: 0; }
 .last-sale-label { font-size: 11px; color: var(--muted); white-space: nowrap; flex: none; }
 .last-sale-track { flex: 1; min-width: 0; overflow: hidden; -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent); }
 .last-sale-items { display: inline-flex; align-items: center; gap: 26px; white-space: nowrap; will-change: transform; }

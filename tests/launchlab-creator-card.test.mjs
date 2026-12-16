@@ -17,7 +17,7 @@ class FakeNode {
 }
 globalThis.Node = FakeNode;
 globalThis.document = { createElement: t => new FakeNode(t), createElementNS: (_, t) => new FakeNode(t), createTextNode: t => new FakeNode('#text', t), addEventListener: () => {}, removeEventListener: () => {}, visibilityState: 'hidden' };
-const { launchlabCreatorCard, launchlabFeesTag, solValue } = await import('../apps/web/launchlab-creator-view.mjs');
+const { launchlabCreatorCard, launchlabFeesTag, solValue, launchlabRewardFigure } = await import('../apps/web/launchlab-creator-view.mjs');
 
 const CREATOR = '6KK6gHfwQ9J9iXRyYkrjNCn4X91EHPMHJGZCr2GZLdT9', MINT = '97wqZ4dkW1PtWXSzLKy4SFZVckXzDZcx5KKQtQGzgZa7';
 const settle = () => new Promise(r => setImmediate(r));
@@ -114,4 +114,21 @@ test('USDC tokens: the card and the tag count in USDC (6 decimals, $1 each)', as
   await settle();
   assert.match(card.textContent, /\$10\b/);
   assert.equal(solValue(token, '10000000', 'span', { symbol: 'USDC', decimals: 6 }).title ?? solValue(token, '10000000', 'span', { symbol: 'USDC', decimals: 6 }).attrs.title, '10 USDC');
+});
+
+// 16 Dec 2026: the Rewards page showed "0 SOL" for LaunchLab tokens (the curve's own creator fee, which is zero).
+test('the Rewards page shows what a LaunchLab creator can claim now, from the keeper', async () => {
+  const token = { address: MINT, launchlab: true, quoteSymbol: 'SOL', usdReference: { usd: 100 } };
+  const asked = [];
+  const fig = launchlabRewardFigure({ api: async url => { asked.push(url); return { enabled: true, earned: '99334270', pending: '0', paid: '85611187', claimable: '13723083', asset: 'SOL', decimals: 9 }; } }, token);
+  await settle();
+  assert.deepEqual(asked, [`public/launchlab/creator-fees/${MINT}`]);
+  assert.match(fig.textContent, /Claimable now/); assert.match(fig.textContent, /\$1\.37/);
+  assert.match(fig.title ?? fig.attrs.title, /Claimed: 0\.085611 SOL; claimable now: 0\.013723 SOL/);
+  const off = launchlabRewardFigure({ api: async () => ({ enabled: false }) }, token);
+  await settle();
+  assert.match(off.textContent, /Fee keeper not running/);
+  const down = launchlabRewardFigure({ api: async () => { throw new Error('x'); } }, token);
+  await settle();
+  assert.match(down.textContent, /Unavailable/);
 });
