@@ -241,7 +241,7 @@ export function renderLaunch(ctx) {
         h('dt', 'First purchase'), h('dd', buyText()),
         h('dt', 'Estimated tokens'), h('dd', est ? `${compact(est.tokens)}` : '—'),
         h('dt', 'Creator rewards'), h('dd', strategy),
-        h('dt.total', connected()?'You pay':'Estimated total'), h('dd.total', youPay())),
+        h('dt.total', connected()?'You pay':'Estimated total'), h('dd.total', chosen ? youPay() : '—')),
         h('p.hint', { text: `Launch fee conversion is verified before signing. Plus the network fee. Fixed supply of 1,000,000,000 ${draft.symbol ? draft.symbol.toUpperCase() : 'tokens'}.` })));
   }
   /** Market cap the token starts at, from the selected pair's curve. USD only when the conversion is known. */

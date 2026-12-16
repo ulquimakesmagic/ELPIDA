@@ -3,6 +3,7 @@ import { nowSeconds } from './clock.mjs';
 // (threshold progress, completed holder distributions, claims, identity verification, vesting).
 import { $, h, icon, short, number, avatar, callout, errorText, toast, copyButton } from './ui.mjs';
 import { isV2Token } from './v4-launchpad.mjs';
+import { launchlabRewardFigure } from './launchlab-creator-view.mjs';
 
 /** Removed 16 November 2026: still named for tokens that chose it before. */
 const RETIRED_STRATEGIES = { buyback: { name: 'Buy back and vest to holders (retired)', glyph: 'hourglass' } };
@@ -26,7 +27,7 @@ export function renderRewards(ctx) {
   // Mainnet site (Malik's page check, 30 Nov 2026): the old "local-simulation treasuries" note does not apply; point to the
   // trader airdrop, which is where V2.3 sends half of every fee.
   if (ctx.config?.siteMode === 'mainnet') {
-    treasuries.append(h('h2#treasury-title', 'Trader airdrop'), callout('', 'info', 'Half of every trading fee goes to traders. Each month the airdrop vault is shared among qualifying traders by score and sent to their wallets in USDC; there is nothing to claim.'),
+    treasuries.append(h('h2#treasury-title', 'Trader airdrop'), callout('', 'info', 'Half of every trading fee goes to traders. Each month the airdrop is shared among qualifying traders by score and sent to their wallets, with nothing to claim: in USDC on EVM chains, and on Solana in the asset each token trades in (SOL, or USDC for USDC pairs).'),
       h('a.btn.btn-secondary.btn-sm', { href: '#/analytics' }, 'See the airdrop pool and rules', icon('arrow-right', 'icon-sm')));
     return root;
   }
@@ -58,6 +59,13 @@ function feesSection(ctx, mine) {
     const harvest = Number(token.harvestableQuote) > 0;
     const nothing = token.tax ? Number(token.protocolFees)+Number(token.creatorAllocationFees)+Number(token.creatorTokenFees)===0 : !token.rewardVault && !token.feeSplitter && Number(token.protocolFees) + Number(token.creatorFees) === 0 && !harvest;
     const error = h('p.error-text', { role: 'alert' });
+    // Raydium LaunchLab (Solana): the keeper pays the creator's 30%; it is claimed on the token page.
+    if (token.launchlab) {
+      table.append(h('div.fee-row',
+        h('a.token-card-head', { href: tokenUrl }, avatar(token), h('div', h('h3', token.name), h('span.sym.muted.small', `Creator wallet ${short(token.creator ?? token.reward)}`))),
+        launchlabRewardFigure(ctx, token), h('a.btn.btn-secondary.btn-sm', { href: tokenUrl }, 'Claim on token page')));
+      continue;
+    }
     table.append(h('div.fee-row',
       h('a.token-card-head', { href: tokenUrl }, avatar(token), h('div', h('h3', token.name), h('span.sym.muted.small', token.tax?'Fixed creator allocations':token.rewardVault ? 'Reward treasury' : `Creator wallet ${short(token.reward)}`))),
       h('div.figure', h('span', token.tax?'Your creator allocation':'Creator share'), h('strong', token.tax?`${amount(token.creatorAllocationFees,q)} + ${amount(token.creatorTokenFees,token.symbol)}`:amount(token.creatorFees, q))),

@@ -116,3 +116,19 @@ export function launchlabFeesTag(ctx, token) {
   load().then(() => keepFresh(tag, load, 30_000));
   return tag;
 }
+
+/**
+ * A LaunchLab token's creator fees on the Rewards page (16 December 2026: the page showed "0 SOL", the curve's own
+ * creator fee, which Elpida sets to zero; the creator's share is the keeper's 30%). What can be claimed now, with the
+ * lifetime total in the title; claiming is on the token page, where the creator signs.
+ */
+export function launchlabRewardFigure(ctx, token) {
+  const value = h('strong', '…'), figure = h('div.figure', h('span', 'Claimable now'), value);
+  ctx.api(feesUrl(token)).then(s => {
+    if (!s?.enabled) { value.textContent = 'Fee keeper not running'; return; }
+    const a = assetOf(token, s), f = x => `${number(units(x, a.decimals), 6)} ${a.symbol}`;
+    value.replaceChildren(solValue(token, s.claimable, 'span', a));
+    figure.title = `Lifetime creator fees: ${f(big(s.earned) + big(s.pending))}. Claimed: ${f(s.paid)}; claimable now: ${f(s.claimable)}; waiting for the next fee sweep: ${f(s.pending)}.`;
+  }).catch(() => { value.textContent = 'Unavailable'; });
+  return figure;
+}
