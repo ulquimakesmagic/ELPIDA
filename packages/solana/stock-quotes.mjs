@@ -6,21 +6,34 @@
 // the pair is refused if Ondo has paused it, switched on a transfer hook, frozen new accounts by default, or added an
 // extension we have not reviewed.
 
-/** Ondo's Solana stocks Elpida accepts as quotes: mints read on chain on 16 December 2026 (Token-2022, 9 decimals,
- *  mint authority 9foMHs…cUxD for all four). `feed` names the EVM stock list whose Ondo price feed prices it. */
-export const ONDO_SOLANA_STOCKS = Object.freeze([
-  { symbol: 'TSLAon', name: 'Tesla (Ondo Tokenized)', mint: 'KeGv7bsfR4MheC1CkmnAVceoApjrkvBhHYjWb67ondo', decimals: 9, feed: 'bnb-mainnet' },
-  { symbol: 'NVDAon', name: 'NVIDIA (Ondo Tokenized)', mint: 'gEGtLTPNQ7jcg25zTetkbmF7teoDLcrfTnQfmn2ondo', decimals: 9, feed: 'bnb-mainnet' },
-  { symbol: 'AAPLon', name: 'Apple (Ondo Tokenized)', mint: '123mYEnRLM2LLYsJW3K6oyYh8uP1fngj732iG638ondo', decimals: 9, feed: 'bnb-mainnet' },
-].map(Object.freeze));
-
-export const ondoStockByMint = mint => ONDO_SOLANA_STOCKS.find(s => s.mint === String(mint)) ?? null;
-export const ondoStockBySymbol = symbol => ONDO_SOLANA_STOCKS.find(s => s.symbol.toLowerCase() === String(symbol).toLowerCase()) ?? null;
-
+/**
+ * Every Ondo stock on Solana, not a fixed list (Malik, 16 December 2026: "we need all stocks on solana"). On 16 December
+ * Jupiter's verified list had 462 Ondo stocks; all 462 read the same on chain: Token-2022, 9 decimals, mint authority
+ * 9foMHs…cUxD and the extensions below. A stock is accepted when its record entry (written by
+ * `scripts/launchlab-platform.mjs stocks` once Raydium has made its config) looks like Ondo's, and its mint, read on
+ * chain before it is offered or traded, has Ondo's mint authority and 9 decimals.
+ */
+export const ONDO_MINT_AUTHORITY = '9foMHsSDq7nMg4WPusSz9eY7tyxyukqborA8GyU5cUxD';
+export const ONDO_DECIMALS = 9;
 const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-/** A record's `stockQuotes`, keeping only reviewed Ondo mints with a config address (what the server passes on). */
-export const reviewedStockQuotes = list => (Array.isArray(list) ? list : []).filter(q => ondoStockByMint(q?.mint) && BASE58.test(q?.configId ?? ''))
-  .map(q => ({ mint: q.mint, configId: q.configId }));
+const SYMBOL = /^[A-Za-z0-9.\-]{1,12}on$/;
+/** A record's `stockQuotes`, keeping well-formed Ondo entries (mint ending "ondo", symbol ending "on", a config). */
+export const reviewedStockQuotes = list => {
+  const seen = new Set();
+  return (Array.isArray(list) ? list : []).filter(q => BASE58.test(q?.mint ?? '') && q.mint.endsWith('ondo') && BASE58.test(q?.configId ?? '') && SYMBOL.test(q?.symbol ?? '')
+    && !seen.has(q.mint) && seen.add(q.mint))
+    .map(q => ({ mint: q.mint, configId: q.configId, symbol: q.symbol, name: String(q.name ?? q.symbol).slice(0, 64) }));
+};
+/** The share ticker behind an Ondo symbol (TSLAon → TSLA), as Pyth names it: Equity.US.<TICKER>/USD. */
+export const ondoTicker = symbol => String(symbol).replace(/on$/, '').toUpperCase();
+/** Pyth's regular-session US equity feed for an Ondo symbol, from Hermes' feed list keyed by upper-case symbol. */
+export function pythFeedFor(symbol, bySymbol) {
+  const k = ondoTicker(symbol);
+  return [k, k.replace('.', '-'), k.replace('.', '')].map(x => bySymbol.get(`EQUITY.US.${x}/USD`)).find(Boolean) ?? null;
+}
+/** Ondo stocks in a Jupiter token list (discovery only; the mint check decides). */
+export const ondoInTokenList = list => (Array.isArray(list) ? list : []).filter(t => BASE58.test(t?.id ?? '') && t.id.endsWith('ondo')
+  && t.tokenProgram === 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb').map(t => t.id);
 
 /** Token-2022 extension types (spl-token-2022 ExtensionType). */
 export const EXT = Object.freeze({ transferFeeConfig: 1, mintCloseAuthority: 3, confidentialTransferMint: 4, defaultAccountState: 6, nonTransferable: 9,
@@ -46,6 +59,22 @@ export function mintExtensions(data) {
 }
 
 const zero = bytes => bytes.every(x => x === 0);
+const ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+function base58Of(bytes) {
+  let n = 0n; for (const x of bytes) n = n * 256n + BigInt(x);
+  let out = ''; while (n > 0n) { out = ALPHABET[Number(n % 58n)] + out; n /= 58n; }
+  for (const x of bytes) { if (x !== 0) break; out = `1${out}`; }
+  return out;
+}
+/** The on-chain name and symbol of a Token-2022 mint (its TokenMetadata extension), or null. */
+export function stockMetadata(data) {
+  const v = mintExtensions(data)?.get(EXT.tokenMetadata);
+  if (!v || v.length < 72) return null;
+  const dv = new DataView(v.buffer, v.byteOffset, v.byteLength), text = new TextDecoder();
+  let o = 64;
+  const str = () => { const n = dv.getUint32(o, true); if (o + 4 + n > v.length) throw new RangeError('metadata'); const t = text.decode(v.subarray(o + 4, o + 4 + n)); o += 4 + n; return t; };
+  try { const name = str(), symbol = str(); return { name, symbol }; } catch { return null; }
+}
 
 /**
  * Why a stock mint cannot be a quote right now: an empty list means it can. `data` is the mint account's data,
@@ -58,6 +87,8 @@ export function stockMintCheck(data, owner = null, token2022 = 'TokenzQdBNbLqP5V
   if (!ext) return { problems: [...problems, 'mint account could not be read'], multiplier: null };
   const b = data instanceof Uint8Array ? data : new Uint8Array(data);
   if (b[45] !== 1) problems.push('mint is not initialized');
+  if (b.length >= 46 && (b[0] !== 1 || base58Of(b.subarray(4, 36)) !== ONDO_MINT_AUTHORITY)) problems.push('not minted by Ondo');
+  if (b[44] !== ONDO_DECIMALS) problems.push(`${b[44]} decimals, not ${ONDO_DECIMALS}`);
   for (const type of ext.keys()) if (!REVIEWED.has(type)) problems.push(`unreviewed Token-2022 extension ${type}`);
   const pause = ext.get(EXT.pausable);
   if (pause && pause[32] !== 0) problems.push('Ondo has paused transfers');

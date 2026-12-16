@@ -29,7 +29,7 @@ test('wiring: listings are decorated, the token page reads the pair balance and 
   const idx = readFileSync(new URL('../apps/api/public-indexer.mjs', import.meta.url), 'utf8');
   assert.match(idx, /return this\.decorate\(key,\{\.\.\.t,\.\.\.s,metadata/); assert.match(idx, /e\.index\.listings\(\)\.map\(t=>this\.decorate\(key,/);
   const server = readFileSync(new URL('../apps/api/server.mjs', import.meta.url), 'utf8');
-  assert.match(server, /publicIndex\.decorate=\(key,t\)=>stockPrices\.decorate\(key,t\);/);
+  assert.match(server, /publicIndex\.decorate=\(key,t\)=>t\?\.launchlab\?solanaStockPrices\.decorate\(t\):stockPrices\.decorate\(key,t\);/);
   const { usdReferenceFor } = await import('../packages/core/pairs.mjs');
   const ref = { status: 'fresh', usd: 344.55, updatedAt: 1, maxAge: 345600 };
   assert.deepEqual(usdReferenceFor({ pair: 'xstock', network: 'bnb-mainnet', usdReference: ref }, null), ref, 'the page keeps the server\'s stock reference');
