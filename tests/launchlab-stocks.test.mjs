@@ -18,7 +18,7 @@ import { DISCRIMINATORS, SOL_USD_FEED_ID, SOL_USD_PRICE_ACCOUNT, PYTH_RECEIVER }
 import { LaunchLabKeeper } from '../apps/api/launchlab-keeper.mjs';
 import { launchlabTables } from '../packages/indexer/launchlab-sync.mjs';
 import { StockPrices } from '../apps/api/stock-prices.mjs';
-import { SolanaStockPrices, STOCK_MAX_AGE } from '../apps/api/solana-stock-prices.mjs';
+import { SolanaStockPrices, STOCK_MAX_AGE, MAX_GAP_BPS } from '../apps/api/solana-stock-prices.mjs';
 
 globalThis.solanaWeb3 = web3;
 const { SolanaWallet } = await import('../apps/web/solana-wallet.mjs');
@@ -283,4 +283,28 @@ test('the platform script checks stocks on mainnet only, before reading anything
   writeFileSync(file, JSON.stringify([{ id: WSOL_MINT, tokenProgram: TOKEN_PROGRAM }]));
   const empty = execFileSync(process.execPath, [script, 'stocks', '--cluster', 'mainnet', '--rpc', 'https://127.0.0.1:9', '--list', file], { encoding: 'utf8', stdio: 'pipe' });
   assert.match(empty, /0 Ondo stocks/); assert.match(empty, /stock pairs stay off/);
+});
+
+test('Ondo, 17 December 2026: a Solana stock is priced as on EVM; Pyth × multiplier more than 2% off Ondo\'s own reading gives way to it', async () => {
+  const NOW = Math.floor(Date.now() / 1000), PYTH = 'ab'.repeat(32);
+  const tsla = mintBytes(); tsla.writeDoubleLE(1.25, 170 + 32); tsla.writeDoubleLE(1.25, 170 + 48);
+  const connection = { getMultipleAccountsInfo: async keys => keys.map(() => ({ data: tsla, owner: T22 })) };
+  const fetchImpl = async url => (String(url).includes('/price_feeds')
+    ? { ok: true, status: 200, json: async () => [{ id: PYTH, attributes: { symbol: 'Equity.US.TSLA/USD' } }] }
+    : { ok: true, status: 200, json: async () => ({ binary: { data: ['00'] }, parsed: [{ id: PYTH, price: { price: '40000000000', conf: '1000000', expo: -8, publish_time: NOW - 30 } }] }) });
+  const logs = [];
+  const priced = async ondo => {
+    const sp = new SolanaStockPrices({ entries: () => [{ ...TSLA }], connection, web3, fetchImpl, log: e => logs.push(e),
+      evm: () => (ondo ? { usd: ondo, updatedAt: NOW - 60, maxAge: 345_600, source: 'TSLAon Ondo price feed on bnb-mainnet' } : null) });
+    await sp.refresh();
+    return sp.snapshot()[TSLA.mint];
+  };
+  assert.equal(MAX_GAP_BPS, 200);
+  assert.equal((await priced(505)).usd, 500, '1% apart: Pyth × multiplier, the fresher reading');
+  assert.equal(logs.length, 0);
+  const off = await priced(450);
+  assert.equal(off.usd, 450, '11% apart: Ondo\'s own reading');
+  assert.match(off.source, /Ondo price feed/);
+  assert.deepEqual(logs.map(e => e.event), ['solana_stock_price_gap']);
+  assert.equal((await priced(null)).usd, 500, 'no EVM reading: Pyth × multiplier');
 });

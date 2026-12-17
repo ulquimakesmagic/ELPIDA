@@ -19,6 +19,16 @@ All three also have a **freeze authority**. No permanent delegate. Consequences:
 - **Corporate actions:** ScaledUiAmount changes the displayed amount; raw balances do not move. Prices and UI amounts
   must apply the multiplier once (the registry's `raw-with-multiplier` model).
 
+**Ondo's answers (Jonathan, Ondo <> Elpida.fun Telegram group, 17 December 2026):**
+- **Transfer hook:** Ondo has no plans to set a transfer-hook program. The hook authority still exists, so the check
+  that refuses a pair once a hook is active stays.
+- **Freezes:** Ondo has no plans to freeze pool or program-owned accounts. It freezes accounts only during a security
+  incident or for sanctioned wallets. A frozen trader's own account can't trade; curve vaults and pools are not a target.
+- **Pricing:** there is no Ondo-endorsed price feed on Solana. A token's price is the same as on EVM, where the Chainlink
+  feed reads Ondo's synthetic shares oracle (the same value as the multiplier). Elpida prices a Solana stock as Pyth's
+  share price × the on-chain ScaledUiAmount multiplier; when Ondo's own EVM reading of the same token is fresh and
+  differs by more than 2%, Ondo's reading is used (`apps/api/solana-stock-prices.mjs`, `MAX_GAP_BPS`).
+
 **Our program already accepts these mints as a quote** (`check_quote_mint` refuses only transfer fees, non-transferable,
 permanent delegate, an active hook and a frozen default state). Only the upgrade authority can add a quote config, so
 nothing is exposed today. The problem is graduation.
