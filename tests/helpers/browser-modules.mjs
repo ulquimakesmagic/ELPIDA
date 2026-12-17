@@ -17,6 +17,7 @@ const map = {
   '/launchlab.mjs': ${JSON.stringify(new URL('../../packages/solana/launchlab.mjs', import.meta.url).href)},
   '/stock-quotes.mjs': ${JSON.stringify(new URL('../../packages/solana/stock-quotes.mjs', import.meta.url).href)},
   '/creator-split-doc.mjs': ${JSON.stringify(new URL('../../packages/core/creator-split-doc.mjs', import.meta.url).href)},
+  '/cpmm.mjs': ${JSON.stringify(new URL('../../packages/solana/cpmm.mjs', import.meta.url).href)},
   '/paced-rpc.mjs': ${JSON.stringify(new URL('../../apps/web/paced-rpc.mjs', import.meta.url).href)},
   '/vendor/pumpswap.mjs': ${JSON.stringify(new URL('../../apps/web/vendor/pumpswap.mjs', import.meta.url).href)},
 };

@@ -14,6 +14,7 @@
 //   quote symbol and decimals; trade rows also name the quote mint (`quoteMint`) for the keeper's per-asset ledger.
 import { createLaunchLab, decodeTokenMetadata, quoteBuy, launchlabQuoteOf, STATUS, TOKEN_DECIMALS, TOKEN_SUPPLY } from '../solana/launchlab.mjs';
 import { getTransactionAnyVersion } from '../solana/transactions.mjs';
+import { createCpmm, decodeCpmmPool, cpmmReserves } from '../solana/cpmm.mjs';
 
 const json = value => JSON.stringify(value, (_, v) => typeof v === 'bigint' ? v.toString() : v);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -108,6 +109,35 @@ export function launchListed(launch, fee) {
 }
 
 /** Refreshes the token rows of every pool on Elpida's platform. */
+/**
+ * Price and quote reserve of each graduated token's Raydium CPMM pool (at the platform's CPMM config), by mint. The
+ * reserves leave out the fees booked on the pool, as the program does.
+ */
+export async function graduatedMarkets(ix, pools, quoteOf) {
+  const out = new Map(), rec = ix.launchlab;
+  const grad = pools.filter(({ pool }) => pool.status === STATUS.trade);
+  if (!grad.length || !rec.cpConfigId) return out;
+  const cp = ix.cpmm ??= createCpmm(ix.web3, { cluster: ix.network?.mainnet ? 'mainnet' : 'devnet' });
+  for (let i = 0; i < grad.length; i += 50) {
+    const slice = grad.slice(i, i + 50), ids = slice.map(({ pool }) => cp.poolAddress(rec.cpConfigId, pool.mintA, pool.mintB));
+    const infos = await ix.connection.getMultipleAccountsInfo(ids, 'confirmed');
+    const decoded = infos.map(info => (info?.owner.equals(cp.programId) ? decodeCpmmPool(info.data, b => new ix.web3.PublicKey(b)) : null));
+    const vaults = await ix.connection.getMultipleAccountsInfo(decoded.flatMap(p => (p ? [p.vault0, p.vault1] : [])), 'confirmed');
+    let v = 0;
+    slice.forEach(({ pool }, j) => {
+      const p = decoded[j];
+      if (!p) return;
+      const amount = x => (x?.data?.length >= 72 ? x.data.readBigUInt64LE(64) : null), a0 = amount(vaults[v++]), a1 = amount(vaults[v++]);
+      if (a0 === null || a1 === null) return;
+      try {
+        const [r0, r1] = cpmmReserves(p, a0, a1), quoteIs0 = p.mint0.equals(pool.mintB), [rq, rt] = quoteIs0 ? [r0, r1] : [r1, r0], q = quoteOf(pool);
+        if (rt > 0n && q) out.set(pool.mintA.toBase58(), { price: Number(rq) / Number(rt) * 10 ** (TOKEN_DECIMALS - q.decimals), quoteReserve: rq, poolId: ids[j].toBase58() });
+      } catch { /* a pool whose vaults are short of its booked fees is left unpriced */ }
+    });
+  }
+  return out;
+}
+
 export async function syncLaunchlabPools(ix) {
   const rec = ix.launchlab, { PublicKey } = ix.web3;
   const ll = ix.ll ??= createLaunchLab(ix.web3, { cluster: ix.network?.mainnet ? 'mainnet' : 'devnet', programId: rec.programId });
@@ -129,6 +159,7 @@ export async function syncLaunchlabPools(ix) {
     const slice = missing.slice(i, i + 100), infos = await ix.connection.getMultipleAccountsInfo(slice.map(({ pool }) => ll.metadata(pool.mintA)), 'confirmed');
     slice.forEach(({ pool }, j) => { const m = infos[j] ? decodeTokenMetadata(infos[j].data) : null; if (m) ix.llNames.set(pool.mintA.toBase58(), m); });
   }
+  const market = await graduatedMarkets(ix, pools, quoteOf).catch(() => new Map());
   const saveMeta = ix.db.prepare('INSERT OR IGNORE INTO token_meta(mint, uri) VALUES(?,?)');
   const launchOf = ix.db.prepare('SELECT signature, creator, timestamp, fee_lamports FROM ll_launches WHERE mint=?');
   const devBuy = ix.db.prepare("SELECT data FROM trades WHERE mint=? AND json_extract(data,'$.launch')=1 ORDER BY slot LIMIT 1");
@@ -139,14 +170,16 @@ export async function syncLaunchlabPools(ix) {
       const mint = pool.mintA.toBase58(), meta = ix.llNames.get(mint), launch = launchOf.get(mint), first = devBuy.get(mint);
       if (meta?.uri && !known.has(mint)) { saveMeta.run(mint, meta.uri); known.set(mint, meta.uri); }
       const q = quoteOf(pool), D = q.decimals;
-      const a = Number(pool.virtualA - pool.realA), b = Number(pool.virtualB + pool.realB), price = b / a * 10 ** (TOKEN_DECIMALS - D);
+      // A graduated token is priced by its Raydium CPMM pool (16 Dec 2026), not the closed curve.
+      const live = market.get(mint);
+      const a = Number(pool.virtualA - pool.realA), b = Number(pool.virtualB + pool.realB), price = live?.price ?? b / a * 10 ** (TOKEN_DECIMALS - D);
       const complete = pool.status !== STATUS.fund, graduated = pool.status === STATUS.trade;
       const created = launch?.timestamp ?? 0;
       upsert.run(mint, created, json({
         address: mint, pool: pubkey.toBase58(), config: pool.configId.toBase58(), name: meta?.name || mint.slice(0, 6), symbol: meta?.symbol || '???',
         creator: pool.creator.toBase58(), reward: pool.creator.toBase58(), created: created * 1000, pair: q.pair, quoteSymbol: q.symbol, quoteDecimals: D, quoteAddress: q.mint, decimals: TOKEN_DECIMALS,
         launchlab: true, dex: 'Raydium', venue: graduated ? 'Raydium' : 'Raydium LaunchLab', model: 'launchlab', ...(launchListed(launch, rec.launchFee) ? {} : { unlisted: true }),
-        reserve: fmt(pool.realB, D), sold: fmt(pool.realA, TOKEN_DECIMALS), circulatingSupply: fmt(pool.supply, TOKEN_DECIMALS), saleCap: fmt(pool.totalSellA, TOKEN_DECIMALS), supply: fmt(pool.supply, TOKEN_DECIMALS),
+        reserve: fmt(live?.quoteReserve ?? pool.realB, D), ...(live ? { dexPool: live.poolId } : {}), sold: fmt(pool.realA, TOKEN_DECIMALS), circulatingSupply: fmt(pool.supply, TOKEN_DECIMALS), saleCap: fmt(pool.totalSellA, TOKEN_DECIMALS), supply: fmt(pool.supply, TOKEN_DECIMALS),
         spotPrice: price, marketCap: price * Number(pool.supply) / 10 ** TOKEN_DECIMALS, progress: graduated ? 1 : Math.min(1, Number(pool.realB) / Number(pool.totalFundRaisingB)),
         remainingBuy: complete ? '0' : fmt(quoteBuy(pool, 2n ** 63n, ix.llRates).amountB, D), raised: fmt(pool.realB, D), raiseTarget: fmt(pool.totalFundRaisingB, D),
         feeBps: Number((ix.llRates.protocolFeeRate + ix.llRates.platformFeeRate + ix.llRates.creatorFeeRate) / 100n), complete, graduated, migrationPending: pool.status === STATUS.migrate, liquidityLocked: true,

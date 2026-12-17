@@ -165,7 +165,21 @@ exist), so a curve paired with it can graduate. Our request went to Raydium thro
 - Keeper: the stock's fee vault is swept like USDC's, and payouts use `TransferChecked` (Token-2022). Minimums: 0.005
   of a share per sweep, 0.001 per creator payout.
 
+## After graduation (16 December 2026)
+
+A graduated token trades in the app on its Raydium CPMM pool (`packages/solana/cpmm.mjs`). The pool sits at the CPMM
+program's PDA over the platform's CPMM config (`cpConfigId`) and the two mints in byte order, which was checked
+against Raydium's API for two graduated LaunchLab pools. The pool layout was checked field by field against one of them.
+
+- Quotes follow raydium-cp-swap: the trade fee (and the creator fee when it is taken on the input) is rounded up, the
+  output is rounded down, and the fees booked on the pool are left out of the reserves.
+- A trade is one `swap_base_input`, with SOL wrapped for it and unwrapped after. Elpida takes no fee on it: Raydium's
+  pool fee applies, and Elpida's share comes from its Fee Key LP fees (not built yet).
+- The token list and the index price a graduated token from its pool's reserves, not the closed curve. Trades on the
+  pool are not indexed yet, so volume stops at graduation.
+- When the pool cannot be read, the page links to Raydium, as before.
+
 ## Not built yet
 
-- In-app trading of graduated tokens on the CPMM pool. The token page links to Raydium for now.
+- Indexing trades on graduated tokens' CPMM pools (volume, charts after graduation).
 - Claiming the Fee Key NFTs' LP fees after graduation.

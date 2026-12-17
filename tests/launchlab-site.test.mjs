@@ -115,7 +115,7 @@ test('trades are refused before the wallet is asked: not enough SOL, bad slippag
   await assert.rejects(w.transact('buy', { token: poolState.mintA.toBase58(), amount: '1', slippage: '1' }), /Not enough SOL/);
   ({ w, log } = wallet());
   await assert.rejects(w.transact('buy', { token: poolState.mintA.toBase58(), amount: '1', slippage: '9' }), /Slippage/);
-  for (const [status, message] of [[STATUS.migrate, /moving it into its pool/], [STATUS.trade, /graduated\. Trade it on Raydium/]]) {
+  for (const [status, message] of [[STATUS.migrate, /moving it into its pool/], [STATUS.trade, /graduated, and its Raydium pool cannot be read here right now\. Trade it on Raydium/]]) {
     const data = Buffer.from(poolBytes); data[17] = status;
     ({ w, log } = wallet({ pool: data }));
     await assert.rejects(w.transact('buy', { token: poolState.mintA.toBase58(), amount: '1', slippage: '1' }), message);
@@ -286,4 +286,48 @@ test('a LaunchLab launch saves the creator split in the token metadata; the crea
   assert.deepEqual(log.published[1], { name: 'Hope Coin', symbol: 'HOPE' });
   await assert.rejects(w.transact('launch', { model: 'launchlab', tier: 'lowcap', name: 'Hope Coin', symbol: 'HOPE', firstBuy: '0.5', creatorSplit: [{ kind: 'wallet', target: '', bps: 5_000 }] }), /total 100%/);
   assert.equal(log.published.length, 2, 'a bad split stops the launch before anything is published');
+});
+
+// 16 Dec 2026, in-app trading after graduation: a graduated LaunchLab token is quoted and traded on its Raydium CPMM
+// pool (the PDA at the platform's CPMM config), with SOL wrapped for the trade and unwrapped after.
+test('a graduated token trades on its Raydium CPMM pool, quoted as the program computes it', async () => {
+  const { createCpmm, cpmmQuoteIn, decodeCpmmConfig, POOL_LEN, CONFIG_LEN } = await import('../packages/solana/cpmm.mjs');
+  const cpConfig = web3.Keypair.generate().publicKey, cp = createCpmm(web3, { cluster: 'devnet' });
+  const graduated = Buffer.from(poolBytes); graduated[17] = STATUS.trade;
+  const poolId = cp.poolAddress(cpConfig, poolState.mintA, WSOL_MINT);
+  const [m0, m1] = Buffer.compare(poolState.mintA.toBuffer(), new web3.PublicKey(WSOL_MINT).toBuffer()) < 0 ? [poolState.mintA, new web3.PublicKey(WSOL_MINT)] : [new web3.PublicKey(WSOL_MINT), poolState.mintA];
+  const vault0 = web3.Keypair.generate().publicKey, vault1 = web3.Keypair.generate().publicKey, observation = web3.Keypair.generate().publicKey;
+  const TOKEN = new web3.PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA');
+  const cpPool = Buffer.alloc(POOL_LEN); Buffer.from([247, 237, 227, 245, 215, 195, 222, 70]).copy(cpPool);
+  [[cpConfig, 8], [vault0, 72], [vault1, 104], [m0, 168], [m1, 200], [TOKEN, 232], [TOKEN, 264], [observation, 296]].forEach(([k, o]) => k.toBuffer().copy(cpPool, o));
+  const cfg = Buffer.alloc(CONFIG_LEN); Buffer.from([218, 244, 33, 104, 203, 203, 43, 111]).copy(cfg); cfg.writeBigUInt64LE(2500n, 12);
+  const solIs0 = m0.toBase58() === WSOL_MINT, solReserve = 90_000_000_000n, tokenReserve = 200_000_000_000_000n;
+  const vaultData = amount => { const d = Buffer.alloc(165); d.writeBigUInt64LE(amount, 64); return d; };
+  const { w, log, me } = wallet({ pool: graduated, record: { ...rec, cpConfigId: cpConfig.toBase58() } });
+  const base = w._connection, owned = (data, owner = cp.programId) => ({ data, owner, lamports: 1, executable: false });
+  w._connection = { ...base,
+    getMultipleAccountsInfo: async keys => Promise.all(keys.map(async k => k.equals(poolId) ? owned(cpPool) : k.equals(cpConfig) ? owned(cfg)
+      : k.equals(vault0) ? owned(vaultData(solIs0 ? solReserve : tokenReserve), TOKEN) : k.equals(vault1) ? owned(vaultData(solIs0 ? tokenReserve : solReserve), TOKEN)
+        : (await base.getMultipleAccountsInfo([k]))[0])) };
+  const q = await w.getQuote({ token: poolState.mintA.toBase58(), side: 'buy', amount: '1' });
+  const expect = cpmmQuoteIn({ pool: { enableCreatorFee: false, creatorFeeOn: 0 }, config: decodeCpmmConfig(cfg), reserve0: solIs0 ? solReserve : tokenReserve, reserve1: solIs0 ? tokenReserve : solReserve, amountIn: 1_000_000_000n, zeroForOne: solIs0 });
+  assert.equal(q.venue, 'Raydium CPMM'); assert.equal(q.graduated, true); assert.equal(q.feeBps, 25);
+  assert.equal(Math.round(Number(q.out) * 1e6), Number(expect.amountOut));
+  await w.transact('buy', { token: poolState.mintA.toBase58(), amount: '1', slippage: '1', symbol: 'HOPE' });
+  const ixs = log.sent[0].instructions, swap = ixs.find(ix => ix.programId.equals(cp.programId));
+  assert.deepEqual([...swap.data.subarray(0, 8)], [143, 190, 90, 218, 196, 30, 51, 222], 'swap_base_input');
+  assert.equal(swap.data.readBigUInt64LE(8), 1_000_000_000n);
+  assert.equal(swap.data.readBigUInt64LE(16), expect.amountOut * 9_900n / 10_000n, '1% slippage');
+  assert.ok(swap.keys[3].pubkey.equals(poolId));
+  assert.ok(swap.keys[4].pubkey.equals(ll.ata(me, WSOL_MINT)) && swap.keys[5].pubkey.equals(ll.ata(me, poolState.mintA)), 'pays wrapped SOL, receives the token');
+  assert.ok(ixs.some(ix => ix.data?.[0] === 17 && ix.keys.length === 1), 'SOL is wrapped for the trade');
+  assert.ok(ixs.at(-1).data?.[0] === 9, 'and unwrapped after');
+  await w.transact('sell', { token: poolState.mintA.toBase58(), amount: '1000', slippage: '1' });
+  const sell = log.sent[1].instructions.find(ix => ix.programId.equals(cp.programId));
+  assert.ok(sell.keys[4].pubkey.equals(ll.ata(me, poolState.mintA)) && sell.keys[5].pubkey.equals(ll.ata(me, WSOL_MINT)), 'sells the token for wrapped SOL');
+  // The pool cannot be read: the page links to Raydium, and a trade says so instead of failing on chain.
+  w._connection = { ...w._connection, getMultipleAccountsInfo: async keys => Promise.all(keys.map(async k => (k.equals(poolId) ? null : (await base.getMultipleAccountsInfo([k]))[0]))) };
+  const off = await w.getQuote({ token: poolState.mintA.toBase58(), side: 'buy', amount: '1' });
+  assert.match(off.dexUrl, /raydium\.io\/swap/);
+  await assert.rejects(w.transact('buy', { token: poolState.mintA.toBase58(), amount: '1', slippage: '1' }), /Trade it on Raydium/);
 });
