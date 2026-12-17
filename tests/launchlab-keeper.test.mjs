@@ -309,3 +309,56 @@ test('a token\'s creator split from its metadata: each row earns its share, iden
   assert.equal((await k.splitOf(broken.toBase58())).source, 'creator');
   assert.ok(logs.some(e => e.event === 'launchlab_split_invalid'));
 });
+
+// 17 Dec 2026, LP fees of graduated pools: a Squads proposal collects them into the claim wallet's WSOL account; the
+// keeper credits each transfer from a graduated pool's quote vault to that token, splits it like trading fees, unwraps,
+// and reads each transaction once.
+test('LP fees collected by Squads are credited to their token and split like trading fees, once', async () => {
+  const { createCpmm, POOL_LEN } = await import('../packages/solana/cpmm.mjs');
+  const idx = index(), c = chain(), cp = createCpmm(web3, { cluster: 'devnet' });
+  const mint = web3.Keypair.generate().publicKey, creator = web3.Keypair.generate().publicKey, poolId = web3.Keypair.generate().publicKey;
+  const solVault = web3.Keypair.generate().publicKey, tokenVault = web3.Keypair.generate().publicKey, strangerVault = web3.Keypair.generate().publicKey;
+  idx.db.exec('CREATE TABLE tokens (mint TEXT PRIMARY KEY, created INTEGER NOT NULL, data TEXT NOT NULL)');
+  idx.db.prepare('INSERT INTO tokens VALUES(?,?,?)').run(mint.toBase58(), 1, JSON.stringify({ launchlab: true, graduated: true, creator: creator.toBase58(), dexPool: poolId.toBase58() }));
+  const wsol = new web3.PublicKey(WSOL_MINT), [m0, m1] = Buffer.compare(mint.toBuffer(), wsol.toBuffer()) < 0 ? [mint, wsol] : [wsol, mint];
+  const pool = Buffer.alloc(POOL_LEN); Buffer.from([247, 237, 227, 245, 215, 195, 222, 70]).copy(pool);
+  [[m0, 168], [m1, 200], [m0.equals(wsol) ? solVault : tokenVault, 72], [m0.equals(wsol) ? tokenVault : solVault, 104]].forEach(([key, o]) => key.toBuffer().copy(pool, o));
+  const ata = ll.ata(payer.publicKey, WSOL_MINT).toBase58();
+  let wrapped = true;
+  const txs = new Map([
+    ['SIGLP', { meta: { innerInstructions: [{ index: 2, instructions: [
+      { parsed: { type: 'transferChecked', info: { source: solVault.toBase58(), destination: ata, tokenAmount: { amount: '200000000' } } } },
+      { parsed: { type: 'transferChecked', info: { source: tokenVault.toBase58(), destination: 'VaultTokenAccount', tokenAmount: { amount: '5' } } } },
+      { parsed: { type: 'transfer', info: { source: strangerVault.toBase58(), destination: ata, amount: '7' } } }] }] } }],
+    ['SIGOTHER', { meta: { innerInstructions: [] } }]]);
+  let asked = [];
+  Object.assign(c.connection, {
+    getMultipleAccountsInfo: async keys => keys.map(k => (k.equals(poolId) ? { data: pool, owner: cp.programId } : null)),
+    getSignaturesForAddress: async (address, opts) => { asked.push([address.toBase58(), opts.until ?? null]); return opts.until === 'SIGLP' ? [] : [{ signature: 'SIGLP', err: null }, { signature: 'SIGOTHER', err: null }, { signature: 'SIGFAILED', err: { x: 1 } }]; },
+    getParsedTransaction: async sig => txs.get(sig) ?? null,
+    getAccountInfo: async a => (a.toBase58() === ata && wrapped ? { data: Buffer.alloc(165), owner: new web3.PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA') } : null),
+  });
+  const { k } = keeper({ now: DEC + DAY, idx, c });
+  assert.equal(await k.syncLpFees(), 1, 'only the graduated pool\'s quote vault counts');
+  assert.deepEqual(asked[0], [ata, null]);
+  const rows = k.db.prepare('SELECT signature, mint, asset, amount FROM lp_income').all().map(r => ({ ...r }));
+  assert.deepEqual(rows, [{ signature: 'SIGLP', mint: mint.toBase58(), asset: 'SOL', amount: '200000000' }]);
+  const claim = k.db.prepare("SELECT treasury, creators, airdrop FROM claims WHERE signature=?").get(`lp:SIGLP:${mint.toBase58()}`);
+  assert.deepEqual({ ...claim }, { treasury: '40000000', creators: '60000000', airdrop: '100000000' });
+  const fees = k.creatorFees(mint.toBase58());
+  assert.equal(fees.earned, '60000000', 'the token\'s creators earn 30% of its LP fees');
+  assert.ok(c.sent.some(ixs => ixs.some(ix => ix.data?.[0] === 9)), 'the wrapped SOL is unwrapped');
+  assert.equal(k.db.prepare('SELECT signature FROM lp_cursor').get().signature, 'SIGLP', 'the newest transaction read (they come newest first)');
+  // Run again: from the cursor on, nothing new, nothing credited twice.
+  asked = [];
+  const before = c.sent.length;
+  txs.set('SIGLP', txs.get('SIGLP'));
+  c.connection.getSignaturesForAddress = async (address, opts) => { asked.push(opts.until); return opts.until === 'SIGLP' ? [] : [{ signature: 'SIGLP', err: null }]; };
+  assert.equal(await k.syncLpFees(), 0);
+  assert.deepEqual(asked, ['SIGLP']);
+  assert.equal(c.sent.length, before);
+  // Without graduated pools nothing is read.
+  const { k: idle } = keeper({ now: DEC + DAY });
+  assert.equal(await idle.syncLpFees(), 0);
+  wrapped = false;
+});
