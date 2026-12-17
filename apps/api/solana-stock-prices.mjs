@@ -11,6 +11,8 @@ import { hermesJson, latestUpdate, pythHex, PYTH_ID } from './pyth-hermes.mjs';
 export const STOCK_MAX_AGE = 345_600;
 /** A Pyth reading whose confidence is wider than 2% of its price is not used. */
 const MAX_CONF_BPS = 200n;
+/** Pyth × multiplier further than 2% from Ondo's own EVM reading of the same token: Ondo's reading is used. */
+export const MAX_GAP_BPS = 200;
 const FEED_LIST_MS = 24 * 3_600_000;
 
 export class SolanaStockPrices {
@@ -49,15 +51,23 @@ export class SolanaStockPrices {
     stocks.forEach((s, i) => {
       const check = infos[i] ? stockMintCheck(infos[i].data, infos[i].owner.toBase58()) : null;
       if (!check?.multiplier) return;
-      const p = readings.get(ids.get(s.mint));
+      const p = readings.get(ids.get(s.mint)), e = this.evm(s.symbol);
       if (p && p.price > 0n && p.conf * 10_000n <= p.price * MAX_CONF_BPS) {
         const share = Number(p.price) * 10 ** p.expo;
+        // Ondo (17 December 2026): a token's price on Solana is the same as on EVM, whose Chainlink feed reads Ondo's
+        // synthetic shares oracle. So when Ondo's own EVM reading is fresh and ours differs from it by more than
+        // MAX_GAP_BPS, Ondo's is used.
+        if (e?.usd > 0 && Math.abs(share * check.multiplier - e.usd) * 10_000 > e.usd * MAX_GAP_BPS) {
+          this.log({ event: 'solana_stock_price_gap', symbol: s.symbol, pyth: share * check.multiplier, ondo: e.usd });
+          this.values.set(s.mint, { symbol: s.symbol, usd: e.usd, updatedAt: e.updatedAt, maxAge: e.maxAge ?? STOCK_MAX_AGE, source: e.source ?? `${s.symbol} Ondo price feed` });
+          updated++;
+          return;
+        }
         this.values.set(s.mint, { symbol: s.symbol, usd: share * check.multiplier, share, multiplier: check.multiplier, updatedAt: p.publishTime, maxAge: STOCK_MAX_AGE,
           source: `Pyth Equity.US.${s.symbol.replace(/on$/, '').toUpperCase()}/USD × Ondo multiplier ${check.multiplier}` });
         updated++;
         return;
       }
-      const e = this.evm(s.symbol);
       if (e?.usd > 0) { this.values.set(s.mint, { symbol: s.symbol, usd: e.usd, updatedAt: e.updatedAt, maxAge: e.maxAge ?? STOCK_MAX_AGE, source: e.source ?? `${s.symbol} Ondo price feed` }); updated++; }
     });
     return updated;
