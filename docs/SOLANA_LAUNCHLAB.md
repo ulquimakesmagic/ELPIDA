@@ -107,6 +107,24 @@ After each calendar month (UTC) it pays that month's trader airdrop with the EVM
 
 Every transaction is signed and its signature journaled before it is sent. After a timeout or a restart, the keeper asks the chain whether the transaction landed, so nobody is paid twice. The keeper keeps 0.05 SOL for gas and never pays that out.
 
+## Creator splits (16 December 2026)
+
+The creator's 30% can go to one wallet (the default), or be split between up to 8 recipients: Solana wallets, X
+accounts, websites and GitHub accounts or repositories (`packages/core/creator-split-doc.mjs`).
+
+- **Fixed at launch.** The launch form's split is saved in the token's metadata JSON (`creatorSplit`). The launch writes
+  that JSON's IPFS address on chain in the token's metadata, and the address is a hash of the bytes (`bafkre…`), so the
+  split cannot change afterwards. A memo would not fit: the launch transaction is already up to 1,220 of 1,232 bytes.
+- **Keeper.** It reads each token's split once (`splits` table), checks the bytes against the address, and keeps it.
+  While the metadata cannot be read, nobody is paid. A token with no split, or with a split that is invalid, pays its
+  pool's creator 100%. Each row earns its share of the token's creator fees, and each row is paid on its own
+  (`creator_payouts.idx`).
+- **Claims.** Every wallet row claims its own row on the token page, signing a text that names the row. X, website and
+  GitHub rows are held until the owner verifies through the same checks as EVM allocations (`v2-identities.mjs`: X
+  sign-in, a DNS TXT record, or a GitHub file or gist). The keeper then binds the payout wallet once
+  (`split_bindings`).
+- Holder strategies ("Share fees with holders", "Buy a reward token") come after the Solana holder index.
+
 ## USDC pairs (16 December 2026)
 
 Tokens pair with SOL or USDC. A pair is offered where the platform record lists Raydium's global config for it

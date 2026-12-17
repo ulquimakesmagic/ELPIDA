@@ -187,7 +187,8 @@ export function renderLaunch(ctx) {
   // V2 holder strategies on public EVM networks: a strategy vault run by the server's V2 keeper (v2-launchpad.mjs).
   // On mainnet since 20 November 2026 (Malik reversed Option B): the same keeper-run vaults as on the test networks.
   const v2Strategies = () => v2Splits() && (solana() ? !!solanaV2()?.keeper : !!ctx.config.v2Keeper?.address && !!ctx.config.v2Keeper?.active);
-  const strategyAllowed = key => draft.chain === 'local' || key === 'creator' || (v2Strategies() && ['holders', 'paired', 'exclusive'].includes(key) && !(solana() && key === 'paired' && !solanaRewardAssets().length));
+  // Raydium LaunchLab (16 Dec 2026): wallet splits and X, website and GitHub allocations, kept in the token's metadata.
+  const strategyAllowed = key => draft.chain === 'local' || key === 'creator' || (solanaLL() && key === 'exclusive') || (v2Strategies() && ['holders', 'paired', 'exclusive'].includes(key) && !(solana() && key === 'paired' && !solanaRewardAssets().length));
   // Reward assets on public networks: the native coin and the approved pair assets, except the token's own pair asset.
   // Solana reward assets: the swaps a creator vault can make (16 November 2026). A SOL pair can buy USDC (the recorded
   // Raydium pool) or a test stock (the devnet conversion pool); a USDC or stock pair can buy SOL.
@@ -502,7 +503,7 @@ export function renderLaunch(ctx) {
       h('p.hint',canTax?'0–10% per side, fixed at launch. Additional tax splits 30% to Elpida and 70% to your wallet allocations. The 1.25% curve fee remains 50/50. After migration, the token tax and V2 pool fee apply. Creator tax rewards after migration are paid in your launched token.':'Tax launches require the verified V2 tax factory deployment. Available in the local DEX rehearsal; existing public V3 factories cannot create transfer-tax tokens.')) : null;
     settings.append(h('div.summary-card', h('h4', 'Fixed at launch'), h('ul.fixed-list', h('li', 'The reward strategy and its settings'), h('li', 'Recipients and their percentages'), h('li', 'Your creator share of trading fees'))));
     return { body: [
-      local ? null : callout('', 'info', v2Splits() ? (solana() ? 'Your 30% creator share can go to one wallet, or into a creator vault fixed for good at launch: split between up to 8 wallets, X accounts and websites, or paid to holders. Each wallet claims its own share on the token page. ' : 'Your 30% creator share can go to one wallet or be split between up to 8 wallets. A split deploys a small contract with no owner that fixes the wallets and percentages for good; each wallet claims its own share on the token page. ') + (v2Strategies() ? 'Holder strategies and X, website or GitHub allocations are run by the Elpida keeper: X, website and GitHub shares stay held until their owners verify on the token page.' + (net()?.mainnet ? '' : ' Test networks only; not audited.') : net()?.mainnet ? 'Holder strategies and X or website allocations are not on mainnet yet; the first mainnet release pays the creator share to wallets.' : 'Holder strategies and X or website allocations need the Elpida V2 keeper, which is not running on this server; they work in the local simulation.') : (solana() ? 'On this network creator fees go to one creator wallet until the Solana program with creator vaults is deployed here.' : 'On public testnets, creator fees go to one creator wallet. Holder distributions and X or website allocations are available in the local simulation until their contracts are deployed publicly.')),
+      local ? null : callout('', 'info', solanaLL() ? 'Your 30% creator share can go to one wallet, or be split between up to 8 wallets, X accounts, websites and GitHub accounts or repositories. The split is saved in the token\'s metadata, whose address is written on chain at launch, so it can never change. Each wallet claims its own share on the token page; X, website and GitHub shares stay held until their owners verify. Holder strategies come later on Solana.' : v2Splits() ? (solana() ? 'Your 30% creator share can go to one wallet, or into a creator vault fixed for good at launch: split between up to 8 wallets, X accounts and websites, or paid to holders. Each wallet claims its own share on the token page. ' : 'Your 30% creator share can go to one wallet or be split between up to 8 wallets. A split deploys a small contract with no owner that fixes the wallets and percentages for good; each wallet claims its own share on the token page. ') + (v2Strategies() ? 'Holder strategies and X, website or GitHub allocations are run by the Elpida keeper: X, website and GitHub shares stay held until their owners verify on the token page.' + (net()?.mainnet ? '' : ' Test networks only; not audited.') : net()?.mainnet ? 'Holder strategies and X or website allocations are not on mainnet yet; the first mainnet release pays the creator share to wallets.' : 'Holder strategies and X or website allocations need the Elpida V2 keeper, which is not running on this server; they work in the local simulation.') : (solana() ? 'On this network creator fees go to one creator wallet until the Solana program with creator vaults is deployed here.' : 'On public testnets, creator fees go to one creator wallet. Holder distributions and X or website allocations are available in the local simulation until their contracts are deployed publicly.')),
       taxControls, grid, settings, error,
     ], validate: () => {
       error.textContent = '';
@@ -512,15 +513,15 @@ export function renderLaunch(ctx) {
   }
   function allocationEditor() {
     const exclusive = draft.rewardMode === 'exclusive';
-    const local = draft.chain === 'local' || !!ctx.wallet?.net?.taxDeployment || v2Splits();
-    const maxRows = v2Splits() && draft.chain !== 'local' ? 8 : 12;
+    const local = draft.chain === 'local' || !!ctx.wallet?.net?.taxDeployment || v2Splits() || solanaLL();
+    const maxRows = (v2Splits() || solanaLL()) && draft.chain !== 'local' ? 8 : 12;
     const list = h('div.alloc');
     const total = h('div.alloc-total', { role: 'status' });
     const updateTotal = () => { const sum = draft.recipients.reduce((n, r) => n + Number(r.percent || 0), 0); total.dataset.ok = String(Math.abs(sum - 100) < 1e-9); total.replaceChildren(h('span', 'Total'), h('span', `${number(sum, 2)}% of 100%`)); };
     const drawRows = () => {
       list.replaceChildren(...draft.recipients.map((r, i) => {
         // The recipient type as icon buttons (Malik, 25 Nov 2026), not a drop-down. Creator-wallet mode has only wallets.
-        const kinds = exclusive ? [['wallet', 'Wallet', 'wallet'], ['x', 'X account', 'x-logo'], ['domain', 'Website', 'globe'], ...(solana() || draft.chain === 'local' ? [] : [['github', 'GitHub account or repository', 'github']])] : [['wallet', 'Wallet', 'wallet']];
+        const kinds = exclusive ? [['wallet', 'Wallet', 'wallet'], ['x', 'X account', 'x-logo'], ['domain', 'Website', 'globe'], ...((solana() && !solanaLL()) || draft.chain === 'local' ? [] : [['github', 'GitHub account or repository', 'github']])] : [['wallet', 'Wallet', 'wallet']];
         const kind = h('div.segmented.alloc-kind', { role: 'group', 'aria-label': `Recipient ${i + 1} type` }, kinds.map(([v, l, g]) => h('button', { type: 'button', title: l, 'aria-label': l, 'aria-pressed': String(r.kind === v), on: { click: () => { if (r.kind === v) return; r.kind = v; save(); drawRows(); } } }, icon(g, 'icon-sm'))));
         const target = h('input.input', { 'aria-label': `Recipient ${i + 1}`, value: r.target, placeholder: r.kind === 'x' ? '@account' : r.kind === 'domain' ? 'community.org' : r.kind === 'github' ? 'owner or owner/repo' : i === 0 ? 'Empty = your connected wallet' : solana() ? 'Solana address' : '0x…', on: { input: e => { r.target = e.target.value; save(); } } });
         const pct = h('div.input-affix', h('input.input', { type: 'number', min: '0.01', max: '100', step: '0.01', value: r.percent, 'aria-label': `Recipient ${i + 1} percentage`, on: { input: e => { r.percent = e.target.value; save(); updateTotal(); } } }), h('span.affix', '%'));
@@ -531,7 +532,7 @@ export function renderLaunch(ctx) {
     };
     drawRows();
     return h('div.stack', h('h3', exclusive ? 'Allocations' : 'Creator wallets'),
-      h('p.small.muted', exclusive ? (solana() || draft.chain === 'local' ? 'Split the creator share between wallets, X accounts and websites.' : 'Split the creator share between wallets, X accounts, websites and GitHub accounts or repositories.') + ' Percentages must total exactly 100%.' : `Split the creator share between up to ${maxRows} wallets. Percentages must total exactly 100%.`),
+      h('p.small.muted', exclusive ? ((solana() && !solanaLL()) || draft.chain === 'local' ? 'Split the creator share between wallets, X accounts and websites.' : 'Split the creator share between wallets, X accounts, websites and GitHub accounts or repositories.') + ' Percentages must total exactly 100%.' : `Split the creator share between up to ${maxRows} wallets. Percentages must total exactly 100%.`),
       list, h('div', h('button.btn.btn-secondary.btn-sm', { type: 'button', disabled: !local && !exclusive, on: { click: () => { if (draft.recipients.length >= maxRows) return; draft.recipients.push({ kind: 'wallet', target: '', percent: '0' }); save(); drawRows(); } } }, icon('plus', 'icon-sm'), 'Add recipient'), !local ? h('span.hint', '  Public testnets support one creator wallet.') : null), total,
       exclusive ? callout('warn', 'shield-check', 'X, website and GitHub shares stay held until the owner verifies the account, domain or repository and chooses a payout wallet. Nobody else, including you, can claim them.') : null);
   }
@@ -540,6 +541,12 @@ export function renderLaunch(ctx) {
     const taxed=!solana()&&!v2Chosen()&&!v4Chosen()&&(Number(draft.taxBuy)>0||Number(draft.taxSell)>0)&&!!ctx.wallet?.net?.taxDeployment;
     const split=v2Splits()&&policy.recipients.length<=8;
     if (split && policy.recipients.length > 1 && policy.recipients.slice(1).some(r => !r.target)) throw new Error('Enter a wallet address for every recipient after the first (the first can stay empty for your connected wallet).');
+    if (solanaLL()) {
+      if (!['creator', 'exclusive'].includes(policy.mode)) throw new Error('On Solana the creator share goes to wallets, X accounts, websites or GitHub; holder strategies come later.');
+      if (policy.recipients.length > 8) throw new Error('A creator split has up to 8 recipients.');
+      if (policy.recipients.slice(1).some(r => r.kind === 'wallet' && !r.target)) throw new Error('Enter a wallet address for every recipient after the first (the first can stay empty for your connected wallet).');
+      return policy;
+    }
     if (draft.chain !== 'local' && policy.mode === 'exclusive') {
       if (!v2Strategies()) throw new Error('X, website and GitHub allocations need ELPIDA V2 and its keeper on this network.');
       if (policy.recipients.length > 8) throw new Error('On test networks allocations have up to 8 recipients.');
@@ -662,7 +669,7 @@ export function renderLaunch(ctx) {
     if (payNative() && Number(draft.nativeBuy) > 0) { body.firstBuyPayment = 'native'; body.nativeBuy = String(draft.nativeBuy); }
     if(!solana())body.tax=taxPolicy({buy:draft.taxBuy,sell:draft.taxSell,recipients:draft.recipients,owner:ctx.state?.wallet});
     if (v4Chosen()) { body.model = V4_MODEL; delete body.tax; delete body.firstBuyPayment; delete body.nativeBuy; }
-    if (solanaLL()) { body.model = 'launchlab'; body.tier = tierId(); body.pair = ['usdc', 'xstock'].includes(draft.pair) ? draft.pair : 'native'; if (body.pair === 'xstock') body.quoteAsset = selectedAsset()?.address ?? ''; body.feeCurrency = 'native'; delete body.tax; }
+    if (solanaLL()) { body.model = 'launchlab'; body.tier = tierId(); body.pair = ['usdc', 'xstock'].includes(draft.pair) ? draft.pair : 'native'; if (body.pair === 'xstock') body.quoteAsset = selectedAsset()?.address ?? ''; body.feeCurrency = 'native'; delete body.tax; body.creatorSplit = policy.recipients; }
     if (v2Chosen()) { body.model = V2_MODEL; body.feeBps = draft.feeBps ?? V2.defaultFeeBps; delete body.tax; if (!solana()) { body.tier = tierId(); if (tierFeeUsd() === 0) body.feeCurrency = 'native'; } }
     if (draft.chain === 'local' && (draft.pair === 'token' || draft.pair === 'xstock')) body.quoteToken = body.quoteAsset;
     if (draft.chain === 'local') body.rewardPolicy = policy;

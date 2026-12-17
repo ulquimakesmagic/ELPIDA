@@ -6,6 +6,7 @@
 // bought and sold in USDC (no wrapping); its launch fee is still paid in SOL, like every LaunchLab launch.
 import { createLaunchLab, TOKEN_PROGRAM, decodeTokenMetadata, initialReserves, quoteBuy, quoteSell, elpidaCurve, curveMarketCaps, curveProblems, launchlabQuotes, ELPIDA_PRESETS, STATUS, TOKEN_DECIMALS, TOKEN_SUPPLY, WSOL_MINT, LAUNCH_COMPUTE_UNITS, TRADE_COMPUTE_UNITS, FEE_DENOM } from '/launchlab.mjs';
 import { stockMintCheck } from '/stock-quotes.mjs';
+import { splitFromRecipients, singleWallet } from '/creator-split-doc.mjs';
 import { parseAmount, formatAmount, parsePriceUpdate, SOL_USD_PRICE_ACCOUNT, SOL_USD_FEED_ID, PYTH_RECEIVER } from '/elpida-solana.mjs';
 
 const SOL_DECIMALS = 9;
@@ -316,7 +317,14 @@ export async function launchlabLaunch(w, web3, body, { publishMetadata }) {
   const lamports = BigInt(await w.connection.getBalance(owner));
   if (lamports < (quote.wsol ? firstBuy : 0n) + fee + 50_000_000n) throw new Error(`Not enough SOL on ${w.net.name}: ${fee ? `the $${feeUsd} launch fee (${Number(fee) / 1e9} SOL) and ` : ''}about 0.05 SOL for the new accounts and fees${quote.wsol ? ' on top of your first buy' : ''}.`);
   if (!quote.wsol && firstBuy > 0n && await quoteHeld(w, s, quote) < firstBuy) throw new Error(`You need ${formatAmount(firstBuy, D)} ${quote.symbol} for your first buy.`);
-  const published = await publishMetadata({ name, symbol });
+  // The creator split (16 Dec 2026): saved in the token's metadata, whose IPFS address the launch writes on chain. One
+  // wallet at 100% that is the creator needs nothing saved: the creator is paid by default.
+  let creatorSplit = null;
+  if (Array.isArray(body.creatorSplit) && body.creatorSplit.length) {
+    creatorSplit = splitFromRecipients(body.creatorSplit, owner.toBase58());
+    if (singleWallet(creatorSplit) && creatorSplit.rows[0].target === owner.toBase58()) creatorSplit = null;
+  }
+  const published = await publishMetadata({ name, symbol, ...(creatorSplit ? { creatorSplit } : {}) });
   const mint = web3.Keypair.generate();
   const { instruction, poolId } = s.ll.initializeV2({ payer: owner, creator: owner, quoteMint: quote.mint, quoteTokenProgram: program, configId: quote.configKey ?? s.configId, platformId: s.platformId, mintA: mint.publicKey, name, symbol, uri: published.uri, curve: pick.curve });
   // With a first buy the transaction has eight instructions, whose default budget (200K units each) already covers
