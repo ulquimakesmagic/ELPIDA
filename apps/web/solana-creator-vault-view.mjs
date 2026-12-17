@@ -7,7 +7,7 @@
 import { h, short, number, errorText, copyButton, icon } from './ui.mjs';
 import { allocationClaimButton, keepFresh } from './creator-split.mjs';
 
-const MODE_NAMES = { allocation: 'Wallet, X and website allocations', holders: 'Share fees with holders', paired: 'Buy a reward token for holders' };
+const MODE_NAMES = { allocation: 'Wallet, X and website allocations', holders: 'Share fees with holders', paired: 'Share fees with holders' };
 
 export function solanaCreatorVaultCard(ctx, token) {
   const network = token?.network ?? ctx.wallet?.net?.key;

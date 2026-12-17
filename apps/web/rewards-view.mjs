@@ -10,7 +10,7 @@ const RETIRED_STRATEGIES = { buyback: { name: 'Buy back and vest to holders (ret
 export const STRATEGIES = {
   creator: { name: 'Creator wallets', glyph: 'wallet' },
   holders: { name: 'Share fees with holders', glyph: 'users' },
-  paired: { name: 'Buy a reward token for holders', glyph: 'coins' },
+  paired: { name: 'Share fees with holders', glyph: 'users' },
   exclusive: { name: 'Wallet, X, website and GitHub allocations', glyph: 'badge-check' },
 };
 const amount = (value, symbol) => `${number(value, 6)} ${symbol}`;

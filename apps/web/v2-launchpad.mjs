@@ -603,9 +603,9 @@ async function creatorStrategyVault(w, d, { mode, threshold, thresholdUsd, minim
   if (m === 2 && (vesting < 86400n || vesting > 3650n * 86400n)) throw new Error('Vesting must be between 1 and 3,650 days. Nothing was submitted.');
   let reward = ZeroAddress, poolFee = 0;
   if (m === 1) {
-    if (!dex?.router || !dex?.factory || !dex?.weth) throw new Error(`There is no Uniswap v3 market on ${w.net.name} for the reward swap. Choose another strategy. Nothing was submitted.`);
+    if (!dex?.router || !dex?.factory || !dex?.weth) throw new Error(`There is no Uniswap v3 market on ${w.net.name} for the payout swap. Under Paid in, choose the trading asset. Nothing was submitted.`);
     reward = getAddress(rewardAsset ?? ZeroAddress);
-    if (reward.toLowerCase() === feeAsset.toLowerCase()) throw new Error('The reward asset is the trading pair itself: choose "Share fees with holders" instead. Nothing was submitted.');
+    if (reward.toLowerCase() === feeAsset.toLowerCase()) throw new Error('That payout asset is the trading pair itself: under Paid in, choose the trading asset. Nothing was submitted.');
     const a = feeAsset === ZeroAddress ? dex.weth : feeAsset, b = reward === ZeroAddress ? dex.weth : reward, factory = new Contract(dex.factory, V3_FACTORY, w.provider);
     let best = 0n;
     for (const fee of [100, 500, 3000, 10000]) {
@@ -613,7 +613,7 @@ async function creatorStrategyVault(w, d, { mode, threshold, thresholdUsd, minim
       const liquidity = await new Contract(pool, ['function liquidity() view returns(uint128)'], w.provider).liquidity();
       if (liquidity > best) { best = liquidity; poolFee = fee; }
     }
-    if (!poolFee) throw new Error('There is no funded Uniswap v3 pool between the trading pair and that reward asset yet, so fees could not be swapped. Choose another reward asset or strategy. Nothing was submitted.');
+    if (!poolFee) throw new Error('There is no funded Uniswap v3 pool between the trading pair and that reward asset yet, so fees could not be swapped. Under Paid in, choose another asset or the trading asset. Nothing was submitted.');
   }
   const response = await fetch('/api/v4-artifacts');
   const art = response.ok ? (await response.json()).v2?.creatorRewards : null;
