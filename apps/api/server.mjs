@@ -457,12 +457,11 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   // Raydium LaunchLab keeper (15 December 2026): claims Elpida's platform fees and splits them 50% monthly trader airdrop, 30% to each token's creator, 20% treasury.
   let launchlabKeeper=null,launchlabTimer=null;
   if(port!==0&&solanaIndex?.launchlab)try{launchlabKeeper=configuredLaunchLabKeeper({env:process.env,web3:solanaWeb3,connection:solanaIndex.connection,solanaNet,index:solanaIndex,metadataDocument:uri=>metadataStore.document(uri),path:dataFile(`launchlab-keeper-${solanaNet.cluster}.sqlite`),log:e=>console.log(JSON.stringify(e)),
-  // Ondo stock prices for the stocks in the record (mainnet only: Ondo's stocks exist there).
-  if(port!==0&&solanaIndex?.launchlab&&solanaNet.cluster==='mainnet'){const stockEntries=solanaNet.launchlab.stockQuotes??[];if(stockEntries.length)solanaStockPrices=new SolanaStockPrices({entries:()=>stockEntries,connection:solanaIndex.connection,web3:solanaWeb3,evm:symbol=>stockPrices.bySymbol(symbol),log:e=>console.log(JSON.stringify(e))}).start();}
-  if(port!==0&&solanaIndex?.launchlab)try{launchlabKeeper=configuredLaunchLabKeeper({env:process.env,web3:solanaWeb3,connection:solanaIndex.connection,solanaNet,index:solanaIndex,path:dataFile(`launchlab-keeper-${solanaNet.cluster}.sqlite`),log:e=>console.log(JSON.stringify(e)),
     priceUsd:()=>{const p=priceSnapshot()[solanaNet.key];return p?.status==='fresh'&&p.usd>0?p.usd:null;}});
     if(launchlabKeeper){solanaFollowers.add(launchlabKeeper);launchlabTimer=setInterval(()=>launchlabKeeper.tick(),3_600_000);launchlabTimer.unref?.();setTimeout(()=>launchlabKeeper.tick(),60_000).unref?.();console.log(JSON.stringify({event:'launchlab_keeper_started',network:solanaNet.key,claimWallet:launchlabKeeper.payer.publicKey.toBase58()}));}
   }catch(error){console.log(JSON.stringify({event:'launchlab_keeper_disabled',network:solanaNet.key,reason:String(error.message).slice(0,160)}));}
+  // Ondo stock prices for the stocks in the record (mainnet only: Ondo's stocks exist there).
+  if(port!==0&&solanaIndex?.launchlab&&solanaNet.cluster==='mainnet'){const stockEntries=solanaNet.launchlab.stockQuotes??[];if(stockEntries.length)solanaStockPrices=new SolanaStockPrices({entries:()=>stockEntries,connection:solanaIndex.connection,web3:solanaWeb3,evm:symbol=>stockPrices.bySymbol(symbol),log:e=>console.log(JSON.stringify(e))}).start();}
   // Creator fee claims per token: the token page reads a token's fees and its creator signs to claim them (launchlab-claims.mjs).
   const launchlabClaims=new LaunchLabClaims({network:solanaNet.key,keeper:()=>launchlabKeeper,token:mint=>{try{return solanaIndex?.token(mint)??null;}catch{return null;}}});
   let solanaV2Keeper={enabled:false,status:()=>({enabled:false,state:'not_configured'}),close:async()=>{}};
