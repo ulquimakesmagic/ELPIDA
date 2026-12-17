@@ -7,6 +7,8 @@ import { holdingRows, withPosition, summarize, sumFees, crossChainTokens, networ
 // (positions) or `/api/creator-fees`; anything not yet loaded shows a dash, never an estimate.
 
 const TABS = [['holdings', 'Holdings'], ['launched', 'Launched'], ['drafts', 'Drafts']];
+// Solana wallets also get History: every token traded, closed positions included (17 Dec 2026, /api/public/wallet-pnl).
+const HISTORY_TAB = ['history', 'History'];
 const LOAD_LIMIT = 30;
 const href = t => `#/token/${t.address}${t.network ? '?network=' + encodeURIComponent(t.network) : ''}`;
 const usd = v => { if (v === null || v === undefined || !Number.isFinite(v)) return '—'; const a = Math.abs(v); const sign = v < 0 ? '-' : ''; return a > 0 && a < 0.01 ? `${sign}<$0.01` : `${sign}$${a < 1000 ? number(a, 2) : compact(a)}`; };
@@ -21,7 +23,7 @@ async function cached(key, ttl, load, keep = () => true) {
   if (keep(value)) { cache.set(key, { at: Date.now(), value }); if (cache.size > 400) cache.delete(cache.keys().next().value); }
   return value;
 }
-const BALANCES_TTL = 30000, POSITION_TTL = 20000, FEES_TTL = 30000;
+const BALANCES_TTL = 30000, POSITION_TTL = 20000, FEES_TTL = 30000, HISTORY_TTL = 30000;
 
 /** Run `task` over `items` with at most `limit` in flight. */
 async function each(items, limit, task) {
@@ -57,10 +59,22 @@ export function portfolioView(ctx, { connect, rerender }) {
       try { await cached(balancesKey, BALANCES_TTL, () => ctx.api(`public/balances?owner=${encodeURIComponent(author)}`)); if (document.querySelector('.pf-v2')) rerender(); } catch {}
     });
   }
+  // Solana: every token the wallet traded, with realized P&L on closed positions (the server reads the trades).
+  const solanaHistory = signedIn && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(author ?? '') && String(network ?? '').startsWith('solana');
+  const historyKey = solanaHistory ? `history:${network}:${author}` : null, historyHit = historyKey ? cache.get(historyKey) : null;
+  if (solanaHistory && (!historyHit || Date.now() - historyHit.at >= HISTORY_TTL)) {
+    queueMicrotask(async () => {
+      try { await cached(historyKey, HISTORY_TTL, () => ctx.api(`public/wallet-pnl?network=${encodeURIComponent(network)}&wallet=${encodeURIComponent(author)}`)); if (document.querySelector('.pf-v2')) rerender(); } catch {}
+    });
+  }
+  const history = historyHit?.value?.tokens ?? null;
+  // The dollar rate of a traded token: the live token's (fresher), else the server's.
+  const historyRate = t => usdRate(live.find(x => x.address === t.address) ?? t);
+  const tabs = solanaHistory ? [...TABS.slice(0, 2), HISTORY_TAB, TABS[2]] : TABS;
   const draft = storage.get('elpida:launch-draft');
   const hasDraft = !!(draft && (draft.name || draft.symbol));
-  const tab = TABS.some(([k]) => k === asked) ? asked : rows.length || !created.length ? 'holdings' : 'launched';
-  const counts = { holdings: rows.length, launched: created.length, drafts: hasDraft ? 1 : 0 };
+  const tab = tabs.some(([k]) => k === asked) ? asked : rows.length || !created.length ? 'holdings' : 'launched';
+  const counts = { holdings: rows.length, launched: created.length, drafts: hasDraft ? 1 : 0, history: history?.length ?? 0 };
 
   // Summary bar: filled now from balances, then again as positions and creator fees arrive.
   const cell = (label, cls = '') => { const value = h('strong', '—'), note = h('small'); return { el: h(`div.tk-strip-tile${cls}`, h('span', label), h('strong.pf-sum', value, note)), value, note }; };
@@ -80,6 +94,14 @@ export function portfolioView(ctx, { connect, rerender }) {
     sum.realized.value.textContent = signed(s.realized);
     sum.realized.note.textContent = s.realizedCovered && s.realizedCovered < s.count ? ` ${s.realizedCovered} of ${s.count}` : '';
     sum.realized.value.dataset.dir = !s.realized ? '' : s.realized > 0 ? 'up' : 'down';
+    // With the Solana history, realized P&L covers every token traded, sold-out ones included.
+    if (history) {
+      const known = history.filter(r => r.position?.realizedQuote != null && historyRate(r.token) !== null);
+      const realized = known.reduce((a, r) => a + Number(r.position.realizedQuote) * historyRate(r.token), 0);
+      sum.realized.value.textContent = known.length ? signed(realized) : '—';
+      sum.realized.value.dataset.dir = !known.length || !realized ? '' : realized > 0 ? 'up' : 'down';
+      sum.realized.note.textContent = known.length && known.length < history.length ? ` ${known.length} of ${history.length}` : known.length ? ` ${known.length} traded` : '';
+    }
     sum.held.value.textContent = signedIn ? String(rows.length) : '—';
     sum.launched.value.textContent = signedIn ? String(created.length) : '—';
   }
@@ -98,7 +120,10 @@ export function portfolioView(ctx, { connect, rerender }) {
       : empty('No drafts', 'Start a token and your progress is kept in this browser until you launch it.', h('a.btn.btn-primary', { href: '#/launch' }, icon('plus', 'icon-sm'), 'New token'));
   } else if (!signedIn) {
     body = empty('Nothing here yet', 'Connect your wallet to see the tokens you hold and launched.', connectAction);
-  } else if (tab === 'holdings') {
+  } else if (tab === 'history') {
+    body = !history ? h('div.pf-empty', h('p.muted', 'Loading your trades…'))
+      : !history.length ? empty('No trades yet', 'Tokens you buy or sell on Elpida appear here with what you put in, took out and made.', h('a.btn.btn-primary', { href: '#/' }, 'Explore tokens'))
+        : historyTable(ctx, history, { rate: historyRate, author, network, tokenCell, usd, signed });
     if (!rows.length) body = empty('No holdings yet', 'Tokens you buy appear here with their value, entry and profit or loss.', h('a.btn.btn-primary', { href: '#/' }, 'Explore tokens'));
     else {
       const tbody = h('tbody', rows.map(row => {
@@ -189,7 +214,34 @@ export function portfolioView(ctx, { connect, rerender }) {
       h('div.pf-title', h('h1', 'Portfolio'), h('span.tk-chain', { title: ctx.envLabel() }, crossChain ? icon('layers', 'icon-sm') : chainIcon(network), h('span', where))),
       h('div.pf-top-actions', h('a.tk-pill', { href: '#/rewards' }, icon('gift', 'icon-sm'), 'Rewards'), h('a.btn-accent.btn-accent-sm', { href: '#/launch' }, icon('plus', 'icon-sm'), 'New token'))),
     strip,
-    h('div.pf-bar', h('div.pf-tabs', { role: 'tablist', 'aria-label': 'Portfolio sections' }, TABS.map(([key, label]) => h('a', { role: 'tab', href: tabHref(key, chosenNet), 'aria-selected': String(key === tab) }, label, h('span.tk-count', String(counts[key]))))), tab === 'drafts' ? null : chips),
+    h('div.pf-bar', h('div.pf-tabs', { role: 'tablist', 'aria-label': 'Portfolio sections' }, tabs.map(([key, label]) => h('a', { role: 'tab', href: tabHref(key, chosenNet), 'aria-selected': String(key === tab) }, label, h('span.tk-count', String(counts[key]))))), tab === 'drafts' ? null : chips),
     body,
     scope ? h('p.meta.pf-scope', scope) : null);
+}
+
+/**
+ * The History table: one row per token traded. Amounts in dollars where the pair asset has a rate, else in the pair
+ * asset; a token whose cost basis is unknown (moved by transfer) says so instead of showing a figure.
+ */
+export function historyTable(ctx, rows, { rate, author, network, tokenCell, usd, signed }) {
+  const money = (v, t) => { const r = rate(t), n = Number(v); return v == null || !Number.isFinite(n) ? '—' : r !== null ? usd(n * r) : `${number(n, 6)} ${t.quoteSymbol}`; };
+  const pnl = (v, t) => { if (v == null) return h('span.muted', '—'); const n = Number(v), r = rate(t); return h(`span.${n > 0 ? 'up' : n < 0 ? 'down' : 'muted'}`, r !== null ? signed(n * r) : `${n > 0 ? '+' : ''}${number(n, 6)} ${t.quoteSymbol}`); };
+  const when = s => { const d = Math.max(0, Date.now() / 1000 - Number(s)); return d < 3600 ? `${Math.max(1, Math.round(d / 60))}m ago` : d < 86_400 ? `${Math.round(d / 3600)}h ago` : `${Math.round(d / 86_400)}d ago`; };
+  const tbody = h('tbody', rows.map(row => {
+    const t = row.token, p = row.position ?? {}, known = p.realizedQuote != null;
+    const total = known ? h('span', pnl(p.totalQuote, t), p.totalPercent != null ? h('small.pf-pct', ` ${Number(p.totalPercent) >= 0 ? '+' : ''}${number(Number(p.totalPercent), 2)}%`) : null) : h('span.muted', { title: p.reason ?? '' }, 'Unknown basis');
+    const share = known ? h('button.btn.btn-secondary.btn-sm', { type: 'button', on: { click: async () => {
+      const { openStudio } = await import('./pnl-editor.mjs');
+      openStudio({ ctx, token: t, wallet: author, position: p, network: ctx.networkByKey?.(t.network ?? network) ?? { key: network, name: network }, href: `#/token/${t.address}?network=${encodeURIComponent(t.network ?? network)}` });
+    } } }, 'Share PnL') : null;
+    return h('tr.tk-row', h('td.pf-cell-token', tokenCell(t)),
+      h('td.num', { 'data-label': 'Trades' }, `${row.buys} buy${row.buys === 1 ? '' : 's'} · ${row.sells} sell${row.sells === 1 ? '' : 's'}`),
+      h('td.num', { 'data-label': 'Put in' }, money(row.boughtQuote, t)), h('td.num', { 'data-label': 'Took out' }, money(row.soldQuote, t)),
+      h('td.num', { 'data-label': 'Realized P&L' }, known ? pnl(p.realizedQuote, t) : h('span.muted', '—')),
+      h('td.num', { 'data-label': 'Open P&L' }, Number(row.balance) > 0 && p.unrealizedQuote != null ? pnl(p.unrealizedQuote, t) : h('span.muted', Number(row.balance) > 0 ? '—' : 'Closed')),
+      h('td.num.pf-cell-main', { 'data-label': 'Total' }, total), h('td.num', { 'data-label': 'Last trade' }, when(row.lastAt)), h('td.pf-cell-action', share));
+  }));
+  return h('div.tk-card.pf-card', h('div.table-scroll', h('table.market-table.tk-table.pf-table',
+    h('thead', h('tr', ...['Token', 'Trades', 'Put in', 'Took out', 'Realized P&L', 'Open P&L', 'Total', 'Last trade', ''].map((label, i) => h('th', { scope: 'col', class: i ? 'num' : '' }, label)))), tbody)),
+    h('p.meta.pf-scope', 'Weighted-average cost from your indexed trades on Elpida; network fees excluded. A token you also moved by transfer has no reliable cost, so it shows "Unknown basis".'));
 }

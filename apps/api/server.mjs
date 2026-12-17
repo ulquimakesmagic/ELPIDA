@@ -64,6 +64,7 @@ import {walletData,nativeBalanceReader} from './wallet-data.mjs';
 import {WalletProfiles} from './wallet-profiles.mjs';
 import {HolderChat} from './holder-chat.mjs';
 import {positionSummary,reconcileFills} from '../../packages/core/position.mjs';
+import { walletHistory, historyTotals } from './wallet-pnl.mjs';
 import { publicOrigin, acceptsRequest } from './network-policy.mjs';
 import { graphicCache, artworkRecord } from './token-graphic.mjs';
 import { TOKEN_PATH, renderTokenPage, renderTokenNotFound, renderTokenUnavailable } from '../../packages/core/token-seo.mjs';
@@ -554,6 +555,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   const theses=new HolderTheses({path:port===0?':memory:':dataFile('public-theses.sqlite'),origin:publicUrl??`http://${host}:${port}`,holding:async i=>Number(await heldBalance(i,true))>0});
   const chat=new HolderChat({path:port===0?':memory:':dataFile('public-holder-chat.sqlite'),origin:()=>publicUrl??`http://${host}:${server.address().port}`,holding:async i=>Number(await heldBalance(i,true))>0});
   let chatWindow=Date.now(),chatReads=0,chatWrites=0;
+  const walletPnlCache=new Map();let walletPnlWindow=Date.now(),walletPnlCount=0;
   const chatLimit=write=>{if(Date.now()-chatWindow>=60000){chatWindow=Date.now();chatReads=0;chatWrites=0;}return write?++chatWrites>120:++chatReads>600;};
   // The routes below await a chain sync per request, so without a window one client can force unbounded RPC work.
   let syncWindow=Date.now(),syncReads=0;
@@ -800,6 +802,21 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
             held:heldQuote.toString(),heldPayout:heldPayout?.toString()??null,reserved:v.reserved.toString(),roundCount:v.rounds,rounds:rounds.reverse(),
             rows:v.rows.map(r=>{const[kind,...rest]=r.label.split(':');return {index:r.index,kind:r.kind===0?'wallet':kind==='x'?'x':'domain',target:r.kind===0?null:rest.join(':'),wallet:r.wallet?.toBase58()??null,bps:r.shareBps,claimed:r.claimed.toString(),due:creatorRowDue(v,r,heldQuote+fromPool).toString()};})};
           creatorVaultCache.set(m[1],{at:Date.now(),data});if(creatorVaultCache.size>500)creatorVaultCache.delete(creatorVaultCache.keys().next().value);return send(200,data);}}
+        // A Solana wallet's P&L on every token it traded, closed positions included (17 Dec 2026; wallet-pnl.mjs).
+        if(url.pathname==='/api/public/wallet-pnl'){
+          const wallet=String(url.searchParams.get('wallet')??''),net=url.searchParams.get('network')??solanaNet.key;
+          if(net!==solanaNet.key||!solanaIndex)return send(404,{error:'Wallet history covers Solana.'});
+          if(!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(wallet))return send(400,{error:'Invalid wallet address.'});
+          const hit=walletPnlCache.get(wallet);if(hit&&Date.now()-hit.at<30_000)return send(200,hit.body);
+          if(Date.now()-walletPnlWindow>=60000){walletPnlWindow=Date.now();walletPnlCount=0;}if(++walletPnlCount>60)return send(429,{error:'Wallet history is busy. Retry shortly.'});
+          const balances=new Map();
+          try{const r=await solanaIndex.connection.getTokenAccountsByOwner(new solanaWeb3.PublicKey(wallet),{programId:new solanaWeb3.PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')},'confirmed');for(const a of r.value){const d=a.account.data;if(d.length<72)continue;const m=new solanaWeb3.PublicKey(d.subarray(0,32)).toBase58();balances.set(m,(balances.get(m)??0n)+d.readBigUInt64LE(64));}}
+          catch{return send(503,{error:'Balances are unavailable right now. Retry shortly.'});}
+          const rows=walletHistory({db:solanaIndex.db,wallet,tokenOf:mint=>{const t=solanaIndex.token(mint);return t?{...t,network:t.network??solanaNet.key}:null;},balances});
+          const body={network:solanaNet.key,wallet,tokens:rows,totals:historyTotals(rows)};
+          walletPnlCache.set(wallet,{at:Date.now(),body});if(walletPnlCache.size>500)walletPnlCache.delete(walletPnlCache.keys().next().value);
+          return send(200,body);
+        }
         const solanaMatch=url.pathname.match(/^\/api\/public\/tokens(?:\/([1-9A-HJ-NP-Za-km-z]{32,44})(?:\/(trades|candles|holders))?)?$/);
         if(solanaMatch&&url.searchParams.get('network')?.startsWith('solana-')){
           if(!solanaIndex||url.searchParams.get('network')!==solanaIndex.network.key)return send(404,{error:'No public Solana index for this network.'});
