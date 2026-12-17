@@ -174,12 +174,31 @@ against Raydium's API for two graduated LaunchLab pools. The pool layout was che
 - Quotes follow raydium-cp-swap: the trade fee (and the creator fee when it is taken on the input) is rounded up, the
   output is rounded down, and the fees booked on the pool are left out of the reserves.
 - A trade is one `swap_base_input`, with SOL wrapped for it and unwrapped after. Elpida takes no fee on it: Raydium's
-  pool fee applies, and Elpida's share comes from its Fee Key LP fees (not built yet).
+  pool fee applies, and Elpida's share comes from its Fee Key LP fees (below).
 - The token list and the index price a graduated token from its pool's reserves, not the closed curve. Trades on the
   pool are not indexed yet, so volume stops at graduation.
 - When the pool cannot be read, the page links to Raydium, as before.
 
+## LP fees through Squads (17 December 2026)
+
+At graduation LaunchLab locks 10% of the pool's LP for Elpida, and Raydium's locking program mints a Fee Key NFT to the
+platform's NFT wallet, the Squads vault. Only the vault can collect, so collection is a Squads proposal (Malik's
+choice, 17 December; the alternative was to move the NFTs to the hot keeper wallet).
+
+1. `node scripts/launchlab-lp-fees.mjs --cluster mainnet --rpc <your RPC>` (read only) finds the vault's Fee Keys for
+   Elpida's graduated pools and prints base58 transactions. Each one collects for several pools
+   (`packages/solana/launchlab-lp-fees.mjs`, `packages/solana/raydium-lock.mjs`).
+2. In Squads: Developers → TX Builder → Create transaction → Add instruction → Import base58 encoded tx. Paste it,
+   Add instruction, then Run Simulation, which must pass. Initiate; two members approve, then execute. The vault pays
+   the network fee and the rent of any new token account.
+3. The SOL (or USDC) side goes to the keeper's claim wallet. The keeper reads its account's new transactions hourly,
+   credits each transfer from a graduated pool's quote vault to that token (`lp_income`), and splits it like a fee
+   claim: 20% treasury at once, 30% to the token's creators (claimable on the token page, by its split), 50% to the
+   airdrop. The token side stays in the vault.
+
+Built from Raydium's published interface (raydium-io/raydium-cpi, locking-cpi). No Elpida token has graduated yet, so
+it has not run on mainnet; Squads' simulation checks every transaction before anyone signs.
+
 ## Not built yet
 
 - Indexing trades on graduated tokens' CPMM pools (volume, charts after graduation).
-- Claiming the Fee Key NFTs' LP fees after graduation.

@@ -11,6 +11,17 @@
 > `contracts, unit and full suite` and `solana program` checks on `main`; (2) create a Safe on Base for the treasury
 > and pick a guardian wallet for the launch stop; (3) a fresh, separate Base keeper key.
 
+## Solana LP fees after graduation, through Squads (17 December 2026)
+
+Only once an Elpida token has graduated (none yet). Every few weeks, or whenever you like:
+
+1. On the server or your PC: `node scripts/launchlab-lp-fees.mjs --cluster mainnet --rpc <your Helius URL>`. It only
+   reads, and prints one or more base58 transactions.
+2. In the Squads app, for each: Developers → TX Builder → Create transaction → Add instruction → Import base58 encoded
+   tx → paste → Add instruction → Run Simulation (must pass) → Initiate. Two members approve, then execute.
+3. Nothing else: within an hour the keeper credits the SOL to the tokens and splits it 50/30/20. Keep a little SOL in
+   the vault for the network fee and new token accounts.
+
 ## USDC trader airdrop on HyperEVM and Elysium, 1 December 2026
 
 Until now these two chains had no USDC distributor, so their traders' 50% built up in the airdrop contract with no

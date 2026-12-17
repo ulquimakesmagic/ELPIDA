@@ -28,6 +28,8 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { createLaunchLab, launchlabQuotes, WSOL_MINT, TOKEN_PROGRAM } from '../../packages/solana/launchlab.mjs';
 import { checkedSplit, creatorOnly } from '../../packages/core/creator-split-doc.mjs';
+import { createCpmm, decodeCpmmPool } from '../../packages/solana/cpmm.mjs';
+import { lpFeesIn } from '../../packages/solana/launchlab-lp-fees.mjs';
 import { airdropRound } from '../../packages/core/v2-keeper-plan.mjs';
 import { schedule, countdown, roundStats } from '../../packages/core/v2-rounds.mjs';
 
@@ -102,6 +104,10 @@ export class LaunchLabKeeper {
     // website and GitHub recipients verified, and the recipient row of each creator payout (0: the creator, as before).
     this.db.exec(`CREATE TABLE IF NOT EXISTS splits (mint TEXT PRIMARY KEY, json TEXT NOT NULL, source TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS split_bindings (mint TEXT NOT NULL, idx INTEGER NOT NULL, wallet TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(mint, idx));`);
+    // LP fees of graduated pools (17 Dec 2026): collected by a Squads proposal straight into the claim wallet's quote
+    // account, credited here per token, and split like trading fees (a `claims` row keyed lp:<signature>:<mint>).
+    this.db.exec(`CREATE TABLE IF NOT EXISTS lp_income (signature TEXT NOT NULL, mint TEXT NOT NULL, asset TEXT NOT NULL, amount TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(signature, mint));
+      CREATE TABLE IF NOT EXISTS lp_cursor (account TEXT PRIMARY KEY, signature TEXT NOT NULL);`);
     if (!this.db.prepare('PRAGMA table_info(creator_payouts)').all().some(c => c.name === 'idx')) this.db.exec('ALTER TABLE creator_payouts ADD COLUMN idx INTEGER NOT NULL DEFAULT 0');
     // Dust carried to the next round, per asset (the first table was keyed by wallet alone, all SOL).
     this.db.exec('CREATE TABLE IF NOT EXISTS carried_assets (asset TEXT NOT NULL, wallet TEXT NOT NULL, amount TEXT NOT NULL, PRIMARY KEY(asset, wallet))');
@@ -170,7 +176,8 @@ export class LaunchLabKeeper {
       const fee = BigInt(r.fee ?? 0);
       if (r.timestamp <= bound) swept += fee; else later += fee;
     }
-    const earned = creatorShare(swept), pending = creatorShare(later);
+    const lp = this.sum('SELECT amount AS v FROM lp_income WHERE mint=? AND asset=?', mint, q.symbol);
+    const earned = creatorShare(swept) + creatorShare(lp), pending = creatorShare(later);
     // Each recipient's part of the creator's 30%, by its share of the split (the creator alone: one row at 100%).
     const cached = this.cachedSplit(mint), split = cached?.split ?? creatorOnly(this.tokenCreator(mint) ?? '');
     const paidBy = new Map(this.db.prepare('SELECT idx, lamports FROM creator_payouts WHERE mint=?').all(mint).map(r => [r.idx, 0n]));
@@ -221,6 +228,55 @@ export class LaunchLabKeeper {
     this.db.prepare('INSERT OR IGNORE INTO splits(mint, json, source) VALUES(?,?,?)').run(mint, JSON.stringify(split), source);
     return this.cachedSplit(mint);
   }
+  /**
+   * LP fees of Elpida's graduated pools, collected by Squads (scripts/launchlab-lp-fees.mjs) into this wallet's quote
+   * accounts: reads the new transactions of each account and credits every transfer whose source is a graduated pool's
+   * quote vault to that pool's token. Each credit becomes a claim (treasury 20% paid at once, 30% to the token's
+   * creators, 50% to the airdrop); wrapped SOL is unwrapped. Each transaction is read once (a cursor per account).
+   */
+  async syncLpFees() {
+    const vaults = await this.graduatedVaults();
+    if (!vaults.size) return 0;
+    let credited = 0;
+    for (const q of this.quotes) {
+      const account = this.ll.ata(this.payer.publicKey, q.mint, this.program(q)).toBase58();
+      const until = this.db.prepare('SELECT signature FROM lp_cursor WHERE account=?').get(account)?.signature;
+      const sigs = await this.connection.getSignaturesForAddress(new this.web3.PublicKey(account), { limit: 100, ...(until ? { until } : {}) }, 'confirmed');
+      for (const { signature, err } of [...sigs].reverse()) {
+        if (!err) {
+          const tx = await this.connection.getParsedTransaction(signature, { maxSupportedTransactionVersion: 0, commitment: 'confirmed' });
+          const fees = lpFeesIn(tx, { keeperAccounts: [account], vaults }).filter(f => f.asset === q.symbol);
+          for (const f of fees) {
+            const added = this.db.prepare('INSERT OR IGNORE INTO lp_income(signature, mint, asset, amount, at) VALUES(?,?,?,?,?)').run(signature, f.mint, f.asset, String(f.amount), Math.floor(this.now())).changes;
+            if (added && f.amount > 0n) { this.recordClaim(`lp:${signature}:${f.mint}`, f.amount, null, q.symbol); credited++; this.log({ event: 'launchlab_lp_fees', network: this.network?.key, mint: f.mint, asset: q.symbol, amount: String(f.amount), signature }); }
+          }
+          // Unwrap (a claim may already have closed the account, unwrapping these with it).
+          if (fees.length && q.wsol && await this.connection.getAccountInfo(new this.web3.PublicKey(account), 'confirmed')) await this.sendOnce(`lp-unwrap:${signature}`, [this.ll.unwrapSol(this.payer.publicKey)]);
+        }
+        this.db.prepare('INSERT INTO lp_cursor(account, signature) VALUES(?,?) ON CONFLICT(account) DO UPDATE SET signature=excluded.signature').run(account, signature);
+      }
+    }
+    return credited;
+  }
+  /** Quote vaults of Elpida's graduated pools (from the index's `dexPool`), by vault address: { mint, asset }. */
+  async graduatedVaults() {
+    let rows = [];
+    try { rows = this.index.db.prepare("SELECT mint, json_extract(data,'$.dexPool') AS pool FROM tokens WHERE json_extract(data,'$.launchlab')=1 AND json_extract(data,'$.dexPool') IS NOT NULL").all(); } catch { rows = []; }
+    if (!rows.length) return new Map();
+    const cp = this.cpmm ??= createCpmm(this.web3, { cluster: this.network?.mainnet ? 'mainnet' : 'devnet' });
+    this.cpmmVaults ??= new Map();
+    const unknown = rows.filter(r => !this.cpmmVaults.has(r.pool));
+    for (let i = 0; i < unknown.length; i += 100) {
+      const slice = unknown.slice(i, i + 100), infos = await this.connection.getMultipleAccountsInfo(slice.map(r => new this.web3.PublicKey(r.pool)), 'confirmed');
+      slice.forEach((r, j) => {
+        const p = infos[j]?.owner.equals(cp.programId) ? decodeCpmmPool(infos[j].data, b => new this.web3.PublicKey(b)) : null;
+        const q = p && this.quotes.find(x => x.mint === p.mint0.toBase58() || x.mint === p.mint1.toBase58());
+        if (q) this.cpmmVaults.set(r.pool, { vault: (q.mint === p.mint0.toBase58() ? p.vault0 : p.vault1).toBase58(), mint: r.mint, asset: q.symbol });
+      });
+    }
+    return new Map(rows.map(r => this.cpmmVaults.get(r.pool)).filter(Boolean).map(v => [v.vault, { mint: v.mint, asset: v.asset }]));
+  }
+
   /** Reads the split of every indexed token that has none yet (each hourly tick). */
   async loadSplits() {
     let mints = [];
@@ -510,7 +566,7 @@ export class LaunchLabKeeper {
   tick() { return this.serial(() => this.#tick()); }
   async #tick() {
     await this.loadSplits();
-    try { await this.claim(); await this.airdrop(); this.lastError = null; }
+    try { await this.claim(); await this.syncLpFees(); await this.airdrop(); this.lastError = null; }
     catch (error) { this.lastError = String(error.code ?? error.name ?? 'KEEPER_ERROR').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 64); this.log({ event: 'launchlab_keeper_error', network: this.network?.key, code: this.lastError }); }
   }
 }
