@@ -142,20 +142,25 @@ $20K curves fit; they are priced at $1 per USDC and need no SOL price, but the $
 
 ## Tokenized stock pairs (16 December 2026, waiting on Raydium)
 
-Ondo's Solana stocks can be quote assets: TSLAon, NVDAon and AAPLon (`packages/solana/stock-quotes.mjs`, mints read on
-chain on 16 December 2026; Token-2022, 9 decimals). Everything is built and **off** until Raydium creates a LaunchLab
-global config for a stock. Raydium has already registered TSLAon for CPMM and CLMM (the `support_mint` accounts
+Every Ondo stock on Solana can be a quote asset (Malik: "we need all stocks on solana"). On 16 December Jupiter's
+verified list had 462 Ondo stocks, and all 462 read the same on chain: Token-2022, 9 decimals, Ondo's mint authority
+`9foMHs…cUxD`, the reviewed extensions, none paused, no hook. Everything is built and **off** until Raydium creates a
+LaunchLab global config per stock. Raydium has already registered TSLAon for CPMM and CLMM (the `support_mint` accounts
 exist), so a curve paired with it can graduate. Our request went to Raydium through their contact form on 16 December.
 
-- Check: `node scripts/launchlab-platform.mjs stocks --cluster mainnet` (read only) shows each mint's safety check,
-  its CPMM registration and any LaunchLab configs. When one exists it prints the `stockQuotes` entries to add to
-  `deployments/solana-mainnet-launchlab.json` (in a PR). The server passes on only reviewed Ondo mints.
-- Safety: the mint is read before the launch form offers a stock, and again before every launch and trade. The pair is
-  refused if Ondo has paused transfers, switched on a transfer hook, made new accounts start frozen, or added an
-  extension we have not reviewed. Ondo also holds a freeze authority over every account, the pool's vault included;
-  that cannot be checked in advance and is the main risk of a stock pair.
-- Price: each stock is priced by the same stock's Ondo feed on BNB Chain (`/api/solana-stock-prices`). Without a fresh
-  reading the launch form does not offer the stock (its curve cannot be sized); trading continues.
+- Record: `stockQuotes` in `deployments/solana-mainnet-launchlab.json` lists the stocks on, as `{ mint, configId,
+  symbol, name }`. `node scripts/launchlab-platform.mjs stocks --cluster mainnet` finds Ondo's stocks in Jupiter's
+  verified list, checks each mint on chain, and counts those registered for CPMM and those with a LaunchLab config;
+  `--write` puts every stock with a config in the record (commit it in a PR). Jupiter is only the discovery: the
+  on-chain check decides, and the browser repeats it.
+- Safety: before a stock is offered, launched with or traded, its mint is read. The pair is refused if the mint is not
+  Ondo's (mint authority, 9 decimals), Ondo has paused transfers, a transfer hook is on, new accounts start frozen, or
+  it carries an extension we have not reviewed. Ondo also holds a freeze authority over every account, the pool's vault
+  included; that cannot be checked in advance and is the main risk of a stock pair.
+- Price (`apps/api/solana-stock-prices.mjs`, `/api/solana-stock-prices`): Pyth's regular-session US equity price for
+  the share × Ondo's share multiplier read on chain; 338 of Ondo's stocks have a Pyth feed. Hermes needs
+  `PYTH_API_KEY` in the server's environment. A stock Pyth does not cover uses the same stock's Ondo feed on an EVM
+  chain we already read. Without a fresh price the launch form does not offer the stock; trading continues.
 - Trading and launching use Token-2022 accounts for the stock; the $10 launch fee is still paid in SOL.
 - Keeper: the stock's fee vault is swept like USDC's, and payouts use `TransferChecked` (Token-2022). Minimums: 0.005
   of a share per sweep, 0.001 per creator payout.

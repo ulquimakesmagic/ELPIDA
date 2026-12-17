@@ -17,16 +17,19 @@
 //   node scripts/launchlab-platform.mjs set-fees --cluster devnet --keypair <admin keypair file> --fee-bps 100 --creator-fee-bps 0 [--yes]
 //       Changes the platform and creator fee (every other setting is kept); dry run without --yes; updates the record.
 //   node scripts/launchlab-platform.mjs status --cluster devnet --admin <address>
-//   node scripts/launchlab-platform.mjs stocks [--cluster mainnet]
-//       Ondo's Solana stocks as quote assets (read only): each mint's safety check, whether Raydium registered it for
-//       CPMM (so a curve can graduate), and which LaunchLab global configs exist for it. When Raydium has made one, it
-//       prints the `stockQuotes` entries to add to deployments/solana-mainnet-launchlab.json (in a PR).
+//   node scripts/launchlab-platform.mjs stocks --cluster mainnet [--write] [--list <jupiter json>] [--batch 100]
+//       Every Ondo stock on Solana as a quote asset (finds them in Jupiter's verified list; reads only): each mint's
+//       Ondo check, whether Raydium registered it for CPMM (so a curve can graduate), and which have a LaunchLab
+//       config. --write puts the stocks with a config in deployments/solana-mainnet-launchlab.json (commit it in a PR).
+//       Use --batch 10 with an RPC that caps getMultipleAccounts at 10 accounts.
 //
 // Options: --rpc <url> (or SOLANA_RPC_URL). The admin wallet owns the platform (one platform per wallet); the claim
 // wallet signs fee claims (the keeper); the NFT wallet receives the Fee Key NFT of every graduated pool (a Squads
 // vault on mainnet).
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { ONDO_SOLANA_STOCKS, stockMintCheck, stockConfigCandidates } from '../packages/solana/stock-quotes.mjs';
+import { ondoInTokenList, stockMintCheck, stockMetadata, stockConfigCandidates } from '../packages/solana/stock-quotes.mjs';
+
+const JUPITER_VERIFIED = 'https://lite-api.jup.ag/tokens/v2/tag?query=verified';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import * as web3 from '@solana/web3.js';
@@ -43,7 +46,7 @@ const { values: args, positionals: [command] } = parseArgs({ allowPositionals: t
   'platform-lp-pct': { type: 'string' }, 'cp-config': { type: 'string' }, name: { type: 'string', default: 'Elpida' },
   web: { type: 'string', default: 'https://elpida.fun' }, img: { type: 'string', default: 'https://elpida.fun/assets/brand/apple-touch-icon.png' },
   treasury: { type: 'string' }, 'launch-fee-usd': { type: 'string', default: '10' }, 'launch-fee-floor-sol': { type: 'string', default: '0.02' }, out: { type: 'string' },
-  'sol-usd': { type: 'string' }, yes: { type: 'boolean', default: false },
+  'sol-usd': { type: 'string' }, yes: { type: 'boolean', default: false }, list: { type: 'string' }, batch: { type: 'string' }, write: { type: 'boolean', default: false },
 } });
 const cluster = args.cluster === 'mainnet-beta' ? 'mainnet' : args.cluster;
 if (!['mainnet', 'devnet'].includes(cluster)) throw new Error('--cluster must be mainnet or devnet');
@@ -203,24 +206,35 @@ async function setFees() {
 
 async function stocks() {
   if (cluster !== 'mainnet') throw new Error('Ondo stocks are on mainnet only: pass --cluster mainnet');
-  const read = async keys => { const out = []; for (let i = 0; i < keys.length; i += 10) out.push(...await connection.getMultipleAccountsInfo(keys.slice(i, i + 10))); return out; };
-  const entries = [];
-  for (const stock of ONDO_SOLANA_STOCKS) {
-    const mint = key(stock.mint), candidates = stockConfigCandidates(ll, mint);
-    const registry = web3.PublicKey.findProgramAddressSync([Buffer.from('support_mint'), mint.toBytes()], key(CPMM_PROGRAM.mainnet))[0];
-    const [mintInfo, registryInfo, ...configInfos] = await read([mint, registry, ...candidates.map(c => c.address)]);
-    const check = mintInfo ? stockMintCheck(mintInfo.data, mintInfo.owner.toBase58()) : { problems: ['mint not found'], multiplier: null };
-    const found = candidates.filter((c, i) => configInfos[i]?.owner.equals(ll.programId)).map(c => ({ ...c, config: ll.decodeGlobalConfig(configInfos[candidates.indexOf(c)].data) }));
-    console.log(`\n${stock.symbol}  ${stock.mint}`);
-    console.log(`  mint: ${check.problems.length ? `NOT usable (${check.problems.join('; ')})` : 'ok'}${check.multiplier ? `, shares per token ${check.multiplier}` : ''}`);
-    console.log(`  Raydium CPMM registry: ${registryInfo ? 'registered (a curve can graduate)' : 'not registered'}`);
-    if (!found.length) console.log('  LaunchLab config: none yet (Raydium creates it)');
-    for (const c of found) {
-      console.log(`  LaunchLab config ${c.address.toBase58()} (curve ${c.curveType}, index ${c.index}): trade fee ${pct(c.config.tradeFeeRate)}`);
-      if (c.curveType === 0 && !entries.some(e => e.mint === stock.mint)) entries.push({ mint: stock.mint, configId: c.address.toBase58() });
-    }
-  }
-  console.log(entries.length ? `\nAdd to ${recordPath} (in a PR):\n"stockQuotes": ${JSON.stringify(entries, null, 2)}` : '\nNo stock has a constant-product LaunchLab config yet; stock pairs stay off.');
+  const batch = Math.max(1, Math.min(100, Number(args.batch ?? 100)));
+  const read = async keys => { const out = []; for (let i = 0; i < keys.length; i += batch) out.push(...await connection.getMultipleAccountsInfo(keys.slice(i, i + batch))); return out; };
+  // Discovery: Jupiter's verified tokens (or --list <file> of that JSON). Only the on-chain check below decides.
+  const list = args.list ? JSON.parse(readFileSync(args.list, 'utf8')) : await (await fetch(JUPITER_VERIFIED)).json();
+  const mints = ondoInTokenList(list).map(key);
+  console.log(`${mints.length} Ondo stocks in ${args.list ?? 'Jupiter\'s verified list'}`);
+  const registryOf = mint => web3.PublicKey.findProgramAddressSync([Buffer.from('support_mint'), mint.toBytes()], key(CPMM_PROGRAM.mainnet))[0];
+  const mintInfos = await read(mints), registries = await read(mints.map(registryOf));
+  const candidates = mints.map(m => stockConfigCandidates(ll, m)), configInfos = await read(candidates.flat().map(c => c.address));
+  const entries = [], rows = [];
+  mints.forEach((mint, i) => {
+    const info = mintInfos[i], check = info ? stockMintCheck(info.data, info.owner.toBase58()) : { problems: ['mint not found'] };
+    const meta = info ? stockMetadata(info.data) : null;
+    const found = candidates[i].filter((c, j) => configInfos[i * 12 + j]?.owner.equals(ll.programId));
+    const config = found.find(c => c.curveType === 0);
+    rows.push({ symbol: meta?.symbol ?? '?', ok: !check.problems.length, registered: !!registries[i], configs: found.length });
+    if (check.problems.length) console.log(`  ${meta?.symbol ?? mint.toBase58()}: NOT usable (${check.problems.join('; ')})`);
+    else if (config && meta) entries.push({ mint: mint.toBase58(), configId: config.address.toBase58(), symbol: meta.symbol, name: meta.name });
+  });
+  console.log(`Ondo mint check passed: ${rows.filter(r => r.ok).length}/${rows.length}`);
+  console.log(`Registered for Raydium CPMM (can graduate): ${rows.filter(r => r.registered).length}`);
+  console.log(`With a LaunchLab config: ${rows.filter(r => r.configs).length}${rows.some(r => r.configs) ? ` (${rows.filter(r => r.configs).map(r => r.symbol).join(', ')})` : ''}`);
+  if (!entries.length) { console.log('\nNo stock has a constant-product LaunchLab config yet; stock pairs stay off.'); return; }
+  if (!args.write) { console.log(`\n${entries.length} stocks are ready. Run again with --write to put them in ${recordPath}, then commit it in a PR.`); return; }
+  const record = JSON.parse(readFileSync(recordPath, 'utf8'));
+  record.stockQuotes = entries.sort((x, y) => x.symbol.localeCompare(y.symbol));
+  record.stockQuotesCheckedAt = new Date().toISOString();
+  writeFileSync(recordPath, `${JSON.stringify(record, null, 2)}\n`);
+  console.log(`\nWrote ${entries.length} stocks to ${recordPath}. Commit it on a branch and open a PR.`);
 }
 
 const commands = { configs, create, status, 'set-fees': setFees, keygen, stocks };
