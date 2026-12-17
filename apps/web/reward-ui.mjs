@@ -1,7 +1,7 @@
 import {normalizeRewardPolicy} from './reward-policy.mjs';
 const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
 const pretty=value=>Number(value).toLocaleString('en-US',{maximumFractionDigits:6});
-const names={creator:'Creator wallets',holders:'Distribute trading fees',paired:'Buy reward token for holders',buyback:'Buy back & vest',exclusive:'Wallet, X & website allocations'};
+const names={creator:'Creator wallets',holders:'Distribute trading fees',paired:'Share fees with holders (paid in a reward asset)',buyback:'Buy back & vest',exclusive:'Wallet, X & website allocations'};
 export function createRewardUI({api,toast,currentMode,refresh}) {
  const root=document.querySelector('#reward-config'),dashboard=document.querySelector('#reward-dashboard');let data={rows:[],assets:[]};
  root.innerHTML=`<h3>04 <span>Creator rewards</span></h3><p>Decide where your creator share goes. The protocol share and locked liquidity stay separate.</p>

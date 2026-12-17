@@ -69,7 +69,7 @@ export function creatorSplitCard(ctx, token) {
   return card;
 }
 
-const STRATEGY_NAMES = { holders: 'Share fees with holders', paired: 'Buy a reward token for holders', buyback: 'Buy back and vest to holders' };
+const STRATEGY_NAMES = { holders: 'Share fees with holders', paired: 'Share fees with holders', buyback: 'Buy back and vest to holders' };
 /** The token's holder strategy (chosen at launch), what has gathered toward its threshold and its latest rounds. */
 export function creatorStrategyCard(ctx, token) {
   if (token?.deploymentModel !== 'v2-hook' || String(token.network ?? '').startsWith('solana')) return null;
