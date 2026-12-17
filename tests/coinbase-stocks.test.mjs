@@ -46,7 +46,8 @@ test('Coinbase stocks get their icon in the pickers; pair cards are brief', () =
   const server = readFileSync(new URL('../apps/api/server.mjs', import.meta.url), 'utf8');
   assert.match(server, /coinbase-stock-icon/); assert.ok(server.includes("'/api/public/coinbase-stocks'"));
   const flow = readFileSync(new URL('../apps/web/launch-flow.mjs', import.meta.url), 'utf8');
-  assert.match(flow, /control: stockPicker\(\{ assets: publicRewardAssets\(\)/);
+  assert.match(flow, /control: stockPicker\(\{ assets: paidIn\.map\(/, 'the Paid in picker keeps the icon dropdown');
+  assert.match(flow, /strategyAllowed\('paired'\) \? publicRewardAssets\(\) : \[\]/);
   assert.match(flow, /vq = curve\.v2vq \?\? curve\.vq \* 1\.125/);
 });
 
