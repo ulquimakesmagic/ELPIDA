@@ -108,7 +108,7 @@ export function renderToken(ctx, address, { previousPage } = {}) {
   const creatorFeesStat=h('section.tk-card.tk-fees',{'aria-label':'Creator fees',title:'Lifetime creator fees, including claimed amounts. LP fees include collected and currently collectible fees. Assets are shown separately.'},h('h2.tk-h','Creator fees'),creatorFeesTotal,h('p.hint','Lifetime total, including amounts already claimed.'),h('a.btn.btn-secondary.btn-sm',{href:'#/rewards'},'Claim fees',icon('arrow-right','icon-sm')));
   // LaunchLab (16 Dec, PEPE: $0 here, $9 on GMGN): the curve's real SOL is what buyers paid in and did not take out.
   // Scanners read the vault balance, which also holds Raydium's uncollected 0.25% protocol fee, and count it on both sides.
-  const liquidityNote=token?.launchlab?'The SOL buyers have paid into the bonding curve and not taken back out. Scanners such as GMGN read the whole vault, which also holds Raydium\'s uncollected protocol fee, and count it twice (both sides of the pool), so they can show more.':isV2Token(token)?`The ${q} actually in the locked pool, paid in by buyers. A new token's pool starts with its tokens and no ${q}; some scanners count the token side too and show about the market cap as liquidity.`:'Actual quote assets in the curve or pool. Virtual reserves are excluded.';
+  const liquidityNote=token?.launchlab&&token.graduated?`The ${q} in its Raydium CPMM pool (Raydium's booked fees left out).`:token?.launchlab?'The SOL buyers have paid into the bonding curve and not taken back out. Scanners such as GMGN read the whole vault, which also holds Raydium\'s uncollected protocol fee, and count it twice (both sides of the pool), so they can show more.':isV2Token(token)?`The ${q} actually in the locked pool, paid in by buyers. A new token's pool starts with its tokens and no ${q}; some scanners count the token side too and show about the market cap as liquidity.`:'Actual quote assets in the curve or pool. Virtual reserves are excluded.';
 
   const chartIdentity = `${chainKey}:${token.address}`;
   const sameToken = previousPage?.dataset.chartIdentity === chartIdentity;
@@ -375,9 +375,9 @@ export function graduationCap(ctx, token) {
 export function tradePanel(ctx, token, { dex, solana }) {
   const q = token.quoteSymbol ?? ctx.state?.nativeSymbol ?? 'ETH';
 
-  // Raydium LaunchLab tokens (15 December 2026): Raydium moves a complete curve into its CPMM pool itself, and a
-  // graduated token trades on Raydium.
-  if (token.launchlab && (token.complete || token.graduated)) {
+  // Raydium LaunchLab tokens (15 December 2026): Raydium moves a complete curve into its CPMM pool itself. A graduated
+  // token trades here on that pool (16 December 2026), through the usual panel; the link stays for when it cannot be read.
+  if (token.launchlab && token.complete && !token.graduated) {
     const link = token.graduated && token.dexUrl ? h('a.btn.btn-primary.btn-block', { href: token.dexUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Trade on Raydium') : null;
     return h('section.panel.trade-panel', h('h2', token.graduated ? 'Graduated to Raydium' : 'Curve complete'),
       h('p.muted', { role: 'status' }, token.graduated ? 'This token now trades in its Raydium pool. 90% of the pool\'s liquidity was burned at graduation.' : 'Raydium is moving the raised SOL and the remaining tokens into a Raydium pool. Nothing is needed from you; trading opens there in a moment.'), link);

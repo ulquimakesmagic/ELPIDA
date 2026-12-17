@@ -207,6 +207,7 @@ const vendorFiles = new Map([
   // launchlab.mjs imports './stock-quotes.mjs', which the browser asks for at the root.
   ['/stock-quotes.mjs', fileURLToPath(new URL('../../packages/solana/stock-quotes.mjs', import.meta.url))],
   ['/creator-split-doc.mjs', fileURLToPath(new URL('../../packages/core/creator-split-doc.mjs', import.meta.url))],
+  ['/cpmm.mjs', fileURLToPath(new URL('../../packages/solana/cpmm.mjs', import.meta.url))],
   ['/pairs.mjs', fileURLToPath(new URL('../../packages/core/pairs.mjs', import.meta.url))],
   ['/stock-catalog.mjs', fileURLToPath(new URL('../../packages/core/stock-catalog.mjs', import.meta.url))],
   ['/dex-router.mjs', fileURLToPath(new URL('../../packages/core/dex-router.mjs', import.meta.url))],

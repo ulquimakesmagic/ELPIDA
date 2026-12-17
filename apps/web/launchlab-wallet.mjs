@@ -7,6 +7,7 @@
 import { createLaunchLab, TOKEN_PROGRAM, decodeTokenMetadata, initialReserves, quoteBuy, quoteSell, elpidaCurve, curveMarketCaps, curveProblems, launchlabQuotes, ELPIDA_PRESETS, STATUS, TOKEN_DECIMALS, TOKEN_SUPPLY, WSOL_MINT, LAUNCH_COMPUTE_UNITS, TRADE_COMPUTE_UNITS, FEE_DENOM } from '/launchlab.mjs';
 import { stockMintCheck } from '/stock-quotes.mjs';
 import { splitFromRecipients, singleWallet } from '/creator-split-doc.mjs';
+import { createCpmm, decodeCpmmPool, decodeCpmmConfig, cpmmReserves, cpmmQuoteIn, swapEnabled } from '/cpmm.mjs';
 import { parseAmount, formatAmount, parsePriceUpdate, SOL_USD_PRICE_ACCOUNT, SOL_USD_FEED_ID, PYTH_RECEIVER } from '/elpida-solana.mjs';
 
 const SOL_DECIMALS = 9;
@@ -148,7 +149,21 @@ export async function launchlabTokens(w, web3, { readOnly = false } = {}) {
     return tokenFromPool({ pool, poolId: pubkey, meta: metas[i] ? decodeTokenMetadata(metas[i].data) : null, balance, rates: quote.rates, price, quote, addressUrl: a => w.addressUrl?.(a) ?? a });
   });
   await Promise.all(tokens.map(async t => { const details = await tokenDetails(w, t.metadata?.uri); if (details) t.metadata = { ...details, uri: t.metadata.uri }; }));
+  // Graduated tokens (16 Dec 2026): price, market cap and liquidity from their Raydium CPMM pool, not the closed curve.
+  await Promise.all(pools.map(async ({ pool, quote }, i) => {
+    if (pool.status !== STATUS.trade) return;
+    const g = await graduatedPool(w, web3, s, pool, quote).catch(() => null);
+    if (g) Object.assign(tokens[i], cpmmMarket(g, quote));
+  }));
   return tokens;
+}
+
+/** A graduated token's price (quote per whole token), market cap and liquidity from its CPMM reserves. */
+export function cpmmMarket(g, quote) {
+  const [rq, rt] = g.quoteIsToken0 ? [g.reserve0, g.reserve1] : [g.reserve1, g.reserve0];
+  if (rt <= 0n) return {};
+  const spotPrice = Number(rq) / Number(rt) * 10 ** (TOKEN_DECIMALS - quote.decimals);
+  return { spotPrice, marketCap: spotPrice * Number(TOKEN_SUPPLY) / 10 ** TOKEN_DECIMALS, reserve: formatAmount(rq, quote.decimals), dexPool: g.poolId.toBase58(), venue: 'Raydium CPMM' };
 }
 
 /** Launches the server's index leaves out of the listings (no launch fee paid); empty when it can't say. */
@@ -212,7 +227,18 @@ const slippageBps = body => {
 
 /** A buy or sell quote on the curve, in the site's quote shape. */
 export async function launchlabQuote(w, web3, { token, side, amount }) {
-  const { pool, quote } = await freshPool(w, web3, token), D = quote.decimals, rates = quote.rates;
+  const { s, pool, quote } = await freshPool(w, web3, token), D = quote.decimals, rates = quote.rates;
+  if (pool.status === STATUS.trade) {
+    // Graduated (16 Dec 2026): quoted on its Raydium CPMM pool, as the program computes the swap.
+    const g = await graduatedPool(w, web3, s, pool, quote);
+    if (!g) return { out: '0', fee: '0', venue: 'Raydium', graduated: true, dexUrl: raydiumSwapUrl(token, quote), feeBps: feeBpsOf(rates) };
+    const buy = side === 'buy', amountIn = parseAmount(amount, buy ? D : TOKEN_DECIMALS);
+    const q = cpmmQuoteIn({ ...g, amountIn, zeroForOne: buy === g.quoteIsToken0 });
+    // The fee in the quote asset: Raydium's pool fee (and its creator fee) at the pool's rate.
+    const feeQuote = buy ? amountIn * BigInt(q.feeBps) / 10_000n : q.amountOut * BigInt(q.feeBps) / BigInt(10_000 - q.feeBps);
+    return { out: formatAmount(q.amountOut, buy ? TOKEN_DECIMALS : D), fee: formatAmount(feeQuote, D),
+      venue: 'Raydium CPMM', graduated: true, feeBps: q.feeBps, antiSnipeActive: false, ...(buy ? { spend: amount } : {}) };
+  }
   if (pool.status !== STATUS.fund) return { out: '0', fee: '0', venue: 'Raydium', graduated: true, dexUrl: raydiumSwapUrl(token, quote), feeBps: feeBpsOf(rates) };
   const feeBps = feeBpsOf(rates);
   if (side === 'buy') {
@@ -231,7 +257,7 @@ export async function launchlabTrade(w, web3, action, body) {
   if (quote.stock) { await refreshStocks(w, web3, s, quote); const blocked = stockBlocked(quote); if (blocked && !quote.problems.every(p => p === 'no fresh price')) throw new Error(`${blocked} Nothing was submitted.`); }
   const program = quote.tokenProgram ?? TOKEN_PROGRAM;
   if (pool.status === STATUS.migrate) throw new Error('This curve is complete and Raydium is moving it into its pool. Trading opens there in a moment.');
-  if (pool.status === STATUS.trade) throw new Error(`This token has graduated. Trade it on Raydium: ${raydiumSwapUrl(body.token, quote)}`);
+  if (pool.status === STATUS.trade) return graduatedTrade(w, web3, s, pool, quote, action, body);
   const bps = slippageBps(body), owner = w.publicKey, symbol = body.symbol ?? 'the token';
   const lamports = BigInt(await w.connection.getBalance(owner)), faucet = w.net.mainnet ? '' : ' Get devnet SOL at faucet.solana.com.';
   let ixs;
@@ -258,6 +284,51 @@ export async function launchlabTrade(w, web3, action, body) {
   } else throw new Error('Unknown action.');
   const signature = await w.sendInstructions(ixs, [], 'Confirm the trade in your wallet…');
   return { hash: signature, message: `${action === 'buy' ? 'Bought' : 'Sold'} ${symbol} on ${w.net.name}.` };
+}
+
+/**
+ * A graduated token's Raydium CPMM pool: the pool at the platform's CPMM config and the two mints, its fee config and
+ * reserves (vault balances minus the fees booked on the pool). Null when that pool is not there or cannot trade, so
+ * the page links to Raydium instead.
+ */
+export async function graduatedPool(w, web3, s, pool, quote) {
+  if (!s.rec?.cpConfigId) return null;
+  const cp = s.cpmm ??= createCpmm(web3, { cluster: w.net.mainnet ? 'mainnet' : 'devnet' });
+  const poolId = cp.poolAddress(s.rec.cpConfigId, pool.mintA, quote.mint);
+  const [info] = await w.connection.getMultipleAccountsInfo([poolId]);
+  const p = info?.owner.equals(cp.programId) ? decodeCpmmPool(info.data, b => new web3.PublicKey(b)) : null;
+  if (!p || !swapEnabled(p)) return null;
+  const [configInfo, v0, v1] = await w.connection.getMultipleAccountsInfo([p.ammConfig, p.vault0, p.vault1]);
+  const config = configInfo?.owner.equals(cp.programId) ? decodeCpmmConfig(configInfo.data) : null;
+  const amount = i => (i?.data?.length >= 72 ? new DataView(i.data.buffer, i.data.byteOffset).getBigUint64(64, true) : null);
+  if (!config || amount(v0) === null || amount(v1) === null) return null;
+  const [reserve0, reserve1] = cpmmReserves(p, amount(v0), amount(v1));
+  return { cp, poolId, pool: p, config, reserve0, reserve1, quoteIsToken0: p.mint0.toBase58() === quote.mint };
+}
+
+/** Buy or sell a graduated token on its Raydium CPMM pool: one transaction, SOL wrapped for the trade and unwrapped after. */
+async function graduatedTrade(w, web3, s, curvePool, quote, action, body) {
+  const g = await graduatedPool(w, web3, s, curvePool, quote);
+  if (!g) throw new Error(`This token has graduated, and its Raydium pool cannot be read here right now. Trade it on Raydium: ${raydiumSwapUrl(body.token, quote)}`);
+  const bps = slippageBps(body), owner = w.publicKey, buy = action === 'buy', D = quote.decimals, symbol = body.symbol ?? 'the token';
+  if (!buy && action !== 'sell') throw new Error('Unknown action.');
+  const amountIn = parseAmount(body.amount, buy ? D : TOKEN_DECIMALS);
+  const q = cpmmQuoteIn({ ...g, amountIn, zeroForOne: buy === g.quoteIsToken0 });
+  const minimumOut = q.amountOut * (10_000n - bps) / 10_000n;
+  const lamports = BigInt(await w.connection.getBalance(owner)), faucet = w.net.mainnet ? '' : ' Get devnet SOL at faucet.solana.com.';
+  const quoteProgram = quote.tokenProgram ?? TOKEN_PROGRAM, tokenProgram = (g.quoteIsToken0 ? g.pool.program1 : g.pool.program0).toBase58();
+  const quoteAta = s.ll.ata(owner, quote.mint, quoteProgram), tokenAta = s.ll.ata(owner, curvePool.mintA, tokenProgram);
+  if (buy && quote.wsol && lamports < amountIn + GAS_RESERVE) throw new Error(`Not enough SOL on ${w.net.name}.${faucet}`);
+  if (buy && !quote.wsol && await quoteHeld(w, s, quote) < amountIn) throw new Error(`Not enough ${quote.symbol} on ${w.net.name}.`);
+  if (!quote.wsol && lamports < GAS_RESERVE) throw new Error(`Keep a little SOL for network fees on ${w.net.name}.${faucet}`);
+  const swap = g.cp.swapBaseInput({ poolId: g.poolId, pool: g.pool, payer: owner, inputIsToken0: buy === g.quoteIsToken0,
+    userInput: buy ? quoteAta : tokenAta, userOutput: buy ? tokenAta : quoteAta, amountIn, minimumOut });
+  const ixs = [s.ll.computeBudget(TRADE_COMPUTE_UNITS),
+    ...(buy ? [...(quote.wsol ? s.ll.wrapSol(owner, amountIn) : []), s.ll.createAtaIdempotent(owner, owner, curvePool.mintA, tokenProgram)]
+      : [s.ll.createAtaIdempotent(owner, owner, quote.mint, quoteProgram)]),
+    swap, ...(quote.wsol ? [s.ll.unwrapSol(owner)] : [])];
+  const signature = await w.sendInstructions(ixs, [], 'Confirm the trade in your wallet…');
+  return { hash: signature, message: `${buy ? 'Bought' : 'Sold'} ${symbol} on its Raydium pool.` };
 }
 
 /** Elpida's two launchpads on LaunchLab, priced at the current SOL price. */
