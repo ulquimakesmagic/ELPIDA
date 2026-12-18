@@ -5,7 +5,10 @@
 // Jupiter's /execute. The visitor's own wallet signs; the page checks the transaction before it asks the wallet.
 // Only Jupiter's own router (Metis) is used, so every transaction calls the same few programs and can be checked.
 // No Elpida fee: a Jupiter referral fee needs a referral account set up first (left to Malik).
-import { ondoInTokenList, stockMintCheck } from '../../packages/solana/stock-quotes.mjs';
+// xStocks (Malik, 18 December 2026: "Add them to Swap"): the xStocks Elpida pairs with on LaunchLab (the platform record's
+// stockQuotes), so a buyer can get AAPLx before buying an AAPLx-paired coin. Each is checked on chain against the record's
+// mint authority and decimals (issuerOf); Backed's permanent delegate is allowed, a pause or a transfer hook is not.
+import { ondoInTokenList, stockMintCheck, issuerOf } from '../../packages/solana/stock-quotes.mjs';
 
 export const JUPITER_API = 'https://api.jup.ag';
 export const SOL_MINT = 'So11111111111111111111111111111111111111112';
@@ -20,7 +23,7 @@ const fail = (message, status = 400) => Object.assign(new Error(message), { stat
  * when given, is the set of mints read on chain as minted by Ondo: Jupiter also lists tokens that only look like Ondo's
  * (9 of them on 18 December 2026, such as BLKGRWon and SPYSHIELDon), which are left out.
  */
-export function solanaSwapTokens(verified, ondo = null) {
+export function solanaSwapTokens(verified, ondo = null, xstocks = []) {
   const out = [
     { address: SOL_MINT, symbol: 'SOL', name: 'Solana', decimals: 9, kind: 'native' },
     { address: USDC_MINT, symbol: 'USDC', name: 'USD Coin', decimals: 6, kind: 'usdc' },
@@ -34,15 +37,26 @@ export function solanaSwapTokens(verified, ondo = null) {
     const icon = /^https:\/\/[^\s"'<>]+$/.test(String(t.icon ?? '')) ? t.icon : null;
     out.push({ address: id, symbol: t.symbol, name: String(t.name ?? t.symbol).slice(0, 64), decimals: 9, kind: 'xstock', provider: 'Ondo', ...(icon ? { icon } : {}) });
   }
+  // xStocks: only record entries that Jupiter also lists as verified, with the same decimals.
+  for (const x of Array.isArray(xstocks) ? xstocks : []) {
+    const t = byId.get(x?.mint);
+    if (!t || seen.has(x.mint) || x.provider !== 'xStocks' || Number(t.decimals) !== Number(x.decimals) || !/^[A-Za-z0-9.\-]{1,12}x$/.test(String(x.symbol ?? ''))) continue;
+    seen.add(x.mint);
+    const icon = /^https:\/\/[^\s"'<>]+$/.test(String(t.icon ?? '')) ? t.icon : null;
+    out.push({ address: x.mint, symbol: x.symbol, name: String(x.name ?? x.symbol).slice(0, 64), decimals: Number(x.decimals), kind: 'xstock', provider: 'xStocks', ...(icon ? { icon } : {}) });
+  }
   return [out[0], out[1], ...out.slice(2).sort((a, b) => a.symbol.localeCompare(b.symbol))];
 }
 
 /**
  * `apiKey`: Jupiter's key (required to trade). `readMint(mint)`: the mint account ({ data, owner }) from Solana mainnet,
- * or null; a stock is refused while Ondo has paused it or switched on a transfer hook (stockMintCheck). `readMints(mints)`:
- * the same for many at once; only stocks whose mint Ondo minted are listed, and none are when the mints can't be read.
+ * or null; a stock is refused while its issuer has paused it or switched on a transfer hook (stockMintCheck). `readMints(mints)`:
+ * the same for many at once; only stocks whose mint their issuer minted are listed, and none are when the mints can't be read.
+ * `stocks()`: the platform record's stockQuotes; its xStocks entries are offered too.
  */
-export function createSolanaSwap({ fetchImpl = fetch, apiKey = null, readMint = async () => null, readMints = async () => null, now = () => Date.now() } = {}) {
+export function createSolanaSwap({ fetchImpl = fetch, apiKey = null, readMint = async () => null, readMints = async () => null, stocks = () => [], now = () => Date.now() } = {}) {
+  const issuers = new Map();
+  const issuerFor = mint => issuers.get(mint) ?? issuerOf(null);
   let list = null, listAt = 0, listing = null;
   const call = async (path, init = {}) => {
     const r = await fetchImpl(`${JUPITER_API}${path}`, { ...init, redirect: 'error', signal: AbortSignal.timeout(15_000),
@@ -59,10 +73,15 @@ export function createSolanaSwap({ fetchImpl = fetch, apiKey = null, readMint = 
         const r = await call('/tokens/v2/tag?query=verified');
         if (r.ok && Array.isArray(r.json)) {
           const mints = ondoInTokenList(r.json);
-          let infos = null; try { infos = await readMints(mints); } catch { infos = null; }
-          const ondo = new Set();
-          if (Array.isArray(infos)) mints.forEach((m, i) => { const info = infos[i]; if (info && !stockMintCheck(info.data, info.owner?.toBase58?.() ?? String(info.owner)).problems.includes('not minted by Ondo')) ondo.add(m); });
-          list = solanaSwapTokens(r.json, ondo); listAt = now();
+          let wanted = []; try { wanted = (stocks() ?? []).filter(x => x?.provider === 'xStocks'); } catch { wanted = []; }
+          let infos = null; try { infos = await readMints([...mints, ...wanted.map(x => x.mint)]); } catch { infos = null; }
+          const ondo = new Set(), xs = [];
+          const minted = (info, issuer) => info && !stockMintCheck(info.data, info.owner?.toBase58?.() ?? String(info.owner), undefined, issuer).problems.some(p => p.startsWith('not minted by') || p.includes('decimals'));
+          if (Array.isArray(infos)) {
+            mints.forEach((m, i) => { if (minted(infos[i], issuerOf(null))) ondo.add(m); });
+            wanted.forEach((x, i) => { const issuer = issuerOf(x); if (minted(infos[mints.length + i], issuer)) { xs.push(x); issuers.set(x.mint, issuer); } });
+          }
+          list = solanaSwapTokens(r.json, ondo, xs); listAt = now();
         }
       } finally { listing = null; }
       return list;
@@ -75,7 +94,7 @@ export function createSolanaSwap({ fetchImpl = fetch, apiKey = null, readMint = 
     if (!a || !b || a === b) throw fail('Choose two different assets offered on Solana.');
     for (const t of [a, b]) if (t.kind === 'xstock') {
       let check = null;
-      try { const info = await readMint(t.address); check = info ? stockMintCheck(info.data, info.owner?.toBase58?.() ?? String(info.owner)) : null; } catch { check = null; }
+      try { const info = await readMint(t.address); check = info ? stockMintCheck(info.data, info.owner?.toBase58?.() ?? String(info.owner), undefined, issuerFor(t.address)) : null; } catch { check = null; }
       if (check?.problems?.length) throw fail(`${t.symbol} can't be traded right now: ${check.problems[0]}.`);
     }
     return [a, b];

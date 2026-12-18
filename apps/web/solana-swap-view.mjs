@@ -1,4 +1,4 @@
-// Swap on Solana (Malik, 18 December 2026): SOL, USDC and Ondo's tokenized stocks, routed by Jupiter. The server asks
+// Swap on Solana (Malik, 18 December 2026): SOL, USDC, Ondo's tokenized stocks and the xStocks Elpida pairs with, routed by Jupiter. The server asks
 // Jupiter for an order with the visitor as taker (apps/api/solana-swap.mjs); this page checks the transaction
 // (solana-swap-check.mjs), has the wallet sign it, and the server relays it to Jupiter, which lands it.
 // Stocks follow the same region rule as everywhere else: buying is off where stock pairs are; selling stays open.
@@ -41,7 +41,7 @@ export function renderSolanaSwap(ctx, root, net) {
   }
   // Buying a stock is off in blocked regions; selling one stays open (as on the token page).
   const blocked = () => to?.kind === 'xstock' ? stockRegionOff() : null;
-  const asset = t => ({ ...t, id: t.address, ...(t.kind === 'xstock' ? { stock: { provider: 'Ondo' } } : {}) });
+  const asset = t => ({ ...t, id: t.address, ...(t.kind === 'xstock' ? { stock: { provider: t.provider === 'xStocks' ? 'xstocks' : 'Ondo' } } : {}) });
   const picker = (sel, onPick, label) => stockPicker({ assets: tokens.map(asset), selectedId: sel?.address, label, noun: 'asset', emptyText: 'No asset matches.', onSelect: a => onPick(tokens.find(t => t.address === a.address)) });
 
   function selectAsset(t, side) {
@@ -127,7 +127,7 @@ export function renderSolanaSwap(ctx, root, net) {
     const routeValue = h('strong'), route = h('div.trade-meta', { hidden: true }, h('span', 'Route'), routeValue);
     const hint = h('span.hint', balanceText(from)), outEl = h('strong', outText());
     els = { out: outEl, error, button, impact, impactValue, route, routeValue, hint, portions };
-    const stock = [from, to].some(t => t.kind === 'xstock');
+    const stock = [from, to].some(t => t.kind === 'xstock' && t.provider !== 'xStocks'), xstock = [from, to].find(t => t.kind === 'xstock' && t.provider === 'xStocks');
     body.replaceChildren(h('div.swap-card.tk-card',
       h('div.pay-box', h('div.swap-card-top', h('label', 'You pay'), hint), h('div.pay-input', input), portions, picker(from, t => selectAsset(t, 'pay'), 'Pay with')),
       h('div.swap-direction', flip),
@@ -137,7 +137,7 @@ export function renderSolanaSwap(ctx, root, net) {
       reason ? callout('warn', 'lock', reason) : null,
       !connected ? h('div', ctx.walletButtons(net, { onDone: () => { loadBalances(); draw(); }, onError: e => { error.textContent = errorText(e); } })) : null,
       error, button,
-      h('p.small.muted', `Routed by Jupiter across Solana's DEX pools. You sign in your own wallet; Elpida never holds your funds.${stock ? ' Ondo stocks are issued by Ondo Global Markets and are not available to US persons or in some other places. Amounts are token amounts, which can differ from the shares your wallet shows after a corporate action.' : ''}`)));
+      h('p.small.muted', `Routed by Jupiter across Solana's DEX pools. You sign in your own wallet; Elpida never holds your funds.${stock ? ' Ondo stocks are issued by Ondo Global Markets and are not available to US persons or in some other places. Amounts are token amounts, which can differ from the shares your wallet shows after a corporate action.' : ''}${xstock ? ` ${xstock.symbol} is issued by Backed (xStocks). Backed can move ${xstock.symbol} out of any account. Stock pairs are not available to US persons.` : ''}`)));
     update();
   }
 

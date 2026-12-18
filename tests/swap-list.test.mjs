@@ -55,5 +55,10 @@ test('Hermes calls send the Pyth API key as a bearer token and explain a 401', a
   const id = '0x' + 'ab'.repeat(32); let seen;
   const ok = async (url, init) => { seen = init.headers; return new Response(JSON.stringify({ binary: { data: ['0102'] }, parsed: [{ id: id.slice(2), price: { price: '1', conf: '0', expo: -5, publish_time: 1 } }] })); };
   await latestUpdate([id], { fetchImpl: ok, apiKey: 'k123' }); assert.equal(seen.authorization, 'Bearer k123');
-  await assert.rejects(latestUpdate([id], { fetchImpl: async () => new Response('{}', { status: 401 }), apiKey: 'bad' }), /needs an API key: set PYTH_API_KEY/);
+  await assert.rejects(latestUpdate([id], { fetchImpl: async () => new Response('{}', { status: 401 }), apiKey: 'bad' }), /Pyth refused the server's PYTH_API_KEY/);
+  const { hermesJson } = await import('../apps/api/pyth-hermes.mjs');
+  await assert.rejects(hermesJson(async () => new Response('', { status: 401 }), '/v2/price_feeds', { apiKey: '' }), /needs an API key: set PYTH_API_KEY/);
+  // 18 December 2026: a 403 names Pyth's own reason, so the log says why the key was refused.
+  await assert.rejects(latestUpdate([id], { fetchImpl: async () => new Response('Subscription does not include\n equity feeds', { status: 403 }), apiKey: 'k123' }),
+    /HTTP 403\. Pyth refused the server's PYTH_API_KEY .*Pyth says: Subscription does not include equity feeds$/);
 });
