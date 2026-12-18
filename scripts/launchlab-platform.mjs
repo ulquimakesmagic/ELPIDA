@@ -21,13 +21,14 @@
 //       Every Ondo stock on Solana as a quote asset (finds them in Jupiter's verified list; reads only): each mint's
 //       Ondo check, whether Raydium registered it for CPMM (so a curve can graduate), and which have a LaunchLab
 //       config. --write puts the stocks with a config in deployments/solana-mainnet-launchlab.json (commit it in a PR).
-//       Use --batch 10 with an RPC that caps getMultipleAccounts at 10 accounts.
+//       Use --batch 10 with an RPC that caps getMultipleAccounts at 10 accounts. Also reports xStocks (Backed) the same
+//       way, for comparison only: they are never written to the record.
 //
 // Options: --rpc <url> (or SOLANA_RPC_URL). The admin wallet owns the platform (one platform per wallet); the claim
 // wallet signs fee claims (the keeper); the NFT wallet receives the Fee Key NFT of every graduated pool (a Squads
 // vault on mainnet).
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { ondoInTokenList, stockMintCheck, stockMetadata, stockConfigCandidates } from '../packages/solana/stock-quotes.mjs';
+import { ondoInTokenList, xStocksInTokenList, stockMintCheck, stockMetadata, stockConfigCandidates, mintExtensions, EXT } from '../packages/solana/stock-quotes.mjs';
 
 const JUPITER_VERIFIED = 'https://lite-api.jup.ag/tokens/v2/tag?query=verified';
 import { fileURLToPath } from 'node:url';
@@ -228,6 +229,7 @@ async function stocks() {
   console.log(`Ondo mint check passed: ${rows.filter(r => r.ok).length}/${rows.length}`);
   console.log(`Registered for Raydium CPMM (can graduate): ${rows.filter(r => r.registered).length}`);
   console.log(`With a LaunchLab config: ${rows.filter(r => r.configs).length}${rows.some(r => r.configs) ? ` (${rows.filter(r => r.configs).map(r => r.symbol).join(', ')})` : ''}`);
+  await xStocksReport(list, read, registryOf);
   if (!entries.length) { console.log('\nNo stock has a constant-product LaunchLab config yet; stock pairs stay off.'); return; }
   if (!args.write) { console.log(`\n${entries.length} stocks are ready. Run again with --write to put them in ${recordPath}, then commit it in a PR.`); return; }
   const record = JSON.parse(readFileSync(recordPath, 'utf8'));
@@ -235,6 +237,25 @@ async function stocks() {
   record.stockQuotesCheckedAt = new Date().toISOString();
   writeFileSync(recordPath, `${JSON.stringify(record, null, 2)}\n`);
   console.log(`\nWrote ${entries.length} stocks to ${recordPath}. Commit it on a branch and open a PR.`);
+}
+
+// xStocks for comparison (Malik, 18 December 2026): are any of them already a LaunchLab quote? Reads only; never written.
+async function xStocksReport(list, read, registryOf) {
+  const found = xStocksInTokenList(list);
+  console.log(`\n${found.length} xStocks in ${args.list ?? 'Jupiter\'s verified list'}`);
+  if (!found.length) return;
+  const mints = found.map(x => key(x.mint));
+  const infos = await read(mints), registries = await read(mints.map(registryOf));
+  const candidates = mints.map(m => stockConfigCandidates(ll, m)), configInfos = await read(candidates.flat().map(c => c.address));
+  const withConfig = [], delegate = [];
+  found.forEach((x, i) => {
+    const ext = infos[i] ? mintExtensions(infos[i].data) : null;
+    if (ext?.has(EXT.permanentDelegate)) delegate.push(x.symbol);
+    if (candidates[i].some((c, j) => configInfos[i * 12 + j]?.owner.equals(ll.programId))) withConfig.push(x.symbol);
+  });
+  console.log(`xStocks registered for Raydium CPMM (can graduate): ${registries.filter(Boolean).length}`);
+  console.log(`xStocks with a LaunchLab config: ${withConfig.length}${withConfig.length ? ` (${withConfig.join(', ')})` : ''}`);
+  console.log(`xStocks with an issuer permanent delegate (the issuer can move tokens out of any account, pool vaults included): ${delegate.length}`);
 }
 
 const commands = { configs, create, status, 'set-fees': setFees, keygen, stocks };

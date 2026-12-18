@@ -153,6 +153,9 @@ exist), so a curve paired with it can graduate. Our request went to Raydium thro
   verified list, checks each mint on chain, and counts those registered for CPMM and those with a LaunchLab config;
   `--write` puts every stock with a config in the record (commit it in a PR). Jupiter is only the discovery: the
   on-chain check decides, and the browser repeats it.
+- xStocks (18 December 2026): the same command also reports, for comparison only, how many xStocks (Backed) are in
+  Jupiter's verified list, registered for CPMM, with a LaunchLab config, and with an issuer permanent delegate. They
+  are never written to the record: Elpida's stock check refuses a permanent delegate.
 - Safety: before a stock is offered, launched with or traded, its mint is read. The pair is refused if the mint is not
   Ondo's (mint authority, 9 decimals), Ondo has paused transfers, a transfer hook is on, new accounts start frozen, or
   it carries an extension we have not reviewed. Ondo also holds a freeze authority over every account, the pool's vault

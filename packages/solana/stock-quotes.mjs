@@ -35,6 +35,13 @@ export function pythFeedFor(symbol, bySymbol) {
 export const ondoInTokenList = list => (Array.isArray(list) ? list : []).filter(t => BASE58.test(t?.id ?? '') && t.id.endsWith('ondo')
   && t.tokenProgram === 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb').map(t => t.id);
 
+/**
+ * xStocks (Backed) in a Jupiter token list: Token-2022, mint starting "Xs", symbol ending "x" (TSLAx). Discovery only, for
+ * the platform script's report; xStocks are not offered as quotes (they carry an issuer permanent delegate).
+ */
+export const xStocksInTokenList = list => (Array.isArray(list) ? list : []).filter(t => BASE58.test(t?.id ?? '') && t.id.startsWith('Xs')
+  && /^[A-Za-z0-9.\-]{1,12}x$/.test(String(t?.symbol ?? '')) && t.tokenProgram === 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb').map(t => ({ mint: t.id, symbol: t.symbol }));
+
 /** Token-2022 extension types (spl-token-2022 ExtensionType). */
 export const EXT = Object.freeze({ transferFeeConfig: 1, mintCloseAuthority: 3, confidentialTransferMint: 4, defaultAccountState: 6, nonTransferable: 9,
   interestBearing: 10, permanentDelegate: 12, transferHook: 14, metadataPointer: 18, tokenMetadata: 19, scaledUiAmount: 25, pausable: 26 });

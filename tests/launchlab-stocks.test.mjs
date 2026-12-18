@@ -308,3 +308,15 @@ test('Ondo, 17 December 2026: a Solana stock is priced as on EVM; Pyth × multip
   assert.deepEqual(logs.map(e => e.event), ['solana_stock_price_gap']);
   assert.equal((await priced(null)).usd, 500, 'no EVM reading: Pyth × multiplier');
 });
+
+test('xStocks in a Jupiter list are found for the comparison report only (18 December 2026)', async () => {
+  const { xStocksInTokenList } = await import('../packages/solana/stock-quotes.mjs');
+  const T22 = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
+  const list = [
+    { id: 'XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB', symbol: 'TSLAx', tokenProgram: T22 },
+    { id: 'XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB', symbol: 'TSLA', tokenProgram: T22 },
+    { id: 'KeGv7bsfR4MheC1CkmnAVceoApjrkvBhHYjWb67ondo', symbol: 'TSLAon', tokenProgram: T22 },
+    { id: 'XsAbc1111111111111111111111111111111111111', symbol: 'SPYx', tokenProgram: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' },
+  ];
+  assert.deepEqual(xStocksInTokenList(list), [{ mint: 'XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB', symbol: 'TSLAx' }]);
+});
