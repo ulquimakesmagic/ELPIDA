@@ -5,10 +5,11 @@
 // Jupiter's /execute. The visitor's own wallet signs; the page checks the transaction before it asks the wallet.
 // Only Jupiter's own router (Metis) is used, so every transaction calls the same few programs and can be checked.
 // No Elpida fee: a Jupiter referral fee needs a referral account set up first (left to Malik).
-// xStocks (Malik, 18 December 2026: "Add them to Swap"): the xStocks Elpida pairs with on LaunchLab (the platform record's
-// stockQuotes), so a buyer can get AAPLx before buying an AAPLx-paired coin. Each is checked on chain against the record's
-// mint authority and decimals (issuerOf); Backed's permanent delegate is allowed, a pause or a transfer hook is not.
-import { ondoInTokenList, stockMintCheck, issuerOf } from '../../packages/solana/stock-quotes.mjs';
+// xStocks (Malik, 18 December 2026: "Add them to Swap", then "Add all to swap"): every xStock in Jupiter's verified list,
+// so a buyer can get AAPLx before buying an AAPLx-paired coin. Each is checked on chain against Backed's mint authority
+// (the record's, or XSTOCKS_MINT_AUTHORITY) and its listed decimals; Backed's permanent delegate is allowed, a pause or a
+// transfer hook is not.
+import { ondoInTokenList, xStocksInTokenList, stockMintCheck, issuerOf, XSTOCKS_MINT_AUTHORITY } from '../../packages/solana/stock-quotes.mjs';
 
 export const JUPITER_API = 'https://api.jup.ag';
 export const SOL_MINT = 'So11111111111111111111111111111111111111112';
@@ -52,7 +53,7 @@ export function solanaSwapTokens(verified, ondo = null, xstocks = []) {
  * `apiKey`: Jupiter's key (required to trade). `readMint(mint)`: the mint account ({ data, owner }) from Solana mainnet,
  * or null; a stock is refused while its issuer has paused it or switched on a transfer hook (stockMintCheck). `readMints(mints)`:
  * the same for many at once; only stocks whose mint their issuer minted are listed, and none are when the mints can't be read.
- * `stocks()`: the platform record's stockQuotes; its xStocks entries are offered too.
+ * `stocks()`: the platform record's stockQuotes; its xStocks entries are offered, with every other verified xStock.
  */
 export function createSolanaSwap({ fetchImpl = fetch, apiKey = null, readMint = async () => null, readMints = async () => null, stocks = () => [], now = () => Date.now() } = {}) {
   const issuers = new Map();
@@ -74,6 +75,10 @@ export function createSolanaSwap({ fetchImpl = fetch, apiKey = null, readMint = 
         if (r.ok && Array.isArray(r.json)) {
           const mints = ondoInTokenList(r.json);
           let wanted = []; try { wanted = (stocks() ?? []).filter(x => x?.provider === 'xStocks'); } catch { wanted = []; }
+          // Every other verified xStock, with Backed's mint authority and the decimals Jupiter lists.
+          const decimalsOf = new Map(r.json.map(t => [t?.id, Number(t?.decimals)]));
+          for (const x of xStocksInTokenList(r.json)) if (!wanted.some(w => w.mint === x.mint) && Number.isInteger(decimalsOf.get(x.mint)))
+            wanted.push({ ...x, provider: 'xStocks', mintAuthority: XSTOCKS_MINT_AUTHORITY, decimals: decimalsOf.get(x.mint) });
           let infos = null; try { infos = await readMints([...mints, ...wanted.map(x => x.mint)]); } catch { infos = null; }
           const ondo = new Set(), xs = [];
           const minted = (info, issuer) => info && !stockMintCheck(info.data, info.owner?.toBase58?.() ?? String(info.owner), undefined, issuer).problems.some(p => p.startsWith('not minted by') || p.includes('decimals'));

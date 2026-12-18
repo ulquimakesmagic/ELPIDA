@@ -25,6 +25,9 @@ const SYMBOL = /^[A-Za-z0-9.\-]{1,12}on$/;
  * with each entry; the mint is checked against them before it is offered or traded.
  */
 const XSTOCK_SYMBOL = /^[A-Za-z0-9.\-]{1,12}x$/;
+/** Backed's xStocks mint authority on Solana: Malik's run on 18 December 2026 found it on all 1,545 xStocks in Jupiter's
+ * verified list. The swap checks every xStock it lists against it. */
+export const XSTOCKS_MINT_AUTHORITY = '7pt9tkctJPK7PPNQJ77GKg8ZffSF6QxoMiCFYHxrtaCj';
 export const ONDO_ISSUER = Object.freeze({ provider: 'Ondo', authority: ONDO_MINT_AUTHORITY, decimals: ONDO_DECIMALS, permanentDelegate: false });
 /** The issuer rules for a record entry (or a quote built from one): Ondo's, or the recorded xStocks authority. */
 export const issuerOf = q => (q?.provider === 'xStocks'

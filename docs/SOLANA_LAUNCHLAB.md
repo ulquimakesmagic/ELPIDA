@@ -157,7 +157,7 @@ exist), so a curve paired with it can graduate. Our request went to Raydium thro
   Ondo stocks. xStocks are quotes too: `stocks --write` records every xStock with a constant-product config that passes
   the mint check, with Backed's mint authority (the one most xStocks share, printed by the run) and its decimals. Every
   xStock carries an issuer permanent delegate: Backed can move tokens out of any account, curve vaults and pools
-  included. Malik accepted that risk; the launch form says it before an xStock launch. Prices come from Jupiter, like
+  included. Malik accepted that risk (the launch form's warning boxes were removed on his ask, 18 December 2026). Prices come from Jupiter, like
   Ondo's (no EVM fallback). The stock region list applies; Backed's own country list has not been read.
 - Safety: before a stock is offered, launched with or traded, its mint is read. The pair is refused if the mint is not
   Ondo's (mint authority, 9 decimals), Ondo has paused transfers, a transfer hook is on, new accounts start frozen, or
@@ -184,10 +184,11 @@ list, both ways (Malik: "Build the swap").
   `launchlab-platform.mjs stocks` found 484 "ondo" tokens in Jupiter's verified list, 9 of them not minted by Ondo
   (BLKGRWon, MAG7Xon, YLD5on, BIG5on, BLKHIon, BLKDIGon, YLD8on, BRAINon, SPYSHIELDon). A stock's mint is read before each order and refused while Ondo has paused it
   or a transfer hook is on.
-- xStocks (18 December 2026, Malik: "Add them to Swap"): the xStocks in the platform record's `stockQuotes` (the 25 Elpida
-  pairs with) are listed too, when Jupiter also lists them as verified with the same decimals and the mint has the
-  recorded mint authority. Backed's permanent delegate is allowed; a pause or a transfer hook is refused before each order.
-  The page says Backed can move them out of any account.
+- xStocks (18 December 2026, Malik: "Add them to Swap", then "Add all to swap"): every xStock in Jupiter's verified
+  list is listed, when its mint has Backed's mint authority (the record's, or `XSTOCKS_MINT_AUTHORITY`) and the decimals
+  Jupiter lists. Backed's permanent delegate is allowed; a pause or a transfer hook is refused before each order.
+- Notices (18 December 2026, Malik: "drop the notice totally"): the Swap page and the launch form's pair step carry no
+  issuer or US-persons line; buying a stock still follows the stock region list.
 - Page (`apps/web/solana-swap-view.mjs`): before the wallet signs, the transaction must be paid and signed only by the
   visitor and call only Jupiter, the token programs, compute budget and Lighthouse (`solana-swap-check.mjs`); the new
   order may not give less than the quote shown, beyond the chosen slippage.
