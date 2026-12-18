@@ -326,7 +326,8 @@ export function rewardsSection({ walletLookup = false, api, onData = () => {}, m
 
   function draw() {
     const on = chainGroups(chains()).map(c => c.name);
-    root.replaceChildren(
+    // replaceChildren prints a null argument as the text "null" (seen on the analytics page, 18 Dec 2026): drop empty parts.
+    root.replaceChildren(...[
       h('div.analytics-section-head', h('div', h('h2', { id: 'rw-title' }, 'Rewards'), h('p.small.muted', `Where every fee goes, on ${names(on)} together: 50% to traders, 30% to the token's creator, 20% to Elpida. Read from the contracts.${mainnetSite ? ' The traders\' half is paid monthly in USDC.' : ''}`)), h('div.analytics-controls', h('span.badge', mainnetSite ? 'Mainnet' : 'Test networks · no monetary value'))),
       h('div.rw-countdowns', ...countdownCards('airdrop', 'Trader airdrop')),
       vaultTiles(),
@@ -335,7 +336,7 @@ export function rewardsSection({ walletLookup = false, api, onData = () => {}, m
       h('div.rw-block', h('h3', 'Vault sizes by day'), h('p.small.muted', 'Earned from fees so far on every chain, less what has been paid out, in dollars at today\'s prices. Updated as trades confirm.'), sizeChart()),
       ewpr ? h('div.rw-block', { id: 'rw-ewpr' }, h('h3', 'Trader rewards'), h('p.small.muted', 'Every month the trader airdrop vault is shared among qualifying traders by score: fees paid count with diminishing returns, and trading on more days counts more. Every qualifying trader gets a share; there is no leaderboard cut-off.'), ewprBlock()) : null,
       h('div.rw-block', { id: 'rw-distribution' }, h('h3', 'How the last airdrop was shared'), h('p.small.muted', 'Shared by score (see Trader rewards).'), distribution(), keeperGas())
-    );
+    ].filter(Boolean));
     root.hidden = false;
     tick();
   }

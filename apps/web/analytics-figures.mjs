@@ -33,11 +33,11 @@ export function pairSplit(assets, field = 'volumeUsd') {
   return shares(PAIRS.map(([key, label]) => ({ key, label, value: sums.get(key) })));
 }
 
-/** Volume by chain: the three largest chains, then the rest together as "Other chains". */
+/** Volume by chain (keyed by network, so each row can show the chain's icon): the three largest, then "Other chains". */
 export function chainSplit(assets) {
   const sums = new Map();
-  for (const a of assets ?? []) sums.set(a.chain, (sums.get(a.chain) ?? 0) + (Number(a.volumeUsd) || 0));
-  const list = [...sums].map(([label, value]) => ({ key: label, label, value })).filter(x => x.value > 0).sort((a, b) => b.value - a.value);
+  for (const a of assets ?? []) { const k = a.network ?? a.chain; const x = sums.get(k) ?? { key: k, label: a.chain ?? k, value: 0 }; x.value += Number(a.volumeUsd) || 0; sums.set(k, x); }
+  const list = [...sums.values()].filter(x => x.value > 0).sort((a, b) => b.value - a.value);
   const top = list.slice(0, 3), rest = list.slice(3).reduce((s, x) => s + x.value, 0);
   return shares(rest > 0 ? [...top, { key: 'other', label: 'Other chains', value: rest }] : top);
 }
@@ -47,11 +47,15 @@ function shares(parts) {
   return parts.map(x => ({ ...x, share: total > 0 ? x.value / total : 0 }));
 }
 
-/** Stocks that Elpida coins are paired with, and how many coins launched against each in the period. */
+/** Stocks that Elpida coins are paired with: the network, the stock token's address and the coins launched against it. */
 export function stockPairs(assets) {
   const map = new Map();
-  for (const a of assets ?? []) if (a.pair === 'xstock') map.set(a.symbol, (map.get(a.symbol) ?? 0) + (Number(a.launches) || 0));
-  return [...map].map(([symbol, launches]) => ({ symbol, launches })).sort((a, b) => b.launches - a.launches || a.symbol.localeCompare(b.symbol));
+  for (const a of assets ?? []) {
+    if (a.pair !== 'xstock') continue;
+    const k = `${a.network}:${a.symbol}`, x = map.get(k) ?? { symbol: a.symbol, network: a.network, chain: a.chain, address: String(a.key ?? '').split(':')[1] ?? null, launches: 0, volumeUsd: 0 };
+    x.launches += Number(a.launches) || 0; x.volumeUsd += Number(a.volumeUsd) || 0; map.set(k, x);
+  }
+  return [...map.values()].sort((a, b) => b.launches - a.launches || a.symbol.localeCompare(b.symbol));
 }
 
 /**
@@ -103,4 +107,38 @@ export function milestones(series) {
 export function gridLines(max) {
   const m = Number(max) || 0;
   return m > 0 ? [m, m * 2 / 3, m / 3] : [];
+}
+
+const unitsOf = (raw, decimals) => { try { return Number(BigInt(raw ?? 0)) / 10 ** decimals; } catch { return 0; } };
+const metaOf = (chain, asset) => chain.assets?.[asset] ?? chain.assets?.[String(asset).toLowerCase()] ?? null;
+
+/**
+ * The trader airdrop pool from /api/public/v2-rewards, the same figures the Rewards section shows: what every chain's
+ * airdrop vault holds now in dollars, what it held at `since` (from each vault's daily series), each network's part, and
+ * what has been paid to traders in posted rounds. Assets without a price, and negative balances, are left out.
+ */
+export function airdropPool(rewards, since = null) {
+  const out = { usd: 0, before: since === null ? null : 0, byNetwork: new Map(), paidUsd: 0, unpriced: new Set() };
+  if (!rewards?.deployed) return out;
+  for (const c of rewards.chains ?? []) {
+    const network = c.network ?? c.key;
+    for (const a of c.airdrop?.assets ?? []) {
+      const m = metaOf(c, a.asset);
+      if (!m?.usd) { if (unitsOf(a.size, m?.decimals ?? 18) > 0) out.unpriced.add(m?.symbol ?? 'an asset'); continue; }
+      const now = Math.max(0, unitsOf(a.size, m.decimals)) * m.usd;
+      out.usd += now; out.byNetwork.set(network, (out.byNetwork.get(network) ?? 0) + now);
+      if (since !== null) {
+        const past = [...(a.series ?? [])].filter(p => p.day <= since).at(-1);
+        out.before += past ? Math.max(0, unitsOf(past.size, m.decimals)) * m.usd : 0;
+      }
+    }
+    for (const r of c.airdrop?.rounds ?? []) { const m = metaOf(c, r.asset); if (m?.usd) out.paidUsd += Math.max(0, unitsOf(r.claimed, m.decimals)) * m.usd; }
+  }
+  return out;
+}
+
+/** One calendar month of /api/public/fees as a fee flow: the airdrop's part is what is left of trading fees. */
+export function monthFlow(m) {
+  const fees = Number(m.feesUsd) || 0, launch = Number(m.launchFeesUsd) || 0, creator = Number(m.creatorUsd) || 0, treasury = Math.max(0, (Number(m.revenueUsd) || 0) - launch);
+  return feeFlow({ feesGeneratedUsd: fees, launchFeesUsd: launch, shares: { creator: { earnedUsd: creator }, treasury: { earnedUsd: treasury }, traderAirdrop: { earnedUsd: Math.max(0, fees - creator - treasury) } } });
 }

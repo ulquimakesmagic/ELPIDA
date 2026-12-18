@@ -102,3 +102,13 @@ test('V2 creator fees for Portfolio come from the hook ledger: owed plus paid', 
   assert.equal(v2CreatorLifetime({ ...t, model: 'curve-10' }), null);
   assert.equal(v2CreatorLifetime(null), null);
 });
+
+test('the window before is counted for the headline changes, and each network says what its contracts still owe (18 Dec 2026)', () => {
+  // The third trade (900,000 s ago) falls in the 7 days before the last 7 days; it is not counted in the period itself.
+  const a = feeAnalytics({ sources: [source('base', true)], prices: prices(3000), period: '7d', now });
+  assert.equal(a.mainnet.feesGeneratedUsd, 3000);
+  assert.deepEqual(a.mainnet.previous, { feesUsd: 3000, revenueUsd: 600, launchFeesUsd: 0, traderAirdropUsd: 900 });
+  assert.equal(a.mainnet.valuation.revalued, feeAnalytics({ sources: [source('base', true, { trades: source('base', true).trades.slice(0, 2) })], prices: prices(3000), period: '7d', now }).mainnet.valuation.revalued, 'the window before does not change the valuation tallies');
+  assert.deepEqual(a.networks[0].outstandingUsd, { creator: 900, traderAirdrop: 900, flywheel: 300, holderRewards: 300, treasury: 600 });
+  assert.equal(feeAnalytics({ sources: [source('base', true)], prices: prices(3000), period: 'all', now }).mainnet.previous, null);
+});
