@@ -536,3 +536,7 @@
   .pa-page .pa-hide-sm { display: none; }
   .pa-hbars li { grid-template-columns: minmax(0, max-content) minmax(40px, 1fr) auto; }
 }
+/* Stat figures never run into the next column: long ones wrap in the airdrop card, and are cut elsewhere. */
+.pa-stat strong { overflow: hidden; text-overflow: ellipsis; }
+.pa-stat > span { min-width: 0; overflow-wrap: anywhere; }
+.pa-airdrop .pa-stat strong { white-space: normal; overflow-wrap: anywhere; }
