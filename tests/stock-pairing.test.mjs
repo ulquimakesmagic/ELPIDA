@@ -33,7 +33,10 @@ test('stocks shown together never share a colour, and no logo is shown unless on
   }
   assert.equal(stockIdentity('TSLAon').logo, '/api/public/stock-icon/TSLAon.png', "Ondo stocks use Ondo's own icon");
   assert.equal(stockIdentity('tNVDAon', { provider: 'ondo-test' }).logo, '/api/public/stock-icon/NVDAon.png', 'a stand-in shows the stock it imitates (with a Test badge)');
-  assert.equal(stockIdentity('TSLAx').logo, STOCK_LOGOS.has('TSLA') ? '/assets/stocks/TSLA.png' : null, 'no issuer icon, no supplied logo: a ticker tile');
+  // 18 December 2026: xStocks have a served icon (Ondo's for the same company, else Jupiter's); a missing one falls back to the tile.
+  assert.equal(stockIdentity('TSLAx').logo, '/api/public/xstock-icon/TSLAx.png');
+  assert.equal(stockIdentity('BRK.Bx').logo, '/api/public/xstock-icon/BRK.Bx.png');
+  assert.equal(stockIdentity('ZZZZ').logo, STOCK_LOGOS.has('ZZZZ') ? '/assets/stocks/ZZZZ.png' : null, 'no issuer icon, no supplied logo: a ticker tile');
 });
 
 test('Ondo catalog names win over the short list; search finds by ticker, symbol or company', () => {

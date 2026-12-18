@@ -157,7 +157,7 @@ exist), so a curve paired with it can graduate. Our request went to Raydium thro
   Ondo stocks. xStocks are quotes too: `stocks --write` records every xStock with a constant-product config that passes
   the mint check, with Backed's mint authority (the one most xStocks share, printed by the run) and its decimals. Every
   xStock carries an issuer permanent delegate: Backed can move tokens out of any account, curve vaults and pools
-  included. Malik accepted that risk; the launch form says it before an xStock launch. Prices come from Jupiter, like
+  included. Malik accepted that risk (the launch form's warning boxes were removed on his ask, 18 December 2026). Prices come from Jupiter, like
   Ondo's (no EVM fallback). The stock region list applies; Backed's own country list has not been read.
 - Safety: before a stock is offered, launched with or traded, its mint is read. The pair is refused if the mint is not
   Ondo's (mint authority, 9 decimals), Ondo has paused transfers, a transfer hook is on, new accounts start frozen, or

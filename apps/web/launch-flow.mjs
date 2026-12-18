@@ -11,7 +11,7 @@ import { normalizeRewardPolicy, recipientBps } from './reward-policy.mjs';
 import { launchProfile } from './launch-capabilities.mjs';
 import { STRATEGIES } from './rewards-view.mjs';
 import { usdcFunding } from './usdc-funding.mjs';
-import { PAIR_KINDS as ALL_PAIR_KINDS, PAIR_INFO, EQUITY_PROVIDERS, issuerNotice, stockPairsBlocked } from '/pairs.mjs';
+import { PAIR_KINDS as ALL_PAIR_KINDS, PAIR_INFO, EQUITY_PROVIDERS, stockPairsBlocked } from '/pairs.mjs';
 import { stockPicker, loadStockCatalog, stockCatalog } from './stock-picker.mjs';
 import { curveShape, DEX_MODEL, BETA_MODEL, BASE_FEE_BPS, LOCAL_START_FDV_USD } from '/curve-model.mjs';
 import { v2Deployment } from './v4-launchpad.mjs';
@@ -254,7 +254,7 @@ export function renderLaunch(ctx) {
     if (!curve || !(curve.vt > 0)) return '';
     // USD per pair asset: USDC is $1; SOL/native at the launch price; a stock at its price (Solana V2 quote pricing).
     const usd = asset.symbol === 'USDC' ? 1 : (asset.id === 'native' || draft.pair === 'native') && freshPrice(launchPrice()) ? launchPrice().usd
-      : draft.pair === 'xstock' && asset.stockPrice?.usd > 0 ? asset.stockPrice.usd : null;
+      : draft.pair === 'xstock' && (asset.stockPrice?.usd ?? asset.usd) > 0 ? (asset.stockPrice?.usd ?? asset.usd) : null;
     const quote = curve.vq * 1e9 / curve.vt;
     const testNote = draft.chain === 'local' ? ' · simulation' : draft.chain && !net()?.mainnet ? ' · test size' : '';
     return usd !== null ? `$${number(quote * usd, 0)} market cap${testNote}` : `USD market cap unavailable${testNote}`;
@@ -429,12 +429,11 @@ export function renderLaunch(ctx) {
       draft.pair === 'xstock' ? h('div.connection-row.stock-balance-row', h('p.small.muted.grow', [balanceOf(asset) != null ? `Balance: ${number(balanceOf(asset), 4)} ${asset.symbol}` : `${asset.symbol} balance appears once your wallet is connected`, `Creation fee: ${number(Number(asset.feeAmount ?? 0), 6)} ${asset.feeSymbol ?? nativeSymbol()}`].join(' · ')), fund(asset)) :
       h('div.connection-row', assetIcon(asset.symbol,false,{size:'md'}), h('div.grow', h('strong', asset.symbol), h('p.small.muted', [asset.name, balanceOf(asset) != null ? `Balance: ${number(balanceOf(asset), 4)} ${asset.symbol}` : null, `Creation fee: ${number(Number(asset.feeAmount ?? 0), 6)} ${asset.feeSymbol ?? nativeSymbol()}`].filter(Boolean).join(' · '))), fund(asset)),
       asset.lockedPool && draft.pair === 'xstock' ? callout('', 'lock', `When this curve completes, trading continues in Elpida's own locked pool on Solana, opened by the buy that completes it. Its liquidity can never be withdrawn. No Solana DEX accepts this stock's mint yet, so aggregators do not route to the pool.`) : null,
-      // xStocks on Solana (18 December 2026): the issuer's permanent delegate, said plainly before launching.
-      !asset.test && draft.pair === 'xstock' && asset.stock?.provider === 'xstocks' ? callout('warn', 'triangle-alert', `${asset.symbol} is issued by Backed (xStocks). Backed can move ${asset.symbol} out of any account, including this coin's curve and its pool after graduation. Pairing with it means accepting that.`) : null,
       asset.test && draft.pair === 'xstock' && asset.stock?.provider === 'ondo-test' && asset.lockedPool ? callout('warn', 'flask-conical', `${asset.symbol} is a test stand-in for an Ondo stock on Solana, with no value and no real-world backing. Its mint has the same controls as Ondo's: the issuer can pause it or freeze a wallet, which halts trading in it until lifted. Live Ondo stocks stay off until the provider and our checks are verified.`) : null,
       asset.test && draft.pair === 'xstock' && asset.stock?.provider === 'ondo-test' && !asset.lockedPool ? callout('warn', 'flask-conical', v4Chosen() ? `${asset.symbol} is a test stock with no value or real-world backing. Its issuer can pause it or block the shared PoolManager, stopping trading and payouts until transfers resume. Liquidity stays locked. Model 11 has no on-chain stock-market or corporate-action gate yet; real stocks remain unavailable.` : `${asset.symbol} is a test stand-in for an Ondo stock, with no value and no real-world backing. Like the real token, its (test) issuer can pause it or block wallets, which halts trading in it; and the buy that completes the curve waits for a fresh stock price, so graduation pauses during a corporate action or a stale price. Live Ondo stocks stay off until the provider and our checks are verified.`) : null,
       asset.test && draft.pair === 'xstock' && asset.stock?.provider !== 'ondo-test' ? callout('warn', 'flask-conical', `${asset.symbol} is a simulated stock for testing. It is not an issued token from ${EQUITY_PROVIDERS[draft.chain] ?? 'any provider'} and has no real-world backing. Live tokenized stocks stay off until the provider and our checks are verified.`) : null,
-      !asset.test && draft.pair === 'xstock' ? callout('warn', 'triangle-alert', issuerNotice(EQUITY_PROVIDERS[draft.chain])) : null,
+      // 18 December 2026 (Malik: "remove those warnings"): no issuer boxes on a real stock pair; the step's opening
+      // line still says stocks come from third parties and are not available to US persons.
       asset.wsol ? callout('', 'info', 'You pay and receive plain SOL. Elpida wraps it for each trade and unwraps what is left in the same transaction.') : null) : null;
     const mainnetPairCopy = stockPairIssue ? 'Native or USDC pairs. ' : 'Native, USDC or approved stock pairs. ';
     const explorerCopy = !net()?.mainnet ? 'Not audited; test networks only.' : net().explorerSourceVerified === false ? '' : 'Contracts verified on the block explorer.';
