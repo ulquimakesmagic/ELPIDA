@@ -230,7 +230,7 @@ async function stocks() {
   console.log(`Registered for Raydium CPMM (can graduate): ${rows.filter(r => r.registered).length}`);
   console.log(`With a LaunchLab config: ${rows.filter(r => r.configs).length}${rows.some(r => r.configs) ? ` (${rows.filter(r => r.configs).map(r => r.symbol).join(', ')})` : ''}`);
   await xStocksReport(list, read, registryOf);
-  if (!entries.length) { console.log('\nNo stock has a constant-product LaunchLab config yet; stock pairs stay off.'); return; }
+  if (!entries.length) { console.log('\nNo Ondo stock has a constant-product LaunchLab config yet; Ondo stock pairs stay off.'); return; }
   if (!args.write) { console.log(`\n${entries.length} stocks are ready. Run again with --write to put them in ${recordPath}, then commit it in a PR.`); return; }
   const record = JSON.parse(readFileSync(recordPath, 'utf8'));
   record.stockQuotes = entries.sort((x, y) => x.symbol.localeCompare(y.symbol));
@@ -239,6 +239,8 @@ async function stocks() {
   console.log(`\nWrote ${entries.length} stocks to ${recordPath}. Commit it on a branch and open a PR.`);
 }
 
+// LaunchLab curve types; Elpida launches on constant product (0).
+const CURVE_NAMES = ['constant product', 'fixed price', 'linear'];
 // xStocks for comparison (Malik, 18 December 2026): are any of them already a LaunchLab quote? Reads only; never written.
 async function xStocksReport(list, read, registryOf) {
   const found = xStocksInTokenList(list);
@@ -251,10 +253,12 @@ async function xStocksReport(list, read, registryOf) {
   found.forEach((x, i) => {
     const ext = infos[i] ? mintExtensions(infos[i].data) : null;
     if (ext?.has(EXT.permanentDelegate)) delegate.push(x.symbol);
-    if (candidates[i].some((c, j) => configInfos[i * 12 + j]?.owner.equals(ll.programId))) withConfig.push(x.symbol);
+    const types = [...new Set(candidates[i].filter((c, j) => configInfos[i * 12 + j]?.owner.equals(ll.programId)).map(c => c.curveType))];
+    if (types.length) withConfig.push(`${x.symbol} (${types.map(t => CURVE_NAMES[t] ?? t).join(', ')})`);
   });
   console.log(`xStocks registered for Raydium CPMM (can graduate): ${registries.filter(Boolean).length}`);
   console.log(`xStocks with a LaunchLab config: ${withConfig.length}${withConfig.length ? ` (${withConfig.join(', ')})` : ''}`);
+  console.log(`  of which constant product, the curve Elpida launches on: ${withConfig.filter(x => x.includes('constant product')).length}`);
   console.log(`xStocks with an issuer permanent delegate (the issuer can move tokens out of any account, pool vaults included): ${delegate.length}`);
 }
 
