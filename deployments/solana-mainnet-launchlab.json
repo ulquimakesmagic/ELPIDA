@@ -27,5 +27,233 @@
   },
   "quoteMints": {
     "USDC": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
-  }
+  },
+  "stockQuotes": [
+    {
+      "mint": "XsbEhLAtcf6HdfpFZ5xEMdqW8nfAvcsP5bdudRLJzJp",
+      "configId": "9RkoV181ksAPNnZmGMyici4MgswhewW2hqvhkVd4DoHi",
+      "symbol": "AAPLx",
+      "name": "Apple xStock",
+      "provider": "xStocks",
+      "mintAuthority": "7pt9tkctJPK7PPNQJ77GKg8ZffSF6QxoMiCFYHxrtaCj",
+      "decimals": 8
+    },
+    {
+      "mint": "Xs3eBt7uRfJX8QUs4suhyU8p2M6DoUDrJyWBa8LLZsg",
+      "configId": "EuXxVmsJ6Go46J8AQrBQKBAEki1zsFNYDvyimTxrepdg",
+      "symbol": "AMZNx",
+      "name": "Amazon.com xStock",
+      "provider": "xStocks",
+      "mintAuthority": "7pt9tkctJPK7PPNQJ77GKg8ZffSF6QxoMiCFYHxrtaCj",
+      "decimals": 8
+    },
+    {
+      "mint": "Xs6B6zawENwAbWVi7w92rjazLuAr5Az59qgWKcNb45x",
+      "configId": "C4LW36CfMahiEQRveDPgpRGAF29zoovHPSjmasxq6ZMT",
+      "symbol": "BRK.Bx",
+      "name": "Berkshire Hathaway xStock",
+      "provider": "xStocks",
+      "mintAuthority": "7pt9tkctJPK7PPNQJ77GKg8ZffSF6QxoMiCFYHxrtaCj",
+      "decimals": 8
+    },
+    {
+      "mint": "Xsg8azkTEAmBz4Qbs8iYYhgRkLKSqNo85vcJL68aLMH",
+      "configId": "3MQ1waTPLFxaUNPsWbiK5JSKJFTvCosLx7UhyYGqiK1G",
+      "symbol": "CHADx",
+      "name": "DeFi Development Corp. Variable Rate Series C Perpetual Preferred xStock",
+      "provider": "xStocks",
+      "mintAuthority": "7pt9tkctJPK7PPNQJ77GKg8ZffSF6QxoMiCFYHxrtaCj",
+      "decimals": 8
+    },
+    {
+      "mint": "Xs7ZdzSHLU9ftNJsii5fCeJhoRWSC32SQGzGQtePxNu",
+      "configId": "3iXUeMAmCcMw5ydJR3GooYGh1TyVLUmVEgTHTrn3bFwK",
+      "symbol": "COINx",
+      "name": "Coinbase xStock",
+      "provider": "xStocks",
+      "mintAuthority": "7pt9tkctJPK7PPNQJ77GKg8ZffSF6QxoMiCFYHxrtaCj",
+      "decimals": 8
+    },
+    {
+      "mint": "XsueG8BtpquVJX9LVLLEGuViXUungE6WmK5YZ3p3bd1",
+      "configId": "CW9f7d56a4idicgJ1CgTegjTMifgD3cKUnW5pkRRjA9V",
+      "symbol": "CRCLx",
+      "name": "Circle xStock",
+      "provider": "xStocks",
+      "mintAuthority": "7pt9tkctJPK7PPNQJ77GKg8ZffSF6QxoMiCFYHxrtaCj",
+      "decimals": 8
+    },
+    {
+      "mint": "Xs2yquAgsHByNzx68WJC55WHjHBvG9JsMB7CWjTLyPy",
+      "configId": "3uGDZazyFTPvdqKcLEPQNozBPWxg4wFRBgtDi9o3u4Ku",
+      "symbol": "DFDVx",
+      "name": "DFDV xStock",
+      "provider": "xStocks",
+      "mintAuthority": "7pt9tkctJPK7PPNQJ77GKg8ZffSF6QxoMiCFYHxrtaCj",
+      "decimals": 8
+    },
+    {
+      "mint": "Xsv9hRk1z5ystj9MhnA7Lq4vjSsLwzL2nxrwmwtD3re",
+      "configId": "Crvp3VHo4eqyARzFsnwygu3Y9aWgfy9zupQtcVVuZN2K",
+      "symbol": "GLDx",
+      "name": "Gold xStock",
+      "provider": "xStocks",
+      "mintAuthority": "7pt9tkctJPK7PPNQJ77GKg8ZffSF6QxoMiCFYHxrtaCj",
+      "decimals": 8
+    },
+    {
+      "mint": "Xsf9mBktVB9BSU5kf4nHxPq5hCBJ2j2ui3ecFGxPRGc",
+      "configId": "2TygvvGwVLxpJaGfQkFtGFzgvRMQmcFi6fM6iceLTTpu",
+      "symbol": "GMEx",
+      "name": "Gamestop xStock",
+      "provider": "xStocks",
+      "mintAuthority": "7pt9tkctJPK7PPNQJ77GKg8ZffSF6QxoMiCFYHxrtaCj",
+      "decimals": 8
+    },
+    {
+      "mint": "XsCPL9dNWBMvFtTmwcCA5v3xWPSMEBCszbQdiLLq6aN",
+      "configId": "3exefyTZ6ves3Z6cvQ9nf1NtSPAnHX95ZtvKWedf7JX6",
+      "symbol": "GOOGLx",
+      "name": "Alphabet xStock",
+      "provider": "xStocks",
+      "mintAuthority": "7pt9tkctJPK7PPNQJ77GKg8ZffSF6QxoMiCFYHxrtaCj",
+      "decimals": 8
+    },
+    {
+      "mint": "XsvNBAYkrDRNhA7wPHQfX3ZUXZyZLdnCQDfHZ56bzpg",
+      "configId": "2g2cjjSs8YLAesHXwszZqd1SreCbdVSE3AYpm6fzvv9N",
+      "symbol": "HOODx",
+      "name": "Robinhood xStock",
+      "provider": "xStocks",
+      "mintAuthority": "7pt9tkctJPK7PPNQJ77GKg8ZffSF6QxoMiCFYHxrtaCj",
+      "decimals": 8
+    },
+    {
+      "mint": "XshPgPdXFRWB8tP1j82rebb2Q9rPgGX37RuqzohmArM",
+      "configId": "3CXmnPmc9wtRRn3gRTnbwX1GgoaqqouXgNmjAoxc4vAk",
+      "symbol": "INTCx",
+      "name": "Intel xStock",
+      "provider": "xStocks",
+      "mintAuthority": "7pt9tkctJPK7PPNQJ77GKg8ZffSF6QxoMiCFYHxrtaCj",
+      "decimals": 8
+    },
+    {
+      "mint": "XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ",
+      "configId": "GfQaYtUGMCGuVuWPYtc2YZK2ojLAYow1Ts385otssUpe",
+      "symbol": "KOx",
+      "name": "Coca-Cola xStock",
+      "provider": "xStocks",
+      "mintAuthority": "7pt9tkctJPK7PPNQJ77GKg8ZffSF6QxoMiCFYHxrtaCj",
+      "decimals": 8
+    },
+    {
+      "mint": "XsqE9cRRpzxcGKDXj1BJ7Xmg4GRhZoyY1KpmGSxAWT2",
+      "configId": "48bT2fMdhXScMFDFuUCzDZyF92ifEsBQMKgjXrGvFzN3",
+      "symbol": "MCDx",
+      "name": "McDonald's xStock",
+      "provider": "xStocks",
+      "mintAuthority": "7pt9tkctJPK7PPNQJ77GKg8ZffSF6QxoMiCFYHxrtaCj",
+      "decimals": 8
+    },
+    {
+      "mint": "Xsa62P5mvPszXL1krVUnU5ar38bBSVcWAB6fmPCo5Zu",
+      "configId": "G9NjYUD96DfCBUnduDHoZ7TCRrvdG41GLUkuoRch6qFC",
+      "symbol": "METAx",
+      "name": "Meta xStock",
+      "provider": "xStocks",
+      "mintAuthority": "7pt9tkctJPK7PPNQJ77GKg8ZffSF6QxoMiCFYHxrtaCj",
+      "decimals": 8
+    },
+    {
+      "mint": "XspzcW1PRtgf6Wj92HCiZdjzKCyFekVD8P5Ueh3dRMX",
+      "configId": "G9uCP4DwMDzMxQCQ38TnNGbVaoiAY2pP1BWd7rev1LmS",
+      "symbol": "MSFTx",
+      "name": "Microsoft xStock",
+      "provider": "xStocks",
+      "mintAuthority": "7pt9tkctJPK7PPNQJ77GKg8ZffSF6QxoMiCFYHxrtaCj",
+      "decimals": 8
+    },
+    {
+      "mint": "XsP7xzNPvEHS1m6qfanPUGjNmdnmsLKEoNAnHjdxxyZ",
+      "configId": "t9CXBViTixE8jEHzLwZXZYRdzojg9rAArYGoK4Vut4u",
+      "symbol": "MSTRx",
+      "name": "MicroStrategy xStock",
+      "provider": "xStocks",
+      "mintAuthority": "7pt9tkctJPK7PPNQJ77GKg8ZffSF6QxoMiCFYHxrtaCj",
+      "decimals": 8
+    },
+    {
+      "mint": "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+      "configId": "2NuVPU5ViAyQsZamVfJ1vU6Cp77WSzret4LtNTMiWFQ4",
+      "symbol": "NVDAx",
+      "name": "NVIDIA xStock",
+      "provider": "xStocks",
+      "mintAuthority": "7pt9tkctJPK7PPNQJ77GKg8ZffSF6QxoMiCFYHxrtaCj",
+      "decimals": 8
+    },
+    {
+      "mint": "XsoBhf2ufR8fTyNSjqfU71DYGaE6Z3SUGAidpzriAA4",
+      "configId": "HtvFPh65mJ43MzLBF4UF1MriDiEZmeH3FLTpoaMMhB9T",
+      "symbol": "PLTRx",
+      "name": "Palantir xStock",
+      "provider": "xStocks",
+      "mintAuthority": "7pt9tkctJPK7PPNQJ77GKg8ZffSF6QxoMiCFYHxrtaCj",
+      "decimals": 8
+    },
+    {
+      "mint": "Xs8S1uUs1zvS2p7iwtsG3b6fkhpvmwz4GYU3gWAmWHZ",
+      "configId": "83KjqrTThSwY5dL1nDAf3Mi8eM9nZi33yM8Ntx2aJYuE",
+      "symbol": "QQQx",
+      "name": "Nasdaq xStock",
+      "provider": "xStocks",
+      "mintAuthority": "7pt9tkctJPK7PPNQJ77GKg8ZffSF6QxoMiCFYHxrtaCj",
+      "decimals": 8
+    },
+    {
+      "mint": "Xs3oZwbHvqis4NYcf4YKWmEia2eC84wSiVrcYcTqpH8",
+      "configId": "9mfQRzhyaACD49VhrSwCWKjrHVLcNfhxSdhg2hDSwCd8",
+      "symbol": "SPCXx",
+      "name": "SpaceX xStock",
+      "provider": "xStocks",
+      "mintAuthority": "7pt9tkctJPK7PPNQJ77GKg8ZffSF6QxoMiCFYHxrtaCj",
+      "decimals": 8
+    },
+    {
+      "mint": "XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W",
+      "configId": "B7ctMMdGvy46Am56myTtzfkNzt9kWZVTNGM2BWrJ9adg",
+      "symbol": "SPYx",
+      "name": "SP500 xStock",
+      "provider": "xStocks",
+      "mintAuthority": "7pt9tkctJPK7PPNQJ77GKg8ZffSF6QxoMiCFYHxrtaCj",
+      "decimals": 8
+    },
+    {
+      "mint": "Xs78JED6PFZxWc2wCEPspZW9kL3Se5J7L5TChKgsidH",
+      "configId": "2WasvghGAHFPDxri83HoNap8s6kWjs8EWJS9bNktsgMa",
+      "symbol": "STRCx",
+      "name": "Strategy PP Variable xStock",
+      "provider": "xStocks",
+      "mintAuthority": "7pt9tkctJPK7PPNQJ77GKg8ZffSF6QxoMiCFYHxrtaCj",
+      "decimals": 8
+    },
+    {
+      "mint": "XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB",
+      "configId": "Fny7wPYnkeR5AU285YLSJv9giQUbxDA2DpXQAinTe2nR",
+      "symbol": "TSLAx",
+      "name": "Tesla xStock",
+      "provider": "xStocks",
+      "mintAuthority": "7pt9tkctJPK7PPNQJ77GKg8ZffSF6QxoMiCFYHxrtaCj",
+      "decimals": 8
+    },
+    {
+      "mint": "XsfCC9VL4DamVGNgdJpfLXB3sBVa158Gbx8sh7NzmTk",
+      "configId": "78nUhNtTCs2GhvUFT7kAqLJgDbiAoszZnVymV15PJcCj",
+      "symbol": "VIDAx",
+      "name": "Vida Global xStock",
+      "provider": "xStocks",
+      "mintAuthority": "7pt9tkctJPK7PPNQJ77GKg8ZffSF6QxoMiCFYHxrtaCj",
+      "decimals": 8
+    }
+  ],
+  "stockQuotesCheckedAt": "2026-12-18T20:27:22.233Z"
 }
