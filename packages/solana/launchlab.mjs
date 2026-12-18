@@ -19,7 +19,7 @@ export const CPMM_PROGRAM = Object.freeze({
   mainnet: 'CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C',
   devnet: 'DRaycpLY18LhpbydsBWbVJtxpNv9oXPgjRSfpF2bWpYb',
 });
-import { reviewedStockQuotes, ONDO_DECIMALS } from './stock-quotes.mjs';
+import { reviewedStockQuotes, issuerOf, ONDO_DECIMALS } from './stock-quotes.mjs';
 
 export const TOKEN_PROGRAM = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
 export const TOKEN_2022_PROGRAM = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
@@ -42,11 +42,12 @@ export function launchlabQuotes(rec, cluster = 'devnet') {
   const net = cluster === 'mainnet' || cluster === 'mainnet-beta' ? 'mainnet' : 'devnet';
   const out = [{ symbol: 'SOL', pair: 'native', mint: WSOL_MINT, decimals: 9, configId: rec?.globalConfigs?.SOL ?? null, wsol: true, tokenProgram: TOKEN_PROGRAM }];
   if (rec?.globalConfigs?.USDC) out.push({ symbol: 'USDC', pair: 'usdc', mint: rec.quoteMints?.USDC ?? USDC_MINT[net], decimals: 6, configId: rec.globalConfigs.USDC, wsol: false, tokenProgram: TOKEN_PROGRAM });
-  // Tokenized stocks: Ondo's, on mainnet, once Raydium has made a config for them (stock-quotes.mjs). The browser also
+  // Tokenized stocks: Ondo's and xStocks, on mainnet, once Raydium has made a config for them (stock-quotes.mjs). The browser also
   // checks each mint's authority on chain before offering it.
+  // xStocks too (18 December 2026), with their recorded mint authority and decimals (issuerOf).
   if (net === 'mainnet') for (const sq of reviewedStockQuotes(rec?.stockQuotes)) {
-    if (!out.some(q => q.mint === sq.mint)) out.push({ symbol: sq.symbol, pair: 'xstock', mint: sq.mint, decimals: ONDO_DECIMALS,
-      configId: sq.configId, wsol: false, tokenProgram: TOKEN_2022_PROGRAM, stock: { provider: 'Ondo', name: sq.name } });
+    if (!out.some(q => q.mint === sq.mint)) out.push({ symbol: sq.symbol, pair: 'xstock', mint: sq.mint, decimals: sq.decimals ?? ONDO_DECIMALS,
+      configId: sq.configId, wsol: false, tokenProgram: TOKEN_2022_PROGRAM, stock: { provider: sq.provider ?? 'Ondo', name: sq.name }, issuer: issuerOf(sq) });
   }
   return out.filter(q => q.configId);
 }

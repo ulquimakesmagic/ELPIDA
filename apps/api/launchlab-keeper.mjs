@@ -63,8 +63,9 @@ export const creatorShare = feeLamports => BigInt(feeLamports) * SPLIT.creators 
 const CLAIM_MARGIN_SECONDS = 60;
 /** Per-asset minimums (smallest units): a vault sweep, and a creator payout. SOL's come from the constructor. */
 const USDC_MINIMUMS = Object.freeze({ claim: 1_000_000n, creator: 100_000n });
-/** Ondo stocks (9 decimals, a few hundred dollars a share): 0.005 of a share per sweep, 0.001 per creator payout. */
-const STOCK_MINIMUMS = Object.freeze({ claim: 5_000_000n, creator: 1_000_000n });
+/** Stocks (Ondo's 9 decimals, xStocks' own; a few hundred dollars a share): 0.005 of a share per sweep, 0.001 per creator payout. */
+const stockMinimum = (decimals, thousandths) => BigInt(thousandths) * 10n ** BigInt(Math.max(0, Number(decimals ?? 9) - 3));
+const STOCK_MINIMUMS = Object.freeze({ claim: 5, creator: 1 });
 /** A round's id: the month for SOL (as before USDC pairs), `YYYY-MM:USDC` for another asset. */
 export const roundId = (month, symbol) => (symbol === 'SOL' ? month : `${month}:${symbol}`);
 
@@ -84,8 +85,8 @@ export class LaunchLabKeeper {
     this.ll = createLaunchLab(web3, { cluster: network?.mainnet ? 'mainnet' : 'devnet', programId: launchlab.programId });
     this.platformId = new web3.PublicKey(launchlab.platformId);
     this.quotes = launchlabQuotes(launchlab, network?.mainnet ? 'mainnet' : 'devnet').map(q => ({ ...q,
-      minClaim: q.wsol ? this.minClaimLamports : q.stock ? STOCK_MINIMUMS.claim : USDC_MINIMUMS.claim,
-      minCreator: q.wsol ? this.minCreatorPayLamports : q.stock ? STOCK_MINIMUMS.creator : USDC_MINIMUMS.creator }));
+      minClaim: q.wsol ? this.minClaimLamports : q.stock ? stockMinimum(q.decimals, STOCK_MINIMUMS.claim) : USDC_MINIMUMS.claim,
+      minCreator: q.wsol ? this.minCreatorPayLamports : q.stock ? stockMinimum(q.decimals, STOCK_MINIMUMS.creator) : USDC_MINIMUMS.creator }));
     this.sol = this.quotes.find(q => q.wsol);
     this.db = new DatabaseSync(path);
     this.db.exec(`PRAGMA journal_mode=WAL;

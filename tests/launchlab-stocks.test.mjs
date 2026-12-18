@@ -309,7 +309,7 @@ test('Ondo, 17 December 2026: a Solana stock is priced as on EVM; Pyth × multip
   assert.equal((await priced(null)).usd, 500, 'no EVM reading: Pyth × multiplier');
 });
 
-test('xStocks in a Jupiter list are found for the comparison report only (18 December 2026)', async () => {
+test('xStocks in a Jupiter list are found for the platform script (18 December 2026)', async () => {
   const { xStocksInTokenList } = await import('../packages/solana/stock-quotes.mjs');
   const T22 = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
   const list = [
@@ -318,5 +318,26 @@ test('xStocks in a Jupiter list are found for the comparison report only (18 Dec
     { id: 'KeGv7bsfR4MheC1CkmnAVceoApjrkvBhHYjWb67ondo', symbol: 'TSLAon', tokenProgram: T22 },
     { id: 'XsAbc1111111111111111111111111111111111111', symbol: 'SPYx', tokenProgram: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' },
   ];
-  assert.deepEqual(xStocksInTokenList(list), [{ mint: 'XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB', symbol: 'TSLAx' }]);
+  assert.deepEqual(xStocksInTokenList(list), [{ mint: 'XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB', symbol: 'TSLAx', name: 'TSLAx' }]);
+});
+
+test('xStocks as LaunchLab quotes (Malik, 18 December 2026): recorded authority and decimals, permanent delegate allowed', async () => {
+  const { issuerOf, stockTicker, mintAuthorityOf } = await import('../packages/solana/stock-quotes.mjs');
+  const XAUTH = '9foMHsSDq7nMg4WPusSz9eY7tyxyukqborA8GyU5cUxD', config = 'G95xxie3XbkCqtE39GgQ9Ggc7xBC8Uceve7HFDEFApkc';
+  const x = { mint: 'XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB', configId: config, symbol: 'TSLAx', name: 'Tesla xStock', provider: 'xStocks', mintAuthority: XAUTH, decimals: 8 };
+  assert.deepEqual(reviewedStockQuotes([x]), [x]);
+  assert.deepEqual(reviewedStockQuotes([{ ...x, mintAuthority: undefined }]), [], 'no recorded authority, no quote');
+  assert.deepEqual(reviewedStockQuotes([{ ...x, provider: undefined }]), [], 'an Xs mint is not taken for an Ondo stock');
+  const quotes = launchlabQuotes({ globalConfigs: { SOL: config }, stockQuotes: [x] }, 'mainnet');
+  const q = quotes.find(v => v.symbol === 'TSLAx');
+  assert.equal(q.decimals, 8); assert.equal(q.stock.provider, 'xStocks'); assert.deepEqual(q.issuer, { provider: 'xStocks', authority: XAUTH, decimals: 8, permanentDelegate: true });
+  assert.deepEqual(issuerOf({ symbol: 'TSLAon' }).provider, 'Ondo');
+  // The issuer's authority and decimals are what the check compares (TSLAon's real mint stands in for the bytes).
+  const data = mintBytes();
+  assert.deepEqual(mintAuthorityOf(data), { authority: ONDO_MINT_AUTHORITY, decimals: 9 });
+  assert.deepEqual(stockMintCheck(data, TOKEN_2022_PROGRAM, undefined, { provider: 'xStocks', authority: ONDO_MINT_AUTHORITY, decimals: 9, permanentDelegate: true }).problems, []);
+  assert.deepEqual(stockMintCheck(data, TOKEN_2022_PROGRAM, undefined, { provider: 'xStocks', authority: config, decimals: 8, permanentDelegate: true }).problems, ['not minted by xStocks', '9 decimals, not 8']);
+  assert.equal(stockTicker('BRK.Bx', 'xStocks'), 'BRK.B'); assert.equal(stockTicker('TSLAon'), 'TSLA');
+  const feeds = new Map([['EQUITY.US.TSLA/USD', 'aa']]);
+  assert.equal(pythFeedFor('TSLAx', feeds, 'xStocks'), 'aa');
 });

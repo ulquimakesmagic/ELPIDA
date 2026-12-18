@@ -21,14 +21,14 @@
 //       Every Ondo stock on Solana as a quote asset (finds them in Jupiter's verified list; reads only): each mint's
 //       Ondo check, whether Raydium registered it for CPMM (so a curve can graduate), and which have a LaunchLab
 //       config. --write puts the stocks with a config in deployments/solana-mainnet-launchlab.json (commit it in a PR).
-//       Use --batch 10 with an RPC that caps getMultipleAccounts at 10 accounts. Also reports xStocks (Backed) the same
-//       way, for comparison only: they are never written to the record.
+//       Use --batch 10 with an RPC that caps getMultipleAccounts at 10 accounts. xStocks (Backed) the same way: those with
+//       a constant-product config that pass the mint check are written too, with Backed's mint authority and decimals.
 //
 // Options: --rpc <url> (or SOLANA_RPC_URL). The admin wallet owns the platform (one platform per wallet); the claim
 // wallet signs fee claims (the keeper); the NFT wallet receives the Fee Key NFT of every graduated pool (a Squads
 // vault on mainnet).
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { ondoInTokenList, xStocksInTokenList, stockMintCheck, stockMetadata, stockConfigCandidates, mintExtensions, EXT } from '../packages/solana/stock-quotes.mjs';
+import { ondoInTokenList, xStocksInTokenList, stockMintCheck, stockMetadata, stockConfigCandidates, mintExtensions, mintAuthorityOf, EXT } from '../packages/solana/stock-quotes.mjs';
 
 const JUPITER_VERIFIED = 'https://lite-api.jup.ag/tokens/v2/tag?query=verified';
 import { fileURLToPath } from 'node:url';
@@ -229,8 +229,9 @@ async function stocks() {
   console.log(`Ondo mint check passed: ${rows.filter(r => r.ok).length}/${rows.length}`);
   console.log(`Registered for Raydium CPMM (can graduate): ${rows.filter(r => r.registered).length}`);
   console.log(`With a LaunchLab config: ${rows.filter(r => r.configs).length}${rows.some(r => r.configs) ? ` (${rows.filter(r => r.configs).map(r => r.symbol).join(', ')})` : ''}`);
-  await xStocksReport(list, read, registryOf);
-  if (!entries.length) { console.log('\nNo Ondo stock has a constant-product LaunchLab config yet; Ondo stock pairs stay off.'); return; }
+  if (!entries.length) console.log('\nNo Ondo stock has a constant-product LaunchLab config yet; Ondo stock pairs stay off.');
+  entries.push(...await xStocksReport(list, read, registryOf));
+  if (!entries.length) { console.log('\nNo stock is usable yet; stock pairs stay off.'); return; }
   if (!args.write) { console.log(`\n${entries.length} stocks are ready. Run again with --write to put them in ${recordPath}, then commit it in a PR.`); return; }
   const record = JSON.parse(readFileSync(recordPath, 'utf8'));
   record.stockQuotes = entries.sort((x, y) => x.symbol.localeCompare(y.symbol));
@@ -241,25 +242,39 @@ async function stocks() {
 
 // LaunchLab curve types; Elpida launches on constant product (0).
 const CURVE_NAMES = ['constant product', 'fixed price', 'linear'];
-// xStocks for comparison (Malik, 18 December 2026): are any of them already a LaunchLab quote? Reads only; never written.
+// xStocks (Malik, 18 December 2026: "Yes proceed with that"): every xStock with a constant-product LaunchLab config
+// becomes a quote, like Ondo's. Backed's mint authority is the one most xStocks share; it is printed, recorded with
+// each entry, and checked again before every launch and trade. Every xStock carries an issuer permanent delegate.
 async function xStocksReport(list, read, registryOf) {
   const found = xStocksInTokenList(list);
   console.log(`\n${found.length} xStocks in ${args.list ?? 'Jupiter\'s verified list'}`);
-  if (!found.length) return;
+  if (!found.length) return [];
   const mints = found.map(x => key(x.mint));
   const infos = await read(mints), registries = await read(mints.map(registryOf));
   const candidates = mints.map(m => stockConfigCandidates(ll, m)), configInfos = await read(candidates.flat().map(c => c.address));
-  const withConfig = [], delegate = [];
+  const counts = new Map();
+  for (const info of infos) { const a = info ? mintAuthorityOf(info.data)?.authority : null; if (a) counts.set(a, (counts.get(a) ?? 0) + 1); }
+  const [authority, shared] = [...counts].sort((x, y) => y[1] - x[1])[0] ?? [null, 0];
+  console.log(`xStocks mint authority (shared by ${shared} of ${found.length}): ${authority ?? 'none found'}`);
+  const withConfig = [], delegate = [], entries = [];
   found.forEach((x, i) => {
-    const ext = infos[i] ? mintExtensions(infos[i].data) : null;
+    const info = infos[i], ext = info ? mintExtensions(info.data) : null;
     if (ext?.has(EXT.permanentDelegate)) delegate.push(x.symbol);
-    const types = [...new Set(candidates[i].filter((c, j) => configInfos[i * 12 + j]?.owner.equals(ll.programId)).map(c => c.curveType))];
+    const own = candidates[i].filter((c, j) => configInfos[i * 12 + j]?.owner.equals(ll.programId));
+    const types = [...new Set(own.map(c => c.curveType))];
     if (types.length) withConfig.push(`${x.symbol} (${types.map(t => CURVE_NAMES[t] ?? t).join(', ')})`);
+    const config = own.find(c => c.curveType === 0);
+    if (!config || !info || !authority) return;
+    const decimals = mintAuthorityOf(info.data)?.decimals;
+    const check = stockMintCheck(info.data, info.owner.toBase58(), undefined, { provider: 'xStocks', authority, decimals, permanentDelegate: true });
+    if (check.problems.length) { console.log(`  ${x.symbol}: NOT usable (${check.problems.join('; ')})`); return; }
+    entries.push({ mint: x.mint, configId: config.address.toBase58(), symbol: x.symbol, name: stockMetadata(info.data)?.name || x.name, provider: 'xStocks', mintAuthority: authority, decimals });
   });
   console.log(`xStocks registered for Raydium CPMM (can graduate): ${registries.filter(Boolean).length}`);
   console.log(`xStocks with a LaunchLab config: ${withConfig.length}${withConfig.length ? ` (${withConfig.join(', ')})` : ''}`);
-  console.log(`  of which constant product, the curve Elpida launches on: ${withConfig.filter(x => x.includes('constant product')).length}`);
-  console.log(`xStocks with an issuer permanent delegate (the issuer can move tokens out of any account, pool vaults included): ${delegate.length}`);
+  console.log(`  usable now (constant product, mint check passed): ${entries.length}${entries.length ? ` (${entries.map(e => e.symbol).join(', ')})` : ''}`);
+  console.log(`xStocks with an issuer permanent delegate (Backed can move tokens out of any account, pool vaults included): ${delegate.length}`);
+  return entries;
 }
 
 const commands = { configs, create, status, 'set-fees': setFees, keygen, stocks };

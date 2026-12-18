@@ -41,7 +41,7 @@ export async function launchlabSetup(w, web3) {
 }
 
 /**
- * Tokenized stock quotes (Ondo's Token-2022 mints): read each mint and its dollar price again. A stock is usable only
+ * Tokenized stock quotes (Ondo's and xStocks' Token-2022 mints): read each mint and its dollar price again. A stock is usable only
  * with no mint problems (paused, hook, frozen accounts, unreviewed extension) and a fresh Ondo feed price; otherwise
  * `q.problems` says why and its pair stays off. `only` limits the read to one quote (before a launch or a trade).
  */
@@ -51,7 +51,7 @@ export async function refreshStocks(w, web3, s, only = null) {
   const [infos, prices] = await Promise.all([w.connection.getMultipleAccountsInfo(stocks.map(q => new web3.PublicKey(q.mint))),
     typeof fetch === 'function' ? fetch('/api/solana-stock-prices', { cache: 'no-store' }).then(r => (r.ok ? r.json() : {})).catch(() => ({})) : {}]);
   stocks.forEach((q, i) => {
-    const check = infos[i] ? stockMintCheck(infos[i].data, infos[i].owner.toBase58()) : { problems: ['mint account not found'], multiplier: null };
+    const check = infos[i] ? stockMintCheck(infos[i].data, infos[i].owner.toBase58(), undefined, q.issuer) : { problems: ['mint account not found'], multiplier: null };
     const p = prices?.[q.mint], age = nowSeconds() - Number(p?.updatedAt);
     const fresh = p?.status === 'fresh' && Number(p.usd) > 0 && age <= Number(p.maxAge ?? 0);
     Object.assign(q, { problems: [...check.problems, ...(fresh ? [] : ['no fresh price'])], multiplier: check.multiplier,
@@ -118,7 +118,7 @@ export function tokenFromPool({ pool, poolId, meta, balance = 0n, rates, price, 
   return {
     address, pool: poolId.toBase58(), name: meta?.name || address.slice(0, 6), symbol: meta?.symbol || '???', creator: pool.creator.toBase58(), reward: pool.creator.toBase58(),
     created: null, metadata: meta?.uri ? { uri: meta.uri } : {}, pair: q.pair, url: addressUrl(address), decimals: TOKEN_DECIMALS, quoteSymbol: q.symbol, quoteDecimals: D, quoteAddress: q.mint,
-    launchlab: true, dex: 'Raydium', venue: graduated ? 'Raydium' : 'Raydium LaunchLab', usdReference, ...(q.stock ? { stock: { provider: 'Ondo', symbol: q.symbol, real: true } } : {}),
+    launchlab: true, dex: 'Raydium', venue: graduated ? 'Raydium' : 'Raydium LaunchLab', usdReference, ...(q.stock ? { stock: { provider: q.stock.provider ?? 'Ondo', symbol: q.symbol, real: true } } : {}),
     reserve: formatAmount(pool.realB, D), sold: formatAmount(pool.realA, TOKEN_DECIMALS), circulatingSupply: formatAmount(pool.realA, TOKEN_DECIMALS),
     saleCap: formatAmount(pool.totalSellA, TOKEN_DECIMALS), supply: formatAmount(pool.supply ?? TOKEN_SUPPLY, TOKEN_DECIMALS), balance: formatAmount(balance, TOKEN_DECIMALS),
     spotPrice: spot, marketCap: spot * Number(pool.supply ?? TOKEN_SUPPLY) / 10 ** TOKEN_DECIMALS,
@@ -425,9 +425,9 @@ export async function launchlabLaunch(w, web3, body, { publishMetadata }) {
  */
 function stockGroup(tier, s, asset) {
   const stocks = (s?.quotes ?? []).filter(q => q.stock);
-  if (!stocks.length) return { assets: [], unavailable: 'Tokenized stock pairs are waiting on Raydium: LaunchLab needs a config for each Ondo stock before Elpida can pair with it.' };
+  if (!stocks.length) return { assets: [], unavailable: 'Tokenized stock pairs are waiting on Raydium: LaunchLab needs a config for each stock before Elpida can pair with it.' };
   const assets = stocks.filter(q => !q.problems?.length && tier.byQuote?.[q.symbol]?.curve && !tier.byQuote[q.symbol].problems.length)
-    .map(q => asset(`launchlab-${q.symbol.toLowerCase()}`, q.symbol, q.stock.name, q.decimals, tier.byQuote[q.symbol].curve, q.rates, { address: q.mint, stock: { provider: 'ondo' }, usd: q.usd }));
+    .map(q => asset(`launchlab-${q.symbol.toLowerCase()}`, q.symbol, q.stock.name, q.decimals, tier.byQuote[q.symbol].curve, q.rates, { address: q.mint, stock: { provider: String(q.stock.provider ?? 'Ondo').toLowerCase() }, usd: q.usd }));
   if (assets.length) return { assets };
   const why = stocks.map(stockBlocked).filter(Boolean)[0];
   return { assets: [], unavailable: why || 'Stock pairs do not fit Raydium\'s limits at today\'s prices.' };
