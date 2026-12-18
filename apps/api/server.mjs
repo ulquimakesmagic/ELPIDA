@@ -465,8 +465,8 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
     priceUsd:()=>{const p=priceSnapshot()[solanaNet.key];return p?.status==='fresh'&&p.usd>0?p.usd:null;}});
     if(launchlabKeeper){solanaFollowers.add(launchlabKeeper);launchlabTimer=setInterval(()=>launchlabKeeper.tick(),3_600_000);launchlabTimer.unref?.();setTimeout(()=>launchlabKeeper.tick(),60_000).unref?.();console.log(JSON.stringify({event:'launchlab_keeper_started',network:solanaNet.key,claimWallet:launchlabKeeper.payer.publicKey.toBase58()}));}
   }catch(error){console.log(JSON.stringify({event:'launchlab_keeper_disabled',network:solanaNet.key,reason:String(error.message).slice(0,160)}));}
-  // Ondo stock prices for the stocks in the record (mainnet only: Ondo's stocks exist there).
-  if(port!==0&&solanaIndex?.launchlab&&solanaNet.cluster==='mainnet'){const stockEntries=solanaNet.launchlab.stockQuotes??[];if(stockEntries.length)solanaStockPrices=new SolanaStockPrices({entries:()=>stockEntries,connection:solanaIndex.connection,web3:solanaWeb3,evm:symbol=>stockPrices.bySymbol(symbol),log:e=>console.log(JSON.stringify(e))}).start();}
+  // Stock prices for the stocks in the record (mainnet only), from Jupiter's Price API (solana-stock-prices.mjs).
+  if(port!==0&&solanaIndex?.launchlab&&solanaNet.cluster==='mainnet'){const stockEntries=solanaNet.launchlab.stockQuotes??[];if(stockEntries.length)solanaStockPrices=new SolanaStockPrices({entries:()=>stockEntries,jupiterKey:/^[A-Za-z0-9_-]{8,200}$/.test(process.env.JUPITER_API_KEY??'')?process.env.JUPITER_API_KEY:null,connection:solanaIndex.connection,web3:solanaWeb3,evm:symbol=>stockPrices.bySymbol(symbol),log:e=>console.log(JSON.stringify(e))}).start();}
   // Creator fee claims per token: the token page reads a token's fees and its creator signs to claim them (launchlab-claims.mjs).
   const launchlabClaims=new LaunchLabClaims({network:solanaNet.key,keeper:()=>launchlabKeeper,token:mint=>{try{return solanaIndex?.token(mint)??null;}catch{return null;}}});
   let solanaV2Keeper={enabled:false,status:()=>({enabled:false,state:'not_configured'}),close:async()=>{}};

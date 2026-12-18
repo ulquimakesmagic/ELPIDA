@@ -157,16 +157,19 @@ exist), so a curve paired with it can graduate. Our request went to Raydium thro
   Ondo stocks. xStocks are quotes too: `stocks --write` records every xStock with a constant-product config that passes
   the mint check, with Backed's mint authority (the one most xStocks share, printed by the run) and its decimals. Every
   xStock carries an issuer permanent delegate: Backed can move tokens out of any account, curve vaults and pools
-  included. Malik accepted that risk; the launch form says it before an xStock launch. Prices are Pyth × the mint's
-  multiplier (no EVM fallback). The stock region list applies; Backed's own country list has not been read.
+  included. Malik accepted that risk; the launch form says it before an xStock launch. Prices come from Jupiter, like
+  Ondo's (no EVM fallback). The stock region list applies; Backed's own country list has not been read.
 - Safety: before a stock is offered, launched with or traded, its mint is read. The pair is refused if the mint is not
   Ondo's (mint authority, 9 decimals), Ondo has paused transfers, a transfer hook is on, new accounts start frozen, or
   it carries an extension we have not reviewed. Ondo also holds a freeze authority over every account, the pool's vault
   included; that cannot be checked in advance and is the main risk of a stock pair.
-- Price (`apps/api/solana-stock-prices.mjs`, `/api/solana-stock-prices`): Pyth's regular-session US equity price for
-  the share × Ondo's share multiplier read on chain; 338 of Ondo's stocks have a Pyth feed. Hermes needs
-  `PYTH_API_KEY` in the server's environment. A stock Pyth does not cover uses the same stock's Ondo feed on an EVM
-  chain we already read. Without a fresh price the launch form does not offer the stock; trading continues.
+- Price (`apps/api/solana-stock-prices.mjs`, `/api/solana-stock-prices`): Jupiter's Price API v3 (18 December 2026,
+  Malik: "Switch to Jupiter", because Pyth's Hermes needs a key from a paid plan). It is the token's last swapped price on
+  Solana, after Jupiter's own checks, read with `JUPITER_API_KEY` once a minute for the record's stocks in one call.
+  Elpida only uses it when the mint still passes the issuer check, the token has at least 25,000 USD of liquidity across
+  its pools, and the last swap is no more than four days old (Jupiter's block id against the current slot). For an Ondo
+  stock, Ondo's own EVM feed for the same token is the fallback, and wins when Jupiter's price is more than 2% away from
+  it. Without a fresh price the launch form does not offer the stock; trading continues.
 - Trading and launching use Token-2022 accounts for the stock; the $10 launch fee is still paid in SOL.
 - Keeper: the stock's fee vault is swept like USDC's, and payouts use `TransferChecked` (Token-2022). Minimums: 0.005
   of a share per sweep, 0.001 per creator payout.

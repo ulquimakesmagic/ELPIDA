@@ -18,7 +18,7 @@ import { DISCRIMINATORS, SOL_USD_FEED_ID, SOL_USD_PRICE_ACCOUNT, PYTH_RECEIVER }
 import { LaunchLabKeeper } from '../apps/api/launchlab-keeper.mjs';
 import { launchlabTables } from '../packages/indexer/launchlab-sync.mjs';
 import { StockPrices } from '../apps/api/stock-prices.mjs';
-import { SolanaStockPrices, STOCK_MAX_AGE, MAX_GAP_BPS } from '../apps/api/solana-stock-prices.mjs';
+import { SolanaStockPrices, STOCK_MAX_AGE, MAX_GAP_BPS, MIN_LIQUIDITY_USD } from '../apps/api/solana-stock-prices.mjs';
 
 globalThis.solanaWeb3 = web3;
 const { SolanaWallet } = await import('../apps/web/solana-wallet.mjs');
@@ -131,31 +131,40 @@ test('the keeper sweeps and pays a stock in Token-2022 with TransferChecked, and
   assert.equal(k.summary({}).assets[TSLA.mint].usd, null, 'no price, no dollar value');
 });
 
-test('Solana stocks are priced by Pyth × Ondo\'s multiplier, or the EVM feed, and stock-paired listings carry it', async () => {
-  const NOW = Math.floor(Date.now() / 1000), PYTH = 'ab'.repeat(32);
+test('Solana stocks are priced by Jupiter\'s last swap price, or the EVM feed, and stock-paired listings carry it', async () => {
+  const NOW = Math.floor(Date.now() / 1000), SLOT = 400_000_000;
   const NVDA = { mint: 'gEGtLTPNQ7jcg25zTetkbmF7teoDLcrfTnQfmn2ondo', symbol: 'NVDAon' }, ZZZ = { mint: '123mYEnRLM2LLYsJW3K6oyYh8uP1fngj732iG638ondo', symbol: 'ZZZon' };
+  const GAP = { mint: web3.Keypair.generate().publicKey.toBase58(), symbol: 'GAPon' }, OLD = { mint: web3.Keypair.generate().publicKey.toBase58(), symbol: 'OLDon' };
   const tsla = mintBytes(); tsla.writeDoubleLE(1.25, 170 + 32); tsla.writeDoubleLE(1.25, 170 + 48); // a 1.25 multiplier (current and scheduled)
-  const accounts = new Map([[TSLA.mint, tsla], [NVDA.mint, mintBytes()], [ZZZ.mint, mintBytes()]]);
-  const connection = { getMultipleAccountsInfo: async keys => keys.map(k => (accounts.has(k.toBase58()) ? { data: accounts.get(k.toBase58()), owner: T22 } : null)) };
+  const notOndo = mintBytes(); notOndo[10] ^= 1;
+  const accounts = new Map([[TSLA.mint, tsla], [NVDA.mint, mintBytes()], [ZZZ.mint, mintBytes()], [GAP.mint, mintBytes()], [OLD.mint, mintBytes()]]);
+  const connection = { getSlot: async () => SLOT, getMultipleAccountsInfo: async keys => keys.map(k => (accounts.has(k.toBase58()) ? { data: accounts.get(k.toBase58()), owner: T22 } : null)) };
   const asked = [];
-  const fetchImpl = async url => {
-    asked.push(String(url));
-    if (String(url).includes('/price_feeds')) return { ok: true, status: 200, json: async () => [{ id: PYTH, attributes: { symbol: 'Equity.US.TSLA/USD' } }, { id: 'cd'.repeat(32), attributes: { symbol: 'Equity.US.NVDA/USD' } }] };
-    return { ok: true, status: 200, json: async () => ({ binary: { data: ['00'] }, parsed: [
-      { id: PYTH, price: { price: '40000000000', conf: '1000000', expo: -8, publish_time: NOW - 30 } },
-      { id: 'cd'.repeat(32), price: { price: '20000000000', conf: '9000000000', expo: -8, publish_time: NOW - 30 } }] }) };
+  const fetchImpl = async (url, init) => {
+    asked.push({ url: String(url), key: init?.headers?.['x-api-key'] });
+    return { ok: true, status: 200, json: async () => ({
+      [TSLA.mint]: { usdPrice: 500, blockId: SLOT - 75, decimals: 9, liquidity: 2_400_000, priceChange24h: 1.2 },
+      [NVDA.mint]: { usdPrice: 190, blockId: SLOT - 10, decimals: 9, liquidity: 4_000 }, // too thin to trust
+      [GAP.mint]: { usdPrice: 130, blockId: SLOT - 5, decimals: 9, liquidity: 900_000 },
+      [OLD.mint]: { usdPrice: 50, blockId: SLOT - Math.ceil((STOCK_MAX_AGE + 3_600) / 0.4), decimals: 9, liquidity: 900_000 },
+    }) };
   };
-  const sp = new SolanaStockPrices({ entries: () => [{ ...TSLA }, NVDA, ZZZ], connection, web3, fetchImpl,
-    evm: symbol => (symbol === 'ZZZon' ? { usd: 12, updatedAt: NOW - 100, maxAge: 345_600, source: 'ZZZon Ondo price feed on bnb-mainnet' } : null) });
-  assert.equal(await sp.refresh(), 2);
+  const evmFeed = symbol => (symbol === 'ZZZon' ? { usd: 12, updatedAt: NOW - 100, maxAge: 345_600, source: 'ZZZon Ondo price feed on bnb-mainnet' }
+    : symbol === 'GAPon' ? { usd: 100, updatedAt: NOW - 50, maxAge: 345_600, source: 'GAPon Ondo price feed on bnb-mainnet' } : null);
+  const sp = new SolanaStockPrices({ entries: () => [{ ...TSLA }, NVDA, ZZZ, GAP, OLD], connection, web3, fetchImpl, jupiterKey: 'jup-key-123', evm: evmFeed, now: () => NOW });
+  assert.equal(await sp.refresh(), 4);
+  assert.equal(asked.length, 1, 'one Price API call for every stock');
+  assert.equal(asked[0].key, 'jup-key-123');
+  assert.match(asked[0].url, /^https:\/\/api\.jup\.ag\/price\/v3\?ids=/);
   const p = sp.snapshot();
-  assert.equal(p[TSLA.mint].usd, 500, '$400 a share × 1.25 shares per token');
+  assert.equal(p[TSLA.mint].usd, 500, 'Jupiter prices the token as it trades');
+  assert.equal(p[TSLA.mint].updatedAt, NOW - 30, '75 slots behind is about 30 seconds');
   assert.equal(p[TSLA.mint].status, 'fresh'); assert.equal(p[TSLA.mint].maxAge, STOCK_MAX_AGE);
-  assert.equal(p[NVDA.mint], undefined, 'a reading with a 45% confidence band is not used, and NVDAon has no EVM fallback here');
-  assert.equal(p[ZZZ.mint].usd, 12, 'no Pyth feed: the EVM Ondo feed');
-  assert.equal(asked.filter(u => u.includes('/price_feeds')).length, 1);
-  await sp.refresh();
-  assert.equal(asked.filter(u => u.includes('/price_feeds')).length, 1, 'the feed list is read once a day');
+  assert.match(p[TSLA.mint].source, /Jupiter last swap price, 2,400,000 USD liquidity/);
+  assert.equal(p[NVDA.mint], undefined, `under ${MIN_LIQUIDITY_USD} USD of liquidity a last swap is not used, and NVDAon has no EVM fallback here`);
+  assert.equal(p[ZZZ.mint].usd, 12, 'Jupiter has no price: the EVM Ondo feed');
+  assert.equal(p[GAP.mint].usd, 100, `more than ${MAX_GAP_BPS / 100}% from Ondo's own reading: Ondo's is used`);
+  assert.equal(p[OLD.mint].status, 'stale', 'a last swap older than four days is stale');
   const t = sp.decorate({ launchlab: true, pair: 'xstock', quoteAddress: TSLA.mint, quoteSymbol: 'TSLAon' });
   assert.deepEqual(t.stock, { provider: 'Ondo', symbol: 'TSLAon', real: true, price: 500, updatedAt: NOW - 30, maxAge: STOCK_MAX_AGE });
   assert.equal(sp.decorate({ launchlab: true, pair: 'native' }).stock, undefined);
@@ -164,6 +173,16 @@ test('Solana stocks are priced by Pyth × Ondo\'s multiplier, or the EVM feed, a
   assert.equal(old.snapshot()[TSLA.mint].status, 'stale');
   assert.deepEqual(new SolanaStockPrices().snapshot(), {});
   assert.equal(await new SolanaStockPrices({ entries: () => [TSLA] }).refresh(), 0, 'no connection, nothing read');
+  // Without a Jupiter key only the EVM fallback is used, and a mint that is not Ondo's gets no price at all.
+  accounts.set(ZZZ.mint, notOndo);
+  const keyless = new SolanaStockPrices({ entries: () => [{ ...TSLA }, ZZZ], connection, web3, fetchImpl, evm: evmFeed, now: () => NOW });
+  assert.equal(await keyless.refresh(), 0); assert.equal(asked.length, 1, 'no call without a key');
+  // A failed Price API call is logged; the stocks with an EVM feed keep a price.
+  accounts.set(ZZZ.mint, mintBytes());
+  const logs = [];
+  const down = new SolanaStockPrices({ entries: () => [ZZZ], connection, web3, jupiterKey: 'jup-key-123', fetchImpl: async () => ({ ok: false, status: 503, json: async () => ({}) }), evm: evmFeed, now: () => NOW, log: e => logs.push(e) });
+  assert.equal(await down.refresh(), 1);
+  assert.deepEqual(logs, [{ event: 'solana_stock_jupiter_failed', error: 'Jupiter prices: HTTP 503' }]);
 
   // The EVM fallback: the freshest reading of the symbol on a network we read.
   const QUOTE = '0xf2a06e0000000000000000000000000000000001';
@@ -285,28 +304,47 @@ test('the platform script checks stocks on mainnet only, before reading anything
   assert.match(empty, /0 Ondo stocks/); assert.match(empty, /stock pairs stay off/);
 });
 
-test('Ondo, 17 December 2026: a Solana stock is priced as on EVM; Pyth × multiplier more than 2% off Ondo\'s own reading gives way to it', async () => {
-  const NOW = Math.floor(Date.now() / 1000), PYTH = 'ab'.repeat(32);
-  const tsla = mintBytes(); tsla.writeDoubleLE(1.25, 170 + 32); tsla.writeDoubleLE(1.25, 170 + 48);
-  const connection = { getMultipleAccountsInfo: async keys => keys.map(() => ({ data: tsla, owner: T22 })) };
-  const fetchImpl = async url => (String(url).includes('/price_feeds')
-    ? { ok: true, status: 200, json: async () => [{ id: PYTH, attributes: { symbol: 'Equity.US.TSLA/USD' } }] }
-    : { ok: true, status: 200, json: async () => ({ binary: { data: ['00'] }, parsed: [{ id: PYTH, price: { price: '40000000000', conf: '1000000', expo: -8, publish_time: NOW - 30 } }] }) });
+test('Ondo, 17 December 2026: a Solana stock is priced as on EVM; Jupiter\'s price more than 2% off Ondo\'s own reading gives way to it', async () => {
+  const NOW = Math.floor(Date.now() / 1000), SLOT = 400_000_000;
+  const connection = { getSlot: async () => SLOT, getMultipleAccountsInfo: async keys => keys.map(() => ({ data: mintBytes(), owner: T22 })) };
+  const fetchImpl = async () => ({ ok: true, status: 200, json: async () => ({ [TSLA.mint]: { usdPrice: 500, blockId: SLOT - 75, decimals: 9, liquidity: 2_400_000 } }) });
   const logs = [];
   const priced = async ondo => {
-    const sp = new SolanaStockPrices({ entries: () => [{ ...TSLA }], connection, web3, fetchImpl, log: e => logs.push(e),
+    const sp = new SolanaStockPrices({ entries: () => [{ ...TSLA }], connection, web3, fetchImpl, jupiterKey: 'jup-key-123', log: e => logs.push(e), now: () => NOW,
       evm: () => (ondo ? { usd: ondo, updatedAt: NOW - 60, maxAge: 345_600, source: 'TSLAon Ondo price feed on bnb-mainnet' } : null) });
     await sp.refresh();
     return sp.snapshot()[TSLA.mint];
   };
   assert.equal(MAX_GAP_BPS, 200);
-  assert.equal((await priced(505)).usd, 500, '1% apart: Pyth × multiplier, the fresher reading');
+  assert.equal((await priced(505)).usd, 500, '1% apart: Jupiter\'s price, the fresher reading');
   assert.equal(logs.length, 0);
   const off = await priced(450);
   assert.equal(off.usd, 450, '11% apart: Ondo\'s own reading');
   assert.match(off.source, /Ondo price feed/);
   assert.deepEqual(logs.map(e => e.event), ['solana_stock_price_gap']);
-  assert.equal((await priced(null)).usd, 500, 'no EVM reading: Pyth × multiplier');
+  assert.equal((await priced(null)).usd, 500, 'no EVM reading: Jupiter\'s price');
+});
+
+test('xStocks are priced by Jupiter too, checked against Backed\'s recorded mint authority, with no EVM fallback (18 December 2026)', async () => {
+  const NOW = Math.floor(Date.now() / 1000), SLOT = 400_000_000, BACKED = '7pt9tkctJPK7PPNQJ77GKg8ZffSF6QxoMiCFYHxrtaCj';
+  const AAPLX = { mint: 'XsbEhLAtcf6HdfpFZ5xEMdqW8nfAvcsP5bdudRLJzJp', configId: '9RkoV181ksAPNnZmGMyici4MgswhewW2hqvhkVd4DoHi', symbol: 'AAPLx', name: 'Apple xStock', provider: 'xStocks', mintAuthority: BACKED, decimals: 8 };
+  // A Token-2022 mint with Backed's authority, 8 decimals and a permanent delegate.
+  const xMint = (authority = BACKED) => {
+    const b = Buffer.alloc(166 + 4 + 32); b[0] = 1; Buffer.from(new web3.PublicKey(authority).toBytes()).copy(b, 4); b[44] = 8; b[45] = 1; b[165] = 1;
+    b.writeUInt16LE(12, 166); b.writeUInt16LE(32, 168); Buffer.from(new web3.PublicKey(BACKED).toBytes()).copy(b, 170); return b;
+  };
+  let data = xMint();
+  const connection = { getSlot: async () => SLOT, getMultipleAccountsInfo: async keys => keys.map(() => ({ data, owner: T22 })) };
+  const fetchImpl = async () => ({ ok: true, status: 200, json: async () => ({ [AAPLX.mint]: { usdPrice: 271.4, blockId: SLOT - 150, decimals: 8, liquidity: 1_900_000 } }) });
+  let asked = 0;
+  const sp = new SolanaStockPrices({ entries: () => [AAPLX], connection, web3, fetchImpl, jupiterKey: 'jup-key-123', now: () => NOW, evm: () => { asked++; return { usd: 1, updatedAt: NOW, maxAge: 345_600 }; } });
+  assert.equal(await sp.refresh(), 1);
+  assert.deepEqual({ ...sp.snapshot()[AAPLX.mint], source: undefined }, { symbol: 'AAPLx', usd: 271.4, updatedAt: NOW - 60, maxAge: STOCK_MAX_AGE, status: 'fresh', source: undefined });
+  assert.equal(asked, 0, 'Ondo\'s EVM feeds are for Ondo\'s tokens only');
+  assert.deepEqual(sp.decorate({ launchlab: true, pair: 'xstock', quoteAddress: AAPLX.mint, quoteSymbol: 'AAPLx' }).stock, { provider: 'xStocks', symbol: 'AAPLx', real: true, price: 271.4, updatedAt: NOW - 60, maxAge: STOCK_MAX_AGE });
+  data = xMint(TSLA.mint.slice(0, 43));
+  const other = new SolanaStockPrices({ entries: () => [AAPLX], connection, web3, fetchImpl, jupiterKey: 'jup-key-123', now: () => NOW });
+  assert.equal(await other.refresh(), 0, 'a mint Backed did not mint gets no price');
 });
 
 test('xStocks in a Jupiter list are found for the platform script (18 December 2026)', async () => {
