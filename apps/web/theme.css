@@ -7,14 +7,14 @@
 
 :root, [data-theme="dark"] {
   color-scheme: dark;
-  --bg: #030405;
-  --panel: #0c0d10;
-  --panel-2: #15171a;
-  --panel-3: #202327;
-  --panel-hi: #16181b;          /* card gradient start */
-  --panel-lo: #08090b;          /* card gradient end */
-  --dock-bg: linear-gradient(155deg, #252525, #111113 78%);
-  --topbar-bg: linear-gradient(rgba(38, 38, 39, .91), rgba(23, 23, 25, .91));
+  --bg: #000000;
+  --panel: #07080a;
+  --panel-2: #0f1113;
+  --panel-3: #191b1f;
+  --panel-hi: #101215;          /* card gradient start */
+  --panel-lo: #030405;          /* card gradient end */
+  --dock-bg: linear-gradient(155deg, #1a1b1c, #060607 78%);
+  --topbar-bg: linear-gradient(rgba(26, 26, 27, .9), rgba(10, 10, 11, .9));
   --ink: #f2f1ed;
   --ink-2: #c9c8c2;
   --muted: #a2a4a8;
@@ -63,7 +63,7 @@
   --dawn-ink: var(--accent-text);
   --dawn-soft: var(--accent-tint);
   --focus: var(--accent);
-  --scrim: rgba(4, 5, 6, .66);
+  --scrim: rgba(0, 0, 0, .72);
   --font-display: var(--font-sans);
   --font-body: var(--font-sans);
   --radius-sm: 10px;
