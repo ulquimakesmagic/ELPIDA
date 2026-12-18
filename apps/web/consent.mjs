@@ -1,8 +1,8 @@
 // Terms of Use dialog, cookie banner and opt-in page-view analytics (docs/SITE_ANALYTICS.md).
 //
-// 1. Terms of Use: a blocking dialog on first visit (and again whenever TERMS_VERSION changes) with the full Terms
-//    (terms.mjs), a risk acknowledgment and Decline / Continue browsing. Wallet agreements are signed separately.
-//    The same Terms are at #/terms.
+// 1. Terms of Use: a notice at the bottom of the page on first visit (and again whenever TERMS_VERSION changes) that
+//    links the full Terms (#/terms, terms.mjs) and records the acknowledgment on "Continue browsing". It never blocks
+//    browsing. Wallet agreements are signed separately.
 // 2. Cookie banner: essential storage only by default. Analytics is off until the visitor allows it, and can be
 //    turned off again from "Cookie settings" in the footer. A browser that sends Global Privacy Control is not asked
 //    and stays essential-only.
@@ -11,7 +11,7 @@
 //    Choices (Terms accepted or declined, analytics allowed or declined) are counted without any id.
 // Everything is stored in localStorage, wrapped in try/catch: a browser that blocks storage sees the dialog each visit.
 import { h, icon } from './ui.mjs';
-import { TERMS_VERSION, termsDocument, renderTermsBody } from './terms.mjs';
+import { TERMS_VERSION } from './terms.mjs';
 
 export const CONSENT_VERSION = 1;
 const KEYS = { terms: 'elpida:terms', consent: 'elpida:consent', visitor: 'elpida:vid', session: 'elpida:sid', network: 'elpida:network' };
@@ -133,41 +133,25 @@ export function initConsent({ config, local = globalThis.localStorage, session =
   }
 
   /* ---------- Terms of Use ---------- */
+  // First visit speed (18 Dec 2026): the Terms no longer cover the page in a blocking dialog. Visitors browse at once;
+  // a notice at the bottom links the full Terms (#/terms) and records the acknowledgment when they choose "Continue
+  // browsing". Connecting a wallet still asks for the separate signed agreement, so nobody trades without accepting.
   function openTerms() {
-    const doc = termsDocument({ mainnet, restricted: config?.consent?.restricted });
-    const agree = h('input', { type: 'checkbox', id: 'tm-agree' });
-    const accept = h('button.btn-accent.tm-accept', { type: 'button', disabled: true }, 'Continue browsing');
-    const decline = h('button.btn.btn-secondary.tm-decline', { type: 'button' }, 'Decline');
-    agree.addEventListener('change', () => { accept.disabled = !agree.checked; });
-    const body = h('div.tm-body', { tabindex: '0', 'aria-label': 'Terms of Use text' }, renderTermsBody(doc));
-    const terms = h('div.tm-terms',
-      h('header.tm-head', h('h2', { id: 'tm-title' }, doc.title), h('p', `Last updated: ${doc.updated}`)),
-      body,
-      h('footer.tm-foot',
-        h('label.tm-check', { for: 'tm-agree' }, agree, h('span', 'I have read the Terms and I am not a Restricted Person (section 4). Wallet use requires a separate signed agreement.')),
-        h('div.tm-buttons', decline, accept)));
-    const declined = h('div.tm-declined', { hidden: true },
-      h('span.dl-mark', icon('lock')),
-      h('h2', 'Review the Terms to continue'),
-      h('p', 'You can review the Terms again at any time.'),
-      h('button.btn-accent', { type: 'button', on: { click: () => { declined.hidden = true; terms.hidden = false; body.scrollTop = 0; } } }, 'Review the Terms'));
-    const dialog = h('dialog.tm-dialog', { 'aria-labelledby': 'tm-title' }, terms, declined);
-    let done = false;
-    // Escape must not dismiss it; if the browser closes it anyway (repeated Escape), it opens again.
-    dialog.addEventListener('cancel', event => event.preventDefault());
-    dialog.addEventListener('close', () => { if (!done) dialog.showModal(); });
-    decline.addEventListener('click', () => { post({ kind: 'terms', accepted: false }); agree.checked = false; accept.disabled = true; terms.hidden = true; declined.hidden = false; });
+    const notice = h('section.tm-notice-bar', { role: 'region', 'aria-label': 'Terms of Use' });
+    const accept = h('button.btn-accent.btn-accent-sm', { type: 'button' }, 'Continue browsing');
     accept.addEventListener('click', () => {
-      if (!agree.checked) return;
-      done = true;
       save(local, KEYS.terms, { v: TERMS_VERSION, at: Date.now() });
       post({ kind: 'terms', accepted: true });
-      dialog.close(); dialog.remove();
+      notice.remove();
       start();
     });
-    document.body.append(dialog);
-    dialog.showModal();
-    body.focus({ preventScroll: true });
+    notice.append(
+      h('p', h('strong', 'Elpida is experimental software. '),
+        mainnet ? 'Networks marked mainnet use real funds, and you can lose everything you put in. ' : 'Tokens on test networks have no monetary value. ',
+        'By choosing Continue browsing you confirm you have read the ', h('a', { href: '#/terms' }, 'Terms of Use'),
+        ' and you are not a Restricted Person (section 4). Connecting a wallet asks you to sign the Terms separately.'),
+      h('div.tm-notice-buttons', accept));
+    document.body.append(notice);
   }
 
   function start() {

@@ -91,12 +91,21 @@ function refresh(options={}){
 }
 async function refreshNow({ preserveInput = false,walletRead=false } = {}) {
   const revision = ++refreshRevision;
-  try{const latest=await api('prices');config.prices=keepPrices(config.prices,latest);}catch{}
+  // First visit speed (18 Dec 2026): the prices, the current network's list, every network's index and Solana's index
+  // used to be read one after another, and Explore waited for the last of them. None depends on another, so they now
+  // start together and the page waits only for the slowest one.
+  const pricesRead=api('prices');
+  const indexReads=mode==='testnet'?config.testnets.map(net=>api(`public/tokens?network=${encodeURIComponent(net.key)}`)):[];
+  const solanaRead=mode==='testnet'&&solWallet.deployment?solWallet.indexedTokens():null;
+  const currentRead=mode==='testnet'&&(!wallet.address||!walletRead)?wallet.publicTokens():null;
+  // Read below or dropped by a newer refresh: a failure here must not surface as an unhandled rejection.
+  for(const read of [pricesRead,...indexReads,solanaRead,currentRead])read?.catch(()=>{});
+  try{const latest=await pricesRead;config.prices=keepPrices(config.prices,latest);}catch{}
   if(mode==='local'){try{const c=await api('config');config.local=c.local;config.pricing=c.pricing;}catch{}}
   let next;
   if (mode === 'testnet' && (!wallet.address || !walletRead)) {
     let tokens=[],discoveryError=false;
-    try{tokens=await wallet.publicTokens();}catch{discoveryError=true;}
+    try{tokens=await currentRead;}catch{discoveryError=true;}
     next = { ...state, wallet:wallet.address, balance:state?.balance??'0', nativeBalance:state?.nativeBalance??'0', tokens, activity: [], disconnected: !wallet.address,discoveryError };
   }
   else if(mode==='local')next=await api(`state?account=${account}`);
@@ -111,14 +120,14 @@ async function refreshNow({ preserveInput = false,walletRead=false } = {}) {
   if(next.tokens)next.tokens=pairTokenReferences(next.tokens);
   state = next; updateChrome(); rerender(preserveInput ? 'background' : 'data');
   if(mode==='testnet'){
-    const results=await Promise.allSettled(config.testnets.map(async net=>(await api(`public/tokens?network=${encodeURIComponent(net.key)}`)).map(t=>({...t,network:net.key,usdReference:usdReferenceFor({...t,network:net.key},config.prices?.[net.key],nowSeconds())}))));
+    const results=await Promise.allSettled(config.testnets.map(async (net,i)=>(await indexReads[i]).map(t=>({...t,network:net.key,usdReference:usdReferenceFor({...t,network:net.key},config.prices?.[net.key],nowSeconds())}))));
     if(revision!==refreshRevision)return state;
     discoveryErrors=results.flatMap((r,i)=>r.status==='rejected'?[config.testnets[i].name]:[]);
     if(next.discoveryError)discoveryErrors.push(wallet.net.name);
     // Solana's index is read with the other networks on every refresh, whichever wallet is active, so its tokens keep
     // their 24h activity and images; live wallet reads are laid over the index without erasing either.
     let solana=[];
-    if(solWallet.deployment){try{solana=(await solWallet.indexedTokens()).map(t=>({...t,network:solWallet.net.key,usdReference:usdReferenceFor({...t,usdReference:t.pair==='xstock'?t.usdReference??null:null},config.prices?.[solWallet.net.key]??solWallet.price,nowSeconds())}));}catch{discoveryErrors.push(solWallet.net.name);}}
+    if(solanaRead){try{solana=(await solanaRead).map(t=>({...t,network:solWallet.net.key,usdReference:usdReferenceFor({...t,usdReference:t.pair==='xstock'?t.usdReference??null:null},config.prices?.[solWallet.net.key]??solWallet.price,nowSeconds())}));}catch{discoveryErrors.push(solWallet.net.name);}}
     if(revision!==refreshRevision)return state;
     const indexed=[...results.flatMap(r=>r.status==='fulfilled'?r.value:[]),...solana];
     const merged=new Map(indexed.map(t=>[tokenKey(t.network,t.address),t]));
