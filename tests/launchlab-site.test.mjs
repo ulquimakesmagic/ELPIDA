@@ -68,9 +68,21 @@ test('the server serves the LaunchLab record for its cluster, addresses and rate
   assert.deepEqual(mainnet.globalConfigs, { SOL: '6s1xP3hpbAfFoNtUNF8mfHsjr2Bd97JxFJRWLbL6aHuX', USDC: '8gj14w8vkNZjJTPak6e96Uf1sY438WKheH4s5dHyxiRw' });
   assert.deepEqual(mainnet.quoteMints, { USDC: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' });
   assert.deepEqual(devnet.globalConfigs.USDC, '4wHbNkobu7iARU9MbCEqDSAq6JuQreGupG2Jsf2R3DFP');
-  assert.deepEqual(launchlabQuotes(mainnet, 'mainnet').map(q => [q.symbol, q.mint, q.configId]), [
+  const mainnetQuotes = launchlabQuotes(mainnet, 'mainnet');
+  assert.deepEqual(mainnetQuotes.slice(0, 2).map(q => [q.symbol, q.mint, q.configId]), [
     ['SOL', 'So11111111111111111111111111111111111111112', '6s1xP3hpbAfFoNtUNF8mfHsjr2Bd97JxFJRWLbL6aHuX'],
     ['USDC', 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', '8gj14w8vkNZjJTPak6e96Uf1sY438WKheH4s5dHyxiRw']]);
+  // 18 Dec 2026: the 25 xStocks with a constant-product LaunchLab config (scripts/launchlab-platform.mjs stocks --write).
+  // No Ondo stock has a config yet, so every stock quote is an xStock with Backed's mint authority and 8 decimals.
+  const stocks = mainnetQuotes.slice(2);
+  assert.equal(stocks.length, 25);
+  assert.equal(new Set(stocks.map(q => q.mint)).size, 25); assert.equal(new Set(stocks.map(q => q.configId)).size, 25);
+  for (const q of stocks) {
+    assert.equal(q.stock.provider, 'xStocks'); assert.match(q.mint, /^Xs/); assert.match(q.symbol, /x$/); assert.equal(q.decimals, 8);
+    assert.deepEqual(q.issuer, { provider: 'xStocks', authority: '7pt9tkctJPK7PPNQJ77GKg8ZffSF6QxoMiCFYHxrtaCj', decimals: 8, permanentDelegate: true });
+  }
+  assert.deepEqual([stocks.find(q => q.symbol === 'TSLAx')].map(q => [q.mint, q.configId]),
+    [['XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB', 'Fny7wPYnkeR5AU285YLSJv9giQUbxDA2DpXQAinTe2nR']]);
   assert.deepEqual(launchlabQuotes(devnet, 'devnet').map(q => [q.symbol, q.mint]), [['SOL', 'So11111111111111111111111111111111111111112'], ['USDC', 'USDCoctVLVnvTXBEuP9s8hntucdJokbo17RwHuNXemT']]);
   const prev = process.env.ELPIDA_SOLANA_CLUSTER; delete process.env.ELPIDA_SOLANA_CLUSTER;
   try { assert.equal(solanaConfig().launchlab?.platformId, devnet.platformId); } finally { if (prev !== undefined) process.env.ELPIDA_SOLANA_CLUSTER = prev; }
