@@ -184,10 +184,11 @@ list, both ways (Malik: "Build the swap").
   `launchlab-platform.mjs stocks` found 484 "ondo" tokens in Jupiter's verified list, 9 of them not minted by Ondo
   (BLKGRWon, MAG7Xon, YLD5on, BIG5on, BLKHIon, BLKDIGon, YLD8on, BRAINon, SPYSHIELDon). A stock's mint is read before each order and refused while Ondo has paused it
   or a transfer hook is on.
-- xStocks (18 December 2026, Malik: "Add them to Swap"): the xStocks in the platform record's `stockQuotes` (the 25 Elpida
-  pairs with) are listed too, when Jupiter also lists them as verified with the same decimals and the mint has the
-  recorded mint authority. Backed's permanent delegate is allowed; a pause or a transfer hook is refused before each order.
-  The page says Backed can move them out of any account.
+- xStocks (18 December 2026, Malik: "Add them to Swap", then "Add all to swap"): every xStock in Jupiter's verified
+  list is listed, when its mint has Backed's mint authority (the record's, or `XSTOCKS_MINT_AUTHORITY`) and the decimals
+  Jupiter lists. Backed's permanent delegate is allowed; a pause or a transfer hook is refused before each order.
+- Notices (18 December 2026, Malik: "drop the notice totally"): the Swap page and the launch form's pair step carry no
+  issuer or US-persons line; buying a stock still follows the stock region list.
 - Page (`apps/web/solana-swap-view.mjs`): before the wallet signs, the transaction must be paid and signed only by the
   visitor and call only Jupiter, the token programs, compute budget and Lighthouse (`solana-swap-check.mjs`); the new
   order may not give less than the quote shown, beyond the chosen slippage.

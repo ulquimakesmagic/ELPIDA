@@ -137,7 +137,8 @@ export function renderSolanaSwap(ctx, root, net) {
       reason ? callout('warn', 'lock', reason) : null,
       !connected ? h('div', ctx.walletButtons(net, { onDone: () => { loadBalances(); draw(); }, onError: e => { error.textContent = errorText(e); } })) : null,
       error, button,
-      h('p.small.muted', `Routed by Jupiter across Solana's DEX pools. You sign in your own wallet; Elpida never holds your funds.${stock ? ' Ondo stocks are issued by Ondo Global Markets and are not available to US persons or in some other places. Amounts are token amounts, which can differ from the shares your wallet shows after a corporate action.' : ''}${xstock ? ` ${xstock.symbol} is issued by Backed (xStocks). Backed can move ${xstock.symbol} out of any account. Stock pairs are not available to US persons.` : ''}`)));
+      // 18 December 2026 (Malik: "drop the notice totally"): no issuer or US-persons line; buying still follows the region list.
+      h('p.small.muted', `Routed by Jupiter across Solana's DEX pools. You sign in your own wallet; Elpida never holds your funds.${stock || xstock ? ' Amounts are token amounts, which can differ from the shares your wallet shows after a corporate action.' : ''}`)));
     update();
   }
 

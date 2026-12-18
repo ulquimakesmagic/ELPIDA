@@ -104,9 +104,12 @@ test('the Solana swap also lists the xStocks Elpida pairs with, when Jupiter ver
   assert.deepEqual(tokens.map(t => t.symbol), ['SOL', 'USDC', 'AAPLx', 'TSLAon']);
   assert.deepEqual(tokens.find(t => t.symbol === 'AAPLx'), { address: AAPLX, symbol: 'AAPLx', name: 'AAPLx xStock', decimals: 8, kind: 'xstock', provider: 'xStocks', icon: 'https://example.com/aapl.png' });
   assert.equal(tokens.find(t => t.symbol === 'TSLAon').provider, 'Ondo');
-  // Without the record, no xStock is offered.
-  const plain = createSolanaSwap({ fetchImpl: withXstocks(fakeJupiter(), list), apiKey: 'test-key-123', readMints: mints });
-  assert.deepEqual((await plain.tokens()).map(t => t.symbol), ['SOL', 'USDC', 'TSLAon']);
+  // "Add all to swap": verified xStocks that are not in the record are offered too, checked against Backed's authority.
+  const NVDAX = 'Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh';
+  const more = [...list, { id: NVDAX, symbol: 'NVDAx', name: 'NVIDIA xStock', decimals: 8, tokenProgram: T22 }];
+  const all = createSolanaSwap({ fetchImpl: withXstocks(fakeJupiter(), more), apiKey: 'test-key-123', readMints: async ms => ms.map(m => (m === NVDAX ? { data: xstockMint(), owner: T22 } : null)).map((x, i) => x ?? { data: ms[i] === TSLAX ? xstockMint({ authority: SOL_MINT }) : ms[i] === FAKE ? lookAlike() : ms[i].startsWith('Xs') ? xstockMint() : ondoMint(), owner: T22 }) });
+  assert.deepEqual((await all.tokens()).map(t => t.symbol), ['SOL', 'USDC', 'AAPLx', 'NVDAx', 'TSLAon'], 'TSLAx\'s mint has another authority');
+  assert.equal((await all.tokens()).find(t => t.symbol === 'NVDAx').provider, 'xStocks');
 });
 
 test('an xStock order passes Backed\'s mint check with its permanent delegate, and is refused when a hook is switched on', async () => {
