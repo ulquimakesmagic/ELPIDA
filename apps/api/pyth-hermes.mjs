@@ -12,7 +12,12 @@ export const pythHex = id => (String(id).startsWith('0x') ? String(id) : `0x${id
 export async function hermesJson(fetchImpl, path, { apiKey = process.env.PYTH_API_KEY } = {}) {
   const headers = { accept: 'application/json', ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) };
   const r = await fetchImpl(`${HERMES}${path}`, { redirect: 'error', headers, signal: AbortSignal.timeout(30_000) });
-  if (r.status === 401 || r.status === 403) throw new Error(`Hermes ${path.split('?')[0]}: HTTP ${r.status}. Pyth needs an API key: set PYTH_API_KEY (Pyth Terminal, docs.pyth.network).`);
+  // 401: no key or an unknown one. 403: Pyth knows the key but refuses this request (18 December 2026: the feed list
+  // answered with the server's key while prices answered 403), so the log carries Pyth's own reason, which holds no key.
+  if (r.status === 401 || r.status === 403) {
+    let reason = ''; try { reason = String(await r.text()).replace(/\s+/g, ' ').replace(/[^ -~]/g, '').slice(0, 160); } catch { reason = ''; }
+    throw new Error(`Hermes ${path.split('?')[0]}: HTTP ${r.status}. ${apiKey ? 'Pyth refused the server\'s PYTH_API_KEY' : 'Pyth needs an API key: set PYTH_API_KEY'} (Pyth Terminal, docs.pyth.network).${reason ? ` Pyth says: ${reason}` : ''}`);
+  }
   if (!r.ok) throw new Error(`Hermes ${path.split('?')[0]}: HTTP ${r.status}`);
   return r.json();
 }

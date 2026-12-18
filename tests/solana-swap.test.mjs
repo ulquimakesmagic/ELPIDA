@@ -77,6 +77,50 @@ test('orders refuse unknown assets, odd slippage, another router and a stock Ond
   await assert.rejects(paused.order({ inputMint: SOL_MINT, outputMint: TSLA, amount: '1' }), /TSLAon can't be traded right now/);
 });
 
+// xStocks (18 December 2026, "Add them to Swap"): the record's xStocks, checked against the recorded mint authority.
+const AAPLX = 'XsbEhLAtcf6HdfpFZ5xEMdqW8nfAvcsP5bdudRLJzJp', TSLAX = 'XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB', GOOGLX = 'XsCPL9dNWBMvFtTmwcCA5v3xWPSMEBCszbQdiLLq6aN';
+const BACKED = '7pt9tkctJPK7PPNQJ77GKg8ZffSF6QxoMiCFYHxrtaCj';
+const xstockEntry = (mint, symbol) => ({ mint, configId: '9RkoV181ksAPNnZmGMyici4MgswhewW2hqvhkVd4DoHi', symbol, name: `${symbol} xStock`, provider: 'xStocks', mintAuthority: BACKED, decimals: 8 });
+const RECORD = [xstockEntry(AAPLX, 'AAPLx'), xstockEntry(TSLAX, 'TSLAx'), xstockEntry(GOOGLX, 'GOOGLx')];
+// A Token-2022 mint with Backed's authority, 8 decimals and a permanent delegate; `hook` adds an active transfer hook.
+function xstockMint({ authority = BACKED, decimals = 8, hook = false } = {}) {
+  const tlv = [[12, new web3.PublicKey(BACKED).toBytes()], ...(hook ? [[14, Buffer.concat([Buffer.alloc(32), Buffer.from(new web3.PublicKey(SOL_MINT).toBytes())])]] : [])];
+  const b = Buffer.alloc(166 + tlv.reduce((n, [, d]) => n + 4 + d.length, 0));
+  b[0] = 1; Buffer.from(new web3.PublicKey(authority).toBytes()).copy(b, 4); b[44] = decimals; b[45] = 1; b[165] = 1;
+  let at = 166;
+  for (const [type, d] of tlv) { b.writeUInt16LE(type, at); b.writeUInt16LE(d.length, at + 2); Buffer.from(d).copy(b, at + 4); at += 4 + d.length; }
+  return b;
+}
+const withXstocks = (j, list) => async (url, init) => (String(url).includes('/tokens/v2/') ? { ok: true, status: 200, json: async () => list } : j.fetchImpl(url, init));
+
+test('the Solana swap also lists the xStocks Elpida pairs with, when Jupiter verifies them and Backed minted them', async () => {
+  const list = [...verified,
+    { id: AAPLX, symbol: 'AAPLx', name: 'Apple xStock', decimals: 8, tokenProgram: T22, icon: 'https://example.com/aapl.png' },
+    { id: TSLAX, symbol: 'TSLAx', name: 'Tesla xStock', decimals: 8, tokenProgram: T22 }];
+  // GOOGLx is in the record but not in Jupiter's verified list here; TSLAx's mint has another authority.
+  const mints = async ms => ms.map(m => m === AAPLX ? { data: xstockMint(), owner: T22 } : m === TSLAX ? { data: xstockMint({ authority: SOL_MINT }), owner: T22 } : m === GOOGLX ? { data: xstockMint(), owner: T22 } : { data: m === FAKE ? lookAlike() : ondoMint(), owner: T22 });
+  const s = createSolanaSwap({ fetchImpl: withXstocks(fakeJupiter(), list), apiKey: 'test-key-123', readMints: mints, stocks: () => RECORD });
+  const tokens = await s.tokens();
+  assert.deepEqual(tokens.map(t => t.symbol), ['SOL', 'USDC', 'AAPLx', 'TSLAon']);
+  assert.deepEqual(tokens.find(t => t.symbol === 'AAPLx'), { address: AAPLX, symbol: 'AAPLx', name: 'AAPLx xStock', decimals: 8, kind: 'xstock', provider: 'xStocks', icon: 'https://example.com/aapl.png' });
+  assert.equal(tokens.find(t => t.symbol === 'TSLAon').provider, 'Ondo');
+  // Without the record, no xStock is offered.
+  const plain = createSolanaSwap({ fetchImpl: withXstocks(fakeJupiter(), list), apiKey: 'test-key-123', readMints: mints });
+  assert.deepEqual((await plain.tokens()).map(t => t.symbol), ['SOL', 'USDC', 'TSLAon']);
+});
+
+test('an xStock order passes Backed\'s mint check with its permanent delegate, and is refused when a hook is switched on', async () => {
+  const list = [...verified, { id: AAPLX, symbol: 'AAPLx', name: 'Apple xStock', decimals: 8, tokenProgram: T22 }];
+  const mints = async ms => ms.map(m => ({ data: m === AAPLX ? xstockMint() : m === FAKE ? lookAlike() : ondoMint(), owner: T22 }));
+  const ok = createSolanaSwap({ fetchImpl: withXstocks(fakeJupiter(), list), apiKey: 'test-key-123', readMints: mints, stocks: () => RECORD,
+    readMint: async m => ({ data: m === AAPLX ? xstockMint() : ondoMint(), owner: T22 }) });
+  assert.equal((await ok.order({ inputMint: USDC_MINT, outputMint: AAPLX, amount: '1000000' })).outAmount, '2500000');
+  assert.equal((await ok.order({ inputMint: AAPLX, outputMint: TSLA, amount: '100000000' })).outAmount, '2500000', 'an xStock and an Ondo stock, each with its own issuer');
+  const hooked = createSolanaSwap({ fetchImpl: withXstocks(fakeJupiter(), list), apiKey: 'test-key-123', readMints: mints, stocks: () => RECORD,
+    readMint: async () => ({ data: xstockMint({ hook: true }), owner: T22 }) });
+  await assert.rejects(hooked.order({ inputMint: SOL_MINT, outputMint: AAPLX, amount: '1' }), /AAPLx can't be traded right now: a transfer hook is active/);
+});
+
 test('execute relays the signed transaction and explains an expired one', async () => {
   const ok = createSolanaSwap({ fetchImpl: fakeJupiter().fetchImpl, apiKey: 'test-key-123', readMints });
   const done = await ok.execute({ signedTransaction: 'AQID', requestId: 'req-12345678' });
