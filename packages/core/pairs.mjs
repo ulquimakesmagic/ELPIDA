@@ -97,7 +97,11 @@ export function stockPairsOff(chainId) { return STOCK_PAIRS_OFF[Number(chainId)]
  * territories, Canada, comprehensively sanctioned countries, and Tor exits (T1, location unknown). The issuer's
  * published rules prevail; ELPIDA_STOCK_BLOCKED_COUNTRIES (comma list) replaces this list on the server.
  */
-export const STOCK_BLOCKED_COUNTRIES = Object.freeze(['US', 'PR', 'GU', 'VI', 'AS', 'MP', 'UM', 'CA', 'CU', 'IR', 'KP', 'SY', 'RU', 'BY', 'T1']);
+// Ondo's prohibited jurisdictions (docs.ondo.finance/ondo-global-markets/eligibility, read 18 December 2026) add
+// Afghanistan, Libya, Myanmar, Somalia, South Sudan, Sudan and Venezuela. Crimea and the occupied regions of Ukraine are
+// prohibited too, but CF-IPCountry reports them as UA, so they cannot be told apart and the Terms cover them.
+export const STOCK_BLOCKED_COUNTRIES = Object.freeze(['US', 'PR', 'GU', 'VI', 'AS', 'MP', 'UM', 'CA', 'CU', 'IR', 'KP', 'SY', 'RU', 'BY',
+  'AF', 'LY', 'MM', 'SO', 'SS', 'SD', 'VE', 'T1']);
 export const STOCK_REGION_REASON = 'Tokenized stock pairs are not available in your region (Terms, “Tokenized stock pairs”).';
 /** Server side: whether a visitor from `country` may use stock pairs. `blocked` overrides the default list. */
 export function stockRegionStatus(country, blocked = STOCK_BLOCKED_COUNTRIES) {

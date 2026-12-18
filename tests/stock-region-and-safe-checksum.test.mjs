@@ -48,3 +48,9 @@ test('Safe checksum: keys sorted, values with trailing commas, meta.name left ou
   assert.notEqual(safeBatch({ chainId: 1, safe: '0x' + '2'.repeat(40), name: 'A', description: 'd', transactions: tx, now: 1, keccak: id }).meta.checksum, checksum);
   assert.equal(safeBatch({ chainId: 1, safe: '0x' + '2'.repeat(40), name: 'A', description: 'd', transactions: tx }).meta.checksum, undefined);
 });
+
+test('the stock region list covers every country Ondo prohibits (docs, 18 December 2026)', () => {
+  for (const code of ['AF', 'BY', 'CA', 'CU', 'KP', 'IR', 'LY', 'MM', 'RU', 'SO', 'SS', 'SD', 'SY', 'VE', 'US'])
+    assert.equal(pairs.stockRegionStatus(code).allowed, false, code);
+  for (const code of ['NG', 'GB', 'DE', 'SG']) assert.equal(pairs.stockRegionStatus(code).allowed, true, code);
+});
