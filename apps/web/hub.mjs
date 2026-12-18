@@ -27,8 +27,5 @@ export function renderHub(route, ctx, source) {
   const [title, lead] = pages[route.name];
   const panel = { pulse, profile:walletProfile, creator:profile, studio, practice:academy, traders:traderHub, transparency }[route.name](ctx,source,route);
   if (route.name === 'profile') return { ...panel, root:h('div.hub.profile-view',panel.root) };
-  const nav = h('nav.hub-nav', { 'aria-label':'Elpida tools' }, h('a',{href:'#/'},'Explore'),
-    ...Object.entries(pages).filter(([key])=>key!=='creator').map(([key,[label]]) =>
-      h('a',{ href:'#/'+key,'aria-current':route.name===key?'page':null },key==='profile'?'My profile':label)));
-  return { ...panel, root:h('div.hub', nav, h('header.hub-heading', h('h1',title),h('p.muted',lead)),panel.root) };
+  return { ...panel, root:h('div.hub', h('header.hub-heading', h('h1',title),h('p.muted',lead)),panel.root) };
 }
