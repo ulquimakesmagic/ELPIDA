@@ -67,9 +67,18 @@
 .ck-row strong { font-size: 13px; }
 .ck-row small { font-size: 12px; line-height: 1.5; color: var(--muted); }
 .ck-actions { display: flex; justify-content: flex-end; }
+/* Terms notice (first visit): a bar at the bottom that never blocks the page. */
+.tm-notice-bar { position: fixed; z-index: 61; left: 50%; transform: translateX(-50%); bottom: calc(16px + env(safe-area-inset-bottom)); width: min(760px, calc(100% - 24px));
+  display: flex; gap: 16px; align-items: center; padding: 14px 18px; border-radius: 22px; border: .67px solid var(--line); background: linear-gradient(160deg, var(--panel-hi), var(--panel-lo) 85%); box-shadow: var(--shadow-pop); }
+.tm-notice-bar p { flex: 1; min-width: 0; margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--ink-2); }
+.tm-notice-bar strong { color: var(--ink); }
+.tm-notice-bar a { color: var(--accent-text); }
+.tm-notice-buttons { display: flex; gap: 8px; flex: none; }
 @media (max-width: 780px) {
   /* Above the fixed tabbar (86px tall, 12px from the bottom). */
   .ck-banner { bottom: calc(108px + env(safe-area-inset-bottom)); max-height: calc(100dvh - 140px); overflow-y: auto; }
+  .tm-notice-bar { bottom: calc(108px + env(safe-area-inset-bottom)); flex-direction: column; align-items: stretch; }
+  .tm-notice-buttons .btn-accent { flex: 1 1 auto; justify-content: center; }
   .ck-main { flex-direction: column; align-items: stretch; }
   .ck-buttons { justify-content: stretch; }
   .ck-buttons .btn, .ck-buttons .btn-accent { flex: 1 1 auto; justify-content: center; }

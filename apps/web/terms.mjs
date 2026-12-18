@@ -54,7 +54,7 @@ export function termsDocument({ mainnet = false, restricted = [] } = {}) {
       'We may change, add or remove any part of the Services at any time, without notice.',
     ]],
     ['Test networks and the mainnet beta', [
-      'Most networks on Elpida are public test networks. Test coins come from free faucets, and tokens on test networks, including test stablecoins and test tokenized stocks such as “tNVDAon”, have no monetary value, cannot be exchanged for money and are not real shares or securities. Test assets are not issued, endorsed or backed by any company whose name or ticker they resemble.',
+      (mainnet ? 'Elpida also runs on public test networks, on a separate site. ' : 'Most networks on Elpida are public test networks. ') + 'Test coins come from free faucets, and tokens on test networks, including test stablecoins and test tokenized stocks such as “tNVDAon”, have no monetary value, cannot be exchanged for money and are not real shares or securities. Test assets are not issued, endorsed or backed by any company whose name or ticker they resemble.',
       mainnet ? 'Networks marked “mainnet” use real funds. Their contracts are new, and some features (for example the trader airdrop) may stay switched off at first. Use only amounts you can afford to lose completely.' : 'No network on Elpida currently uses real funds. If a mainnet opens, these Terms will be updated and you will be asked to accept them again.',
     ]],
     ['Tokens and what you submit', [
