@@ -118,6 +118,14 @@ export function standardSolanaProvider(id,web3,chain='solana:devnet') {
       const [result]=await wallet.features['solana:signTransaction'].signTransaction({account,chain,transaction:tx.serialize({requireAllSignatures:false,verifySignatures:false})});
       if(!result?.signedTransaction)throw new Error('The wallet did not return a signed transaction.');
       return web3.Transaction.from(result.signedTransaction);
+    },
+    // A version 0 transaction (Jupiter swaps) as bytes in, signed bytes out; only for wallets that sign version 0.
+    async signVersionedBytes(bytes){
+      if(!wallet.features['solana:signTransaction'].supportedTransactionVersions?.includes(0))throw new Error(wallet.name+' cannot sign this kind of Solana transaction.');
+      if(!account||!wallet.accounts.some(a=>a.address===account.address&&valid(a)))throw new Error('Your wallet account changed. Connect again.');
+      const [result]=await wallet.features['solana:signTransaction'].signTransaction({account,chain,transaction:bytes});
+      if(!result?.signedTransaction)throw new Error('The wallet did not return a signed transaction.');
+      return new Uint8Array(result.signedTransaction);
     }
   };
   if(typeof wallet.features['solana:signMessage']?.signMessage==='function')provider.signMessage=async message=>{

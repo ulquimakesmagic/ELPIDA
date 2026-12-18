@@ -165,6 +165,22 @@ exist), so a curve paired with it can graduate. Our request went to Raydium thro
 - Keeper: the stock's fee vault is swept like USDC's, and payouts use `TransferChecked` (Token-2022). Minimums: 0.005
   of a share per sweep, 0.001 per creator payout.
 
+## Swap for Ondo stocks on Solana (18 December 2026)
+
+While stock pairs wait on Raydium, the Swap page on Solana trades SOL, USDC and every Ondo stock in Jupiter's verified
+list, both ways (Malik: "Build the swap").
+- Server (`apps/api/solana-swap.mjs`): asks Jupiter's Swap API v2 for an order (`/swap/v2/order`, Metis router only,
+  version 0 transactions) and relays the signed transaction to `/swap/v2/execute`. Needs `JUPITER_API_KEY`; without it
+  the page says swap is not available. Only tokens whose mint Ondo minted are listed: on 18 December Malik's run of
+  `launchlab-platform.mjs stocks` found 484 "ondo" tokens in Jupiter's verified list, 9 of them not minted by Ondo
+  (BLKGRWon, MAG7Xon, YLD5on, BIG5on, BLKHIon, BLKDIGon, YLD8on, BRAINon, SPYSHIELDon). A stock's mint is read before each order and refused while Ondo has paused it
+  or a transfer hook is on.
+- Page (`apps/web/solana-swap-view.mjs`): before the wallet signs, the transaction must be paid and signed only by the
+  visitor and call only Jupiter, the token programs, compute budget and Lighthouse (`solana-swap-check.mjs`); the new
+  order may not give less than the quote shown, beyond the chosen slippage.
+- Region: buying a stock follows the stock region list; selling stays open.
+- No Elpida fee yet: Jupiter's referral fee needs a referral account set up first.
+
 ## After graduation (16 December 2026)
 
 A graduated token trades in the app on its Raydium CPMM pool (`packages/solana/cpmm.mjs`). The pool sits at the CPMM
