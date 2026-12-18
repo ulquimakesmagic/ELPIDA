@@ -712,6 +712,30 @@ export class SolanaWallet {
     const tx = new web3.Transaction({ feePayer: this.publicKey, blockhash: '11111111111111111111111111111111', lastValidBlockHeight: 0 }).add(...instructions);
     return tx.serializeMessage().length + 1 + 64 * Math.max(signers, tx.compileMessage().header.numRequiredSignatures);
   }
+  /**
+   * Signs a version 0 transaction built elsewhere (a Jupiter swap) after `check(bytes)` returns no problems; returns the
+   * signed transaction as base64. Nothing is sent from here.
+   */
+  async signVersioned(base64, check) {
+    this.checkWallet();
+    const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+    const problems = check(bytes);
+    if (problems.length) throw new Error(`This swap was refused before signing: ${problems.join('; ')}. Nothing was sent.`);
+    try {
+      let signed;
+      if (typeof this.provider.signVersionedBytes === 'function') signed = await withWalletTimeout(this.provider.signVersionedBytes(bytes), this.walletName);
+      else signed = (await withWalletTimeout(this.provider.signTransaction(web3.VersionedTransaction.deserialize(bytes)), this.walletName)).serialize();
+      // The wallet may add its own priority fee, but the instructions must be the ones that were checked.
+      const again = check(signed);
+      if (again.length) throw new Error(`The wallet changed this swap: ${again.join('; ')}. Nothing was sent.`);
+      let text = ''; for (const b of signed) text += String.fromCharCode(b);
+      return btoa(text);
+    } catch (error) {
+      const text = walletErrorText(error, this.walletName);
+      if (text) throw Object.assign(new Error(text), { code: error.code });
+      throw error;
+    }
+  }
   async sendInstructions(instructions, extraSigners = [], message = 'Confirm the transaction in your wallet…', remoteSigners = []) {
     this.checkWallet();
     const { blockhash, lastValidBlockHeight } = await this.connection.getLatestBlockhash('confirmed');

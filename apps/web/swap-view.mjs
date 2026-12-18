@@ -8,6 +8,7 @@ import { chainLabel } from './chain-ui.mjs';
 import { renderHypeBridge } from './hype-bridge.mjs';
 import { stockPicker, stockDirectory, loadStockCatalog } from './stock-picker.mjs';
 import { stockRegionOff } from '/pairs.mjs';
+import { renderSolanaSwap } from './solana-swap-view.mjs';
 
 export const KYBER_ROUTER = '0x6131B5fae19EA4f9D964eAc0408E4408b66337b5';
 const NATIVE = '0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE';
@@ -58,6 +59,7 @@ export function renderSwap(ctx, { bridge = false } = {}) {
     root.append(bridgeAvailable ? renderHypeBridge(ctx, hyper, elysium) : callout('', 'info', 'The Elysium HYPE bridge is unavailable here.'));
     return { root };
   }
+  if (ctx.mode !== 'local' && net?.mainnet && net.kind === 'solana') { renderSolanaSwap(ctx, root, net); return { root }; }
   if (ctx.mode === 'local' || !net?.mainnet || net.kind === 'solana') {
     root.append(callout('', 'info', 'Swap works on mainnet networks. Choose one with the network menu.'));
     return { root };

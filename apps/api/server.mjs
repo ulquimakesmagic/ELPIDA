@@ -26,6 +26,7 @@ import {v2CreatorLifetime} from './v2-creator-fees.mjs';
 import {feeSplitOf} from '../../packages/core/v2-economics.mjs';
 import {scannerFeed,scannerToken} from './scanner-feed.mjs';
 import {createSwap,swapTokens,swapFeeFor,KYBER_CHAINS} from './swap.mjs';
+import {createSolanaSwap} from './solana-swap.mjs';
 import {latestUpdate as pythLatestUpdate,PYTH_ID} from './pyth-hermes.mjs';
 import {StockPrices} from './stock-prices.mjs';
 import { SolanaStockPrices } from './solana-stock-prices.mjs';
@@ -152,6 +153,8 @@ resources.set('/payment-errors.mjs', ['payment-errors.mjs','text/javascript']);
 resources.set('/analytics', ['index.html', 'text/html']);
 resources.set('/analytics-view.mjs', ['analytics-view.mjs', 'text/javascript']);
 resources.set('/swap-view.mjs', ['swap-view.mjs', 'text/javascript']);
+resources.set('/solana-swap-view.mjs', ['solana-swap-view.mjs', 'text/javascript']);
+resources.set('/solana-swap-check.mjs', ['solana-swap-check.mjs', 'text/javascript']);
 resources.set('/hype-bridge.mjs', ['hype-bridge.mjs', 'text/javascript']);
 resources.set('/relay-bridge.mjs', ['relay-bridge.mjs', 'text/javascript']);
 resources.set('/launch-countdown.mjs', ['launch-countdown.mjs', 'text/javascript']);
@@ -438,6 +441,8 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   const swapFee=key=>{const n=evmNetworks.find(x=>x.key===key&&x.mainnet);return n?swapFeeFor(n,process.env):null;};
   const swapLaunchPairs=key=>{const n=evmNetworks.find(x=>x.key===key&&x.mainnet);if(!n)return [];return [n.payoutStable?.address??n.usd?.usdc,...(stockListFor(key)?.stocks??[]).map(x=>x.address)].filter(a=>/^0x[0-9a-fA-F]{40}$/.test(String(a??'')));};
   const swap=injectedSwap??createSwap({tokensFor:swapTokensFor,feeFor:swapFee,launchPairsFor:swapLaunchPairs});
+  // Solana swap (18 December 2026): Jupiter, with the server's key; mainnet only. A stock's mint is read before each order.
+  const solanaSwap=createSolanaSwap({apiKey:solanaNet?.cluster==='mainnet'&&/^[A-Za-z0-9_-]{8,200}$/.test(process.env.JUPITER_API_KEY??'')?process.env.JUPITER_API_KEY:null,readMint:async mint=>{const c=solanaConnection();return c?await c.getAccountInfo(new solanaWeb3.PublicKey(mint)):null;},readMints:async mints=>{const c=solanaConnection();if(!c)return null;const out=[];for(let i=0;i<mints.length;i+=100)out.push(...await c.getMultipleAccountsInfo(mints.slice(i,i+100).map(m=>new solanaWeb3.PublicKey(m))));return out;}});
   const ondoStatus=injectedOndoStatus??createOndoStatus({apiKey:port===0?'':process.env.ONDO_API_KEY,log:e=>console.log(JSON.stringify(e))}).start();
   // ELPIDA V2.0 rewards (vault sizes, rounds, countdowns, flywheel burns): only networks with a pinned V2 deployment.
   const v2Rewards=new V2RewardsService({networks:port===0?[]:evmNetworks,env:process.env,oracles:usdOracles(process.env,evmNetworks),dataDir:port===0?null:resolve(dataDir,dataPrefix+'v2-rewards')}).start();
@@ -755,6 +760,8 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
         // Pyth-priced stock launches: the latest signed Pyth update for one feed id, which the launch page stores in Pyth Core
         // just before launching (apps/api/pyth-hermes.mjs). Pyth's signatures are checked on chain; this only relays.
         if(url.pathname==='/api/public/pyth-update'){res.setHeader('Cache-Control','no-store');const id=String(url.searchParams.get('id')??'');if(!PYTH_ID.test(id))return send(400,{error:'Unknown price feed.'});try{const u=await pythLatestUpdate([id]);const p=[...u.parsed.values()][0];return send(200,{data:u.data,publishTime:p?.publishTime??null});}catch{return send(502,{error:'Pyth prices are unavailable right now. Try again shortly.'});}}
+        if(url.pathname==='/api/public/solana-swap/tokens'){res.setHeader('Cache-Control','public, max-age=300');try{const tokens=await solanaSwap.tokens();return send(200,{network:solanaNet?.key??null,available:solanaSwap.available&&tokens.length>2,tokens,feeBps:0});}catch{return send(200,{network:solanaNet?.key??null,available:false,tokens:[],feeBps:0});}}
+        if(url.pathname==='/api/public/solana-swap/order'){res.setHeader('Cache-Control','no-store');const q=k=>url.searchParams.get(k);try{return send(200,await solanaSwap.order({inputMint:q('inputMint'),outputMint:q('outputMint'),amount:q('amount'),slippageBps:q('slippageBps')??100,taker:q('taker')||null}));}catch(error){return send(error.status??502,{error:error.message});}}
         if(url.pathname==='/api/public/swap/quote'){res.setHeader('Cache-Control','no-store');try{return send(200,await swap.quote({network:String(url.searchParams.get('network')??''),tokenIn:String(url.searchParams.get('tokenIn')??''),tokenOut:String(url.searchParams.get('tokenOut')??''),amountIn:String(url.searchParams.get('amountIn')??''),purpose:['first-buy','pair'].includes(url.searchParams.get('purpose'))?url.searchParams.get('purpose'):null}));}catch(error){return send(error.status??502,{error:error.message});}}
         // Launch feed for scanners and aggregators (apps/api/scanner-feed.mjs, 22 Nov 2026): every mainnet V2 launch with its image and links.
         if(url.pathname==='/api/public/scanner/tokens'){const network=url.searchParams.get('network'),since=Number(url.searchParams.get('since')??0),limit=Number(url.searchParams.get('limit')??100);if(network&&!/^[a-z0-9-]{2,40}$/.test(network))return send(400,{error:'Unknown network.'});res.setHeader('Access-Control-Allow-Origin','*');res.setHeader('Cache-Control','public, max-age=30');return send(200,scannerFeed({networks:evmNetworks,listings:key=>publicIndex.listings(key),origin:canonicalOrigin(),network,since:Number.isFinite(since)?since:0,limit}));}
@@ -1031,6 +1038,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
         else return send(404,{error:'Unknown network.'});
         return send(202,{queued:true});
       }
+      if(action==='solana-swap/execute'){try{return send(200,await solanaSwap.execute({signedTransaction:body.signedTransaction,requestId:body.requestId}));}catch(error){return send(error.status??502,{error:error.message,signature:error.signature??null});}}
       if(action==='swap/build'){try{return send(200,await swap.build({network:String(body.network??''),routeSummary:body.routeSummary,sender:String(body.sender??''),slippageBps:body.slippageBps,purpose:['first-buy','pair'].includes(body.purpose)?body.purpose:null}));}catch(error){return send(error.status??502,{error:error.message});}}
       if(action==='telemetry'){
         if(telemetryLimit(clientAddress(req)))return send(429,{error:'Too many events.'});
