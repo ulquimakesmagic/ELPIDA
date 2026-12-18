@@ -5,12 +5,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 const read = p => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 
-test('analytics headline drops empty parts and has no testnet note on the mainnet site', () => {
-  const s = read('apps/web/analytics-headline.mjs');
-  assert.match(s, /root\.replaceChildren\(\.\.\.\[/);
+test('analytics page drops empty parts and has no testnet note on the mainnet site', () => {
+  // The headline tiles became the page's top figures (Pons-style layout, 18 Dec 2026); the same two rules still hold.
+  const s = read('apps/web/analytics-view.mjs');
+  assert.match(s, /body\.replaceChildren\(\.\.\.\[/);
   assert.match(s, /\]\.filter\(Boolean\)\);/);
-  assert.match(s, /mainnetSite \? '' : 'Test networks: test coins have no monetary value\. '/);
-  assert.match(read('apps/web/analytics-view.mjs'), /analyticsHeadline\(\{mainnetSite\}\)/);
+  assert.match(s, /mainnetSite \? '' : ' Testnet tokens have no monetary value\.'/);
+  assert.match(s, /const main=network==='all'\?mainnetSite\|\|/, 'the mainnet site shows mainnet fees');
 });
 
 test('launch success wording and the token page retry for a just-launched token', () => {
