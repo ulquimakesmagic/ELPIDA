@@ -96,7 +96,10 @@ async function refreshNow({ preserveInput = false,walletRead=false } = {}) {
   // start together and the page waits only for the slowest one.
   const pricesRead=api('prices');
   const indexReads=mode==='testnet'?config.testnets.map(net=>api(`public/tokens?network=${encodeURIComponent(net.key)}`)):[];
-  const solanaRead=mode==='testnet'&&solWallet.deployment?solWallet.indexedTokens():null;
+  // Solana mainnet has no Elpida program of its own: its tokens are Raydium LaunchLab launches on Elpida's platform. So
+  // Solana's index is read when there is either one, or Solana's coins and chain chip vanished while an EVM chain was
+  // selected (Malik, 18 Dec 2026).
+  const solanaRead=mode==='testnet'&&!config.solana?.disabled&&(solWallet.deployment||solWallet.launchlab)?solWallet.indexedTokens():null;
   const currentRead=mode==='testnet'&&(!wallet.address||!walletRead)?wallet.publicTokens():null;
   // Read below or dropped by a newer refresh: a failure here must not surface as an unhandled rejection.
   for(const read of [pricesRead,...indexReads,solanaRead,currentRead])read?.catch(()=>{});
