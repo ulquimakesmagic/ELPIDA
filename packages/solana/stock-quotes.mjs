@@ -17,18 +17,37 @@ export const ONDO_MINT_AUTHORITY = '9foMHsSDq7nMg4WPusSz9eY7tyxyukqborA8GyU5cUxD
 export const ONDO_DECIMALS = 9;
 const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const SYMBOL = /^[A-Za-z0-9.\-]{1,12}on$/;
-/** A record's `stockQuotes`, keeping well-formed Ondo entries (mint ending "ondo", symbol ending "on", a config). */
+/**
+ * xStocks (Backed) as LaunchLab quotes (Malik, 18 December 2026: "Yes proceed with that"). 25 xStocks already have a
+ * LaunchLab config, so they need nothing from Raydium. Unlike Ondo's, every xStock carries an issuer permanent delegate:
+ * Backed can move tokens out of any account, curve vaults and pools included. Malik accepted that risk for xStocks.
+ * Their mint authority and decimals are read on chain by `scripts/launchlab-platform.mjs stocks --write` and recorded
+ * with each entry; the mint is checked against them before it is offered or traded.
+ */
+const XSTOCK_SYMBOL = /^[A-Za-z0-9.\-]{1,12}x$/;
+export const ONDO_ISSUER = Object.freeze({ provider: 'Ondo', authority: ONDO_MINT_AUTHORITY, decimals: ONDO_DECIMALS, permanentDelegate: false });
+/** The issuer rules for a record entry (or a quote built from one): Ondo's, or the recorded xStocks authority. */
+export const issuerOf = q => (q?.provider === 'xStocks'
+  ? { provider: 'xStocks', authority: String(q.mintAuthority ?? ''), decimals: Number(q.decimals), permanentDelegate: true }
+  : ONDO_ISSUER);
+/** A record's `stockQuotes`: well-formed Ondo entries (mint ending "ondo", symbol ending "on") and xStocks entries
+ * (mint starting "Xs", symbol ending "x", with the recorded mint authority and decimals), each with a config. */
 export const reviewedStockQuotes = list => {
   const seen = new Set();
-  return (Array.isArray(list) ? list : []).filter(q => BASE58.test(q?.mint ?? '') && q.mint.endsWith('ondo') && BASE58.test(q?.configId ?? '') && SYMBOL.test(q?.symbol ?? '')
+  const ondo = q => q.mint.endsWith('ondo') && SYMBOL.test(q.symbol ?? '') && (q.provider ?? 'Ondo') === 'Ondo';
+  const xstock = q => q.provider === 'xStocks' && q.mint.startsWith('Xs') && XSTOCK_SYMBOL.test(q.symbol ?? '') && BASE58.test(q.mintAuthority ?? '')
+    && Number.isInteger(q.decimals) && q.decimals >= 0 && q.decimals <= 12;
+  return (Array.isArray(list) ? list : []).filter(q => BASE58.test(q?.mint ?? '') && BASE58.test(q?.configId ?? '') && (ondo(q) || xstock(q))
     && !seen.has(q.mint) && seen.add(q.mint))
-    .map(q => ({ mint: q.mint, configId: q.configId, symbol: q.symbol, name: String(q.name ?? q.symbol).slice(0, 64) }));
+    .map(q => ({ mint: q.mint, configId: q.configId, symbol: q.symbol, name: String(q.name ?? q.symbol).slice(0, 64),
+      ...(q.provider === 'xStocks' ? { provider: 'xStocks', mintAuthority: q.mintAuthority, decimals: q.decimals } : {}) }));
 };
-/** The share ticker behind an Ondo symbol (TSLAon → TSLA), as Pyth names it: Equity.US.<TICKER>/USD. */
-export const ondoTicker = symbol => String(symbol).replace(/on$/, '').toUpperCase();
-/** Pyth's regular-session US equity feed for an Ondo symbol, from Hermes' feed list keyed by upper-case symbol. */
-export function pythFeedFor(symbol, bySymbol) {
-  const k = ondoTicker(symbol);
+/** The share ticker behind a stock symbol (TSLAon → TSLA, TSLAx → TSLA), as Pyth names it: Equity.US.<TICKER>/USD. */
+export const stockTicker = (symbol, provider = 'Ondo') => String(symbol).replace(provider === 'xStocks' ? /x$/ : /on$/, '').toUpperCase();
+export const ondoTicker = symbol => stockTicker(symbol, 'Ondo');
+/** Pyth's regular-session US equity feed for a stock symbol, from Hermes' feed list keyed by upper-case symbol. */
+export function pythFeedFor(symbol, bySymbol, provider = 'Ondo') {
+  const k = stockTicker(symbol, provider);
   return [k, k.replace('.', '-'), k.replace('.', '')].map(x => bySymbol.get(`EQUITY.US.${x}/USD`)).find(Boolean) ?? null;
 }
 /** Ondo stocks in a Jupiter token list (discovery only; the mint check decides). */
@@ -37,10 +56,10 @@ export const ondoInTokenList = list => (Array.isArray(list) ? list : []).filter(
 
 /**
  * xStocks (Backed) in a Jupiter token list: Token-2022, mint starting "Xs", symbol ending "x" (TSLAx). Discovery only, for
- * the platform script's report; xStocks are not offered as quotes (they carry an issuer permanent delegate).
+ * the platform script: the on-chain check and Raydium's config decide which become quotes.
  */
 export const xStocksInTokenList = list => (Array.isArray(list) ? list : []).filter(t => BASE58.test(t?.id ?? '') && t.id.startsWith('Xs')
-  && /^[A-Za-z0-9.\-]{1,12}x$/.test(String(t?.symbol ?? '')) && t.tokenProgram === 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb').map(t => ({ mint: t.id, symbol: t.symbol }));
+  && /^[A-Za-z0-9.\-]{1,12}x$/.test(String(t?.symbol ?? '')) && t.tokenProgram === 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb').map(t => ({ mint: t.id, symbol: t.symbol, name: String(t.name ?? t.symbol).slice(0, 64) }));
 
 /** Token-2022 extension types (spl-token-2022 ExtensionType). */
 export const EXT = Object.freeze({ transferFeeConfig: 1, mintCloseAuthority: 3, confidentialTransferMint: 4, defaultAccountState: 6, nonTransferable: 9,
@@ -66,6 +85,12 @@ export function mintExtensions(data) {
 }
 
 const zero = bytes => bytes.every(x => x === 0);
+/** A mint's authority (base58), or null when it has none; and its decimals. */
+export function mintAuthorityOf(data) {
+  const b = data instanceof Uint8Array ? data : new Uint8Array(data ?? []);
+  if (b.length < 82) return null;
+  return { authority: b[0] === 1 ? base58Of(b.subarray(4, 36)) : null, decimals: b[44] };
+}
 const ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
 function base58Of(bytes) {
   let n = 0n; for (const x of bytes) n = n * 256n + BigInt(x);
@@ -87,16 +112,16 @@ export function stockMetadata(data) {
  * Why a stock mint cannot be a quote right now: an empty list means it can. `data` is the mint account's data,
  * `owner` its program. Also returns the scaled-UI multiplier (raw amount × multiplier = shares shown in wallets).
  */
-export function stockMintCheck(data, owner = null, token2022 = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb') {
+export function stockMintCheck(data, owner = null, token2022 = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb', issuer = ONDO_ISSUER) {
   const problems = [];
   if (owner != null && String(owner) !== token2022) problems.push('not a Token-2022 mint');
   const ext = mintExtensions(data);
   if (!ext) return { problems: [...problems, 'mint account could not be read'], multiplier: null };
   const b = data instanceof Uint8Array ? data : new Uint8Array(data);
   if (b[45] !== 1) problems.push('mint is not initialized');
-  if (b.length >= 46 && (b[0] !== 1 || base58Of(b.subarray(4, 36)) !== ONDO_MINT_AUTHORITY)) problems.push('not minted by Ondo');
-  if (b[44] !== ONDO_DECIMALS) problems.push(`${b[44]} decimals, not ${ONDO_DECIMALS}`);
-  for (const type of ext.keys()) if (!REVIEWED.has(type)) problems.push(`unreviewed Token-2022 extension ${type}`);
+  if (b.length >= 46 && (b[0] !== 1 || base58Of(b.subarray(4, 36)) !== issuer.authority)) problems.push(`not minted by ${issuer.provider}`);
+  if (b[44] !== issuer.decimals) problems.push(`${b[44]} decimals, not ${issuer.decimals}`);
+  for (const type of ext.keys()) if (!REVIEWED.has(type) && !(issuer.permanentDelegate && type === EXT.permanentDelegate)) problems.push(`unreviewed Token-2022 extension ${type}`);
   const pause = ext.get(EXT.pausable);
   if (pause && pause[32] !== 0) problems.push('Ondo has paused transfers');
   const hook = ext.get(EXT.transferHook);

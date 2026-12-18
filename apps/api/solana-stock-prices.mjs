@@ -4,7 +4,7 @@
 // stocks had one on 16 December); a stock Pyth does not cover falls back to the same stock's Ondo price feed on an EVM
 // chain we already read, which Ondo publishes per token. A stock with neither has no price, and its pair stays off.
 // Reads only, once a minute, for the stocks in the platform record (not all of Ondo's).
-import { stockMintCheck, pythFeedFor } from '../../packages/solana/stock-quotes.mjs';
+import { stockMintCheck, pythFeedFor, issuerOf, stockTicker } from '../../packages/solana/stock-quotes.mjs';
 import { hermesJson, latestUpdate, pythHex, PYTH_ID } from './pyth-hermes.mjs';
 
 /** Ondo's stock feeds and Pyth's equity feeds both allow four days (weekends and holidays). */
@@ -41,7 +41,7 @@ export class SolanaStockPrices {
     const infos = [];
     for (let i = 0; i < stocks.length; i += 100) infos.push(...await this.connection.getMultipleAccountsInfo(stocks.slice(i, i + 100).map(s => new this.web3.PublicKey(s.mint))));
     const feeds = await this.feedIndex().catch(error => { this.log({ event: 'solana_stock_feeds_failed', error: String(error?.message ?? error).slice(0, 160) }); return new Map(); });
-    const ids = new Map(stocks.map(s => [s.mint, pythFeedFor(s.symbol, feeds)]));
+    const ids = new Map(stocks.map(s => [s.mint, pythFeedFor(s.symbol, feeds, s.provider ?? 'Ondo')]));
     const wanted = [...new Set([...ids.values()].filter(Boolean))], readings = new Map();
     for (let i = 0; i < wanted.length; i += 100) {
       try { for (const [id, p] of (await latestUpdate(wanted.slice(i, i + 100), { fetchImpl: this.fetchImpl })).parsed) readings.set(id, p); }
@@ -49,9 +49,10 @@ export class SolanaStockPrices {
     }
     let updated = 0;
     stocks.forEach((s, i) => {
-      const check = infos[i] ? stockMintCheck(infos[i].data, infos[i].owner.toBase58()) : null;
+      const check = infos[i] ? stockMintCheck(infos[i].data, infos[i].owner.toBase58(), undefined, issuerOf(s)) : null;
       if (!check?.multiplier) return;
-      const p = readings.get(ids.get(s.mint)), e = this.evm(s.symbol);
+      // xStocks (18 December 2026): Pyth × the mint's own multiplier only; the EVM fallback is Ondo's feed for Ondo's token.
+      const provider = s.provider ?? 'Ondo', p = readings.get(ids.get(s.mint)), e = provider === 'Ondo' ? this.evm(s.symbol) : null;
       if (p && p.price > 0n && p.conf * 10_000n <= p.price * MAX_CONF_BPS) {
         const share = Number(p.price) * 10 ** p.expo;
         // Ondo (17 December 2026): a token's price on Solana is the same as on EVM, whose Chainlink feed reads Ondo's
@@ -64,7 +65,7 @@ export class SolanaStockPrices {
           return;
         }
         this.values.set(s.mint, { symbol: s.symbol, usd: share * check.multiplier, share, multiplier: check.multiplier, updatedAt: p.publishTime, maxAge: STOCK_MAX_AGE,
-          source: `Pyth Equity.US.${s.symbol.replace(/on$/, '').toUpperCase()}/USD × Ondo multiplier ${check.multiplier}` });
+          source: `Pyth Equity.US.${stockTicker(s.symbol, provider)}/USD × ${provider} multiplier ${check.multiplier}` });
         updated++;
         return;
       }
@@ -88,6 +89,7 @@ export class SolanaStockPrices {
   decorate(t) {
     if (!t?.launchlab || t.pair !== 'xstock') return t;
     const p = this.snapshot()[t.quoteAddress];
-    return { ...t, stock: { ...(t.stock ?? {}), provider: 'Ondo', symbol: t.quoteSymbol, real: true, ...(p ? { price: p.usd, updatedAt: p.updatedAt, maxAge: p.maxAge } : {}) } };
+    const provider = this.entries().find(s => s.mint === t.quoteAddress)?.provider ?? 'Ondo';
+    return { ...t, stock: { ...(t.stock ?? {}), provider, symbol: t.quoteSymbol, real: true, ...(p ? { price: p.usd, updatedAt: p.updatedAt, maxAge: p.maxAge } : {}) } };
   }
 }
