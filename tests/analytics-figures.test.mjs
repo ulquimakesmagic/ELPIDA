@@ -1,7 +1,7 @@
 // Figures for the analytics page's market-dashboard layout (18 December 2026).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { usd, count, change, changeText, pairSplit, chainSplit, stockPairs, feeFlow, pctText, milestones, gridLines } from '../apps/web/analytics-figures.mjs';
+import { usd, count, change, changeText, pairSplit, chainSplit, stockPairs, feeFlow, pctText, milestones, gridLines, airdropPool, monthFlow } from '../apps/web/analytics-figures.mjs';
 
 test('dollars and counts read like a dashboard', () => {
   assert.equal(usd(0), '$0.00'); assert.equal(usd(0.004), '<$0.01'); assert.equal(usd(42.577), '$42.58');
@@ -18,13 +18,13 @@ test('change against the period before', () => {
 });
 
 const assets = [
-  { chain: 'Solana', symbol: 'SOL', pair: 'native', volumeUsd: 2031, launches: 3 },
-  { chain: 'Robinhood Chain', symbol: 'ETH', pair: 'native', volumeUsd: 3746, launches: 2 },
-  { chain: 'Robinhood Chain', symbol: 'SPCX', pair: 'xstock', volumeUsd: 39, launches: 1 },
-  { chain: 'BNB Chain', symbol: 'NVDAon', pair: 'xstock', volumeUsd: 254, launches: 1 },
-  { chain: 'BNB Chain', symbol: 'BNB', pair: 'native', volumeUsd: 101, launches: 2 },
-  { chain: 'Base', symbol: 'ETH', pair: 'native', volumeUsd: 11, launches: 1 },
-  { chain: 'Base', symbol: 'USDC', pair: 'native', volumeUsd: 5, launches: 0 },
+  { network: 'solana-mainnet', chain: 'Solana', symbol: 'SOL', pair: 'native', volumeUsd: 2031, launches: 3 },
+  { network: 'robinhood-mainnet', chain: 'Robinhood Chain', symbol: 'ETH', pair: 'native', volumeUsd: 3746, launches: 2 },
+  { key: 'robinhood-mainnet:0x4a0e', network: 'robinhood-mainnet', chain: 'Robinhood Chain', symbol: 'SPCX', pair: 'xstock', volumeUsd: 39, launches: 1 },
+  { key: 'bnb-mainnet:0xa9ee', network: 'bnb-mainnet', chain: 'BNB Chain', symbol: 'NVDAon', pair: 'xstock', volumeUsd: 254, launches: 1 },
+  { network: 'bnb-mainnet', chain: 'BNB Chain', symbol: 'BNB', pair: 'native', volumeUsd: 101, launches: 2 },
+  { network: 'base-mainnet', chain: 'Base', symbol: 'ETH', pair: 'native', volumeUsd: 11, launches: 1 },
+  { network: 'base-mainnet', chain: 'Base', symbol: 'USDC', pair: 'native', volumeUsd: 5, launches: 0 },
 ];
 
 test('volume and launches by pair', () => {
@@ -40,11 +40,12 @@ test('volume and launches by pair', () => {
 test('volume by chain keeps the three largest and groups the rest', () => {
   const c = chainSplit(assets);
   assert.deepEqual(c.map(x => x.label), ['Robinhood Chain', 'Solana', 'BNB Chain', 'Other chains']);
+  assert.deepEqual(c.map(x => x.key), ['robinhood-mainnet', 'solana-mainnet', 'bnb-mainnet', 'other'], 'keyed by network for the chain icon');
   assert.equal(c[3].value, 16);
 });
 
 test('stocks and the coins paired with them', () => {
-  assert.deepEqual(stockPairs(assets), [{ symbol: 'NVDAon', launches: 1 }, { symbol: 'SPCX', launches: 1 }]);
+  assert.deepEqual(stockPairs(assets).map(s => [s.symbol, s.network, s.address, s.launches, s.volumeUsd]), [['NVDAon', 'bnb-mainnet', '0xa9ee', 1, 254], ['SPCX', 'robinhood-mainnet', '0x4a0e', 1, 39]]);
 });
 
 test('where the fees went adds up, and launch fees go to Elpida', () => {
@@ -74,4 +75,30 @@ test('volume milestones count days from the first trade', () => {
 test('grid lines for the chart', () => {
   assert.deepEqual(gridLines(0), []);
   assert.deepEqual(gridLines(300), [300, 200, 100]);
+});
+
+test('the airdrop pool matches the Rewards section: priced vaults now, at a past day, by network, and paid rounds', () => {
+  const rewards = { deployed: true, chains: [
+    { key: 'base-v23', network: 'base-mainnet', assets: { '0x0': { symbol: 'ETH', decimals: 18, usd: 2000 } }, airdrop: { assets: [{ asset: '0x0', size: '10000000000000000', series: [{ day: 100, size: '5000000000000000' }, { day: 200, size: '10000000000000000' }] }], rounds: [{ asset: '0x0', claimed: '1000000000000000' }] } },
+    { key: 'elysium', network: 'elysium-mainnet', assets: { '0x0': { symbol: 'HYPE', decimals: 18, usd: 60 } }, airdrop: { assets: [{ asset: '0x0', size: '-312500000000000', series: [] }], rounds: [] } },
+    { key: 'solana', name: 'Solana', assets: { So1: { symbol: 'SOL', decimals: 9, usd: 50 } }, airdrop: { assets: [{ asset: 'So1', size: '200000000', series: [{ day: 150, size: '100000000' }] }], rounds: [] } },
+    { key: 'bnb', network: 'bnb-mainnet', assets: { s: { symbol: 'NVDAon', decimals: 18, usd: null } }, airdrop: { assets: [{ asset: 's', size: '1000000000000000000' }], rounds: [] } },
+  ] };
+  const p = airdropPool(rewards, 160);
+  assert.equal(p.usd, 20 + 10, 'a negative balance counts as nothing');
+  assert.equal(p.before, 10 + 5, 'each vault at the latest day on or before the cut-off');
+  assert.deepEqual([...p.byNetwork], [['base-mainnet', 20], ['elysium-mainnet', 0], ['solana', 10]]);
+  assert.equal(p.paidUsd, 2);
+  assert.deepEqual([...p.unpriced], ['NVDAon']);
+  assert.equal(airdropPool(null).usd, 0);
+  assert.equal(airdropPool(rewards).before, null);
+});
+
+test('a month of fees becomes a fee flow; the airdrop is what is left of trading fees', () => {
+  const f = monthFlow({ feesUsd: 53.98, launchFeesUsd: 49.91, creatorUsd: 16.19, revenueUsd: 60.71 });
+  const by = k => f.targets.find(t => t.key === k)?.value;
+  assert.ok(Math.abs(by('creator') - 16.19) < 1e-9);
+  assert.ok(Math.abs(by('elpida') - 60.71) < 1e-9);
+  assert.ok(Math.abs(by('traderAirdrop') - (53.98 - 16.19 - 10.8)) < 1e-9);
+  assert.ok(Math.abs(f.total - (53.98 + 49.91)) < 1e-9);
 });

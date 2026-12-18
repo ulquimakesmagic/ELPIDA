@@ -29,7 +29,8 @@ function emptyGroup() {
   const share = () => ({ earnedUsd: 0, withdrawnUsd: 0, outstandingUsd: 0, failedPayouts: 0 });
   return { feesGeneratedUsd: 0, launchFeesUsd: 0, launches: 0, revenueUsd: 0, revenueCollectedUsd: 0, trades: 0,
     shares: Object.fromEntries(ALL_SHARES.map(k => [k, share()])), byModel: {},
-    valuation: { atTradeTime: 0, revalued: 0, unpriced: 0 }, untracked: [], events: [] };
+    valuation: { atTradeTime: 0, revalued: 0, unpriced: 0 }, untracked: [], events: [],
+    previous: { feesUsd: 0, revenueUsd: 0, launchFeesUsd: 0, traderAirdropUsd: 0 } };
 }
 
 /** The Model 10 fee rate (bps) at `timestamp`: linear decay from the anti-snipe start to the base over the window. */
@@ -81,6 +82,8 @@ export function timeline(events, period, start, now) {
 export function feeAnalytics({ sources, priceHistory = null, prices = {}, period = '7d', network = 'all', now = Math.floor(Date.now() / 1000) }) {
   if (!(period in WINDOWS)) throw new Error('Choose 24h, 7d, 30d, 90d or all.');
   if (network !== 'all' && !sources.some(s => s.key === network)) throw new Error('Unknown analytics network.');
+  // The same window just before this one, for the change beside each headline figure (analytics page, 18 Dec 2026).
+  const before = Number.isFinite(now - WINDOWS[period]) ? now - 2 * WINDOWS[period] : null;
   const start = now - WINDOWS[period], groups = { mainnet: emptyGroup(), testnet: emptyGroup() }, networks = [];
   for (const source of sources.filter(s => network === 'all' || s.key === network)) {
     const group = groups[source.mainnet ? 'mainnet' : 'testnet'], tokens = new Map(), untracked = new Map();
@@ -95,6 +98,9 @@ export function feeAnalytics({ sources, priceHistory = null, prices = {}, period
       if (current > 0) { group.valuation.revalued++; return amount * current; }
       group.valuation.unpriced++; return 0;
     };
+    // Priced like `value`, but without counting toward the valuation tallies, which describe the selected window only.
+    const quiet = (asset, amount, ts, current) => { const past = priceHistory?.usdAt(source.key, asset, ts); return past > 0 ? amount * past : current > 0 ? amount * current : 0; };
+    const inPrevious = ts => before !== null && ts >= before && ts < start;
     const model = name => group.byModel[name] ??= { feesGeneratedUsd: 0, trades: 0, tokens: 0 };
     const v2Parts = partsOf(source.split ?? V2_FEE_SPLIT);
     for (const t of source.tokens ?? []) {
@@ -105,7 +111,9 @@ export function feeAnalytics({ sources, priceHistory = null, prices = {}, period
       model(m).tokens++;
     }
     const net = { key: source.key, name: source.name, mainnet: !!source.mainnet, v2Tokens: [...tokens.values()].filter(x => x.m === 'v2').length,
-      model10Tokens: [...tokens.values()].filter(x => x.m === 'model10').length, launchFeesComplete: source.launchFees?.complete !== false, reconciliation: [] };
+      model10Tokens: [...tokens.values()].filter(x => x.m === 'model10').length, launchFeesComplete: source.launchFees?.complete !== false, reconciliation: [],
+      // What this network's contracts still owe each share, at today's price: the payout pipeline by chain.
+      outstandingUsd: {} };
     for (const trade of source.trades ?? []) {
       const x = tokens.get(String(trade.token).toLowerCase()); if (!x) continue;
       let fee, parts;
@@ -119,6 +127,10 @@ export function feeAnalytics({ sources, priceHistory = null, prices = {}, period
       }
       if (fee <= 0n) continue;
       x.feeRaw += fee;
+      if (inPrevious(trade.timestamp)) {
+        const usd = quiet(x.asset, Number(formatUnits(fee, x.d)), trade.timestamp, x.current);
+        group.previous.feesUsd += usd; group.previous.revenueUsd += usd * (parts.treasury ?? 0); group.previous.traderAirdropUsd += usd * (parts.traderAirdrop ?? 0);
+      }
       if (trade.timestamp < start || trade.timestamp > now) continue;
       group.trades++; model(x.m).trades++;
       const asUsd = value(x.asset, Number(formatUnits(fee, x.d)), trade.timestamp, x.current);
@@ -139,12 +151,13 @@ export function feeAnalytics({ sources, priceHistory = null, prices = {}, period
         fromTradesRaw: x.feeRaw.toString(), ledgerRaw: ledger.toString(), differenceRaw: (ledger - x.feeRaw).toString(), indexedBlock: x.t.indexedBlock ?? null });
       if (x.m === 'v2') {
         const owed = x.t.feeLedgers?.owed; if (!owed) continue;
-        for (const k of FEE_SHARES) group.shares[k].outstandingUsd += (x.current ?? 0) * Math.max(0, Number(owed[k]) || 0);
+        for (const k of FEE_SHARES) { const usd = (x.current ?? 0) * Math.max(0, Number(owed[k]) || 0); group.shares[k].outstandingUsd += usd; net.outstandingUsd[k] = (net.outstandingUsd[k] ?? 0) + usd; }
         // Reconciliation: the fees counted from trades against the hook's own running total for the token.
         if (x.t.accrued != null) row(parseUnits(String(x.t.accrued), x.d), 'hook accrued');
       } else {
         const c = Math.max(0, Number(x.t.creatorFees) || 0), pr = Math.max(0, Number(x.t.protocolFees) || 0);
         group.shares.creator.outstandingUsd += (x.current ?? 0) * c; group.shares.treasury.outstandingUsd += (x.current ?? 0) * pr;
+        net.outstandingUsd.creator = (net.outstandingUsd.creator ?? 0) + (x.current ?? 0) * c; net.outstandingUsd.treasury = (net.outstandingUsd.treasury ?? 0) + (x.current ?? 0) * pr;
         // The curve keeps no running total: what it still owes plus what it paid out, against the creator and treasury
         // parts counted from trades (a buyback burn is spent at once, so it is left out of both sides).
         if (x.t.creatorFees != null && x.t.protocolFees != null) {
@@ -154,8 +167,9 @@ export function feeAnalytics({ sources, priceHistory = null, prices = {}, period
       }
     }
     for (const f of source.launchFees?.rows ?? []) {
-      if (f.timestamp < start || f.timestamp > now) continue;
       const native = !f.asset || String(f.asset).toLowerCase() === ZERO, amount = Number(formatUnits(BigInt(f.amountRaw), native ? 18 : 6));
+      if (inPrevious(f.timestamp)) { const usd = native ? quiet('native', amount, f.timestamp, currentUsd({ pair: 'native' })) : amount; group.previous.launchFeesUsd += usd; group.previous.revenueUsd += usd; }
+      if (f.timestamp < start || f.timestamp > now) continue;
       // A non-native launch fee is paid in the factory's USDC (ElpidaUsdPricing), so it is worth its face value.
       const launchUsd = native ? value('native', amount, f.timestamp, currentUsd({ pair: 'native' })) : amount;
       group.launchFeesUsd += launchUsd; group.launches++;
@@ -166,6 +180,7 @@ export function feeAnalytics({ sources, priceHistory = null, prices = {}, period
     networks.push(net);
   }
   for (const g of Object.values(groups)) {
+    if (before === null) g.previous = null;
     g.revenueUsd = g.launchFeesUsd + g.shares.treasury.earnedUsd;
     g.revenueCollectedUsd = g.launchFeesUsd + g.shares.treasury.withdrawnUsd;
     Object.assign(g, timeline(g.events, period, start, now)); delete g.events;
