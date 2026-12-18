@@ -169,13 +169,13 @@ export function renderAnalytics({api,mainnetSite=false}){
 
   function airdropCard(){
     if(!rewardsData?.deployed)return null;
-    const since=WINDOW[period]?data.updatedAt-WINDOW[period]:null,pool=airdropPool(rewardsData,since),added=pool.before===null?null:Math.max(0,pool.usd-pool.before);
+    const since=WINDOW[period]?data.updatedAt-WINDOW[period]:null,pool=airdropPool(rewardsData,since),added=since===null?pool.usd+pool.paidUsd:pool.before===null?null:Math.max(0,pool.usd-pool.before);
     const r=ewpr?.rules,live=(ewpr?.chains??[]).filter(c=>c.available),qualifying=live.reduce((n,c)=>n+c.participants,0),traders=live.reduce((n,c)=>n+c.traders,0);
-    const share=scope(allFees)?.f.split?.traderAirdrop??0.5,ends=ewpr?.epoch?.end?new Date(ewpr.epoch.end*1000).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZone:'UTC'}):null;
+    const share=scope(allFees)?.f.split?.traderAirdrop??0.5,endAt=ewpr?.epoch?.end?new Date(ewpr.epoch.end*1000):null,ends=endAt?endAt.toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'UTC'}):null,endTime=endAt?endAt.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',timeZone:'UTC'}):null;
     const money=n=>`$${Number(n).toLocaleString('en-US',{maximumFractionDigits:2})}`;
     return h('section.pa-card.pa-airdrop',h('h2','Trader airdrop'),
       stats([[usd(pool.usd),'In the pool now'],[added===null?'—':`+${usd(added)}`,`Added, ${label(period)}`],[usd(pool.paidUsd),'Paid to traders so far']]),
-      stats([[ewpr?`${count(qualifying)} of ${count(traders)}`:'—','Traders qualifying this month'],[ends??'—','This month\'s round ends, UTC'],[`${Math.round(share*100)}%`,'Of every trading fee']]),
+      stats([[ewpr?`${count(qualifying)} of ${count(traders)}`:'—','Traders qualifying this month'],[ends??'—',endTime?`Round ends at ${endTime} UTC`:'Round ends'],[`${Math.round(share*100)}%`,'Of every trading fee']]),
       h('div.pa-block',h('p.pa-sub','How it works'),h('ol.pa-steps',
         h('li',h('b','The pool fills. '),`${Math.round(share*100)}% of every trading fee on every chain goes into the airdrop pool, as the trade happens.`),
         r?h('li',h('b','You qualify. '),`In a calendar month (UTC), trade at least ${money(r.minVolumeUsd)} in total, make ${r.minTrades} trades of ${money(r.minTradeUsd)} or more, trade on ${r.minDays} days spread over ${r.minWeeks} different weeks, and pay at least ${money(r.minFeesUsd)} in fees. A day counts when your fees that day reach ${money(r.minDayFeesUsd)}.`):null,
