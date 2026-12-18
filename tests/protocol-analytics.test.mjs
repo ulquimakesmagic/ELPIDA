@@ -60,3 +60,15 @@ test('priced stock activity reconciles to series, pair and protocol totals',()=>
  assert.equal(r.totals.stockVolumeUsd,360);assert.equal(r.totals.volumeUsd,360);assert.equal(r.totals.stockVolumeShare,1);
  assert.equal(r.series.reduce((n,b)=>n+b.stockVolumeUsd,0),360);assert.equal(r.assets[0].volumeUsd,360);
 });
+
+test('the period before is counted for the change beside each headline figure, and daily traders per bucket', () => {
+  const day = 86400;
+  const old = { ...token, address: 'Older', created: (now - 8 * day) * 1000 };
+  const trades = [trade, { ...trade, account: 'Second' }, { ...trade, token: 'Older', timestamp: now - 8 * day, account: 'Third' }, { ...trade, token: 'Older', timestamp: now - 20 * day }];
+  const r = protocolAnalytics({ sources: [{ ...source, tokens: [token, old], trades }], prices, period: '7d', now });
+  assert.equal(r.totals.trades, 2);
+  assert.deepEqual(r.previous, { volumeUsd: 2000, trades: 1, launches: 1, addresses: 1 });
+  assert.equal(r.series.at(-1).traders, 2, 'two wallets traded today');
+  assert.equal(r.series.reduce((s, b) => s + b.trades, 0), 2, 'the period before is not added to the chart');
+  assert.equal(protocolAnalytics({ sources: [source], prices, period: 'all', now }).previous, null, 'all time has nothing before it');
+});
