@@ -65,6 +65,12 @@ What it does differently, so the other apps are not touched:
 - Its own tunnel service, `elpida-tunnel` (token in `/etc/elpida/tunnel.env`, root only), so an existing
   `cloudflared` service is never replaced. Caddy and its ports 80/443 are not used.
 - Elpida listens on 127.0.0.1:3000 only (the script stops if 3000 is taken) and is capped at 2 CPUs / 4 GB.
+- If the whole server runs out of memory anyway, the kernel stops Elpida first (`OOMScoreAdjust=500` in
+  `elpida.service`, 19 December 2026), and systemd starts it again.
+
+If the server stops answering, even on SSH (19 December 2026), only its owner can reboot it from the Oracle console.
+After the reboot, these show what happened before it: `sudo journalctl -b -1 -n 100 --no-pager` and
+`sudo journalctl -k -b -1 --no-pager | grep -iE 'out of memory|oom|killed process'`.
 
 Everything after step 3 is the same. Risks Malik accepted (Railway cost $55/month): the server's owner has root and
 can read `/etc/elpida/elpida.env`, which holds the mainnet keeper key and the API keys; a compromise of any app on
