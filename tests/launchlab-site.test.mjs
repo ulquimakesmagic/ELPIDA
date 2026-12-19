@@ -343,3 +343,15 @@ test('a graduated token trades on its Raydium CPMM pool, quoted as the program c
   assert.match(off.dexUrl, /raydium\.io\/swap/);
   await assert.rejects(w.transact('buy', { token: poolState.mintA.toBase58(), amount: '1', slippage: '1' }), /Trade it on Raydium/);
 });
+
+test('a stock-paired pool carries its stock price, so the token page shows it as fresh (19 December 2026)', async () => {
+  const { testStockStatus } = await import('../apps/web/test-stock.mjs');
+  const now = Math.floor(Date.now() / 1000), mint = 'XsbEhLAtcf6HdfpFZ5xEMdqW8nfAvcsP5bdudRLJzJp';
+  const quote = { symbol: 'AAPLx', pair: 'xstock', mint, decimals: 8, stock: { provider: 'xStocks' },
+    priceRef: { symbol: 'AAPLx', usd: 341.68, status: 'fresh', source: 'Jupiter', updatedAt: now - 60, maxAge: 345_600 } };
+  const token = tokenFromPool({ pool: poolState, poolId: ll.pool(poolState.mintA, WSOL_MINT), meta: null, rates, price: null, quote });
+  assert.deepEqual(token.stock, { provider: 'xStocks', symbol: 'AAPLx', real: true, price: 341.68, updatedAt: now - 60, maxAge: 345_600 });
+  assert.equal(testStockStatus(token.stock, now).status, 'fresh');
+  const unpriced = tokenFromPool({ pool: poolState, poolId: ll.pool(poolState.mintA, WSOL_MINT), meta: null, rates, price: null, quote: { ...quote, priceRef: null } });
+  assert.equal(testStockStatus(unpriced.stock, now).status, 'outage');
+});
