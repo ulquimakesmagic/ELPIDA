@@ -20,6 +20,11 @@ RestartSec=5
 TimeoutStopSec=60
 KillSignal=SIGTERM
 LimitNOFILE=65536
+# If the whole server runs out of memory, the kernel stops Elpida first (systemd restarts it) rather than SSH or
+# another app on a shared server. Memory and CPU caps for a shared server are in elpida.service.d/shared.conf
+# (setup-shared.sh: 2 CPUs, 4 GB).
+OOMScoreAdjust=500
+TasksMax=4096
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full
