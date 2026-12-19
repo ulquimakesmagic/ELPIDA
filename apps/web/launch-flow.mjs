@@ -3,7 +3,7 @@ import { nowSeconds } from './clock.mjs';
 import { assetIcon, chainIcon } from './chain-ui.mjs';
 // Guided token creation: details → network and trading pair → creator rewards → first purchase →
 // review. The draft survives step changes, failed requests and page reloads (session storage).
-import { h, icon, short, number, compact, metadataLinks, callout, field, setError, errorText, storage, toast } from './ui.mjs';
+import { h, icon, short, number, compact, metadataLinks, callout, field, setError, errorText, storage, artStore, toast } from './ui.mjs';
 import { normalizeMetadata } from './metadata.mjs';
 import { artworkEditor, cropPreview } from './branding-editor.mjs';
 import { DEFAULT_CROP } from './branding-spec.mjs';
@@ -23,6 +23,8 @@ import { V4_MODEL } from '/v4-model.mjs';
 const PAIR_KINDS = ALL_PAIR_KINDS.filter(k => k !== 'token');
 
 const DRAFT_KEY = 'elpida:launch-draft';
+/** The draft's logo and banner, which are too large for the session store (ui.mjs artStore). */
+const DRAFT_ART_KEY = 'elpida:launch-draft-art';
 const STEPS = [
   { key: 'details', title: 'Token details', lead: 'How your token appears everywhere on Elpida. Name and symbol cannot be changed after launch.' },
   { key: 'network', title: 'Network & market', lead: 'Pick the network, where your token starts, and the asset buyers pay with.' },
@@ -51,6 +53,15 @@ export function renderLaunch(ctx) {
     storage.remove(DRAFT_KEY);
     storage.remove('elpida:studio');
   }
+  // The saved logo and banner come back from IndexedDB a moment after the text (19 December 2026).
+  let savedArt = { image: '', banner: '' };
+  // Only for a draft this tab saved, so a new tab's blank form never picks up an older draft's images.
+  if (!artworkDraft && storage.get(DRAFT_KEY) && (!draft.image || !draft.banner)) artStore.get(DRAFT_ART_KEY).then(art => {
+    let changed = false;
+    for (const k of ['image', 'banner']) if (!draft[k] && typeof art?.[k] === 'string' && /^(data:image\/|https:\/\/)/.test(art[k])) { draft[k] = art[k]; savedArt[k] = art[k]; changed = true; }
+    if (changed && phase === 'edit') draw();
+  });
+  const clearDraft = () => { storage.remove(DRAFT_KEY); artStore.remove(DRAFT_ART_KEY); savedArt = { image: '', banner: '' }; };
   if (!STRATEGIES[draft.rewardMode]) draft.rewardMode = 'creator'; // a saved draft from before a strategy was removed
   // 17 Dec 2026 (Malik): "Buy a reward token for holders" is fused into "Share fees with holders". The form offers one
   // holder option with a "Paid in" picker; paying in anything but the trading asset is still the 'paired' strategy
@@ -62,9 +73,12 @@ export function renderLaunch(ctx) {
   delete draft.quoteToken;
   draft.chain = launchChain();
   let step = 0, maxStep = 0, rewardData = null, phase = 'edit', result = null, statusState = null, networkError = '', pricingRefresh=()=>{};
-  // Large base64 logos exceed browser session-storage quotas. Keep the other draft fields;
-  // the image remains in memory throughout the flow and must be reselected after a reload.
-  const save = () => storage.set(DRAFT_KEY, { ...draft, image: draft.image.length > 349528 ? '' : draft.image, banner: draft.banner.length > 349528 ? '' : draft.banner });
+  // The text goes to the session store; the logo and banner, which can exceed its quota, go to IndexedDB, written only
+  // when they change (19 December 2026: drafts used to come back without their images).
+  const save = () => {
+    storage.set(DRAFT_KEY, { ...draft, image: '', banner: '' });
+    if (draft.image !== savedArt.image || draft.banner !== savedArt.banner) { savedArt = { image: draft.image, banner: draft.banner }; artStore.set(DRAFT_ART_KEY, { ...savedArt }); }
+  };
   const artwork = kind => cropPreview(draft[kind], kind, draft.brandingCrop[kind] ?? DEFAULT_CROP).stage;
   const stepper = h('ol.stepper', { 'aria-label': 'Create token steps' });
   const panel = h('section.step-panel', { 'aria-live': 'polite' });
@@ -127,7 +141,10 @@ export function renderLaunch(ctx) {
   // (apps/web/launch-conversion.mjs). Public EVM testnets with a DEX only; the quote shows what the swap delivers.
   // Solana: stock pairs only, converted in the program's devnet SOL/stock pool (Jupiter on mainnet later).
   // ELPIDA V2 converts right before its launch (v2-launchpad.mjs), on the network's conversion pool.
-  const canPayNative = () => !(draft.launchModel === 'v11' && v4Offered()) && (!solana() || !!selectedAsset()?.lockedPool) && isPublic() && draft.pair !== 'native' && connected() && (!net()?.mainnet || v2Chosen()) && typeof ctx.wallet.firstBuyConversionQuote === 'function' && !!selectedAsset();
+  // Raydium LaunchLab stock pairs (Malik, 19 December 2026): the first buy can be paid in SOL, converted through Jupiter
+  // in its own confirmation before the launch (launchlab-wallet.mjs). Mainnet only, where Jupiter runs.
+  const llStockNative = () => solanaLL() && draft.pair === 'xstock' && !!net()?.mainnet;
+  const canPayNative = () => !(draft.launchModel === 'v11' && v4Offered()) && (!solana() || llStockNative() || !!selectedAsset()?.lockedPool) && isPublic() && draft.pair !== 'native' && connected() && (!net()?.mainnet || v2Chosen() || llStockNative()) && typeof ctx.wallet.firstBuyConversionQuote === 'function' && !!selectedAsset();
   const payNative = () => draft.buyWith === 'native' && canPayNative();
   let conversion = { key: '', state: 'idle' };
   const conversionFor = () => `${draft.chain}:${selectedAsset()?.id}:${draft.nativeBuy}`;
@@ -210,7 +227,7 @@ export function renderLaunch(ctx) {
   const modelsOffered = () => v4Offered() || v2Offered() || solanaLL();
   // Where a native-coin first buy is swapped into the pair asset: V2 trades on its own v4 pool but converts on the
   // network's conversion DEX.
-  const swapDex = () => v2Chosen() ? (net()?.mainnet ? 'KyberSwap' : ctx.config.publicDexes?.[draft.chain]?.name ?? 'the conversion pool') : dexName();
+  const swapDex = () => llStockNative() ? 'Jupiter' : v2Chosen() ? (net()?.mainnet ? 'KyberSwap' : ctx.config.publicDexes?.[draft.chain]?.name ?? 'the conversion pool') : dexName();
   const feePercent = () => (Number(draft.feeBps ?? V2.defaultFeeBps) / 100).toFixed(2);
   const modelName = () => solanaLL() ? `Raydium LaunchLab${net()?.mainnet ? '' : ' test'}${tier() ? ` · ${tier().label} start` : ''} · ${((selectedAsset()?.curve?.feeBps ?? 125) / 100).toFixed(2)}% fee` : v2Chosen() ? `ELPIDA V2${net()?.mainnet ? '' : ' test'}${tiers().length > 1 ? ` · ${tier().label} start` : ''} · ${feePercent()}% fee` : v4Chosen() ? 'Model 11 test · Uniswap v4' : 'Bonding curve (local simulation)';
   const dexName = () => v2Chosen() && solana() ? 'Raydium' : v4Chosen() || v2Chosen() ? 'Uniswap v4' : !draft.chain ? 'DEX' : solana() ? 'Raydium' : draft.chain === 'local' ? (ctx.config.dex ? 'Uniswap v3' : 'test') : draft.chain === 'base-sepolia' ? 'Uniswap v3' : ctx.config.publicDexes?.[draft.chain]?.name ?? 'test';
@@ -701,7 +718,7 @@ export function renderLaunch(ctx) {
     };
     try {
       result = await ctx.run('launch', body, { quiet: true, onProgress });
-      statusState = { step: 'confirm', done: true }; phase = 'done'; storage.remove(DRAFT_KEY); draw();
+      statusState = { step: 'confirm', done: true }; phase = 'done'; clearDraft(); draw();
     } catch (error) {
       statusState.error = errorText(error); phase = 'failed'; draw();
     }

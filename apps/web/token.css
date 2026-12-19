@@ -739,3 +739,15 @@ details.tk-lock[open] > summary > svg { transform: rotate(180deg); }
 @media(prefers-reduced-motion:reduce){.price-history .chart-stage canvas {transition:none;}}
 
 .tk-pricecard.hub-expanded .chart-stage {height:max(340px,calc(100dvh - 400px));}
+
+/* Long tickers and large balances stay inside the trade bar (Malik, 19 December 2026): the pay and receive boxes are
+   grids whose one column may shrink, so a nowrap balance line or a ten-letter ticker is cut with an ellipsis instead of
+   widening the box. */
+.tk-trade .pay-box,.tk-trade .receive{grid-template-columns:minmax(0,1fr);min-width:0}
+.tk-trade .swap-card-top>*,.tk-trade .swap-route{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.tk-trade .pay-input,.tk-trade .swap-receive-row{min-width:0}
+.tk-trade .shortcuts{flex-wrap:wrap}
+.tk-trade .swap-asset-slot{flex:0 1 auto}
+.tk-trade .btn-lg{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tk-trade .swap-card-top>label,.tk-trade .swap-card-top>span:first-child{flex-shrink:0}
+.tk-trade .pay-input .swap-asset-slot{max-width:46%}

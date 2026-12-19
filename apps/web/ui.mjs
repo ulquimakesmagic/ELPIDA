@@ -228,5 +228,42 @@ export const storage = {
   remove(key) { try { sessionStorage.removeItem(key); } catch {} },
 };
 
+/**
+ * Large values the session store cannot hold, such as a launch draft's logo and banner (Malik, 19 December 2026: "the
+ * token launch draft ... retains only text and not the icon/banner"). Kept in IndexedDB, which has room for images;
+ * every call resolves, to null when the browser has no IndexedDB or refuses it.
+ */
+const ART_DB = 'elpida', ART_STORE = 'kv';
+let artDb = null;
+function openArt() {
+  if (artDb) return artDb;
+  artDb = new Promise(resolve => {
+    try {
+      const req = globalThis.indexedDB?.open(ART_DB, 1);
+      if (!req) return resolve(null);
+      req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains(ART_STORE)) req.result.createObjectStore(ART_STORE); };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch { resolve(null); }
+  });
+  return artDb;
+}
+async function artCall(mode, run) {
+  const db = await openArt();
+  if (!db) return null;
+  return new Promise(resolve => {
+    try {
+      const req = run(db.transaction(ART_STORE, mode).objectStore(ART_STORE));
+      req.onsuccess = () => resolve(req.result ?? null);
+      req.onerror = () => resolve(null);
+    } catch { resolve(null); }
+  });
+}
+export const artStore = {
+  get: key => artCall('readonly', st => st.get(key)),
+  set: (key, value) => artCall('readwrite', st => st.put(value, key)),
+  remove: key => artCall('readwrite', st => st.delete(key)),
+};
+
 /** Market cap in dollars only (see fmtPrice). */
 export const fmtMarketCap = (token, value = pricing(token).marketCap) => usdRate(token) === null ? '—' : '$' + compact(Number(value) * usdRate(token));
