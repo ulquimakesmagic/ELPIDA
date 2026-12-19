@@ -379,3 +379,95 @@ test('xStocks as LaunchLab quotes (Malik, 18 December 2026): recorded authority 
   const feeds = new Map([['EQUITY.US.TSLA/USD', 'aa']]);
   assert.equal(pythFeedFor('TSLAx', feeds, 'xStocks'), 'aa');
 });
+
+// Paying or receiving SOL on a stock pair (Malik, 19 December 2026): Jupiter swaps SOL and the stock, then the curve trades.
+function jupiterRoute(w, held) {
+  const calls = [];
+  const store = new Map();
+  globalThis.localStorage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k) };
+  w.config = { csrf: 'csrf-1' };
+  w.signVersioned = async (tx, check) => { calls.push({ signed: tx, checked: typeof check === 'function' }); return 'SIGNED'; };
+  globalThis.fetch = async (url, init = {}) => {
+    const u = new URL(String(url), 'http://x');
+    calls.push({ path: u.pathname, query: Object.fromEntries(u.searchParams), method: init.method ?? 'GET', headers: init.headers });
+    if (u.pathname === '/api/public/solana-swap/order') {
+      const toStock = u.searchParams.get('outputMint') === TSLA.mint, amount = u.searchParams.get('amount');
+      const out = toStock ? 2_000_000_000n : 900_000_000n; // 2 TSLAon for the SOL in; 0.9 SOL for the stock in
+      return { ok: true, json: async () => ({ inAmount: amount, outAmount: String(out), otherAmountThreshold: String(out * 99n / 100n), ...(u.searchParams.get('taker') ? { transaction: 'AQID', requestId: 'req-12345678' } : {}) }) };
+    }
+    if (u.pathname === '/api/solana-swap/execute') { held.value += 1_990_000_000n; return { ok: true, json: async () => ({ status: 'Success', signature: '5'.repeat(88) }) }; }
+    if (u.pathname.includes('solana-stock-prices')) return { ok: true, json: async () => ({ [TSLA.mint]: { symbol: 'TSLAon', usd: 430, updatedAt: Math.floor(Date.now() / 1000) - 60, maxAge: 345_600, status: 'fresh', source: 'test' } }) };
+    return { ok: false, status: 404, json: async () => ({}) };
+  };
+  return calls;
+}
+function withHeld(w, me, ll) {
+  const held = { value: 0n }, base = w._connection.getAccountInfo;
+  w._connection.getAccountInfo = async k => {
+    if (k.equals(ll.ata(me, TSLA_KEY, T22))) { const b = Buffer.alloc(165); b.writeBigUInt64LE(held.value, 64); return { data: b, owner: T22, lamports: 1, executable: false }; }
+    return base(k);
+  };
+  return held;
+}
+
+test('a stock-paired token can be bought with SOL and sold for SOL: Jupiter swaps the SOL leg, the curve trades the stock', async () => {
+  const { w, log, me, ll } = stockWallet();
+  const held = withHeld(w, me, ll), calls = jupiterRoute(w, held), token = poolState.mintA.toBase58();
+  try {
+    const q = await w.getNativePairTradeQuote({ token, side: 'buy', amount: '1' });
+    assert.equal(q.twoStep, true); assert.equal(q.via, 'Jupiter'); assert.equal(q.pairSymbol, 'TSLAon');
+    assert.equal(q.lamports, '1000000000'); assert.equal(q.pairAmount, '1980000000', 'the curve quote uses Jupiter\'s slippage floor');
+    assert.ok(Number(q.output) > 0);
+    const order = calls.find(c => c.path === '/api/public/solana-swap/order');
+    assert.deepEqual([order.query.inputMint, order.query.outputMint, order.query.amount, order.query.slippageBps, order.query.taker], ['So11111111111111111111111111111111111111112', TSLA.mint, '1000000000', '100', undefined]);
+
+    const bought = await w.transact('trade-native-pair', { ...q, symbol: 'HOPE' });
+    assert.match(bought.message, /Bought HOPE with SOL, through TSLAon/);
+    assert.ok(calls.some(c => c.path === '/api/public/solana-swap/order' && c.query.taker === w.address), 'the swap is built for the wallet');
+    assert.ok(calls.some(c => c.checked), 'the page checks the Jupiter transaction before the wallet signs');
+    const exec = calls.find(c => c.path === '/api/solana-swap/execute');
+    assert.equal(exec.method, 'POST'); assert.equal(exec.headers['X-Elpida-Token'], 'csrf-1');
+    const buy = log.sent.at(-1).instructions.find(ix => discriminatorIs(ix, 'buyExactIn'));
+    assert.equal(buy.data.readBigUInt64LE(8), 1_990_000_000n, 'the curve buy spends exactly the TSLAon the swap delivered');
+
+    // Selling: the curve pays TSLAon, then Jupiter swaps exactly that into SOL.
+    const sq = await w.getNativePairTradeQuote({ token, side: 'sell', amount: '1000' });
+    assert.equal(sq.twoStep, true); assert.equal(sq.output, '0.9');
+    const sendInstructions = w.sendInstructions;
+    w.sendInstructions = async (ixs, extra, message) => { if (ixs.some(ix => discriminatorIs(ix, 'sellExactIn'))) held.value += 5_000_000n; return sendInstructions(ixs, extra, message); };
+    const before = calls.length;
+    const sold = await w.transact('trade-native-pair', { ...sq, symbol: 'HOPE' });
+    assert.match(sold.message, /Sold HOPE for SOL, through TSLAon/);
+    const swapBack = calls.slice(before).find(c => c.path === '/api/public/solana-swap/order' && c.query.taker);
+    assert.deepEqual([swapBack.query.inputMint, swapBack.query.amount], [TSLA.mint, '5000000']);
+
+    // A stale quote is refused before anything is signed.
+    await assert.rejects(w.transact('trade-native-pair', { ...q, quotedAt: Date.now() - 120_000 }), /Quote expired/);
+  } finally { delete globalThis.fetch; delete globalThis.localStorage; }
+});
+
+test('a stock launch\'s first buy can be paid in SOL: converted through Jupiter first, reused if the launch stops', async () => {
+  const { w, log, me, ll } = stockWallet();
+  const held = withHeld(w, me, ll), calls = jupiterRoute(w, held);
+  try {
+    const preview = await w.firstBuyConversionQuote({ quoteAsset: TSLA.mint, nativeAmount: '1' });
+    assert.deepEqual(preview, { output: '2.0', minimum: '1.98', symbol: 'TSLAon', pending: null, via: 'Jupiter' });
+    w.publishLaunchMetadata = async () => ({ uri: 'ipfs://bafyexample', storage: 'public-ipfs' });
+    // The launch transaction fails once: the converted TSLAon is kept for the next attempt.
+    const sendInstructions = w.sendInstructions;
+    w.sendInstructions = async () => { throw new Error('User rejected the request.'); };
+    const body = { model: 'launchlab', tier: 'lowcap', pair: 'xstock', quoteAsset: TSLA.mint, name: 'Hope Coin', symbol: 'HOPE', firstBuy: '0', firstBuyPayment: 'native', nativeBuy: '1' };
+    await assert.rejects(w.transact('launch', body), /rejected/);
+    assert.equal(calls.filter(c => c.path === '/api/solana-swap/execute').length, 1);
+    assert.equal((await w.firstBuyConversionQuote({ quoteAsset: TSLA.mint, nativeAmount: '1' })).pending, '1.99');
+    w.sendInstructions = sendInstructions;
+    await w.transact('launch', body);
+    assert.equal(calls.filter(c => c.path === '/api/solana-swap/execute').length, 1, 'the second attempt converts nothing new');
+    const buy = log.sent.at(-1).instructions.find(ix => discriminatorIs(ix, 'buyExactIn'));
+    assert.equal(buy.data.readBigUInt64LE(8), 1_990_000_000n, 'the first buy spends what the conversion delivered');
+    assert.equal((await w.firstBuyConversionQuote({ quoteAsset: TSLA.mint, nativeAmount: '1' })).pending, null, 'cleared after the launch');
+    // Off mainnet there is no Jupiter.
+    w.net = { ...w.net, mainnet: false, name: 'Solana Devnet' };
+    await assert.rejects(w.firstBuyConversionQuote({ quoteAsset: TSLA.mint, nativeAmount: '1' }), /Solana mainnet only/);
+  } finally { delete globalThis.fetch; delete globalThis.localStorage; }
+});

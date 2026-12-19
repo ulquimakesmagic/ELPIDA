@@ -9,6 +9,7 @@ import { stockMintCheck } from '/stock-quotes.mjs';
 import { splitFromRecipients, singleWallet } from '/creator-split-doc.mjs';
 import { createCpmm, decodeCpmmPool, decodeCpmmConfig, cpmmReserves, cpmmQuoteIn, swapEnabled } from '/cpmm.mjs';
 import { parseAmount, formatAmount, parsePriceUpdate, SOL_USD_PRICE_ACCOUNT, SOL_USD_FEED_ID, PYTH_RECEIVER } from '/elpida-solana.mjs';
+import { swapTransactionProblems } from './solana-swap-check.mjs';
 
 const SOL_DECIMALS = 9;
 /** SOL kept back for fees and new accounts when a whole balance is spent. */
@@ -381,10 +382,13 @@ export async function launchlabLaunch(w, web3, body, { publishMetadata }) {
   const program = quote.tokenProgram ?? TOKEN_PROGRAM;
   const pick = (quote.stock ? launchlabTiers(s, price.usd).find(t => t.id === tier.id) : tier).byQuote?.[quote.symbol] ?? { curve: tier.curve, problems: tier.problems }, D = quote.decimals;
   if (pick.problems.length) throw new Error(`The ${tier.label} launchpad does not fit Raydium's limits${quote.wsol ? ' at today\'s SOL price' : ''} (${pick.problems.join('; ')}). Nothing was submitted.`);
-  const firstBuy = parseAmount(body.firstBuy || '0', D, true);
+  let firstBuy = parseAmount(body.firstBuy || '0', D, true);
   if (firstBuy < 0n) throw new Error('Enter zero or a positive creator buy.');
   const owner = w.publicKey;
   const fee = tier.launchFeeLamports ?? 0n, feeUsd = s.rec.launchFee?.usd ?? 0;
+  // A stock pair's first buy paid in SOL (19 December 2026): converted through Jupiter first, in its own confirmation.
+  const payNative = !!quote.stock && body.firstBuyPayment === 'native' && Number(body.nativeBuy) > 0;
+  if (payNative) firstBuy = await convertFirstBuy(w, web3, s, quote, body, fee + 50_000_000n);
   const lamports = BigInt(await w.connection.getBalance(owner));
   if (lamports < (quote.wsol ? firstBuy : 0n) + fee + 50_000_000n) throw new Error(`Not enough SOL on ${w.net.name}: ${fee ? `the $${feeUsd} launch fee (${Number(fee) / 1e9} SOL) and ` : ''}about 0.05 SOL for the new accounts and fees${quote.wsol ? ' on top of your first buy' : ''}.`);
   if (!quote.wsol && firstBuy > 0n && await quoteHeld(w, s, quote) < firstBuy) throw new Error(`You need ${formatAmount(firstBuy, D)} ${quote.symbol} for your first buy.`);
@@ -415,6 +419,7 @@ export async function launchlabLaunch(w, web3, body, { publishMetadata }) {
   const caps = curveMarketCaps(pick.curve, { migrateFee: quote.config?.migrateFee ?? s.config.migrateFee });
   const startUsd = caps.start / 10 ** D * quoteUsdOf(quote, price.usd);
   const signature = await w.sendInstructions(ixs, [mint], `Confirm your token launch in your wallet (${quote.symbol} pair, starts at about $${Math.round(startUsd).toLocaleString('en-US')}, ${fee ? `$${feeUsd} launch fee` : 'no launch fee'})…`);
+  if (payNative) setPendingFirstBuy(w, quote, 0n);
   return { hash: signature, token: mint.publicKey.toBase58(), metadataPublished: true, metadataStorage: published.storage,
     message: `Your token is live on ${w.net.name} through Raydium LaunchLab. It graduates into a Raydium pool at about $${tier.graduationUsd.toLocaleString('en-US')}.` };
 }
@@ -451,4 +456,159 @@ export function launchlabPairOptions(tier, rates, s = null) {
       : { assets: [], unavailable: 'USDC pairs are not available on this network yet.' },
     xstock: stockGroup(tier, s, asset), token: none,
   };
+}
+
+/*
+ * Paying or receiving SOL on a token paired with another asset (Malik, 19 December 2026: "be able to choose buying with
+ * native sol or tokenized stock ... as it is on evm chains"). SOL is swapped through Jupiter (the server's Solana swap,
+ * apps/api/solana-swap.mjs, which holds the key and only builds Jupiter's own router), then the curve or Raydium pool
+ * trades in the pair asset, so this takes two wallet confirmations. If the second step stops, the pair asset the first
+ * step bought stays in the wallet. Mainnet only: Jupiter has no devnet.
+ */
+const SOL_MINT = 'So11111111111111111111111111111111111111112';
+/** Jupiter's slippage for the SOL leg (1%). */
+const ROUTE_SLIPPAGE_BPS = 100n;
+const QUOTE_MAX_AGE_MS = 60_000;
+
+async function jupiterOrder(w, { inputMint, outputMint, amount, taker = null }) {
+  const q = new URLSearchParams({ inputMint, outputMint, amount: String(amount), slippageBps: String(ROUTE_SLIPPAGE_BPS), ...(taker ? { taker } : {}) });
+  const r = await fetch(`/api/public/solana-swap/order?${q}`, { headers: { accept: 'application/json' } });
+  let d = {}; try { d = await r.json(); } catch { d = {}; }
+  if (!r.ok || !/^\d+$/.test(String(d.outAmount ?? ''))) throw new Error(d.error ?? 'Jupiter could not route this swap right now. Try again shortly.');
+  return d;
+}
+/** The least a Jupiter order delivers: its slippage floor, or its quote when it has none. */
+const orderFloor = o => BigInt(/^\d+$/.test(String(o.otherAmountThreshold ?? '')) ? o.otherAmountThreshold : o.outAmount);
+
+/**
+ * One Jupiter swap from the wallet: the server builds it with the wallet as taker, the page checks it (only Jupiter and
+ * the token programs, paid and signed by the wallet alone) before and after the wallet signs, and the server relays it.
+ */
+async function jupiterSwap(w, web3, { inputMint, outputMint, amount, minOut = null, message }) {
+  const order = await jupiterOrder(w, { inputMint, outputMint, amount, taker: w.address });
+  if (!order.transaction || String(order.inAmount) !== String(amount)) throw new Error('Jupiter could not build this swap. Check your balance and try again.');
+  if (minOut != null && BigInt(order.outAmount) < minOut) throw new Error('The price moved. Get a fresh quote.');
+  w.onProgress?.(message);
+  const signedTransaction = await w.signVersioned(order.transaction, bytes => swapTransactionProblems(web3, bytes, w.address));
+  w.onProgress?.('Swap submitted. Waiting for it to land…');
+  const r = await fetch('/api/solana-swap/execute', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Elpida-Token': w.config?.csrf ?? '' }, body: JSON.stringify({ signedTransaction, requestId: order.requestId }) });
+  let d = {}; try { d = await r.json(); } catch { d = {}; }
+  if (!r.ok || d.status !== 'Success') throw new Error(d.error ?? 'The swap did not go through. Check your wallet, then try again.');
+  return { signature: d.signature };
+}
+
+/** A converted first-buy amount kept for the next launch attempt (base units), so a stopped launch never converts twice. */
+const pendingKey = (w, quote) => `elpida:launchlab-first-buy:v1:${w.net.key}:${w.address}:${quote.mint}`;
+function pendingFirstBuy(w, quote) {
+  try { const v = globalThis.localStorage?.getItem(pendingKey(w, quote)); return /^\d+$/.test(String(v ?? '')) && BigInt(v) > 0n ? BigInt(v) : null; } catch { return null; }
+}
+function setPendingFirstBuy(w, quote, amount) {
+  try { if (amount && amount > 0n) globalThis.localStorage?.setItem(pendingKey(w, quote), String(amount)); else globalThis.localStorage?.removeItem(pendingKey(w, quote)); } catch { /* the launch still goes ahead */ }
+}
+const stockQuoteOf = (s, quoteAsset) => s?.quotes.find(q => q.stock && (q.mint === String(quoteAsset) || `launchlab-${q.symbol.toLowerCase()}` === String(quoteAsset))) ?? null;
+const routeAvailable = (w, quote) => {
+  if (!w.net?.mainnet) throw new Error(`Paying in SOL routes through Jupiter, which runs on Solana mainnet only. Use ${quote.symbol} on ${w.net?.name ?? 'this network'}.`);
+};
+
+/** The launch form's preview of a first buy paid in SOL on a stock pair: what Jupiter delivers now. */
+export async function launchlabFirstBuyConversionQuote(w, web3, { quoteAsset, nativeAmount }) {
+  const s = await launchlabSetup(w, web3), quote = stockQuoteOf(s, quoteAsset);
+  if (!quote) throw new Error('Paying the first purchase in SOL is for stock pairs.');
+  routeAvailable(w, quote);
+  const pending = w.address ? pendingFirstBuy(w, quote) : null, D = quote.decimals;
+  const lamports = parseAmount(String(nativeAmount), SOL_DECIMALS);
+  if (lamports <= 0n) throw new Error('Enter a SOL amount.');
+  const o = await jupiterOrder(w, { inputMint: SOL_MINT, outputMint: quote.mint, amount: lamports });
+  return { output: formatAmount(BigInt(o.outAmount), D), minimum: formatAmount(orderFloor(o), D), symbol: quote.symbol, pending: pending === null ? null : formatAmount(pending, D), via: 'Jupiter' };
+}
+
+/**
+ * Before a stock-pair launch whose first buy is paid in SOL: swaps the SOL into the stock (or reuses what an earlier,
+ * stopped attempt converted) and returns the stock amount to buy with, in base units.
+ */
+async function convertFirstBuy(w, web3, s, quote, body, solNeeded) {
+  const pending = pendingFirstBuy(w, quote);
+  if (pending !== null) return pending;
+  routeAvailable(w, quote);
+  const lamports = parseAmount(String(body.nativeBuy), SOL_DECIMALS);
+  if (BigInt(await w.connection.getBalance(w.publicKey)) < lamports + solNeeded) throw new Error(`Not enough SOL on ${w.net.name} for ${body.nativeBuy} SOL to convert, the launch fee and about 0.05 SOL for the new accounts and fees.`);
+  const before = await quoteHeld(w, s, quote);
+  await jupiterSwap(w, web3, { inputMint: SOL_MINT, outputMint: quote.mint, amount: lamports,
+    message: `Convert ${body.nativeBuy} SOL into ${quote.symbol} for your first purchase: confirm the conversion in your wallet…` });
+  const got = await settledGain(w, s, quote, before);
+  setPendingFirstBuy(w, quote, got);
+  return got;
+}
+
+/** How much more of the pair asset the wallet holds than `before`, waiting a few seconds for the swap to show. */
+async function settledGain(w, s, quote, before) {
+  for (let i = 0; i < 10; i++) {
+    const now = await quoteHeld(w, s, quote);
+    if (now > before) return now - before;
+    await new Promise(resolve => setTimeout(resolve, 1_000));
+  }
+  throw new Error(`The swap went through, but the new ${quote.symbol} has not shown in your wallet yet. Refresh in a moment and trade it in ${quote.symbol}.`);
+}
+
+/** The trade bar's SOL route on a token paired with another asset: SOL → pair asset → token, or token → pair asset → SOL. */
+export async function launchlabNativeQuote(w, web3, { token, side, amount }) {
+  const { pool, quote } = await freshPool(w, web3, token), D = quote.decimals;
+  if (quote.wsol) throw new Error('This token already trades in SOL.');
+  routeAvailable(w, quote);
+  if (pool.status === STATUS.migrate) throw new Error('This curve is complete and Raydium is moving it into its pool. Trading opens there in a moment.');
+  if (!['buy', 'sell'].includes(side)) throw new Error('Invalid trade side.');
+  if (side === 'buy') {
+    const lamports = parseAmount(amount, SOL_DECIMALS);
+    if (lamports <= 0n) throw new Error('Enter an amount.');
+    const o = await jupiterOrder(w, { inputMint: SOL_MINT, outputMint: quote.mint, amount: lamports });
+    const pairAmount = orderFloor(o);
+    const q = await launchlabQuote(w, web3, { token, side: 'buy', amount: formatAmount(pairAmount, D) });
+    if (!(Number(q.out) > 0)) throw new Error('This amount is too small to buy any tokens.');
+    return { token, side, amount, lamports: String(lamports), pairAmount: String(pairAmount), pairSymbol: quote.symbol, minimum: String(parseAmount(q.out, TOKEN_DECIMALS) * 99n / 100n),
+      output: q.out, quotedAt: Date.now(), via: 'Jupiter', twoStep: true, launchlab: true };
+  }
+  const q = await launchlabQuote(w, web3, { token, side: 'sell', amount });
+  const pairAmount = parseAmount(q.out, D) * 99n / 100n;
+  if (pairAmount <= 0n) throw new Error('This amount is too small to sell.');
+  const o = await jupiterOrder(w, { inputMint: quote.mint, outputMint: SOL_MINT, amount: pairAmount });
+  return { token, side, amount, pairAmount: String(pairAmount), pairSymbol: quote.symbol, minimum: String(orderFloor(o)), output: formatAmount(BigInt(o.outAmount), SOL_DECIMALS),
+    quotedAt: Date.now(), via: 'Jupiter', twoStep: true, launchlab: true };
+}
+
+/** Runs the SOL route the trade bar quoted: two confirmations, the Jupiter swap and the trade, in the order of the route. */
+export async function launchlabNativeTrade(w, web3, body) {
+  if (!Number.isFinite(body.quotedAt) || Date.now() - body.quotedAt > QUOTE_MAX_AGE_MS || body.quotedAt > Date.now()) throw new Error('Quote expired. Get a fresh quote.');
+  const { s, pool, quote } = await freshPool(w, web3, body.token), D = quote.decimals, symbol = body.symbol ?? pool.symbol ?? 'the token';
+  if (quote.wsol) throw new Error('This token already trades in SOL.');
+  routeAvailable(w, quote);
+  if (body.side === 'buy') {
+    const lamports = BigInt(body.lamports);
+    if (BigInt(await w.connection.getBalance(w.publicKey)) < lamports + GAS_RESERVE) throw new Error(`Not enough SOL on ${w.net.name}.`);
+    const before = await quoteHeld(w, s, quote);
+    await jupiterSwap(w, web3, { inputMint: SOL_MINT, outputMint: quote.mint, amount: lamports, minOut: BigInt(body.pairAmount),
+      message: `Step 1 of 2: confirm the swap of ${formatAmount(lamports, SOL_DECIMALS)} SOL into ${quote.symbol} in your wallet…` });
+    const got = await settledGain(w, s, quote, before);
+    w.onProgress?.(`Step 2 of 2: confirm the buy of ${symbol} with ${formatAmount(got, D)} ${quote.symbol} in your wallet…`);
+    try {
+      const done = await launchlabTrade(w, web3, 'buy', { token: body.token, amount: formatAmount(got, D), slippage: '1', symbol });
+      return { ...done, message: `Bought ${symbol} with SOL, through ${quote.symbol}.` };
+    } catch (error) {
+      throw new Error(`Your SOL became ${formatAmount(got, D)} ${quote.symbol}, which stays in your wallet, but the buy did not go through: ${error.message}`);
+    }
+  }
+  if (body.side !== 'sell') throw new Error('Invalid trade side.');
+  const before = await quoteHeld(w, s, quote);
+  w.onProgress?.(`Step 1 of 2: confirm the sale of ${symbol} for ${quote.symbol} in your wallet…`);
+  await launchlabTrade(w, web3, 'sell', { token: body.token, amount: body.amount, slippage: '1', symbol });
+  const got = await settledGain(w, s, quote, before);
+  // The SOL floor the visitor saw, scaled to what the sale actually returned.
+  const quoted = BigInt(body.pairAmount), floor = BigInt(body.minimum);
+  const minOut = got >= quoted ? floor : floor * got / quoted;
+  try {
+    const done = await jupiterSwap(w, web3, { inputMint: quote.mint, outputMint: SOL_MINT, amount: got, minOut,
+      message: `Step 2 of 2: confirm the swap of ${formatAmount(got, D)} ${quote.symbol} into SOL in your wallet…` });
+    return { hash: done.signature, message: `Sold ${symbol} for SOL, through ${quote.symbol}.` };
+  } catch (error) {
+    throw new Error(`You sold ${symbol} for ${formatAmount(got, D)} ${quote.symbol}, which stays in your wallet, but the swap into SOL did not go through: ${error.message}`);
+  }
 }

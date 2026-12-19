@@ -174,7 +174,8 @@ test('first-buy conversion: native → launch pair carries no Elpida fee; anythi
 
 test('launch page: first buy can be paid in the native coin on mainnet V2, converted through KyberSwap first', () => {
   const flow = readFileSync(new URL('../apps/web/launch-flow.mjs', import.meta.url), 'utf8');
-  assert.match(flow, /connected\(\) && \(!net\(\)\?\.mainnet \|\| v2Chosen\(\)\) && typeof ctx\.wallet\.firstBuyConversionQuote/);
+  // 19 December 2026: also a Raydium LaunchLab stock pair on Solana mainnet, converted through Jupiter.
+  assert.match(flow, /connected\(\) && \(!net\(\)\?\.mainnet \|\| v2Chosen\(\) \|\| llStockNative\(\)\) && typeof ctx\.wallet\.firstBuyConversionQuote/);
   assert.match(flow, /net\(\)\?\.mainnet \? 'KyberSwap'/);
   const v2 = readFileSync(new URL('../apps/web/v2-launchpad.mjs', import.meta.url), 'utf8');
   assert.match(v2, /purpose=\$\{purpose\}/); assert.match(v2, /purpose = 'first-buy'/); assert.match(v2, /firstBuy = got > cap \? cap : got;/);

@@ -6,7 +6,7 @@ import {prepareUploadProof} from './upload-proof.mjs';
 import { PAIR_LIMITS, SOLANA_LAUNCH_KINDS, usdReferenceFor } from '/pairs.mjs';
 import { withWalletTimeout, walletErrorText } from './wallet.mjs';
 import { pendingConversion } from './launch-conversion.mjs';
-import { launchlabSetup, launchlabTokens, launchlabPrice, launchlabQuote, launchlabTrade, launchlabLaunch, launchlabHas, launchlabTiers, launchlabPairOptions, launchlabQuoteBalances, refreshStocks } from './launchlab-wallet.mjs';
+import { launchlabSetup, launchlabTokens, launchlabPrice, launchlabQuote, launchlabTrade, launchlabLaunch, launchlabHas, launchlabTiers, launchlabPairOptions, launchlabQuoteBalances, refreshStocks, launchlabFirstBuyConversionQuote, launchlabNativeQuote, launchlabNativeTrade } from './launchlab-wallet.mjs';
 
 import { injectedSolanaWallets, standardSolanaWallets, standardSolanaProvider } from './wallet-discovery.mjs';
 const SOL_CHOICE = 'elpida:solana-wallet';
@@ -528,6 +528,9 @@ export class SolanaWallet {
   }
   /** The launch form's preview of a SOL-paid first purchase: what the conversion pool delivers now. */
   async firstBuyConversionQuote({ quoteAsset, nativeAmount }) {
+    // Raydium LaunchLab stock pairs (19 December 2026): SOL converts through Jupiter.
+    if (this.launchlab && /^launchlab-|^Xs|ondo$/.test(String(quoteAsset)) && (await launchlabSetup(this, web3))?.quotes.some(q => q.stock && (q.mint === String(quoteAsset) || `launchlab-${q.symbol.toLowerCase()}` === String(quoteAsset))))
+      return launchlabFirstBuyConversionQuote(this, web3, { quoteAsset, nativeAmount });
     await this.loadConfig();
     const config = this.configs.get(String(quoteAsset));
     if (!config || config.kind !== 'xstock') throw new Error('Paying the first purchase in SOL is for stock pairs.');
@@ -542,6 +545,7 @@ export class SolanaWallet {
   }
   /** SOL in, stock-pair token out (buy), or the token in, SOL out (sell), as one transaction through the conversion pool. */
   async getNativePairTradeQuote({ token, side, amount }) {
+    if (await launchlabHas(this, web3, token)) return launchlabNativeQuote(this, web3, { token, side, amount });
     await this.loadConfig();
     const { pool } = await this.freshPool(token);
     const config = this.configOf(pool);
@@ -773,6 +777,7 @@ export class SolanaWallet {
       return launchlabLaunch(this, web3, body, { publishMetadata: details => this.publishLaunchMetadata(body, details) });
     }
     if ((action === 'buy' || action === 'sell') && await launchlabHas(this, web3, body?.token)) { this.checkWallet(); return launchlabTrade(this, web3, action, body); }
+    if (action === 'trade-native-pair' && await launchlabHas(this, web3, body?.token)) { this.checkWallet(); return launchlabNativeTrade(this, web3, body); }
     let config = await this.loadConfig();
     let d = this.decimals;
     let refs = this.refsOf(config);

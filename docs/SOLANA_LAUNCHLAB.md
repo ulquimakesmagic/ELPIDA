@@ -195,6 +195,22 @@ list, both ways (Malik: "Build the swap").
 - Region: buying a stock follows the stock region list; selling stays open.
 - No Elpida fee yet: Jupiter's referral fee needs a referral account set up first.
 
+## Paying or receiving SOL on a stock pair (19 December 2026)
+
+Malik: "there should be a drawdown in first dev mandatory buy to pay in either native sol or the tokenized stock ... and
+when selling be able to choose selling in native sol or tokenized stocks as it is on evm chains".
+- Launch: on a stock pair on mainnet, the first buy can be paid in SOL. The SOL is swapped into the stock through
+  Jupiter (the server's Solana swap, Metis router only) in its own wallet confirmation, then the launch buys with what
+  the swap delivered. If the launch then stops, the converted amount is remembered in the browser and the next attempt
+  uses it without converting again; it is cleared after a launch.
+- Token page: the trade bar's currency picker offers SOL on any token paired with another asset (a stock or USDC). A
+  buy swaps SOL into the pair asset through Jupiter, then buys on the curve (or the Raydium pool after graduation) with
+  exactly what the swap delivered. A sell sells for the pair asset, then swaps exactly what the sale paid into SOL. Two
+  wallet confirmations; if the second stops, the pair asset stays in the wallet. Jupiter's leg has 1% slippage, and
+  the SOL floor on a sell is scaled to what the sale actually paid.
+- Every Jupiter transaction is checked before and after the wallet signs (`solana-swap-check.mjs`). Not on devnet:
+  Jupiter runs on mainnet only.
+
 ## After graduation (16 December 2026)
 
 A graduated token trades in the app on its Raydium CPMM pool (`packages/solana/cpmm.mjs`). The pool sits at the CPMM
