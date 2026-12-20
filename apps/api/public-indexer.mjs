@@ -32,6 +32,21 @@ class ArchiveIndexProvider extends JsonRpcProvider {
   destroy() { this.archive.destroy(); super.destroy(); }
 }
 
+// The standby can share one rate-limited event provider across several chains.
+// Keep headers on the chain-checked archive and space log RPC calls across deployments.
+let nextLogRequest = 0;
+export class StandbyLogProvider extends ArchiveIndexProvider {
+  getBlock(...args) { return this.archive.getBlock(...args); }
+  getCode(...args) { return this.archive.getCode(...args); }
+  async _send(payload) {
+    const now = Date.now(), start = Math.max(now, nextLogRequest);
+    nextLogRequest = start + 450;
+    if (start > now) await new Promise(resolve => setTimeout(resolve, start - now));
+    if (this.destroyed) throw new Error('Index provider closed');
+    return super._send(payload);
+  }
+}
+
 function indexProvider(rpc, net) {
   const options = { cacheTimeout: -1, batchMaxCount: 1 };
   if (net?.key === 'elysium-mainnet' && process.env.ELPIDA_RPC_99901) {
@@ -40,7 +55,9 @@ function indexProvider(rpc, net) {
   const archiveUrl = net && process.env[`ELPIDA_INDEX_ARCHIVE_${net.chainId}`];
   if (archiveUrl) {
     if (new URL(archiveUrl).protocol !== 'https:') throw new Error('The index archive requires HTTPS.');
-    return new ArchiveIndexProvider(rpc, net.chainId, new JsonRpcProvider(archiveUrl, net.chainId, options), options);
+    const Provider = process.env.ELPIDA_STAGING === '1' && process.env.ELPIDA_MODE === 'mainnet' &&
+      new URL(rpc).hostname.endsWith('.api.pocket.network') ? StandbyLogProvider : ArchiveIndexProvider;
+    return new Provider(rpc, net.chainId, new JsonRpcProvider(archiveUrl, net.chainId, options), options);
   }
   return new JsonRpcProvider(rpc, undefined, options);
 }
