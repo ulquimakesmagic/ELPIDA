@@ -83,9 +83,11 @@ export class PublicIndexer {
       if(net.v4?.shared?.factory&&net.v4.poolManager)this.legacy.get(net.key).push(openV4Entry({net,provider,dataDir}));
       // ELPIDA V2.0 test launchpad (same pool design and router as Model 11), once pinned in networks.mjs (`v2.shared`).
       if(net.v2?.shared?.factory&&net.v4?.poolManager)this.legacy.get(net.key).push(openV2Entry({net,provider,dataDir}));
-      // These staging RPCs serve 2,000-block log ranges. Keep other providers at their usual limits.
+      // Choose a range supported by the staging log RPC. Archive calls still use each event's block.
       if(staging && ['base-sepolia','bnb-testnet','robinhood-testnet'].includes(net.key)){
-        for(const entry of this.all(net.key))entry.index.batchSize=2000;
+        const requested=Number(process.env[`ELPIDA_STAGING_LOG_RANGE_${net.chainId}`]);
+        const range=Number.isSafeInteger(requested)&&requested>=1&&requested<=50000?requested:2000;
+        for(const entry of this.all(net.key))entry.index.batchSize=range;
       }
     }
   }
