@@ -611,7 +611,9 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
     if (req.method === 'HEAD' && (!/^\/(api\/|health)/.test(String(req.url)) || /^\/(health|ready|api\/operations\/status)$/.test(String(req.url).split('?')[0]) || String(req.url).startsWith('/api/content/'))) req.method = 'GET';
     // Public read-only wallet assets allow cross-origin consumers; mutations retain origin checks.
     const walletRead=req.method==='GET'&&(String(req.url).split('?')[0]==='/api/wallet-tokenlist.json'||/^\/api\/wallet-logo\/[a-z0-9-]+\/0x[0-9a-fA-F]{40}$/.test(req.url)||/^\/api\/content\/(b[a-z2-7]{30,100}|Qm[1-9A-HJ-NP-Za-km-z]{44})$/.test(req.url));
-    if (!acceptsRequest({host:req.headers.host,stagingProxyHost,forwardedHost:req.headers['x-forwarded-host'],
+    if (!acceptsRequest({host:req.headers.host,stagingProxyHost,
+      standbyTransportHost:mainnetStaging ? process.env.ELPIDA_STANDBY_TRANSPORT_HOST : undefined,
+      forwardedHost:req.headers['x-forwarded-host'],
       origin:walletRead?undefined:req.headers.origin,method:req.method,path:req.url,port:actualPort,publicUrl})) return send(403, { error: 'Host or origin not allowed.' });
     if(walletRead)res.setHeader('Access-Control-Allow-Origin','*');
     // Readiness, apart from liveness (audit OPS-01): /health answers as soon as the process serves requests and is what
