@@ -37,10 +37,10 @@ function indexProvider(rpc, net) {
   if (net?.key === 'elysium-mainnet' && process.env.ELPIDA_RPC_99901) {
     return new ArchiveIndexProvider(rpc, 99901, new RotatingRpcProvider(net, process.env, 99901, options), options);
   }
-  const archiveUrl = process.env.ELPIDA_INDEX_ARCHIVE_97;
-  if (net?.key === 'bnb-testnet' && net.chainId === 97 && archiveUrl) {
-    if (new URL(archiveUrl).protocol !== 'https:') throw new Error('The BNB testnet archive requires HTTPS.');
-    return new ArchiveIndexProvider(rpc, 97, new JsonRpcProvider(archiveUrl, 97, options), options);
+  const archiveUrl = net && process.env[`ELPIDA_INDEX_ARCHIVE_${net.chainId}`];
+  if (archiveUrl) {
+    if (new URL(archiveUrl).protocol !== 'https:') throw new Error('The index archive requires HTTPS.');
+    return new ArchiveIndexProvider(rpc, net.chainId, new JsonRpcProvider(archiveUrl, net.chainId, options), options);
   }
   return new JsonRpcProvider(rpc, undefined, options);
 }
