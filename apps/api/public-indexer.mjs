@@ -52,6 +52,12 @@ export const publicMetadata=(entry,token)=>{
   const image=typeof metadata.image==='string'?metadata.image:'';
   return INLINE_IMAGE.test(image)?{...metadata,image:`/api/wallet-logo/${entry.net.key}/${token.address}`,imageInline:true}:metadata;
 };
+// Use the configured log endpoint's tested limit for cold standby scans only.
+export function standbyRange(chainId, fallback, env=process.env) {
+  const size=Number(env[`ELPIDA_STAGING_LOG_RANGE_${chainId}`]);
+  return Number.isSafeInteger(size) && size>=1 && size<=50000 ? size : fallback;
+}
+
 export class PublicIndexer {
   constructor({networks,contracts,dataDir,metadataStore,onTrades,providerFactory=indexProvider,log=console.log,staging=false}){
     this.staging=staging;
@@ -70,7 +76,10 @@ export class PublicIndexer {
       const provider=providerFactory(list[0],net);
       if(!net.shared?.factory){this.entries.set(net.key,openV2Entry({net,provider,dataDir}));
         // The low-cap launchpad (7 Dec 2026) is a second, current launchpad of the network: its own index and database, listed beside V2.3's, not legacy.
-        this.legacy.set(net.key,[...(net.v2.lowcap?.factory?[openV2Entry({net,provider,dataDir,deployment:net.v2.lowcap})]:[]),...(net.v2.previous??[]).filter(d=>d?.factory).map(deployment=>openV2Entry({net,provider,dataDir,deployment,legacy:true}))]);continue;}
+        this.legacy.set(net.key,[...(net.v2.lowcap?.factory?[openV2Entry({net,provider,dataDir,deployment:net.v2.lowcap})]:[]),...(net.v2.previous??[]).filter(d=>d?.factory).map(deployment=>openV2Entry({net,provider,dataDir,deployment,legacy:true}))]);
+        if(staging)for(const entry of this.all(net.key))entry.index.batchSize=standbyRange(net.chainId,entry.index.batchSize);
+        continue;
+      }
       this.entries.set(net.key,openEntry({net,deployment:net.shared,provider,contracts,dataDir}));
       // Earlier team factories on the same network stay indexed, so their tokens remain listed and tradable.
       // ELPIDA_INDEX_LEGACY=false (Malik, 19 Nov: trim the testnet) skips these retired factories: their databases are
@@ -85,8 +94,7 @@ export class PublicIndexer {
       if(net.v2?.shared?.factory&&net.v4?.poolManager)this.legacy.get(net.key).push(openV2Entry({net,provider,dataDir}));
       // Choose a range supported by the staging log RPC. Archive calls still use each event's block.
       if(staging && ['base-sepolia','bnb-testnet','robinhood-testnet'].includes(net.key)){
-        const requested=Number(process.env[`ELPIDA_STAGING_LOG_RANGE_${net.chainId}`]);
-        const range=Number.isSafeInteger(requested)&&requested>=1&&requested<=50000?requested:2000;
+        const range=standbyRange(net.chainId,2000);
         for(const entry of this.all(net.key))entry.index.batchSize=range;
       }
     }
