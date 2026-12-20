@@ -24,3 +24,18 @@ Never expose secrets or key files. Use a feature branch and PR; never push main.
 
 Owner instruction (14 November 2026): keep Elpida's repository link out of the
 public site footer until the owner explicitly asks for it to be added again.
+
+## Session continuity
+
+Read the latest local Elpida SESSION_HANDOVER.md alongside these instructions
+at session start. On the owner's Windows PC it is in Documents/ChatGPT/ELPIDA
+under the user home directory. Treat it as a dated record and verify it against
+current source, open pull requests and live deployment state.
+
+Update the local handover after major milestones, before a usage limit or
+context handoff, and at the end of each session. Record the UTC time, owner
+intent, branches and commits, live versions and rollback, checks actually run
+and results, pending CI, known limitations and next concrete actions. Preserve
+other agents' updates. Keep credentials, private keys and raw API responses
+out of the handover. If the shared local folder is unavailable, provide the
+same handover in the final reply.
