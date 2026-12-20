@@ -61,7 +61,7 @@ async function proxy(request,url,keys){
     body=await request.arrayBuffer();
     if(body.byteLength>limit)return new Response('Payload too large',{status:413});
     let data;
-    try{data=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(body));}catch{return new Response('Invalid JSON',{status:400});}
+    try{data=JSON.parse(new TextDecoder('utf-8',{fatal:true,ignoreBOM:false}).decode(body));}catch{return new Response('Invalid JSON',{status:400});}
     if(!keys.includes(data?.network))return paused();
     for(const name of ['Content-Type','Origin','X-Elpida-Token','X-Elpida-Upload-Id','X-Elpida-Upload-Nonce'])
       if(request.headers.has(name))headers.set(name,request.headers.get(name));
