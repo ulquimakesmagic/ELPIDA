@@ -60,8 +60,15 @@ export class V4Indexer extends EvmIndexer {
     this.head = head;
     let tip = this.tip();
     while (tip) {
+      // Local evm_revert removes blocks above the new head. Never infer this from a lagging public RPC.
+      if (this.chainId === 31337 && tip.height > head) {
+        this.rollback(head);
+        tip = this.tip();
+        continue;
+      }
       const current = await this.provider.getBlock(tip.height);
-      if (current?.hash === tip.hash && tip.height <= target) break;
+      if (!current?.hash) throw new Error('Block unavailable; retry indexing.');
+      if (current.hash === tip.hash && tip.height <= target) break;
       this.rollback(tip.height - 1); tip = this.tip();
     }
     const full = this.fullRefreshMs === 0 || Date.now() - this.lastFull >= this.fullRefreshMs;

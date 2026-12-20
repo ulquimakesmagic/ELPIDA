@@ -2,7 +2,7 @@
 // of every other chain, and the API only shows a trade once its chain has been read.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PublicIndexer } from '../apps/api/public-indexer.mjs';
+import { PublicIndexer, standbyRange, StandbyLogProvider } from '../apps/api/public-indexer.mjs';
 import { EvmIndexer } from '../packages/indexer/evm-indexer.mjs';
 import { V4Indexer } from '../packages/indexer/v4-indexer.mjs';
 
@@ -155,4 +155,33 @@ test('the feed gets only the trades a pass added, and never a replay of history'
   entry.set({ height: 9, trades: [] });
   indexer.publishFresh(entry);
   assert.equal(published.length, 1, 'a rollback publishes nothing and it resynchronises from the new tip');
+});
+
+test('cold standby log ranges are bounded and chain specific', () => {
+  const env={ELPIDA_STAGING_LOG_RANGE_8453:'50000'};
+  assert.equal(standbyRange(8453,100,env),50000);
+  assert.equal(standbyRange(56,100,env),100);
+  for(const invalid of ['0','50001','3.5','NaN','-100']){
+    assert.equal(standbyRange(99901,2000,{ELPIDA_STAGING_LOG_RANGE_99901:invalid}),2000);
+  }
+});
+
+for (const Index of [EvmIndexer, V4Indexer]) {
+  test(Index.name + ' preserves its committed tip when an RPC omits the block', async () => {
+    const index=Object.assign(Object.create(Index.prototype),{
+      provider:{send:async()=>10,getBlock:async()=>null},confirmations:0,
+      tip:()=>({height:9,hash:'block'}),bind:()=>{},rollback:()=>assert.fail('unexpected rollback')
+    });
+    await assert.rejects(index.scan(),/Block unavailable/);
+  });
+}
+
+test('standby delegates historical headers and bytecode to the archive', async () => {
+  const rpc=new StandbyLogProvider('https://example.org',56,{
+    getBlock:async (n)=>({number:n}), getCode:async (_,n)=>n, destroy:()=>{}
+  },{});
+  try {
+    assert.deepEqual(await rpc.getBlock(42),{number:42});
+    assert.equal(await rpc.getCode('token',42),42);
+  } finally { rpc.destroy(); }
 });

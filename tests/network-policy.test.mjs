@@ -34,3 +34,17 @@ test('staging proxy requires the exact allocation, forwarded hostname and matchi
     {origin:'http://localhost:25453'}, {origin:'https://other.example'}, {origin:'null'}
   ]) assert.equal(acceptsRequest({...request,...change}), false);
 });
+
+test('standby separates the Altare transport from the canonical wallet origin', () => {
+  const request = {
+    host:'node.example:25453', stagingProxyHost:'node.example:25453', port:25453,
+    standbyTransportHost:'stage.example', forwardedHost:'stage.example',
+    method:'POST', path:'/api/launch', origin:'https://elpida.fun', publicUrl:'https://elpida.fun'
+  };
+  assert.equal(acceptsRequest(request), true);
+  assert.equal(acceptsRequest({...request, method:'GET', path:'/ready', origin:undefined}), true);
+  for (const change of [
+    {standbyTransportHost:undefined}, {stagingProxyHost:undefined}, {forwardedHost:'elpida.fun'},
+    {forwardedHost:'stage.example, other.example'}, {origin:'https://stage.example'}, {origin:'null'}
+  ]) assert.equal(acceptsRequest({...request,...change}), false);
+});

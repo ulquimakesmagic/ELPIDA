@@ -9,14 +9,14 @@ export function publicOrigin(env = process.env) {
   return url.origin;
 }
 
-export function acceptsRequest({ host, origin, method, path, port, publicUrl, stagingProxyHost, forwardedHost }) {
+export function acceptsRequest({ host, origin, method, path, port, publicUrl, stagingProxyHost, standbyTransportHost, forwardedHost }) {
   const hosts = [`localhost:${port}`, `127.0.0.1:${port}`];
   const origins = hosts.map(value => `http://${value}`);
   if (publicUrl) { hosts.push(new URL(publicUrl).host); origins.push(publicUrl); }
   // Altare replaces Host with the exact allocation (including port). Require both
   // configured names and the canonical browser origin. Don't parse proxy chains.
   if (stagingProxyHost && host === stagingProxyHost) {
-    return Boolean(publicUrl && forwardedHost === new URL(publicUrl).host &&
+    return Boolean(publicUrl && forwardedHost === (standbyTransportHost || new URL(publicUrl).host) &&
       (origin === undefined || origin === publicUrl));
   }
   // Railway's special hostname is admitted only to the readiness endpoint.

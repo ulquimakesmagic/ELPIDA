@@ -94,3 +94,11 @@ then in Cloudflare: Workers & Pages → `elpida-fallback` → Edit code → repl
 - Keep `healthcheckPath: /health` (already in `railway.json`): Railway only routes to a new deployment once it is healthy.
 - Without a volume, Railway overlaps old and new deployments, so there is no gap at all. With a volume there will
   always be a short gap; the strip and the Worker are what make it invisible.
+
+### Standby browser origin
+
+On the isolated mainnet standby set ELPIDA_PUBLIC_URL=https://elpida.fun and
+ELPIDA_STANDBY_TRANSPORT_HOST to the exact Altare public hostname without a scheme.
+Keep ELPIDA_STAGING_PROXY_HOST set to the assigned node hostname and port.
+Only the canonical browser origin is accepted through that proxy. Check /ready
+and a read-only quote with the canonical Origin header before enabling traffic.
