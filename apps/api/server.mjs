@@ -355,7 +355,10 @@ export function createRpcProxy(targets, { perSecond = 15, burst = 60 } = {}) {
 }
 
 export async function startServer({ port = Number(process.env.PORT ?? 3000), seed = true, publicUrl = publicOrigin(), host = process.env.HOST ?? '127.0.0.1', circleFunding = null, stockCatalog: injectedStockCatalog, coinbaseStocks: injectedCoinbaseStocks, ondoStatus: injectedOndoStatus, dexscreener: injectedDexscreener = null, swap: injectedSwap = null, robinhoodFetch: injectedRobinhoodFetch = null } = {}) {
-  const dataPrefix=port===3000||process.env.RAILWAY_ENVIRONMENT_NAME?'':`preview-${port}-`;
+  const testnetStaging = process.env.ELPIDA_STAGING === '1' && process.env.ELPIDA_MODE === 'testnet';
+  const mainnetStaging = process.env.ELPIDA_STAGING === '1' && process.env.ELPIDA_MODE === 'mainnet';
+  const dataPrefix=port===3000||process.env.RAILWAY_ENVIRONMENT_NAME||mainnetStaging?'':`preview-${port}-`;
+  const stagingProxyHost = testnetStaging || mainnetStaging ? process.env.ELPIDA_STAGING_PROXY_HOST : undefined;
   const dataDir=resolve(process.env.ELPIDA_DATA_DIR??process.env.RAILWAY_VOLUME_MOUNT_PATH??fileURLToPath(new URL('../../local-data/',import.meta.url)));
   const dataFile=name=>resolve(dataDir,dataPrefix+name);
   const circle = circleFunding ?? createCircleFunding({ path: port === 0 ? null : dataFile('circle-test-wallets.json') });
@@ -371,7 +374,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   const runtime = await createRuntime({ seed, metadataStore, metadataPath:port===0?null:dataFile('token-metadata.json'), dex:port!==0, indexerPath:":memory:", journalPath:port===0?null:dataFile('simulation-journal-v2.jsonl'), log:console.log });
   bootPhase('runtime_ready');
   const tradeFeed=new TradeFeed({log:line=>console.log(line)});
-  const publicIndex=new PublicIndexer({networks:port===0?[]:evmNetworks,contracts:runtime.config.contracts,dataDir,metadataStore,onTrades:(network,trades)=>tradeFeed.publish(network,feedTrades(network,trades,publicIndex.listings(network)))}).start();
+  const publicIndex=new PublicIndexer({staging:testnetStaging||mainnetStaging,networks:port===0?[]:evmNetworks,contracts:runtime.config.contracts,dataDir,metadataStore,onTrades:(network,trades)=>tradeFeed.publish(network,feedTrades(network,trades,publicIndex.listings(network)))}).start();
   bootPhase('indexers_ready');
   // Testnet-only price relay for test chains without a Chainlink feed (Robinhood testnet). Idle without its key.
   const feedRelay=soft('feedRelay',()=>new FeedRelay({networks:port===0?[]:evmNetworks,env:port===0?{}:process.env}).start(),()=>new FeedRelay({networks:[],env:{}}).start());
@@ -401,14 +404,16 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
       const useSolanaRpc=(at,reason)=>{if(at==null)return;const next=new solanaWeb3.Connection(solanaRpcs[at],'confirmed');solanaIndex.useConnection(next,rpcHost(solanaRpcs[at]));for(const f of solanaFollowers)f.connection=next;console.log(JSON.stringify({event:'public_indexer_rpc_switched',network:solanaNet.key,rpc:solanaIndex.rpcHost,position:at+1,of:solanaRpcs.length,reason}));};
       solanaIndex=new SolanaIndexer({web3:solanaWeb3,connection:new solanaWeb3.Connection(solanaRpcs[0],'confirmed'),deployment:solanaNet.deployment,launchlab:solanaNet.launchlab,network:solanaNet,metadataStore,path:dataFile(`public-solana-${solanaNet.cluster}-${solanaNet.deployment?.programId??`launchlab-${solanaNet.launchlab.platformId}`}.sqlite`)});
       solanaIndex.rpcHost=rpcHost(solanaRpcs[0]);
-      const fullTick=()=>solanaIndex.sync().then(()=>{useSolanaRpc(solanaRotation.succeeded(),'retry_preferred');console.log(JSON.stringify({event:'public_indexer_synced',...solanaIndex.status()}));}).catch(()=>{
+      const fullTick=()=>solanaIndex.sync().then(()=>{if(!solanaTick)return;useSolanaRpc(solanaRotation.succeeded(),'retry_preferred');console.log(JSON.stringify({event:'public_indexer_synced',...solanaIndex.status()}));}).catch(()=>{
+        if(!solanaTick)return;
         console.log(JSON.stringify({event:'public_indexer_error',network:solanaNet.key,code:solanaIndex.lastError,phase:solanaIndex.lastErrorPhase,rpc:solanaIndex.rpcHost,message:'Indexing unavailable; retrying.'}));
         useSolanaRpc(solanaRotation.failed(solanaIndex.lastError),solanaIndex.lastError??'failing');
       });
       // Fast pass every few seconds (new transactions, then pools only if something traded), full pass every 30 s.
       // New trades go to the live feed; the first pass after a restart only records where history ends.
       let fedRow=null,lastFull=0;
-      const feed=()=>{if(fedRow===null){fedRow=solanaIndex.lastTradeRow();return;}const {trades,last}=solanaIndex.tradesAfter(fedRow);fedRow=last;if(trades.length)tradeFeed.publish(solanaNet.key,feedTrades(solanaNet.key,trades,solanaIndex.listings()));};
+      // A pending refresh can finish after shutdown has closed the SQLite connection.
+      const feed=()=>{if(!solanaTick)return;if(fedRow===null){fedRow=solanaIndex.lastTradeRow();return;}const {trades,last}=solanaIndex.tradesAfter(fedRow);fedRow=last;if(trades.length)tradeFeed.publish(solanaNet.key,feedTrades(solanaNet.key,trades,solanaIndex.listings()));};
       solanaTick=()=>{const full=Date.now()-lastFull>=30000;if(full)lastFull=Date.now();return (full?fullTick():solanaIndex.syncRecent().catch(()=>console.log(JSON.stringify({event:'public_indexer_error',network:solanaNet.key,code:solanaIndex.lastError,phase:solanaIndex.lastErrorPhase,message:'Indexing unavailable; retrying.'})))).then(feed,feed);};
       solanaTick();solanaTimer=setInterval(solanaTick,SOLANA_TICK_MS);solanaTimer.unref();
     }catch(error){console.log(JSON.stringify({event:'public_indexer_error',network:solanaNet.key,code:String(error.name??'INIT').slice(0,40),message:error.message.slice(0,120)}));}
@@ -606,7 +611,8 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
     if (req.method === 'HEAD' && (!/^\/(api\/|health)/.test(String(req.url)) || /^\/(health|ready|api\/operations\/status)$/.test(String(req.url).split('?')[0]) || String(req.url).startsWith('/api/content/'))) req.method = 'GET';
     // Public read-only wallet assets allow cross-origin consumers; mutations retain origin checks.
     const walletRead=req.method==='GET'&&(String(req.url).split('?')[0]==='/api/wallet-tokenlist.json'||/^\/api\/wallet-logo\/[a-z0-9-]+\/0x[0-9a-fA-F]{40}$/.test(req.url)||/^\/api\/content\/(b[a-z2-7]{30,100}|Qm[1-9A-HJ-NP-Za-km-z]{44})$/.test(req.url));
-    if (!acceptsRequest({host:req.headers.host,origin:walletRead?undefined:req.headers.origin,method:req.method,path:req.url,port:actualPort,publicUrl})) return send(403, { error: 'Host or origin not allowed.' });
+    if (!acceptsRequest({host:req.headers.host,stagingProxyHost,forwardedHost:req.headers['x-forwarded-host'],
+      origin:walletRead?undefined:req.headers.origin,method:req.method,path:req.url,port:actualPort,publicUrl})) return send(403, { error: 'Host or origin not allowed.' });
     if(walletRead)res.setHeader('Access-Control-Allow-Origin','*');
     // Readiness, apart from liveness (audit OPS-01): /health answers as soon as the process serves requests and is what
     // the platform's healthcheck uses; /ready says whether the indexes are fresh and how the keepers stand. Codes only.
@@ -1097,7 +1103,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   const rewardTimer=port===0?null:setInterval(()=>runtime.transact('reward-process',{}).catch(()=>{}),30000);rewardTimer?.unref();
   await new Promise((done, reject) => { server.once('error', reject); server.listen(port, host, done); });
   bootPhase('listening');
-  return { url: `http://localhost:${server.address().port}`, runtime, publicIndex, tradeFeed, vanity, async close() {clearInterval(launchlabTimer);launchlabKeeper?.db?.close?.();v2Rewards.stop();coinbaseStocks.stop?.();ondoStatus.stop?.();await elysiumRelay.close();await v2Keeper.close();solanaRewards?.stop();await solanaV2Keeper.close();await buybackKeeper.close();await flywheelKeeper.close();stockCatalog.close?.();tradeFeed.close();vanity.stop();clearInterval(priceTimer);clearInterval(rewardTimer);clearInterval(solanaTimer);clearInterval(operationsTimer);clearInterval(memoryTimer);clearTimeout(priceHistoryStart);clearInterval(priceHistoryTimer);clearTimeout(homeCardsStart);clearInterval(homeCardsTimer);try{priceHistory.close();}catch{};try{solanaIndex?.close();}catch{} await new Promise(done => server.close(done));await backupRunner.close();await creatorFeeTotals.close(); await graduationKeeper.close(); await feedRelay.close(); await publicIndex.close();uploadAdmission.close();theses.close();chat.close();profiles.close();siteAnalytics.close();await runtime.close(); } };
+  return { url: `http://localhost:${server.address().port}`, runtime, publicIndex, tradeFeed, vanity, async close() {solanaTick=null;clearInterval(solanaTimer);clearInterval(launchlabTimer);launchlabKeeper?.db?.close?.();v2Rewards.stop();coinbaseStocks.stop?.();ondoStatus.stop?.();await elysiumRelay.close();await v2Keeper.close();solanaRewards?.stop();await solanaV2Keeper.close();await buybackKeeper.close();await flywheelKeeper.close();stockCatalog.close?.();tradeFeed.close();vanity.stop();clearInterval(priceTimer);clearInterval(rewardTimer);clearInterval(operationsTimer);clearInterval(memoryTimer);clearTimeout(priceHistoryStart);clearInterval(priceHistoryTimer);clearTimeout(homeCardsStart);clearInterval(homeCardsTimer);try{priceHistory.close();}catch{};try{solanaIndex?.close();}catch{} await new Promise(done => server.close(done));await backupRunner.close();await creatorFeeTotals.close(); await graduationKeeper.close(); await feedRelay.close(); await publicIndex.close();uploadAdmission.close();theses.close();chat.close();profiles.close();siteAnalytics.close();await runtime.close(); } };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

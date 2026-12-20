@@ -1,4 +1,4 @@
-// Trust only the configured public origin; proxy headers cannot expand this list.
+// The canonical origin is configuration only, never a request header.
 export function publicOrigin(env = process.env) {
   const value = env.ELPIDA_PUBLIC_URL || (env.RAILWAY_PUBLIC_DOMAIN ? `https://${env.RAILWAY_PUBLIC_DOMAIN}` : '');
   if (!value) return null;
@@ -9,10 +9,16 @@ export function publicOrigin(env = process.env) {
   return url.origin;
 }
 
-export function acceptsRequest({ host, origin, method, path, port, publicUrl }) {
+export function acceptsRequest({ host, origin, method, path, port, publicUrl, stagingProxyHost, forwardedHost }) {
   const hosts = [`localhost:${port}`, `127.0.0.1:${port}`];
   const origins = hosts.map(value => `http://${value}`);
   if (publicUrl) { hosts.push(new URL(publicUrl).host); origins.push(publicUrl); }
+  // Altare replaces Host with the exact allocation (including port). Require both
+  // configured names and the canonical browser origin. Don't parse proxy chains.
+  if (stagingProxyHost && host === stagingProxyHost) {
+    return Boolean(publicUrl && forwardedHost === new URL(publicUrl).host &&
+      (origin === undefined || origin === publicUrl));
+  }
   // Railway's special hostname is admitted only to the readiness endpoint.
   const healthcheck = method === 'GET' && path === '/health' && host === 'healthcheck.railway.app';
   return (hosts.includes(host) || healthcheck) && (!origin || origins.includes(origin));

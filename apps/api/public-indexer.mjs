@@ -25,9 +25,9 @@ export function evmConfirmations(value=process.env.ELPIDA_EVM_CONFIRMATIONS){con
 const EVM_CONFIRMATIONS=evmConfirmations();
 const TICK_CONCURRENCY=Math.max(1,Math.min(8,Number(process.env.ELPIDA_INDEX_CONCURRENCY)||3));
 
-// Elysium's public index RPC accepts wide log queries. The authenticated RPC serves historical contract state.
-class ElysiumIndexProvider extends JsonRpcProvider {
-  constructor(rpc, archive, options) { super(rpc, 99901, options); this.archive = archive; }
+// Keep event logs and headers on the indexing RPC. The archive handles contract state reads.
+class ArchiveIndexProvider extends JsonRpcProvider {
+  constructor(rpc, chainId, archive, options) { super(rpc, chainId, options); this.archive = archive; }
   call(transaction) { return this.archive.call(transaction); }
   destroy() { this.archive.destroy(); super.destroy(); }
 }
@@ -35,7 +35,12 @@ class ElysiumIndexProvider extends JsonRpcProvider {
 function indexProvider(rpc, net) {
   const options = { cacheTimeout: -1, batchMaxCount: 1 };
   if (net?.key === 'elysium-mainnet' && process.env.ELPIDA_RPC_99901) {
-    return new ElysiumIndexProvider(rpc, new RotatingRpcProvider(net, process.env, 99901, options), options);
+    return new ArchiveIndexProvider(rpc, 99901, new RotatingRpcProvider(net, process.env, 99901, options), options);
+  }
+  const archiveUrl = net && process.env[`ELPIDA_INDEX_ARCHIVE_${net.chainId}`];
+  if (archiveUrl) {
+    if (new URL(archiveUrl).protocol !== 'https:') throw new Error('The index archive requires HTTPS.');
+    return new ArchiveIndexProvider(rpc, net.chainId, new JsonRpcProvider(archiveUrl, net.chainId, options), options);
   }
   return new JsonRpcProvider(rpc, undefined, options);
 }
@@ -48,7 +53,8 @@ export const publicMetadata=(entry,token)=>{
   return INLINE_IMAGE.test(image)?{...metadata,image:`/api/wallet-logo/${entry.net.key}/${token.address}`,imageInline:true}:metadata;
 };
 export class PublicIndexer {
-  constructor({networks,contracts,dataDir,metadataStore,onTrades,providerFactory=indexProvider,log=console.log}){
+  constructor({networks,contracts,dataDir,metadataStore,onTrades,providerFactory=indexProvider,log=console.log,staging=false}){
+    this.staging=staging;
     this.entries=new Map();this.legacy=new Map();this.metadataStore=metadataStore;this.log=log;this.stopping=false;
     this.providerFactory=providerFactory;this.rpcs=new Map();this.onTrades=onTrades??null;
     // Set by the server (apps/api/stock-prices.mjs): marks real stock pairs 'xstock' with their dollar rate.
@@ -77,6 +83,12 @@ export class PublicIndexer {
       if(net.v4?.shared?.factory&&net.v4.poolManager)this.legacy.get(net.key).push(openV4Entry({net,provider,dataDir}));
       // ELPIDA V2.0 test launchpad (same pool design and router as Model 11), once pinned in networks.mjs (`v2.shared`).
       if(net.v2?.shared?.factory&&net.v4?.poolManager)this.legacy.get(net.key).push(openV2Entry({net,provider,dataDir}));
+      // Choose a range supported by the staging log RPC. Archive calls still use each event's block.
+      if(staging && ['base-sepolia','bnb-testnet','robinhood-testnet'].includes(net.key)){
+        const requested=Number(process.env[`ELPIDA_STAGING_LOG_RANGE_${net.chainId}`]);
+        const range=Number.isSafeInteger(requested)&&requested>=1&&requested<=50000?requested:2000;
+        for(const entry of this.all(net.key))entry.index.batchSize=range;
+      }
     }
   }
   /** The current deployment first, then any legacy deployments on the same network. */
@@ -106,9 +118,17 @@ export class PublicIndexer {
     this.inFlight=(this.inFlight??0)+due.length;
     try{await mapLimit(due,TICK_CONCURRENCY,async e=>{
       try{
+        if(this.stopping)return;
         if(!e.validated&&e.v4){const d=deploymentOf(e);if(Number((await e.provider.getNetwork()).chainId)!==e.net.chainId)throw new Error('Deployment identity mismatch');await (e.v2?verifyV2Deployment:verifyV4Deployment)(e.provider,{...d,poolManager:e.net.v4.poolManager});e.validated=true;}
         if(!e.validated){const d=deploymentOf(e),chain=Number((await e.provider.getNetwork()).chainId),v=Number(await new Contract(d.factory,['function MODEL_VERSION() view returns(uint256)'],e.provider).MODEL_VERSION());if(chain!==e.net.chainId||v!==MODEL_VERSIONS[d.model])throw new Error('Deployment identity mismatch');e.validated=true;}
-        await e.index.sync();e.error=null;e.errorCode=null;e.lastSuccess=new Date().toISOString();
+        // A cold staging database can be millions of blocks behind. Yield between
+        // committed ranges so one chain cannot occupy the worker pool for hours.
+        const result=await e.index.sync(this.staging ? {maxBatches:4} : undefined);
+        if(result?.catchingUp){
+          e.error=null;e.errorCode=null;e.lastSuccess=null;
+          return;
+        }
+        e.error=null;e.errorCode=null;e.lastSuccess=new Date().toISOString();
         this.publishFresh(e);
         if(this.entries.get(e.net.key)===e){const r=this.rpcs?.get(e.net.key);if(r)r.failures=0;}
         for(const t of e.index.tokens())if(t.metadataURI){

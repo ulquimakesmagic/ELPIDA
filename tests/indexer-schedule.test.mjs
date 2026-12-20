@@ -3,12 +3,43 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PublicIndexer } from '../apps/api/public-indexer.mjs';
+import { EvmIndexer } from '../packages/indexer/evm-indexer.mjs';
+import { V4Indexer } from '../packages/indexer/v4-indexer.mjs';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 /** An indexer with no configured networks, so the pass can be driven with synthetic entries. */
 function service() {
   return new PublicIndexer({ networks: [], contracts: {}, dataDir: '.', metadataStore: { retainPublished() {}, resolve: async () => ({}) }, log: () => {} });
+}
+
+for (const Index of [EvmIndexer, V4Indexer]) {
+  test(`${Index.name}: staging resumes after the last complete range without announcing partial history`, async () => {
+    const service = new PublicIndexer({networks:[], staging:true, onTrades:()=>{}, log:()=>{}});
+    let tip=null;
+    const visited=[];
+    const commit=async height=>{visited.push(height);tip={height,hash:'block'};};
+    const index=Object.assign(Object.create(Index.prototype),{
+      provider:{send:async()=>10,getBlock:async()=>tip},queue:Promise.resolve(),confirmations:0,
+      fromBlock:1,batchSize:1,fullRefreshMs:0,lastFull:0,tip:()=>tip,bind:()=>{},
+      scanBlock:commit,scanRange:commit,backfillFactoryEvents:async()=>{},
+      tokens:()=>[],status:()=>({indexedBlock:tip?.height,lag:10-tip.height})
+    });
+    const item={...entry('test',0),index};
+    service.entries.set('test',item);
+    await service.tick();
+    assert.deepEqual(visited,[1,2,3,4]);
+    assert.equal(item.lastSuccess,null);
+    assert.equal(item.pushedHeight,undefined);
+    assert.equal(index.lastFull,0);
+    await service.tick();
+    assert.equal(tip.height,8);
+    await service.tick();
+    assert.deepEqual(visited,[1,2,3,4,5,6,7,8,9,10]);
+    assert.ok(item.lastSuccess);
+    assert.equal(item.pushedHeight,10);
+    assert.ok(index.lastFull>0);
+  });
 }
 
 function entry(key, ms, { tokens = [] } = {}) {

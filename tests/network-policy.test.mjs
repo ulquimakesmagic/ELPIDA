@@ -20,3 +20,17 @@ test('only configured origins and the isolated Railway healthcheck host are admi
   assert.equal(acceptsRequest({...health,path:'/api/config'}), false);
   assert.equal(acceptsRequest({...health,method:'POST'}), false);
 });
+
+test('staging proxy requires the exact allocation, forwarded hostname and matching browser origin', () => {
+  const request = {
+    host:'node.example:25453', stagingProxyHost:'node.example:25453', forwardedHost:'stage.example',
+    method:'GET', path:'/health', port:25453, publicUrl:'https://stage.example'
+  };
+  assert.equal(acceptsRequest(request), true);
+  assert.equal(acceptsRequest({...request, method:'POST', path:'/api/launch', origin:request.publicUrl}), true);
+  for (const change of [
+    {stagingProxyHost:undefined}, {host:'node.example:25454'}, {publicUrl:null},
+    {forwardedHost:undefined}, {forwardedHost:'other.example'}, {forwardedHost:'stage.example, other.example'},
+    {origin:'http://localhost:25453'}, {origin:'https://other.example'}, {origin:'null'}
+  ]) assert.equal(acceptsRequest({...request,...change}), false);
+});
