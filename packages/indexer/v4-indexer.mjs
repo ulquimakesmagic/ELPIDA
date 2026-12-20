@@ -54,7 +54,7 @@ export class V4Indexer extends EvmIndexer {
     const a = address.toLowerCase();
     return a === this.factory ? 'factory' : a === this.hook ? 'hook' : a === this.poolManager ? 'pool' : a === this.router ? 'router' : 'token';
   }
-  async scan() {
+  async scan({maxBatches=Infinity}={}) {
     this.bind();
     const head = Number(await this.provider.send('eth_blockNumber', [])), target = head - this.confirmations;
     this.head = head;
@@ -66,6 +66,7 @@ export class V4Indexer extends EvmIndexer {
     }
     const full = this.fullRefreshMs === 0 || Date.now() - this.lastFull >= this.fullRefreshMs;
     for (let height = tip ? tip.height + 1 : this.fromBlock; height <= target; height += this.batchSize) {
+      if (maxBatches-- <= 0) return { ...this.status(), catchingUp: true };
       const end = Math.min(target, height + this.batchSize - 1);
       await this.scanRange(height, end, full && end === target);
     }

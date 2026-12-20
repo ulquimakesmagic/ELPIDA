@@ -356,8 +356,8 @@ export function createRpcProxy(targets, { perSecond = 15, burst = 60 } = {}) {
 
 export async function startServer({ port = Number(process.env.PORT ?? 3000), seed = true, publicUrl = publicOrigin(), host = process.env.HOST ?? '127.0.0.1', circleFunding = null, stockCatalog: injectedStockCatalog, coinbaseStocks: injectedCoinbaseStocks, ondoStatus: injectedOndoStatus, dexscreener: injectedDexscreener = null, swap: injectedSwap = null, robinhoodFetch: injectedRobinhoodFetch = null } = {}) {
   const dataPrefix=port===3000||process.env.RAILWAY_ENVIRONMENT_NAME?'':`preview-${port}-`;
-  const stagingProxyHost = process.env.ELPIDA_STAGING === '1' && process.env.ELPIDA_MODE === 'testnet'
-    ? process.env.ELPIDA_STAGING_PROXY_HOST : undefined;
+  const testnetStaging = process.env.ELPIDA_STAGING === '1' && process.env.ELPIDA_MODE === 'testnet';
+  const stagingProxyHost = testnetStaging ? process.env.ELPIDA_STAGING_PROXY_HOST : undefined;
   const dataDir=resolve(process.env.ELPIDA_DATA_DIR??process.env.RAILWAY_VOLUME_MOUNT_PATH??fileURLToPath(new URL('../../local-data/',import.meta.url)));
   const dataFile=name=>resolve(dataDir,dataPrefix+name);
   const circle = circleFunding ?? createCircleFunding({ path: port === 0 ? null : dataFile('circle-test-wallets.json') });
@@ -373,7 +373,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   const runtime = await createRuntime({ seed, metadataStore, metadataPath:port===0?null:dataFile('token-metadata.json'), dex:port!==0, indexerPath:":memory:", journalPath:port===0?null:dataFile('simulation-journal-v2.jsonl'), log:console.log });
   bootPhase('runtime_ready');
   const tradeFeed=new TradeFeed({log:line=>console.log(line)});
-  const publicIndex=new PublicIndexer({networks:port===0?[]:evmNetworks,contracts:runtime.config.contracts,dataDir,metadataStore,onTrades:(network,trades)=>tradeFeed.publish(network,feedTrades(network,trades,publicIndex.listings(network)))}).start();
+  const publicIndex=new PublicIndexer({staging:testnetStaging,networks:port===0?[]:evmNetworks,contracts:runtime.config.contracts,dataDir,metadataStore,onTrades:(network,trades)=>tradeFeed.publish(network,feedTrades(network,trades,publicIndex.listings(network)))}).start();
   bootPhase('indexers_ready');
   // Testnet-only price relay for test chains without a Chainlink feed (Robinhood testnet). Idle without its key.
   const feedRelay=soft('feedRelay',()=>new FeedRelay({networks:port===0?[]:evmNetworks,env:port===0?{}:process.env}).start(),()=>new FeedRelay({networks:[],env:{}}).start());

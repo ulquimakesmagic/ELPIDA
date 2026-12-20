@@ -48,7 +48,8 @@ export const publicMetadata=(entry,token)=>{
   return INLINE_IMAGE.test(image)?{...metadata,image:`/api/wallet-logo/${entry.net.key}/${token.address}`,imageInline:true}:metadata;
 };
 export class PublicIndexer {
-  constructor({networks,contracts,dataDir,metadataStore,onTrades,providerFactory=indexProvider,log=console.log}){
+  constructor({networks,contracts,dataDir,metadataStore,onTrades,providerFactory=indexProvider,log=console.log,staging=false}){
+    this.staging=staging;
     this.entries=new Map();this.legacy=new Map();this.metadataStore=metadataStore;this.log=log;this.stopping=false;
     this.providerFactory=providerFactory;this.rpcs=new Map();this.onTrades=onTrades??null;
     // Set by the server (apps/api/stock-prices.mjs): marks real stock pairs 'xstock' with their dollar rate.
@@ -77,6 +78,10 @@ export class PublicIndexer {
       if(net.v4?.shared?.factory&&net.v4.poolManager)this.legacy.get(net.key).push(openV4Entry({net,provider,dataDir}));
       // ELPIDA V2.0 test launchpad (same pool design and router as Model 11), once pinned in networks.mjs (`v2.shared`).
       if(net.v2?.shared?.factory&&net.v4?.poolManager)this.legacy.get(net.key).push(openV2Entry({net,provider,dataDir}));
+      // These staging RPCs serve 2,000-block log ranges. Keep other providers at their usual limits.
+      if(staging && ['base-sepolia','bnb-testnet','robinhood-testnet'].includes(net.key)){
+        for(const entry of this.all(net.key))entry.index.batchSize=2000;
+      }
     }
   }
   /** The current deployment first, then any legacy deployments on the same network. */
@@ -106,9 +111,17 @@ export class PublicIndexer {
     this.inFlight=(this.inFlight??0)+due.length;
     try{await mapLimit(due,TICK_CONCURRENCY,async e=>{
       try{
+        if(this.stopping)return;
         if(!e.validated&&e.v4){const d=deploymentOf(e);if(Number((await e.provider.getNetwork()).chainId)!==e.net.chainId)throw new Error('Deployment identity mismatch');await (e.v2?verifyV2Deployment:verifyV4Deployment)(e.provider,{...d,poolManager:e.net.v4.poolManager});e.validated=true;}
         if(!e.validated){const d=deploymentOf(e),chain=Number((await e.provider.getNetwork()).chainId),v=Number(await new Contract(d.factory,['function MODEL_VERSION() view returns(uint256)'],e.provider).MODEL_VERSION());if(chain!==e.net.chainId||v!==MODEL_VERSIONS[d.model])throw new Error('Deployment identity mismatch');e.validated=true;}
-        await e.index.sync();e.error=null;e.errorCode=null;e.lastSuccess=new Date().toISOString();
+        // A cold staging database can be millions of blocks behind. Yield between
+        // committed ranges so one chain cannot occupy the worker pool for hours.
+        const result=await e.index.sync(this.staging ? {maxBatches:4} : undefined);
+        if(result?.catchingUp){
+          e.error=null;e.errorCode=null;e.lastSuccess=null;
+          return;
+        }
+        e.error=null;e.errorCode=null;e.lastSuccess=new Date().toISOString();
         this.publishFresh(e);
         if(this.entries.get(e.net.key)===e){const r=this.rpcs?.get(e.net.key);if(r)r.failures=0;}
         for(const t of e.index.tokens())if(t.metadataURI){

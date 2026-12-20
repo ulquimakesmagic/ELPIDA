@@ -138,12 +138,12 @@ export class EvmIndexer {
     try {for(const table of ['blocks','tokens','events','snapshots','trades']) this.db.prepare(`DELETE FROM ${table} WHERE height>?`).run(height);this.db.exec('COMMIT');}
     catch(e){this.db.exec('ROLLBACK');throw e;}
   }
-  sync() {
-    const pending = this.queue.then(()=>this.scan());
+  sync(options) {
+    const pending = this.queue.then(()=>this.scan(options));
     this.queue = pending.catch(e=>{this.lastError=String(e.message);});
     return pending;
   }
-  async scan() {
+  async scan({maxBatches=Infinity}={}) {
     const head = Number(await this.provider.send('eth_blockNumber',[])), target = head - this.confirmations;
     this.head=head;
     let tip = this.tip();
@@ -154,6 +154,7 @@ export class EvmIndexer {
     }
     const full=this.fullRefreshMs===0||Date.now()-this.lastFull>=this.fullRefreshMs;
     for(let height = tip ? tip.height+1 : this.fromBlock; height<=target; height+=this.batchSize) {
+      if(maxBatches-- <= 0)return {...this.status(),catchingUp:true};
       const end=Math.min(target,height+this.batchSize-1);
       if(this.batchSize===1){await this.scanBlock(height,{refreshAll:full&&height===target});continue;}
       // Watch creation, transfers, curve trades and pool swaps in bounded ranges.
