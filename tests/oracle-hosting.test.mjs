@@ -65,7 +65,7 @@ test('start.sh staging: no signing keys, no Circle, no backups, the staging addr
 
 test('the service runs start.sh as the elpida user with the variables file, restarts on failure, cannot gain privileges', () => {
   const unit = readFileSync(join(dir, 'elpida.service'), 'utf8');
-  for (const line of ['User=elpida', 'EnvironmentFile=/etc/elpida/elpida.env', 'EnvironmentFile=-/etc/elpida/build.env', 'ExecStart=/opt/elpida/app/deploy/oracle/start.sh', 'Restart=always', 'NoNewPrivileges=true', 'ProtectHome=true', 'WantedBy=multi-user.target'])
+  for (const line of ['User=elpida', 'EnvironmentFile=/etc/elpida/elpida.env', 'EnvironmentFile=-/etc/elpida/build.env', 'ExecStart=/opt/elpida/app/deploy/oracle/start.sh', 'Restart=always', 'OOMScoreAdjust=500', 'TasksMax=4096', 'NoNewPrivileges=true', 'ProtectHome=true', 'WantedBy=multi-user.target'])
     assert.match(unit, new RegExp(`^${line.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'));
 });
 
