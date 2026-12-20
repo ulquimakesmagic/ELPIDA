@@ -44,6 +44,41 @@ Responses that came from Elpida itself (they carry `X-Request-Id`) are never rep
   through Cloudflare with Elpida's `X-Request-Id`; HEAD on the sitemap returns 200.
 
 ### Changing the Worker
+Oracle remains the primary origin. The optional Altare standby is controlled by the text
+bindings `ELPIDA_STANDBY_ENABLED=1` and `ELPIDA_STANDBY_ORIGIN` (the verified HTTPS
+production standby origin). Leave the bindings unset until mainnet data restoration,
+index freshness across all deployments, and public read parity have been verified.
+Never set the origin to the current testnet simulation.
+
+With the bindings enabled, eligible public reads check Oracle's `/ready` before routing.
+If Oracle is unavailable, the Worker checks that the standby reports mainnet mode,
+readiness, and a disabled keeper before serving the read. Every subsequent eligible
+request checks Oracle again, so recovery returns traffic to Oracle automatically.
+Keep the standby's independent data directory, signer-free configuration and backups
+isolated until there is a verified single-writer replication and promotion mechanism.
+After production launch and swap drills pass, a separate text binding
+`ELPIDA_STANDBY_WALLET_ACTIONS=1` enables launch metadata admission and staging,
+wallet-signed swap preparation and submission, Solana RPC, index nudges, and
+wallet holdings/activity reads on the standby. The server must accept the canonical
+`https://elpida.fun` signing origin through its verified standby proxy configuration.
+Public IPFS pinning, production RPCs, Jupiter and stock-pair settings must match the
+live site. A request that was already submitted to Oracle is never replayed on Altare.
+If the origin changes in the middle of a workflow, refresh and obtain fresh
+CSRF credentials, upload admission, or a quote before signing again.
+
+Authentication changes, profile writes, chat, administrative operations and
+keeper payments remain on Oracle pending replication and fencing for off-chain
+state and keepers. Automatic recovery must preserve every accepted write on either
+host before enabling these operations. The existing encrypted backup restore is
+the starting point for recovering the production state; a daily backup by itself
+does not replicate subsequent writes for instantaneous failback.
+
+Verify against a separate test route with production-like synthetic data before enabling
+the live bindings. Simulate primary failure, standby failure, and primary recovery,
+then check the origin marker `X-Elpida-Origin: standby` and the absence of that marker
+after recovery. Remove `ELPIDA_STANDBY_ENABLED` to disable standby routing.
+The Worker must remain within Cloudflare's free daily request limit.
+
 Edit `ops/cloudflare/fallback-worker.js`, run `npm test` (the Worker has tests in `tests/resilience.test.mjs`), merge,
 then in Cloudflare: Workers & Pages → `elpida-fallback` → Edit code → replace all → Deploy. Keep the two copies identical.
 
