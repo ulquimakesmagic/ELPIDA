@@ -25,9 +25,9 @@ export function evmConfirmations(value=process.env.ELPIDA_EVM_CONFIRMATIONS){con
 const EVM_CONFIRMATIONS=evmConfirmations();
 const TICK_CONCURRENCY=Math.max(1,Math.min(8,Number(process.env.ELPIDA_INDEX_CONCURRENCY)||3));
 
-// Elysium's public index RPC accepts wide log queries. The authenticated RPC serves historical contract state.
-class ElysiumIndexProvider extends JsonRpcProvider {
-  constructor(rpc, archive, options) { super(rpc, 99901, options); this.archive = archive; }
+// Keep event logs and headers on the indexing RPC. The archive handles contract state reads.
+class ArchiveIndexProvider extends JsonRpcProvider {
+  constructor(rpc, chainId, archive, options) { super(rpc, chainId, options); this.archive = archive; }
   call(transaction) { return this.archive.call(transaction); }
   destroy() { this.archive.destroy(); super.destroy(); }
 }
@@ -35,7 +35,12 @@ class ElysiumIndexProvider extends JsonRpcProvider {
 function indexProvider(rpc, net) {
   const options = { cacheTimeout: -1, batchMaxCount: 1 };
   if (net?.key === 'elysium-mainnet' && process.env.ELPIDA_RPC_99901) {
-    return new ElysiumIndexProvider(rpc, new RotatingRpcProvider(net, process.env, 99901, options), options);
+    return new ArchiveIndexProvider(rpc, 99901, new RotatingRpcProvider(net, process.env, 99901, options), options);
+  }
+  const archiveUrl = process.env.ELPIDA_INDEX_ARCHIVE_97;
+  if (net?.key === 'bnb-testnet' && net.chainId === 97 && archiveUrl) {
+    if (new URL(archiveUrl).protocol !== 'https:') throw new Error('The BNB testnet archive requires HTTPS.');
+    return new ArchiveIndexProvider(rpc, 97, new JsonRpcProvider(archiveUrl, 97, options), options);
   }
   return new JsonRpcProvider(rpc, undefined, options);
 }
