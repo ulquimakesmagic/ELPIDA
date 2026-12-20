@@ -44,6 +44,28 @@ Responses that came from Elpida itself (they carry `X-Request-Id`) are never rep
   through Cloudflare with Elpida's `X-Request-Id`; HEAD on the sitemap returns 200.
 
 ### Changing the Worker
+Oracle remains the primary origin. The optional Altare standby is controlled by the text
+bindings `ELPIDA_STANDBY_ENABLED=1` and `ELPIDA_STANDBY_ORIGIN` (the verified HTTPS
+production standby origin). Leave the bindings unset until mainnet data restoration,
+index freshness across all deployments, and public read parity have been verified.
+Never set the origin to the current testnet simulation.
+
+With the bindings enabled, eligible public reads check Oracle's `/ready` before routing.
+If Oracle is unavailable, the Worker checks that the standby reports mainnet mode,
+readiness, and a disabled keeper before serving the read. Every subsequent eligible
+request checks Oracle again, so recovery returns traffic to Oracle automatically.
+Keep the standby's independent data directory, signer-free configuration and backups
+isolated until there is a verified single-writer replication and promotion mechanism.
+Mutations, authentication and privileged requests continue to use Oracle and are never
+replayed to Altare. This provides public read continuity; full write failover requires
+replication and fencing for off-chain state and keepers.
+
+Verify against a separate test route with production-like synthetic data before enabling
+the live bindings. Simulate primary failure, standby failure, and primary recovery,
+then check the origin marker `X-Elpida-Origin: standby` and the absence of that marker
+after recovery. Remove `ELPIDA_STANDBY_ENABLED` to disable standby routing.
+The Worker must remain within Cloudflare's free daily request limit.
+
 Edit `ops/cloudflare/fallback-worker.js`, run `npm test` (the Worker has tests in `tests/resilience.test.mjs`), merge,
 then in Cloudflare: Workers & Pages → `elpida-fallback` → Edit code → replace all → Deploy. Keep the two copies identical.
 

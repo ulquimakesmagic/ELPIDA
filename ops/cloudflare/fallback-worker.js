@@ -1,5 +1,5 @@
-// Cloudflare Worker in front of elpida.fun. It passes every request to Railway untouched. Only when Railway cannot answer
-// (a redeploy, a restart, a crash) does it return Elpida's own "back in a moment" page instead of Railway's error page.
+// Cloudflare Worker in front of elpida.fun. Oracle is the primary origin.
+// An explicitly configured production standby may serve public reads during an outage.
 // The page refreshes itself, and crawlers get 503 + Retry-After, which tells search engines the outage is temporary.
 const RETRYABLE = new Set([502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 527, 530]);
 const RETRY_SECONDS = 10;
@@ -19,13 +19,71 @@ function fallback(request) {
     : new Response(page, { status: 503, headers: { ...headers, 'Content-Type': 'text/html; charset=utf-8' } });
 }
 
+function standbyOrigin(value, primary) {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password &&
+      url.pathname === '/' && !url.search && !url.hash && url.origin !== primary ? url.origin : null;
+  } catch { return null; }
+}
+
+function publicRead(request) {
+  if (!['GET', 'HEAD'].includes(request.method) || request.headers.has('Authorization')) return false;
+  const path = new URL(request.url).pathname;
+  return !path.startsWith('/api/') || path === '/api/config' ||
+    path.startsWith('/api/public/') || path.startsWith('/api/content/') ||
+    path.startsWith('/api/wallet-logo/') || path === '/api/wallet-tokenlist.json';
+}
+
+async function probe(origin, path) {
+  const response = await fetch(origin + path, {
+    cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(5000),
+  });
+  if (!response.ok) return null;
+  return response.json();
+}
+
+async function standbyRead(request, origin) {
+  try {
+    const [health, ready] = await Promise.all([probe(origin, '/health'), probe(origin, '/ready')]);
+    if (health?.mode !== 'mainnet' || health.status !== 'ok' || ready?.ready !== true ||
+        ready.keeper?.enabled !== false) return fallback(request);
+    const url = new URL(request.url);
+    const target = new URL(origin);
+    target.pathname = url.pathname;
+    target.search = url.search;
+    const headers = new Headers();
+    for (const name of ['Accept', 'Accept-Language', 'Range']) {
+      if (request.headers.has(name)) headers.set(name, request.headers.get(name));
+    }
+    const response = await fetch(target, { method: request.method, headers, redirect: 'manual', cache: 'no-store' });
+    if (RETRYABLE.has(response.status) || (response.status >= 300 && response.status < 400)) return fallback(request);
+    const result = new Response(response.body, response);
+    result.headers.delete('Set-Cookie');
+    result.headers.set('Cache-Control', 'no-store');
+    result.headers.set('X-Elpida-Origin', 'standby');
+    return result;
+  } catch { return fallback(request); }
+}
+
 export default {
-  async fetch(request) {
+  async fetch(request, env = {}) {
+    const primary = new URL(request.url).origin;
+    const standby = env.ELPIDA_STANDBY_ENABLED === '1' && publicRead(request)
+      ? standbyOrigin(env.ELPIDA_STANDBY_ORIGIN, primary) : null;
+    if (standby) {
+      // Check the primary on every request so recovery needs no DNS change or stale global state.
+      try {
+        const ready = await probe(primary, '/ready');
+        if (ready?.ready !== true) return standbyRead(request, standby);
+      } catch { return standbyRead(request, standby); }
+    }
     try {
       const response = await fetch(request);
-      return RETRYABLE.has(response.status) && !response.headers.get('X-Request-Id') ? fallback(request) : response;
+      return RETRYABLE.has(response.status) && !response.headers.get('X-Request-Id')
+        ? (standby ? standbyRead(request, standby) : fallback(request)) : response;
     } catch {
-      return fallback(request);
+      return standby ? standbyRead(request, standby) : fallback(request);
     }
   },
 };
