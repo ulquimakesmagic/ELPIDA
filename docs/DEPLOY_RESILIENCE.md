@@ -56,9 +56,22 @@ readiness, and a disabled keeper before serving the read. Every subsequent eligi
 request checks Oracle again, so recovery returns traffic to Oracle automatically.
 Keep the standby's independent data directory, signer-free configuration and backups
 isolated until there is a verified single-writer replication and promotion mechanism.
-Mutations, authentication and privileged requests continue to use Oracle and are never
-replayed to Altare. This provides public read continuity; full write failover requires
-replication and fencing for off-chain state and keepers.
+After production launch and swap drills pass, a separate text binding
+`ELPIDA_STANDBY_WALLET_ACTIONS=1` enables launch metadata admission and staging,
+wallet-signed swap preparation and submission, Solana RPC, index nudges, and
+wallet holdings/activity reads on the standby. The server must accept the canonical
+`https://elpida.fun` signing origin through its verified standby proxy configuration.
+Public IPFS pinning, production RPCs, Jupiter and stock-pair settings must match the
+live site. A request that was already submitted to Oracle is never replayed on Altare.
+If the origin changes in the middle of a workflow, refresh and obtain fresh
+CSRF credentials, upload admission, or a quote before signing again.
+
+Authentication changes, profile writes, chat, administrative operations and
+keeper payments remain on Oracle pending replication and fencing for off-chain
+state and keepers. Automatic recovery must preserve every accepted write on either
+host before enabling these operations. The existing encrypted backup restore is
+the starting point for recovering the production state; a daily backup by itself
+does not replicate subsequent writes for instantaneous failback.
 
 Verify against a separate test route with production-like synthetic data before enabling
 the live bindings. Simulate primary failure, standby failure, and primary recovery,
