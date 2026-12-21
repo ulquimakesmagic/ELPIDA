@@ -6,9 +6,12 @@
 // accept again. The restricted places come from ELPIDA_RESTRICTED_JURISDICTIONS via /api/config.
 import { h } from './ui.mjs';
 
-export const TERMS_VERSION = 5;
-export const TERMS_UPDATED = '12 December 2026';
+export const TERMS_VERSION = 6;
+export const TERMS_UPDATED = '21 December 2026';
 export const CONTACT = { x: '@elpidadotfun', xUrl: 'https://x.com/elpidadotfun', telegram: 't.me/elpidadotfun', telegramUrl: 'https://t.me/elpidadotfun' };
+// Not decided yet (21 Dec 2026, the Telegram and Discord bots): shown as written until the operator fills them in. Nothing
+// here is invented; docs/TERMS_AND_RISK_DRAFT.md lists them for counsel.
+export const PLACEHOLDERS = Object.freeze({ entity: '[LEGAL ENTITY NAME]', country: '[COUNTRY OF REGISTRATION]', address: '[REGISTERED ADDRESS]', email: '[CONTACT EMAIL]' });
 
 const list = names => names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} or ${names.at(-1)}`;
 
@@ -18,13 +21,13 @@ const list = names => names.length === 1 ? names[0] : `${names.slice(0, -1).join
  */
 export function termsDocument({ mainnet = false, restricted = [] } = {}) {
   const places = (restricted ?? []).filter(Boolean);
-  const contact = `on X (${CONTACT.x}) or Telegram (${CONTACT.telegram})`;
+  const contact = `by email (${PLACEHOLDERS.email}), on X (${CONTACT.x}) or Telegram (${CONTACT.telegram})`;
   // Section numbers are looked up by title, so a reference cannot point at the wrong section after an edit.
   const n = title => { const i = sections.findIndex(([t]) => t === title); if (i < 0) throw new Error(`No section ${title}`); return i + 1; };
   const sections = [
     ['About these Terms', [
-      `These Terms of Use (the “Terms”) are an agreement between you and the operators of Elpida (“Elpida”, “we”, “us”). They govern your use of the website at elpida.fun, its pages, documentation, interfaces and public API (together, the “Services”). The legal entity that operates Elpida will be named here once it is formed; until then, you can reach the operators ${contact}.`,
-      'By choosing “Continue browsing” you confirm you have read the risk notice and these Terms. To connect a wallet, sign a message agreeing to these Terms and the Privacy Policy. If you do not agree, do not use the Services.',
+      `These Terms of Use (the “Terms”) are an agreement between you and the operators of Elpida (“Elpida”, “we”, “us”). They govern your use of the website at elpida.fun, its pages, documentation, interfaces and public API, and of Elpida’s Telegram and Discord bots (the “Bots”) (together, the “Services”). Elpida is operated by ${PLACEHOLDERS.entity}, ${PLACEHOLDERS.country}, ${PLACEHOLDERS.address}. You can reach the operators ${contact}.`,
+      'By choosing “Continue browsing” you confirm you have read the risk notice and these Terms. To connect a wallet, sign a message agreeing to these Terms and the Privacy Policy. By using the Bots, you agree to these Terms and the Privacy Policy. If you do not agree, do not use the Services.',
     ]],
     ['Changes to these Terms', [
       'We may change these Terms. The date at the top shows when they last changed. When a change matters, the website asks you to read and accept the Terms again before you continue. If you do not accept a change, stop using the Services.',
@@ -48,7 +51,7 @@ export function termsDocument({ mainnet = false, restricted = [] } = {}) {
     ]],
     ['What Elpida is', [
       'Elpida is a website and software interface for public blockchains. It lets you browse tokens and market data, connect a wallet you control, launch a token on a bonding curve, trade tokens on their curves, follow a token as it graduates to a decentralised exchange pool whose liquidity is locked permanently, and claim creator fees that the contracts have assigned to your wallet.',
-      'Elpida has no user accounts and never holds your keys, your recovery phrase or your funds. Every transaction is prepared in your browser and signed by you in your own wallet. Once a transaction is confirmed on a blockchain, nobody, including Elpida, can reverse or change it. Smart contracts run as they are written; once deployed, Elpida cannot change how a token’s contracts behave or recover assets sent to them. The only controls Elpida keeps are described in the next paragraph.',
+      'On the website, Elpida has no user accounts and never holds your keys, your recovery phrase or your funds: every transaction is prepared in your browser and signed by you in your own wallet. The Bots work differently. Elpida generates and holds the wallets you use in the Bots, and stores their keys encrypted on its servers; the section “Telegram and Discord bots” explains what that means for you. Once a transaction is confirmed on a blockchain, nobody, including Elpida, can reverse or change it. Smart contracts run as they are written; once deployed, Elpida cannot change how a token’s contracts behave or recover assets sent to them. The only controls Elpida keeps over the contracts are described in the next paragraph.',
       'Elpida keeps a small set of administrative controls over the launch factory only. Elpida’s treasury (a multi-signature wallet) can pause or resume new launches, limit how many launches happen per day, and decide which assets a new token may be paired with and which price feeds price them; a separate guardian wallet can pause new launches in an emergency. These controls cannot change, pause or take any token, pool, trade or balance that already exists. On Solana, Elpida’s program can be upgraded by Elpida’s upgrade authority; we publish the fingerprint (hash) of every build we deploy.',
       'Elpida publishes a read-only public API, described in Docs. You may use it under these Terms, within the rate limits we set, and you must not hide which application is using it. We may change or withdraw it at any time.',
       'We may change, add or remove any part of the Services at any time, without notice.',
@@ -88,6 +91,27 @@ export function termsDocument({ mainnet = false, restricted = [] } = {}) {
         'On Solana, a token paired with a Tokenized Stock graduates into a pool run by Elpida’s program rather than a third-party exchange, because those exchanges do not accept such tokens. Its liquidity is locked there permanently and it can be traded only through that pool.',
       ] },
     ]],
+    ['Telegram and Discord bots', [
+      'The Bots let you use Elpida from Telegram or Discord: launch tokens on Elpida on Base, BNB Chain, Ethereum, Robinhood Chain, HyperEVM, Elysium and Solana, and buy, sell, send, burn and lock tokens, and split funds across your wallets or gather them into one, using wallets the Bots manage for you (“Bot Wallets”).',
+      { sub: 'Elpida holds your Bot Wallets' },
+      { items: [
+        'When you start, Elpida generates a default EVM wallet and a default Solana wallet for you. You can generate more, or import a wallet by sending its private key.',
+        'Elpida stores the private key of every Bot Wallet on its servers, encrypted with a separate key that is not stored with the data, and uses it to sign the transactions you confirm. A Bot Wallet is therefore not a wallet only you control: anyone who obtained both the encrypted keys and that separate key, for example through a breach of our servers or service providers, could take what it holds.',
+        'Only import a key you are happy for Elpida to hold. Importing a key does not remove it from anywhere else it is kept.',
+        'Bot Wallets are not bank accounts or deposits. They are not insured, earn no interest, and are not covered by any deposit or investor protection scheme. Elpida is not a bank, broker, exchange or payment service.',
+        'Keep in your Bot Wallets only what you need for what you are doing, and move the rest to a wallet you control.',
+      ] },
+      { sub: 'Every action is shown before it is sent' },
+      'The Bots show each launch, trade, transfer, burn and lock for review, and send it only after you confirm. Read the review before you confirm: once a transaction is sent, nobody, including Elpida, can cancel or reverse it. Launches and trades through the Bots pay the same fees as on the website (see “Fees”), and network fees are paid from your Bot Wallet.',
+      { sub: 'Exporting your keys' },
+      'You can show the private key of any of your Bot Wallets at any time with the export command, after entering your authenticator code, and use it in another wallet. Anyone who sees an exported key can take everything in that wallet, so keep it private.',
+      { sub: 'Lost access cannot be recovered' },
+      'Your Bot Wallets are tied to your Telegram or Discord account, and exports and withdrawals need your authenticator code. If you lose access to that account or to your authenticator, Elpida does not restore your access and does not move funds for you or to anyone else. Export your keys and keep them safe while you still have access.',
+      { sub: 'High risk, no advice, your responsibility' },
+      'Trading memecoins is extremely risky: most lose most or all of their value, and you can lose everything you put in. Nothing the Bots show, including prices, balances, profit figures and token lists, is investment, financial, legal or tax advice. You alone decide what to launch, buy, sell, send, burn or lock, and you are responsible for those actions, for the tokens you launch and for complying with the law that applies to you. The sections “Who may use Elpida”, “Tokens and what you submit” and “What you must not do” apply to the Bots as they do to the website.',
+      { sub: 'Changes and availability' },
+      'We may change, pause or end the Bots, or any of their features, at any time. If we end the Bots, or your access to them, we will tell you how to export the keys of your Bot Wallets where the law and the safety of other users allow. Telegram and Discord are run by other companies under their own terms; if either is unavailable, or ends your account there, the Bots may not work for you.',
+    ]],
     ['Risks you accept', [
       'Using Elpida carries serious risks, including these:',
       { items: [
@@ -97,6 +121,7 @@ export function termsDocument({ mainnet = false, restricted = [] } = {}) {
         'A curve may complete without graduating straight away, and graduation can be delayed or blocked by other traders or by network conditions.',
         'Price feeds, RPC providers, indexers, wallets, bridges and exchanges can fail, lag or show wrong data. The blockchain is the record; what the Services display may be out of date or incorrect.',
         'If someone gets your recovery phrase, keys or device, they can take your assets. Elpida cannot recover them.',
+        'Bot Wallets are held by Elpida (see “Telegram and Discord bots”). A breach of Elpida’s servers or providers, a fault in the Bots, or someone taking over your Telegram or Discord account and your authenticator could lead to the loss of what they hold.',
         'Laws and regulations on digital assets change and may restrict or end your ability to use the Services or hold certain tokens.',
       ] },
       'You use the Services entirely at your own risk and are responsible for checking every transaction your wallet asks you to sign.',
@@ -117,7 +142,7 @@ export function termsDocument({ mainnet = false, restricted = [] } = {}) {
       `If you find a security problem, please tell us privately ${contact} and give us reasonable time to fix it before making it public.`,
     ]],
     ['Ending or limiting access', [
-      'We may restrict, suspend or end your access to all or part of the Services, hide tokens or Submissions, or block network addresses, at any time and for any reason, including a suspected breach of these Terms or a legal risk. This only affects the website and interfaces we run; it cannot change your assets or the contracts on chain. Everything in these Terms that by its nature should outlast your access, including the sections on advice, Submissions, fees, risks, warranties, liability and disputes, continues to apply after your access ends.',
+      'We may restrict, suspend or end your access to all or part of the Services, hide tokens or Submissions, or block network addresses, at any time and for any reason, including a suspected breach of these Terms or a legal risk. This only affects the website, Bots and interfaces we run; it cannot change the contracts on chain. For the Bots, the section “Telegram and Discord bots” says how you can export your keys. Everything in these Terms that by its nature should outlast your access, including the sections on advice, Submissions, fees, risks, warranties, liability and disputes, continues to apply after your access ends.',
     ]],
     ['No warranties', [
       'THE SERVICES ARE PROVIDED “AS IS” AND “AS AVAILABLE”. TO THE FULLEST EXTENT THE LAW ALLOWS, ELPIDA AND ITS OPERATORS, CONTRIBUTORS AND SERVICE PROVIDERS GIVE NO WARRANTIES OF ANY KIND, WHETHER EXPRESS, IMPLIED OR STATUTORY, INCLUDING WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE AND NON-INFRINGEMENT. WE DO NOT WARRANT THAT THE SERVICES OR ANY SMART CONTRACT WILL BE AVAILABLE, SECURE, ACCURATE, FREE OF ERRORS OR HARMFUL CODE, OR THAT ANY DEFECT WILL BE FIXED.',
@@ -145,7 +170,7 @@ export function termsDocument({ mainnet = false, restricted = [] } = {}) {
       'The Elpida name, logo, design and website content belong to Elpida. You may view and share pages of the Services for your own non-commercial use. You may not use our name or logo in a way that suggests we endorse you or your token. Tokens, images and other Submissions belong to the people who made them.',
     ]],
     ['Privacy', [
-      'The Privacy Policy in Docs explains what we collect. We record signed wallet agreements and profile changes separately from optional analytics. Wallet addresses, usernames, follows and on-chain activity are public.',
+      'The Privacy Policy in Docs explains what we collect. We record signed wallet agreements and profile changes separately from optional analytics. Wallet addresses, usernames, follows and on-chain activity are public. For the Bots we also store your Telegram or Discord user ID, your Bot Wallets’ addresses and encrypted keys, and the history of what you did through the Bots; the Privacy Policy explains how long, and how to ask for deletion.',
     ]],
     ['General', [
       'If any part of these Terms cannot be enforced, the rest still applies. If we do not enforce a right, we have not given it up. You may not transfer your rights under these Terms; we may transfer ours, for example to the entity that will operate Elpida. These Terms are the whole agreement between you and Elpida about the Services. They are written in English, and the English text prevails over any translation. We are not responsible for delays or failures caused by events outside our reasonable control.',
@@ -157,6 +182,7 @@ export function termsDocument({ mainnet = false, restricted = [] } = {}) {
   const notice = [
     `Elpida is experimental software. ${mainnet ? 'Networks marked mainnet use real funds; every other network is a test network whose tokens have no monetary value.' : 'Elpida runs on public test networks and a local simulation, where tokens have no monetary value.'}${mainnet ? ' You can lose everything you put in.' : ''} Please read sections ${n('Test networks and the mainnet beta')} and ${n('Risks you accept')} carefully.`,
     `Elpida is not registered, licensed or approved by any financial regulator. Nothing on the website is an offer to sell or a solicitation to buy any security, derivative or other financial product, and nothing on it is investment, financial, legal or tax advice. Please read section ${n('Not advice, not an offer')} carefully.`,
+    `In the Telegram and Discord bots, Elpida holds your wallets’ keys (encrypted on its servers). You can export them at any time, but lost access to your account or authenticator cannot be recovered. Please read section ${n('Telegram and Discord bots')} before using the Bots.`,
     `Tokenized stock pairs are not available to US Persons, and Elpida is not affiliated with Ondo or any other issuer. Please read section ${n('Tokenized stock pairs')} before using them.`,
     `These Terms limit Elpida’s liability and require disputes to be raised individually, not as a class or group. Please read sections ${n('No warranties')} to ${n('Disputes')} carefully.`,
   ];
