@@ -11,8 +11,10 @@ Elpida works are from the code and docs as of this date. Bracketed items need de
    blockchains. [Legal entity, address and governing law: to be decided with counsel.]
 2. **Eligibility.** You must be [18] or older and not be in, or a resident of, a restricted jurisdiction [list] or
    on a sanctions list. You are responsible for following the laws that apply to you.
-3. **Non-custodial.** We never hold your funds or keys. Every action is a transaction your own wallet signs. We cannot
-   reverse, cancel or refund a transaction.
+3. **Custody.** On the website, we never hold your funds or keys: every action is a transaction your own wallet signs.
+   The Telegram and Discord bots are different (21 December 2026): Elpida generates and holds the bot wallets and stores
+   their keys, and imported keys, encrypted on its servers. See "Telegram and Discord bots" below. Nobody can reverse,
+   cancel or refund a confirmed transaction.
 4. **User-created tokens.** Anyone can create a token. We do not create, review, endorse or vouch for any token, its
    creator, its name, image or description. Nothing on the site is investment, financial, legal or tax advice.
 5. **Fees.** Launches cost a $10 fee, priced by an on-chain oracle in the network's coin, or 10 USDC where offered.
@@ -29,6 +31,35 @@ Elpida works are from the code and docs as of this date. Bracketed items need de
 7. **No warranty; limitation of liability.** The service is provided "as is". [Standard limitation clauses, as
    permitted by the governing law.]
 8. **Changes.** We may update these terms. [Notice mechanism.]
+
+## Telegram and Discord bots (added 21 December 2026)
+
+Live text: the "Telegram and Discord bots" section of `apps/web/terms.mjs` and the "Telegram and Discord bots" tiles of
+the Privacy Policy (`apps/web/wallet-policy.mjs`, shown at `#/docs/privacy`). Terms version 6, Privacy version 2.
+
+- Elpida generates a default EVM and Solana wallet per user, can generate more, and accepts imported keys.
+- Keys are sealed with `ELPIDA_BOT_WALLET_KEY` (AES-256-GCM, `apps/bots/core/keystore.mjs`), which is never stored with
+  the data. The bot database is copied to the standby server and to encrypted backups (7 daily, 4 weekly, 3 monthly).
+- Every action is previewed and confirmed. Export and withdrawals need the user's authenticator code.
+- Users can export keys. Lost access to the Telegram or Discord account, or to the authenticator, is not recovered.
+- Removing a wallet in the bot hides it and keeps its sealed key; deletion is by request.
+- Stored: platform user ID, wallet addresses and labels, sealed keys, sealed authenticator secret, settings, and the
+  history of launches, trades and transfers. Not stored: usernames, profiles or other messages.
+
+## Placeholders to fill in before publishing
+
+These appear on the live pages as written, in brackets, until replaced (`PLACEHOLDERS` in `apps/web/terms.mjs`):
+
+| Placeholder | Where it shows |
+|---|---|
+| `[LEGAL ENTITY NAME]` | Terms "About these Terms"; Privacy "Records and requests" |
+| `[COUNTRY OF REGISTRATION]` | Terms "About these Terms"; Privacy "Records and requests" |
+| `[REGISTERED ADDRESS]` | Terms "About these Terms" |
+| `[CONTACT EMAIL]` | Terms contact lines (security reports, disputes, Contact); Privacy "Records and requests" and "deletion" |
+
+Governing law and the dispute forum are still described as "to be stated once the operating entity is formed".
+
+**These changes must be reviewed by someone qualified before they go live.**
 
 ## Risk disclosures (plain language, shown before the first launch or trade)
 
@@ -60,3 +91,10 @@ Elpida works are from the code and docs as of this date. Bracketed items need de
    (`ELPIDA_RESTRICTED_JURISDICTIONS`), and whether click-through attestation is enough or a geo-block is needed.
 7. Privacy: whether the opt-in analytics and the Docs privacy notice meet the NDPA 2023 (Nigeria), the GDPR for EU and
    UK visitors, and what a full privacy policy must add (controller identity, contact, retention, visitor rights).
+8. Custody: holding users' keys in the bots may make Elpida a custodian or virtual asset service provider (for example
+   under Nigeria's Investments and Securities Act 2025 and SEC digital asset rules, and elsewhere). Does it need a
+   licence or registration, KYC/AML checks, or limits on who may use the bots?
+9. Bots: whether "lost access cannot be recovered" and the export-on-closure wording are enforceable and fair; liability
+   for a breach of the servers holding sealed keys; whether the bots should ask users to accept the Terms in the chat.
+10. Discord's App Directory asks that discoverable apps suit ages 13+ and excludes "gambling-adjacent or addictive"
+   content; the Terms require users to be 18+. Is a directory listing compatible with the Terms and with Discord's rules?
