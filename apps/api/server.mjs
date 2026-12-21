@@ -192,6 +192,7 @@ resources.set('/card',['card.html','text/html']);
 resources.set('/hub.css',['hub.css','text/css']);
 resources.set('/sw.js',['sw.js','text/javascript']);
 resources.set('/explore-view.mjs', ['explore-view.mjs', 'text/javascript']);
+resources.set('/bot-link.mjs', ['bot-link.mjs', 'text/javascript']);
 resources.set('/odometer.mjs', ['odometer.mjs', 'text/javascript']);
 resources.set('/explore.css', ['explore.css', 'text/css']);
 resources.set('/token.css', ['token.css', 'text/css']);
@@ -827,6 +828,10 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
         if(url.pathname==='/api/public/stock-catalog'){res.setHeader('Cache-Control','public, max-age=3600');return send(200,stockCatalog.summary());}
         const stockIcon=url.pathname.match(/^\/api\/public\/stock-icon\/([A-Z0-9.]{1,12}on)\.png$/);
         if(stockIcon){const bytes=await stockCatalog.icon(stockIcon[1]);if(!bytes)return send(404,{error:'No icon for this stock.'});res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'public, max-age=86400','X-Content-Type-Options':'nosniff'});return res.end(bytes);}
+        // The chat bots the site points to (Malik, 21 Dec 2026: "make it known that launches and trades can also be carried
+        // out on the telegram bot"). The username is the one Telegram reported to the running bot, so the site never links a
+        // guessed account; ELPIDA_TELEGRAM_BOT_USERNAME covers a server where the bot itself is off.
+        if(url.pathname==='/api/public/bots'){const name=String(chatBots?.telegram?.username||process.env.ELPIDA_TELEGRAM_BOT_USERNAME||'').replace(/^@/,'');return send(200,{telegram:/^[A-Za-z][A-Za-z0-9_]{3,30}[Bb][Oo][Tt]$/.test(name)?{username:name,url:`https://t.me/${name}`}:null});}
         if(url.pathname==='/api/public/status')return send(200,{stream:tradeFeed.status(),graduation:graduationKeeper.status(),buyback:buybackKeeper.status(),relay:feedRelay.status(),storage:{durable:durableStorage(),simulationEphemeral:!runtime.config.simulation?.durable,simulation:runtime.config.simulation},networks:{...Object.fromEntries(evmNetworks.map(n=>[n.key,publicIndex.status(n.key)])),...(solanaIndex?{[solanaIndex.network.key]:{enabled:true,...solanaIndex.status()}}:{})}});
         if(url.pathname==='/api/public/stream'){
           if(req.method!=='GET')return send(405,{error:'Use GET for the event stream.'});

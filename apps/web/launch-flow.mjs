@@ -10,6 +10,7 @@ import { DEFAULT_CROP } from './branding-spec.mjs';
 import { normalizeRewardPolicy, recipientBps } from './reward-policy.mjs';
 import { launchProfile } from './launch-capabilities.mjs';
 import { STRATEGIES } from './rewards-view.mjs';
+import { botCallout } from './bot-link.mjs';
 import { usdcFunding } from './usdc-funding.mjs';
 import { PAIR_KINDS as ALL_PAIR_KINDS, PAIR_INFO, EQUITY_PROVIDERS, stockPairsBlocked } from '/pairs.mjs';
 import { stockPicker, loadStockCatalog, stockCatalog } from './stock-picker.mjs';
@@ -86,6 +87,7 @@ export function renderLaunch(ctx) {
   const root = h('div.lk',
     h('header.lk-head', h('h1', 'Launch your token, ', h('em', 'built on hope'), ' across any chain.'),
       h('button.tk-pill', { type: 'button', on: { click: () => location.hash = '#/docs' } }, icon('circle-help', 'icon-sm'), 'How it works')),
+    botCallout(),
     h('nav.lk-stepper', { 'aria-label': 'Create token progress' }, stepper),
     h('div.launch', panel, preview));
 

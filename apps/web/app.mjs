@@ -15,6 +15,7 @@ import { SolanaWallet, solanaWallets, chosenSolanaWallet, ensureSolanaWeb3 } fro
 import { browserWalletCatalog, walletIcon, onWalletsChanged } from './wallet-discovery.mjs';
 import { storage, $, $$, h, icon, short, number, compact, avatar, bar, pricing, fmtPrice, fmtValue, progressOf, lifecycle, usdRate, toast, errorText, closeOnBackdrop, callout } from './ui.mjs';
 import { initShell, renderLastSale, syncSearch } from './shell.mjs';
+import { wireFooterBot } from './bot-link.mjs';
 import { countdownBanner, lockedLaunchView, prelaunchHiddenView, PRELAUNCH_HIDDEN } from './launch-countdown.mjs';
 import { startResilience } from './resilience.mjs';
 import { connectTradeStream, mergeTrades } from './live-trades.mjs';
@@ -653,6 +654,7 @@ async function init() {
   updateChrome(); route();
   // First visit: the risk disclaimer, then the cookie banner; page views are sent only with analytics allowed.
   try { initConsent({ config }); } catch {}
+  try { wireFooterBot(); } catch {}
   // Return to the testnet used last time, but only silently: wallets that already trust Elpida reconnect
   // without a prompt. Anything else shows the local simulation first, so the page never waits on a popup.
   // Show the public index before slow wallet/RPC reads; browsing must not wait for reconnection.

@@ -1,16 +1,21 @@
 # Elpida
 
-A multichain token launchpad, built on BNB Smart Chain (BSC) and compatible with other EVM networks. Every token trades in one Uniswap v4 pool from its first trade, with the liquidity locked for good, and every trading fee is split 50% to traders (a monthly USDC airdrop), 30% to the creator and 20% to Elpida.
+A multichain token launchpad on seven chains: BNB Smart Chain, Base, Ethereum, Robinhood Chain, HyperEVM, Elysium and Solana. On the EVM chains every token trades in one Uniswap v4 pool from its first trade, with the liquidity locked for good, and every trading fee is split 50% to traders (a monthly USDC airdrop), 30% to the creator and 20% to Elpida. On Solana, tokens launch through Raydium LaunchLab with a 1.25% trading fee: 1% split the same 50/30/20 way and 0.25% to Raydium.
+
+Tokens can be launched and traded on the website or in chat, through the Elpida Telegram bot (and a Discord app). The bot can also trade any token, not only Elpida launches, from one USDC balance.
 
 - App: https://elpida.fun (BNB Chain: https://elpida.fun/#/?chain=bnb-mainnet)
-- X: https://x.com/elpidadotfun · Telegram: https://t.me/elpidadotfun
+- Telegram bot: linked from the site's footer, Explore and Launch pages (the link comes from the running bot, `/api/public/bots`)
+- X: https://x.com/elpidadotfun · Telegram channel: https://t.me/elpidadotfun
 - Status: live on mainnet. The contracts are source-verified on the block explorers but have not been independently audited.
 
 ## Technology Stack
-- **Blockchain:** BNB Smart Chain, plus Base, Ethereum, Robinhood Chain, HyperEVM and Elysium (all EVM)
-- **Smart contracts:** Solidity 0.8.26 (Cancun), Uniswap v4 hooks
-- **Frontend:** vanilla ES modules with ethers.js (no framework)
-- **Backend:** Node.js API and per-chain indexers (SQLite)
+- **Blockchains:** BNB Smart Chain, Base, Ethereum, Robinhood Chain, HyperEVM and Elysium (EVM), and Solana
+- **Smart contracts:** Solidity 0.8.26 (Cancun), Uniswap v4 hooks; Solana launches through Raydium LaunchLab
+- **Frontend:** vanilla ES modules with ethers.js (no framework, a strict CSP with no inline scripts or styles)
+- **Backend:** Node.js API, per-chain indexers (SQLite) and keepers
+- **Chat bots:** Telegram and Discord on one shared engine (`apps/bots`)
+- **Cross-chain:** Relay (bot cash), KyberSwap (EVM trades of outside tokens), Jupiter (Solana trades)
 - **Development tools:** Hardhat, solc, anvil (fork rehearsals), Node test runner
 
 ## Supported Networks
@@ -20,6 +25,13 @@ A multichain token launchpad, built on BNB Smart Chain (BSC) and compatible with
 - Robinhood Chain (Chain ID 4663)
 - HyperEVM (Chain ID 999)
 - Elysium (Chain ID 99901)
+- Solana Mainnet (launches through Raydium LaunchLab)
+
+Arbitrum One was retired on 30 November 2026.
+
+## Hosting
+
+The site runs on an Oracle server, with an Altare server ready to take over. One lock in Cloudflare D1 names the active server; the `elpida-fallback` Worker sends every visitor to it, and only that server runs the keepers and the chat bots. If the active server is silent for 3 minutes, the other loads the latest encrypted copy of its data and takes the lock. A server that comes back stays on standby until the other goes silent, so both are never active at once. See [deploy resilience](docs/DEPLOY_RESILIENCE.md).
 
 ## Contract Addresses
 
@@ -35,18 +47,50 @@ BNB Smart Chain Mainnet (56). The full list is in [`bsc.address`](bsc.address) a
 Other networks: `deployments/<network>-mainnet-v23.json` and `deployments/<network>-mainnet-lowcap.json`.
 
 ## Features
-- **Locked liquidity from launch:** each token trades in a single Uniswap v4 pool behind Elpida's hook. There is no migration step and no liquidity anyone can withdraw.
+
+### On the website
+- **Locked liquidity from launch:** each EVM token trades in a single Uniswap v4 pool behind Elpida's hook. There is no migration step and no liquidity anyone can withdraw.
 - **Fees back to traders:** 50% of every trading fee funds a monthly USDC airdrop to traders, 30% goes to the creator and 20% to Elpida.
 - **Two starting market caps:** $3K (graduating at $30K) or $20K (graduating at $100K), with a trading fee the creator fixes at launch.
 - **Pairs:** the chain's native coin, USDC or approved tokenized stocks.
 - **Launch protection:** an anti-snipe fee for the first minute, with the surplus added to the locked liquidity.
+- **Solana:** launches through Raydium LaunchLab, holder fee sharing and Solana analytics.
+
+### In the Telegram bot (and Discord)
+Launch and trade tokens on 7 chains from one USDC balance. Details are in [chat bots](docs/CHAT_BOTS.md).
+- **Launch from chat** on every chain, Solana included: name, ticker, logo, links, fee and first buy, then a review and Confirm.
+- **Wallets held for the user:** an EVM and a Solana wallet made on first use, more on demand (up to 10 at once), imports, a default per kind, and key export behind an authenticator code.
+- **Buy any token:** paste any EVM or Solana address to get a token card with market cap, liquidity, balance and quick buys. Tokens not launched on Elpida carry a 1% Elpida fee.
+- **Cash:** one USDC balance in the user's Solana wallet that buys any token on any network, takes sales back in, pays for launches on any chain ("Pay from cash") and buys Elpida's own EVM tokens. Users keep a little SOL for fees. Cross-chain moves go through Relay; every transaction is checked, and Solana ones are simulated, before signing.
+- **Tokenized stocks:** traded like any token, with their own icons.
+- **Split and consolidate** any asset across the user's wallets: native coins, launched tokens, stablecoins, stocks.
+- **Markets:** a home card with balances and positions, trending and runners from 5 minutes to 24 hours, search, positions with profit and loss.
+- **Admin tools** for listed Telegram accounts: stats, broadcast, message one user, ban and unban.
+- **Telegram polish:** a custom emoji pack (189 icons with chain, stock and pair badges) and buttons sized to fit a phone.
+
+## Recent developments
+- **21 Dec 2026:** the chat bots (PRs 596 to 613): Telegram and Discord on one engine, trading, Solana launches, the home card and markets, icons, bulk wallets and key export, split and consolidate any token, buying any token with the 1% outside-token fee, admin tools, and cash through Relay with launches from cash, tokenized stocks and a backup Relay key. The site now points to the bot.
+- **21 Dec 2026:** automatic failover between Oracle and Altare, and a restarted server keeps its own newer data; Alchemy and Helius keys cover every chain; startup scripts survive RPC rate limits.
+- **20 to 21 Dec 2026:** Solana keeper ledger recovery after a failover; Solana analytics; the BNB indexer no longer stalls on a contract revert.
+
+## Configuration
+
+Settings live in `.env` (see [`.env.example`](.env.example)). Never commit real values. The chat bots need, with the same values on both servers:
+- `TELEGRAM_BOT_TOKEN` and `ELPIDA_BOT_WALLET_KEY` (losing the wallet key loses every bot wallet)
+- optional Discord: `DISCORD_APPLICATION_ID`, `DISCORD_PUBLIC_KEY`, `DISCORD_BOT_TOKEN`
+- `ELPIDA_BOT_ADMINS`: Telegram ids allowed to use `/admin`
+- `JUPITER_API_KEY`: Solana trades
+- `RELAY_API_KEY`, optional `RELAY_API_KEY_BACKUP` (used only if Relay refuses the main key), and `ELPIDA_RELAY_FEE_ADDRESS` (the EVM address Relay credits the 1% fee on cash trades to)
+- optional `ELPIDA_TELEGRAM_BOT_USERNAME`: the bot's username for the site's link on a server where the bot itself is off
+
+Step-by-step setup is in [chat bots](docs/CHAT_BOTS.md) and [human actions](docs/HUMAN_ACTIONS.md).
 
 ## Engineering notes
 
-The sections below date from the V1 engineering starter and describe the repository's history and local development.
+The two lists below date from the V1 engineering starter and are kept as history. The sections on testing and local development are current.
 
-## Agreed product requirements
-- Wallet connection and funds are **per chain**. A connected wallet signs each chain's launch and trade; no platform-wide USDC cash account or bridge is planned.
+## V1 product requirements (history)
+- Wallet connection and funds are **per chain** on the website: a connected wallet signs each chain's launch and trade. (The Telegram bot later added a cash balance across chains, 21 Dec 2026.)
 - $10 token creation fee to protocol, calculated from a verified native USD feed at execution; optional 10 USDC payment on configured EVM networks.
 - Mandatory developer first buy of any **valid positive** amount, atomic with launch, at the 1.25% base fee and with no cap. The creator's launch buy and live holding are shown publicly.
 - Virtual curve first, then locked liquidity funded by accumulated trades; no separate liquidity deposit.
@@ -79,7 +123,8 @@ For the dependency-free reference-math checks alone, run `npm run test:math`. Fo
 
 ## Layout
 - `apps/web`: responsive launchpad UI with local demo accounts and browser-wallet testnet mode (Base Sepolia, Ethereum Sepolia, BNB Chain Testnet, Robinhood Chain Testnet with MetaMask-style wallets; Solana Devnet with Phantom, Solflare or Backpack). Create a token lets you pick the chain.
-- `apps/api`: loopback-only development server and isolated local chain
+- `apps/api`: the API server (indexers, keepers, failover lock) and, in development, a loopback-only server with an isolated local chain
+- `apps/bots`: the chat bots: `core` (the shared engine, wallets, trading, cash and Relay), `telegram` and `discord` front-ends
 - `contracts/evm/src`: experimental Solidity token, native-priced factories (`ElpidaBetaFactory`, `ElpidaDexFactory`) and curves; earlier USDC-priced prototypes are kept for reference only
 - `contracts/evm/testnet`: labelled test assets; local mock USDC enables fee-payment tests, with official test USDC addresses used for public previews
 - `config/native-pricing.json`: legacy pricing only; new EVM fees use `packages/core/usd-oracles.mjs` and on-chain validation
@@ -91,7 +136,7 @@ For the dependency-free reference-math checks alone, run `npm run test:math`. Fo
 - `db`: draft PostgreSQL schema
 - `docs`: network matrix and security blockers
 
-## Next engineering steps
+## V1 next steps (history)
 1. Extend EVM tests with adversarial tokens, reentrancy and fuzz/property coverage; add Foundry tooling for deeper invariant campaigns.
 2. Add Solana token metadata (Metaplex/Token-2022) and the branded mint suffix generator; harden the program (fuzzing, audit) and plan its upgrade authority.
 3. Implement reward allocation, holder epoch and auto-distribution contracts.
