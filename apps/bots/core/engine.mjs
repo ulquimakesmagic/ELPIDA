@@ -217,8 +217,10 @@ export class BotEngine {
     for (const kind of ['evm', 'solana']) {
       const def = this.wallets.defaultWallet(userId, kind);
       lines.push(`{e:${kind === 'solana' ? 'solana' : 'wallets'}} **${KINDS[kind]} wallets**`);
-      for (const w of this.store.wallets(userId, kind)) lines.push(`${w.id === def?.id ? '⭐ ' : ''}${esc(w.label)}${w.origin === 'imported' ? ' (imported)' : ''}: \`${w.address}\``);
-      lines.push('');
+      // One wallet per block, the name over its address, with an empty line between (Malik, 21 Dec 2026: "space
+      // properly when listing them").
+      for (const w of this.store.wallets(userId, kind)) lines.push('', `${w.id === def?.id ? '⭐ ' : ''}**${esc(w.label)}**${w.id === def?.id ? ' (default)' : ''}${w.origin === 'imported' ? ' (imported)' : ''}`, `\`${w.address}\``);
+      lines.push('', '');
     }
     await io.send({ text: lines.join('\n').trim(), buttons: [
       [{ label: 'New EVM', data: 'gen:evm', icon: 'generate' }, { label: 'New Solana', data: 'gen:solana', icon: 'solana' }],
