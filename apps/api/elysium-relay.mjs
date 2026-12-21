@@ -186,7 +186,7 @@ function readLimits(env) {
   return null;
 }
 
-export function createElysiumRelay({ env = {}, enabled = false, durable = false, ledgerPath, reader, now = Date.now, log = console.log } = {}) {
+export function createElysiumRelay({ env = {}, enabled = false, durable = false, ledgerPath, reader, now = Date.now, log = console.log, canSign = () => true } = {}) {
   if (!enabled) return { status: () => ({ mode: 'off' }), start() {}, async close() {} };
   const mode = env.ELPIDA_ELYSIUM_RELAY_MODE ?? 'monitor';
   const chain = reader ?? createElysiumOracleReader(env);
@@ -221,6 +221,8 @@ export function createElysiumRelay({ env = {}, enabled = false, durable = false,
   }
 
   async function run() {
+    // The failover lock (21 Dec 2026): a server on standby publishes nothing.
+    if (mode === 'publish' && !canSign()) return;
     const snapshot = await chain.read();
     const { head, childHead, round, delivered } = snapshot;
     // The relay wallet's HYPE on HyperEVM, so Operations can show it and warn before it runs out. A failed read keeps the last value.

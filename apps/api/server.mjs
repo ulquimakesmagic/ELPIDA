@@ -40,6 +40,11 @@ import { PublicIndexer, recentTrade, feedTrades } from './public-indexer.mjs';
 import { TradeFeed } from './trade-feed.mjs';
 import { SolanaIndexer } from '../../packages/indexer/solana-indexer.mjs';
 import { configuredLaunchLabKeeper } from './launchlab-keeper.mjs';
+import { configuredLease } from './active-lease.mjs';
+import { configuredReplica } from './failover-replica.mjs';
+import { KeeperLease } from '../../packages/core/keeper-lease.mjs';
+// Reads the site makes with POST: served on a standby server too (nothing is saved).
+const STANDBY_POSTS = new Set(['/api/swap/build', '/api/telemetry', '/api/identity/status', '/api/identity/names', '/api/identity/native', '/api/identity/activity', '/api/identity/holdings', '/api/solana-swap/order', '/api/metadata/challenge']);
 import { LaunchLabClaims } from './launchlab-claims.mjs';
 import { validateSolanaRpc, solanaRpcList, rpcHost, rpcRotation } from '../../packages/solana/rpc-config.mjs';
 import * as solanaWeb3 from '@solana/web3.js';
@@ -378,7 +383,16 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   bootPhase('indexers_ready');
   // Testnet-only price relay for test chains without a Chainlink feed (Robinhood testnet). Idle without its key.
   const feedRelay=soft('feedRelay',()=>new FeedRelay({networks:port===0?[]:evmNetworks,env:port===0?{}:process.env}).start(),()=>new FeedRelay({networks:[],env:{}}).start());
-  const elysiumRelay = createElysiumRelay({ env: process.env.ELPIDA_STAGING === '1' ? {} : process.env,
+  // The failover lock (21 Dec 2026): one active server at a time, decided in Cloudflare. Required on the mainnet site.
+  // Before taking over: load the latest data copy (failover-replica.mjs) and check the Solana claim wallet on chain.
+  // The EVM keeper checks its rounds against the chain itself (state_behind_chain) before posting.
+  const activeLease = configuredLease({ env: port === 0 ? {} : process.env, log: e => console.log(JSON.stringify(e)),
+    prepare: async () => { await failoverPrepare?.(); if (launchlabKeeper) await launchlabKeeper.reconcile(); } });
+  const failoverReplica = port === 0 ? null : configuredReplica({ env: process.env, dataDir, host: activeLease.host, canRun: () => activeLease.isActive(), log: e => console.log(JSON.stringify(e)) });
+  let failoverPrepare = failoverReplica ? () => failoverReplica.pull() : null;
+  KeeperLease.external = () => activeLease.isActive();
+  const canSign = () => activeLease.isActive();
+  const elysiumRelay = createElysiumRelay({ env: process.env.ELPIDA_STAGING === '1' && !activeLease.secret ? {} : process.env, canSign,
     enabled: port !== 0 && Boolean(publicUrl) && process.env.ELPIDA_MODE === 'mainnet',
     durable: durableStorage(), ledgerPath: dataFile('elysium-price-relay.sqlite') });
   elysiumRelay.start();
@@ -591,7 +605,9 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   const operationsTimer=port===0?null:setInterval(()=>monitor.tick(),60000);operationsTimer?.unref();
   const memoryNow=()=>memoryReport({heapLimit:getHeapStatistics().heap_size_limit,extra:{uptimeMinutes:Math.round(process.uptime()/60),streams:tradeFeed.status().clients,vanityWorkers:vanity.status().grinding}});
   const memoryTimer=port===0?null:setInterval(()=>console.log(JSON.stringify({event:'memory',...memoryNow()})),15*60000);memoryTimer?.unref();
-  if(port!==0){backupRunner.start();monitor.tick();}
+  // Backups come only from the active server: a standby's data is older and would replace newer copies.
+  backupRunner.canRun=canSign;
+  if(port!==0){activeLease.start();failoverReplica?.start();backupRunner.start();monitor.tick();}
   // The public read API for builders (/api/v1; docs/PUBLIC_API.md): stable, documented, rate limited per client.
   const apiV1=publicApiV1({networks:()=>evmNetworks,index:publicIndex,origin:()=>canonicalOrigin(),ewpr:w=>v2Keeper.ewprStatus?.(w)??null,clientIp:req=>clientAddress(req)});
   const server = createServer(async (req, res) => {
@@ -622,9 +638,9 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
     if (req.method === 'GET' && req.url === '/ready') {
       const networks = evmNetworks.map(n => { const st = publicIndex.status(n.key), at = st?.lastSuccess ? Date.parse(st.lastSuccess) : NaN; return { network: n.key, enabled: !!st?.enabled, lastSuccess: st?.lastSuccess ?? null, fresh: !st?.enabled || (Number.isFinite(at) && Date.now() - at < 300_000), errorCode: st?.errorCode ?? null }; });
       const keeper = v2Keeper.status?.() ?? {}, ready = networks.every(n => n.fresh);
-      return send(ready ? 200 : 503, { ready, networks, keeper: { enabled: !!keeper.enabled, idle: keeper.idle ?? null, distributions: keeper.distributions ?? null } });
+      return send(ready ? 200 : 503, { ready, networks, keeper: { enabled: !!keeper.enabled, idle: keeper.idle ?? null, distributions: keeper.distributions ?? null }, failover: { ...activeLease.status(), replica: failoverReplica?.status() ?? null } });
     }
-    if (req.method === 'GET' && req.url === '/health') return send(200, {status:'ok',mode:runtime.config.siteMode==='mainnet'?'mainnet':'simulation',build:buildId});
+    if (req.method === 'GET' && req.url === '/health') return send(200, {status:'ok',mode:runtime.config.siteMode==='mainnet'?'mainnet':'simulation',build:buildId,active:activeLease.isActive()});
     try {
       const url = new URL(req.url, `http://${req.headers.host}`);
       if (req.method === 'GET') {
@@ -977,6 +993,8 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
       }
       if (req.method === 'POST' && url.pathname === '/api/solana-rpc') return rpcProxy ? rpcProxy(req, res, send) : send(404, { error: 'Not found.' });
       if (req.method !== 'POST' || !url.pathname.startsWith('/api/')) return send(405, { error: 'Method not allowed.' });
+      // On standby only reads that happen to be POSTs are served; anything that saves waits for the active server.
+      if (!activeLease.isActive() && !STANDBY_POSTS.has(url.pathname)) return send(503, { error: 'Elpida is switching servers. Try again in a minute.' });
       if (req.headers['x-elpida-token'] !== csrf || req.headers['content-type'] !== 'application/json') return send(403, { error: 'Refresh this page before submitting.' });
       // A disabled route must not parse large bodies or spend the protected upload budget.
       // Token details are published only inside the launch transaction (never after), on every network.
@@ -1105,7 +1123,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   const rewardTimer=port===0?null:setInterval(()=>runtime.transact('reward-process',{}).catch(()=>{}),30000);rewardTimer?.unref();
   await new Promise((done, reject) => { server.once('error', reject); server.listen(port, host, done); });
   bootPhase('listening');
-  return { url: `http://localhost:${server.address().port}`, runtime, publicIndex, tradeFeed, vanity, async close() {solanaTick=null;clearInterval(solanaTimer);clearInterval(launchlabTimer);launchlabKeeper?.db?.close?.();v2Rewards.stop();coinbaseStocks.stop?.();ondoStatus.stop?.();await elysiumRelay.close();await v2Keeper.close();solanaRewards?.stop();await solanaV2Keeper.close();await buybackKeeper.close();await flywheelKeeper.close();stockCatalog.close?.();tradeFeed.close();vanity.stop();clearInterval(priceTimer);clearInterval(rewardTimer);clearInterval(operationsTimer);clearInterval(memoryTimer);clearTimeout(priceHistoryStart);clearInterval(priceHistoryTimer);clearTimeout(homeCardsStart);clearInterval(homeCardsTimer);try{priceHistory.close();}catch{};try{solanaIndex?.close();}catch{} await new Promise(done => server.close(done));await backupRunner.close();await creatorFeeTotals.close(); await graduationKeeper.close(); await feedRelay.close(); await publicIndex.close();uploadAdmission.close();theses.close();chat.close();profiles.close();siteAnalytics.close();await runtime.close(); } };
+  return { url: `http://localhost:${server.address().port}`, runtime, publicIndex, tradeFeed, vanity, async close() {await activeLease.stop();solanaTick=null;clearInterval(solanaTimer);clearInterval(launchlabTimer);launchlabKeeper?.db?.close?.();v2Rewards.stop();coinbaseStocks.stop?.();ondoStatus.stop?.();await elysiumRelay.close();await v2Keeper.close();solanaRewards?.stop();await solanaV2Keeper.close();await buybackKeeper.close();await flywheelKeeper.close();stockCatalog.close?.();tradeFeed.close();vanity.stop();clearInterval(priceTimer);clearInterval(rewardTimer);clearInterval(operationsTimer);clearInterval(memoryTimer);clearTimeout(priceHistoryStart);clearInterval(priceHistoryTimer);clearTimeout(homeCardsStart);clearInterval(homeCardsTimer);try{priceHistory.close();}catch{};try{solanaIndex?.close();}catch{} await new Promise(done => server.close(done));await backupRunner.close();await creatorFeeTotals.close(); await graduationKeeper.close(); await feedRelay.close(); await publicIndex.close();uploadAdmission.close();theses.close();chat.close();profiles.close();siteAnalytics.close();await runtime.close(); } };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

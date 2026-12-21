@@ -72,6 +72,7 @@ const STOCK_MINIMUMS = Object.freeze({ claim: 5, creator: 1 });
 export const roundId = (month, symbol) => (symbol === 'SOL' ? month : `${month}:${symbol}`);
 
 export class LaunchLabKeeper {
+  constructor({ web3, connection, launchlab, network, payer, treasury, index, path = ':memory:', log = () => {}, now = () => Date.now() / 1000, priceUsd, metadataDocument = null, canSign = null,
   constructor({ web3, connection, launchlab, network, payer, treasury, index, path = ':memory:', log = () => {}, now = () => Date.now() / 1000, priceUsd, metadataDocument = null, swapper = null, holderAccounts = null,
     minClaimLamports = 10_000_000n, minCreatorPayLamports = 1_000_000n, gasReserveLamports = 50_000_000n, batchSize = 10, settleSeconds = 3_600 }) {
     if (!launchlab || !payer || !treasury || !index) throw new Error('LaunchLab keeper needs the platform record, its claim wallet, a treasury and the index.');
@@ -546,6 +547,9 @@ export class LaunchLabKeeper {
    * transaction is cleared and sent anew; one still in flight makes this tick stop (code LAUNCHLAB_TX_PENDING).
    */
   async sendOnce(key, instructions) {
+    // The failover lock (21 Dec 2026): a server on standby never signs.
+    if (this.canSign && !this.canSign()) throw Object.assign(new Error('lease_lost: this server is on standby'), { code: 'lease_lost' });
+    if (this.halted) throw Object.assign(new Error('The claim wallet sent transactions this ledger does not know; check them before paying again.'), { code: 'LAUNCHLAB_RECONCILE' });
     const c = this.connection, row = this.db.prepare('SELECT signature, last_valid FROM pending WHERE key=?').get(key);
     if (row) {
       const { value: [status] } = await c.getSignatureStatuses([row.signature], { searchTransactionHistory: true });
@@ -564,6 +568,28 @@ export class LaunchLabKeeper {
     if (confirmed?.value?.err) { this.db.prepare('DELETE FROM pending WHERE key=?').run(key); throw Object.assign(new Error('Transaction failed on chain.'), { code: 'LAUNCHLAB_TX_FAILED' }); }
     this.db.prepare('DELETE FROM pending WHERE key=?').run(key);
     return signature;
+  }
+  /**
+   * Before this server becomes active (failover, 21 Dec 2026): the claim wallet's recent transactions it signed that this
+   * ledger does not know. Any found means the other server paid something after the data copy this server loaded, so
+   * the keeper halts (sendOnce refuses, code LAUNCHLAB_RECONCILE) until someone records them; nothing is paid twice.
+   */
+  async reconcile({ limit = 200 } = {}) {
+    const known = new Set();
+    for (const { name } of this.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all())
+      for (const { name: col } of this.db.prepare(`PRAGMA table_info(${name})`).all())
+        if (/^(signature|treasury_sig|swap_sig)$/.test(col)) for (const r of this.db.prepare(`SELECT ${col} AS s FROM ${name} WHERE ${col} IS NOT NULL`).all()) known.add(r.s);
+    const me = this.payer.publicKey.toBase58(), unknown = [];
+    const sigs = await this.connection.getSignaturesForAddress(this.payer.publicKey, { limit }, 'confirmed');
+    for (const s of sigs) {
+      if (s.err || known.has(s.signature)) continue;
+      const tx = await this.connection.getTransaction(s.signature, { commitment: 'confirmed', maxSupportedTransactionVersion: 0 }).catch(() => null);
+      const keys = tx?.transaction?.message?.staticAccountKeys ?? tx?.transaction?.message?.accountKeys ?? [];
+      if (String(keys[0]?.toBase58?.() ?? keys[0] ?? '') === me) unknown.push(s.signature);
+    }
+    this.halted = unknown.length ? unknown : null;
+    if (unknown.length) this.log({ event: 'launchlab_reconcile_unknown', network: this.network?.key, signatures: unknown.slice(0, 20), count: unknown.length });
+    return unknown;
   }
   async balance() { return BigInt(await this.connection.getBalance(this.payer.publicKey, 'confirmed')); }
 
@@ -716,6 +742,7 @@ export class LaunchLabKeeper {
 
   tick() { return this.serial(() => this.#tick()); }
   async #tick() {
+    if (this.canSign && !this.canSign()) return;
     await this.loadSplits();
     try { await this.claim(); await this.syncLpFees(); await this.airdrop(); await this.holders(); this.lastError = null; }
     catch (error) { this.lastError = String(error.code ?? error.name ?? 'KEEPER_ERROR').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 64); this.log({ event: 'launchlab_keeper_error', network: this.network?.key, code: this.lastError }); }
