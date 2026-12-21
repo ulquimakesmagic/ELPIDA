@@ -44,7 +44,7 @@ export function installAnyToken(Engine) {
       if (!this.solanaConnection()) throw new Error('Solana is not connected on this server right now.');
       return this.openCard(userId, io, { chain: SOLANA, address });
     }
-    const dex = await t.lookup(address, { fetchImpl: this.fetchImpl }).catch(() => []);
+    const dex = await t.lookup(address, { fetchImpl: this.fetchImpl, codexKey: this.codexKey }).catch(() => []);
     const evmNets = this.networks.filter(n => n.kind !== 'solana');
     let chains = dex.map(d => d.chain).filter(c => evmNets.some(n => n.key === c));
     if (chainHint && evmNets.some(n => n.key === chainHint) && !chains.includes(chainHint)) {
@@ -73,7 +73,7 @@ export function installAnyToken(Engine) {
   /** Reads the token on its network (and whether Elpida launched it), keeps it as a card and shows it. */
   P.openCard = async function (userId, io, { chain, address, dex = null }) {
     const t = this.anyTools();
-    dex ??= (await t.lookup(address, { fetchImpl: this.fetchImpl }).catch(() => [])).find(d => d.chain === chain) ?? null;
+    dex ??= (await t.lookup(address, { fetchImpl: this.fetchImpl, codexKey: this.codexKey }).catch(() => [])).find(d => d.chain === chain) ?? null;
     let token, elpida = null;
     if (chain === SOLANA) {
       const names = await this.tokenNames(SOLANA).catch(() => ({}));
