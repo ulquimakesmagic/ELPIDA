@@ -1,4 +1,4 @@
-import { checkedSplit } from '../../packages/core/creator-split-doc.mjs';
+import { checkedSplit, checkedHolderRewards } from '../../packages/core/creator-split-doc.mjs';
 import {createHash} from 'node:crypto';
 import {mkdirSync,existsSync,readFileSync,writeFileSync,readdirSync,statSync,renameSync} from 'node:fs';
 import {join,resolve} from 'node:path';
@@ -106,6 +106,11 @@ export class MetadataStore {
     const document={schema:'elpida-token-v1',name,symbol,...fields};
     // A LaunchLab creator split (16 Dec 2026): stored in the document, so the on-chain URI (its hash) fixes it at launch.
     if (body.creatorSplit != null) document.creatorSplit = checkedSplit(body.creatorSplit);
+    // Share fees with holders on Solana (21 Dec 2026): the payout asset and thresholds, fixed the same way. One or the other.
+    if (body.holderRewards != null) {
+      if (body.creatorSplit != null) throw Object.assign(new Error('A token pays its creator share to a split or to its holders, not both.'), { status: 400 });
+      document.holderRewards = checkedHolderRewards(body.holderRewards);
+    }
     if (artwork.size) {
       document.brandingVersion = 'v1';
       if (artwork.get('image').type !== 'image/png') document.animatedImage = true;

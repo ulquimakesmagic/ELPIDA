@@ -400,7 +400,9 @@ export async function launchlabLaunch(w, web3, body, { publishMetadata }) {
     creatorSplit = splitFromRecipients(body.creatorSplit, owner.toBase58());
     if (singleWallet(creatorSplit) && creatorSplit.rows[0].target === owner.toBase58()) creatorSplit = null;
   }
-  const published = await publishMetadata({ name, symbol, ...(creatorSplit ? { creatorSplit } : {}) });
+  // Share fees with holders (21 Dec 2026): the payout asset and thresholds go into the metadata instead of a split.
+  const holderRewards = body.holderRewards && typeof body.holderRewards === 'object' ? body.holderRewards : null;
+  const published = await publishMetadata({ name, symbol, ...(holderRewards ? { holderRewards } : creatorSplit ? { creatorSplit } : {}) });
   const mint = web3.Keypair.generate();
   const { instruction, poolId } = s.ll.initializeV2({ payer: owner, creator: owner, quoteMint: quote.mint, quoteTokenProgram: program, configId: quote.configKey ?? s.configId, platformId: s.platformId, mintA: mint.publicKey, name, symbol, uri: published.uri, curve: pick.curve });
   // With a first buy the transaction has eight instructions, whose default budget (200K units each) already covers

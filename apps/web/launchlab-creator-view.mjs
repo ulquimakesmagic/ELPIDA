@@ -98,7 +98,30 @@ export function launchlabCreatorCard(ctx, token) {
       on: { click: () => claim(s, r) } }, s.unfinished && own ? 'Finish claim' : 'Claim share');
   }
 
+  /**
+   * Share fees with holders (21 Dec 2026): the creator's 30% is paid to holders in rounds, in USDC or SOL, fixed at
+   * launch. What has gathered toward the next round, the rules, and the latest rounds.
+   */
+  function drawHolders(s) {
+    const x = s.holders, quote = { symbol: x.quote, decimals: x.quoteDecimals }, gathered = solValue(token, x.gathered, 'strong', quote);
+    const date = t => new Date(t * 1000).toISOString().slice(0, 10);
+    const rounds = (x.rounds ?? []).map(r => h('li', h('span', `Round ${r.round + 1} · ${date(r.at)}`),
+      h('span.split-amounts', r.status === 'paid' ? solValue(token, r.paid, 'span.split-amount', { symbol: r.asset, decimals: r.decimals }) : h('span.muted', r.status === 'sending' ? 'Sending…' : 'Preparing…'),
+        h('small.split-claimed', `${r.recipients} holder${r.recipients === 1 ? '' : 's'}`)),
+      r.signatures?.[0] && ctx.wallet?.txUrl ? h('a.small', { href: ctx.wallet.txUrl(r.signatures[0]), target: '_blank', rel: 'noopener' }, 'View') : h('span')));
+    body.replaceChildren(...[
+      h('p.small.muted', `The creator's 30% share goes to this token's holders, paid in ${x.asset}, fixed for good at launch in the token's metadata. Elpida's keeper takes a daily snapshot; a wallet counts once it appears in two, by the smaller balance. Pools, the curve and the creator never qualify.`),
+      h('ul.split-list',
+        h('li', h('span', 'Gathered for the next round'), h('span.split-amounts', gathered, h('small.split-claimed', `Round at $${number(x.thresholdUsd, 2)}`))),
+        h('li', h('span', 'Minimum holding'), h('span.split-amounts', h('span', x.minimumHoldingUsd > 0 ? `$${number(x.minimumHoldingUsd, 2)}` : 'None'),
+          x.minimumHolding > 0 ? h('small.split-claimed', `and ${number(x.minimumHolding, 0)} ${token.symbol ?? 'tokens'}`) : null)),
+        ...rounds),
+      !s.enabled ? h('p.small.muted', 'Rounds run while Elpida\'s fee keeper runs on this network.') : x.snapshots < 2 ? h('p.small.muted', 'Snapshots are starting: the first round can run after the second daily snapshot.') : null,
+    ].filter(Boolean));
+  }
+
   function draw(s, note = null) {
+    if (s?.holders) return drawHolders(s);
     const a = assetOf(token, s), v = (amount, tag) => solValue(token, amount, tag, a);
     const rows = rowsOf(s), one = rows.length === 1 && rows[0].kind === 'wallet';
     // replaceChildren turns null into the text "null": only real nodes go in.

@@ -15,7 +15,7 @@ test('the launch form offers one holder option, with a Paid in picker that maps 
   assert.match(flow, /const paidIn = \[\{ address: '', symbol: pairSymbol\(\)/, 'the trading asset is the first and default choice');
   assert.match(flow, /strategyAllowed\('paired'\) \? publicRewardAssets\(\) : \[\]/, 'other assets only where holder vaults can swap');
   assert.match(flow, /\{ draft\.rewardMode = 'holders'; draft\.rewardToken = ''; \}/, 'a payout asset no longer offered falls back to the trading asset');
-  assert.match(flow, /row\('Paid in', draft\.rewardMode === 'paired'/);
+  assert.match(flow, /row\('Paid in', solanaLL\(\) \? llPaidIn\(\) : draft\.rewardMode === 'paired'/);
   assert.match(flow, /Pay them in the trading asset, the network coin, USDC, or an approved token or stock\./);
 });
 

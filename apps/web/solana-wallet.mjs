@@ -446,10 +446,10 @@ export class SolanaWallet {
       pricing: { launchFee: String(this.llTiers?.[0]?.launchFeeSol ?? 0), usdPriced: true, startFdv: null, symbol: 'SOL', matches: true, owner: false, price: this.price }, treasuryBalance: '0' };
   }
   /** Stages a launch's details the way every Elpida launch does; returns { uri, storage, metadata }. */
-  async publishLaunchMetadata(body, { name, symbol, creatorSplit = null }) {
+  async publishLaunchMetadata(body, { name, symbol, creatorSplit = null, holderRewards = null }) {
     const metadata = normalizeMetadata(body);
     this.onProgress?.('Publishing token details for the launch…');
-    const payload = JSON.stringify({ network: this.net.key, name, symbol, ...metadata, ...(creatorSplit ? { creatorSplit } : {}) }), proof = await prepareUploadProof(payload);
+    const payload = JSON.stringify({ network: this.net.key, name, symbol, ...metadata, ...(creatorSplit ? { creatorSplit } : {}), ...(holderRewards ? { holderRewards } : {}) }), proof = await prepareUploadProof(payload);
     const staged = await fetch('/api/metadata/stage', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Elpida-Token': this.config.csrf, ...proof }, body: payload });
     const published = await staged.json();
     if (!staged.ok) throw new Error(published.error ?? 'Publishing token details failed. No launch was submitted.');
