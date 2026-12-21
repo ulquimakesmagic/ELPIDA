@@ -362,3 +362,17 @@ test('LP fees collected by Squads are credited to their token and split like tra
   assert.equal(await idle.syncLpFees(), 0);
   wrapped = false;
 });
+
+test('the keeper\'s fee ledger for the analytics page: payouts sent, what it holds, LP fees (21 Dec 2026)', async () => {
+  const { k } = keeper({ now: 10 });
+  k.recordClaim('claimA', 1_000_000_000n);
+  k.db.prepare('UPDATE claims SET treasury_sig=? WHERE signature=?').run('tsig', 'claimA');
+  k.db.prepare("INSERT INTO creator_payouts(mint, wallet, lamports, at, signature, asset) VALUES('MintX','W1','100000000',5,'csig','SOL')").run();
+  k.db.prepare("INSERT INTO creator_payouts(mint, wallet, lamports, at, signature, asset) VALUES('MintX','W2','50000000',6,NULL,'SOL')").run();
+  k.db.prepare("INSERT INTO lp_income(signature, mint, asset, amount, at) VALUES('lp1','MintX','SOL','7000',9)").run();
+  const l = k.feeLedger();
+  assert.deepEqual(l.payouts.map(p => [p.share, p.amountRaw, p.asset]).sort(), [['creator', '100000000', 'native'], ['treasury', '200000000', 'native']], 'only payouts that were sent');
+  assert.deepEqual(l.held.map(h => [h.share, h.amountRaw]), [['traderAirdrop', '500000000'], ['creator', '150000000']], 'airdrop kept; creator share less the payouts committed');
+  assert.deepEqual(l.lpIncome.map(r => [r.token, r.amountRaw, r.decimals]), [['MintX', '7000', 9]]);
+  k.db.close?.();
+});
