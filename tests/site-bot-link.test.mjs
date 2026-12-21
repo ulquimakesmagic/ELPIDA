@@ -60,3 +60,18 @@ test('the site wires the bot in: footer placeholder, Explore, Launch, the module
   assert.match(server, /chatBots\?\.telegram\?\.username\|\|process\.env\.ELPIDA_TELEGRAM_BOT_USERNAME/);
   assert.doesNotMatch(read('apps/web/bot-link.mjs'), /style=|\.style\./, 'no inline styles (CSP)');
 });
+
+test('the bot sets its own command menu at start: everyone gets /cash, only the admins\' chats get /admin', async () => {
+  const { TelegramBot, COMMANDS } = await import('../apps/bots/telegram/bot.mjs');
+  const calls = [];
+  const bot = new TelegramBot({ api: { call: async (method, body) => { calls.push([method, body]); return method === 'getMe' ? { username: 'ElpidaFunBot' } : true; } },
+    engine: { admins: new Set(['tg:6744346194', 'tg:7487712982', 'dc:123']) }, canRun: () => false, sleep: async () => {} });
+  await bot.registerCommands();
+  const [all, ...admin] = calls.filter(c => c[0] === 'setMyCommands').map(c => c[1]);
+  const names = all.commands.map(c => c.command);
+  for (const c of ['cash', 'generate', 'export', 'import', 'positions', 'myid']) assert.ok(names.includes(c), `/${c}`);
+  assert.ok(!names.includes('admin'));
+  assert.equal(all.scope, undefined);
+  assert.deepEqual(admin.map(a => a.scope), [{ type: 'chat', chat_id: 6744346194 }, { type: 'chat', chat_id: 7487712982 }]);
+  assert.ok(admin.every(a => a.commands.some(c => c.command === 'admin') && a.commands.length === COMMANDS.length + 1));
+});

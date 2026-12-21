@@ -123,10 +123,12 @@ export class TelegramApi {
 export const COMMANDS = [
   ['home', 'Addresses, balances and positions'], ['launch', 'Launch a token'], ['buy', 'Buy a token'], ['sell', 'Sell a token'], ['positions', 'Your tokens and profit'],
   ['trending', 'Most traded Elpida tokens'], ['runners', 'Fastest-rising Elpida tokens'], ['s', 'Search a token by ticker, name or address'],
-  ['deposit', 'Where to send coins'], ['withdraw', 'Send coins out'], ['wallets', 'Your wallets'], ['generate', 'Make new wallets'], ['balance', 'Balances on every network'],
+  ['cash', 'Your USDC cash: buy and launch on any chain'], ['deposit', 'Where to send coins'], ['withdraw', 'Send coins out'], ['wallets', 'Your wallets'], ['generate', 'Make new wallets'], ['balance', 'Balances on every network'],
   ['split', 'Split funds across your wallets'], ['consolidate', 'Gather funds into one wallet'], ['send', 'Send a token'], ['burn', 'Burn a token'], ['lock', 'Lock a token'],
   ['launches', 'Tokens you launched'], ['chains', 'Networks and what each supports'], ['settings', 'Slippage and authenticator code'], ['import', 'Import a wallet'],
-  ['export', 'Show a private key'], ['2fa', 'Set up your authenticator code'], ['docs', 'How Elpida works'], ['support', 'Get help'], ['help', 'What I can do'], ['cancel', 'Stop what you are doing']];
+  ['export', 'Show a private key'], ['2fa', 'Set up your authenticator code'], ['docs', 'How Elpida works'], ['support', 'Get help'], ['myid', 'Your Telegram user id'], ['help', 'What I can do'], ['cancel', 'Stop what you are doing']];
+/** Shown only in the admins' own chats (Telegram's per-chat command scope). */
+export const ADMIN_COMMANDS = [['admin', 'Admin: stats, broadcast, message, ban']];
 
 export class TelegramBot {
   /** canRun(): true while this server may act (holds the failover lock). */
@@ -184,11 +186,25 @@ export class TelegramBot {
   }
   async start() {
     this.running = true;
-    try { const me = await this.api.call('getMe'); this.username = me.username ?? ''; await this.api.call('deleteWebhook', { drop_pending_updates: false }); await this.api.call('setMyCommands', { commands: COMMANDS.map(([command, description]) => ({ command, description })) }); }
+    try { const me = await this.api.call('getMe'); this.username = me.username ?? ''; await this.api.call('deleteWebhook', { drop_pending_updates: false }); await this.registerCommands(); }
     catch (error) { this.log({ event: 'telegram_start_failed', code: String(error.code ?? 'Error').slice(0, 40) }); }
     this.log({ event: 'telegram_bot_started', username: this.username || null });
     this.loop = this.poll();
     return this;
+  }
+  /**
+   * The command menu, set by the bot itself at every start (Malik, 21 Dec 2026: "are the commands updated or do i have
+   * to manually update them"): everyone's list, then the same list plus /admin in each admin's own chat.
+   */
+  async registerCommands() {
+    const list = c => c.map(([command, description]) => ({ command, description }));
+    await this.api.call('setMyCommands', { commands: list(COMMANDS) });
+    for (const id of this.engine.admins ?? []) {
+      const chat = String(id).match(/^tg:(\d{1,20})$/)?.[1];
+      if (!chat) continue;
+      try { await this.api.call('setMyCommands', { commands: list([...COMMANDS, ...ADMIN_COMMANDS]), scope: { type: 'chat', chat_id: Number(chat) } }); }
+      catch (error) { this.log({ event: 'telegram_admin_commands_failed', code: String(error.code ?? 'Error').slice(0, 40) }); }
+    }
   }
   async poll() {
     let backoff = 1000;
