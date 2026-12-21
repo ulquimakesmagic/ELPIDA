@@ -6,7 +6,8 @@ can generate more and import their own; the bot holds the keys. Built in four PR
 1. **This PR: shared core and Telegram.** Wallets (default EVM + Solana, generate, import, export, default, remove),
    authenticator codes, launching on every EVM chain with a V2 launchpad ($3K and $20K starts), withdraw, split and
    consolidate (native coins: ETH, BNB, HYPE, … and SOL).
-2. Discord on the same core (private pop-up forms and private replies, so keys never show in a channel).
+2. **Discord** on the same core (PR 2): slash commands, private replies only, Discord forms for typed steps, `/logo`
+   with an attached picture. Same users' flows, wallets and checks as Telegram; a Discord user is `dc:<id>`.
 3. Trading and token tools: buy and sell launched tokens, send, burn, lock, holdings and profit cards.
 4. Solana launches through Raydium LaunchLab.
 
@@ -24,6 +25,9 @@ meant to fake volume or hide one holder behind many wallets.
 - `apps/bots/core/evm-launch.mjs`: the launch page's V2 factory call (same checks, fee, 3% first-buy cap, slippage),
   native pair. Token details are pinned by the server's own metadata store and their IPFS URI goes into the launch.
 - `apps/bots/core/transfers.mjs`: split and consolidate plans (fees and Solana's rent minimum checked first).
+- `apps/bots/discord/bot.mjs`: Discord's HTTP interactions at `POST /api/discord/interactions`, verified with the
+  application's Ed25519 public key (no gateway connection). Every reply is ephemeral. Answers only while this server
+  holds the failover lock; while Elpida is in partial service (Cloudflare's standby), Discord shows the command as failed.
 - `apps/bots/telegram/bot.mjs`: Bot API over fetch, long polling, private chats only. **Polls only on the server that
   holds the failover lock** (`apps/api/active-lease.mjs`), so Oracle and Altare never both answer.
 - Data: `chat-bots.sqlite` in the data directory, copied to the standby with the other state databases
@@ -45,6 +49,22 @@ Telegram's content protection and deleted after a minute. At most 5 launches per
    Use **the same two values on both servers**, so whichever holds the lock can open the same wallets.
 4. Restart Elpida. The log shows `telegram_bot_started` (or `chat_bots_off` with the reason).
 5. `PINATA_JWT` must be set (it already is for the site): mainnet launches need public IPFS pinning.
+
+## Turning on Discord (Malik)
+
+1. Open https://discord.com/developers/applications, press **New Application**, name it (for example Elpida).
+2. On **General Information**, copy the **Application ID** and the **Public Key**.
+3. On **Bot**, press **Reset Token** and copy the token. Never paste it into a chat with anyone, Claude included.
+4. On the server (both servers, same values), add:
+   - `DISCORD_APPLICATION_ID=<application id>`
+   - `DISCORD_PUBLIC_KEY=<public key>`
+   - `DISCORD_BOT_TOKEN=<bot token>` (only used to register the slash commands at start-up)
+   `ELPIDA_BOT_WALLET_KEY` must already be set (the same key Telegram uses: one wallet store for both bots).
+5. Restart Elpida. The log shows `discord_bot_started`.
+6. Back on **General Information**, set **Interactions Endpoint URL** to `https://elpida.fun/api/discord/interactions`
+   and press **Save**. Discord checks it straight away; the save fails if the server is not answering yet.
+7. On **Installation**, tick **Guild Install** and **User Install**, add the `applications.commands` scope (and `bot`
+   for servers), and share the install link it shows.
 
 ## Risks to keep in mind
 

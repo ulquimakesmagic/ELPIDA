@@ -3,7 +3,10 @@
 //
 //   event = { userId: 'tg:123', platform: 'telegram', account: '@name', type: 'command'|'text'|'button'|'photo',
 //             command, args, text, data, photo: { dataUrl } }
-//   io    = { send({ text, buttons, secret, deleteAfterMs }) → Promise, deleteIncoming() → Promise }
+//   io    = { send({ text, buttons, secret, deleteAfterMs, input }) → Promise, deleteIncoming() → Promise }
+//
+// `input` says the engine now waits for typed text ({ label, max, long, secret }) or a picture ({ kind: 'image' }): chat
+// front-ends just take the next message; Discord, where nobody types into a slash-command app, opens a form for it.
 //
 // Text uses a small markup every front-end can render: **bold** and `code`. Buttons are rows of { label, data } with
 // data under 64 bytes. Nothing that moves money happens without a review card and a Confirm press; withdrawals and key
@@ -85,9 +88,11 @@ export class BotEngine {
   }
 
   /* ---------- entry ---------- */
-  async handle(event, io) {
+  async handle(event, raw) {
     const { userId } = event;
     if (this.limited(userId)) return;
+    // Remember what typed input the engine last asked for, so an error can ask for it again (Discord's form button).
+    const io = { ...raw, send: m => { if (m.input) this.session(userId).lastInput = m.input; return raw.send(m); } };
     try {
       this.wallets.ensureDefaults(userId, event.platform);
       if (event.type === 'command') return await this.command(event, io);
@@ -95,7 +100,8 @@ export class BotEngine {
       if (event.type === 'photo' || event.type === 'text') return await this.input(event, io);
     } catch (error) {
       this.log({ event: 'bot_error', platform: event.platform, code: String(error.code ?? error.name ?? 'Error').slice(0, 40) });
-      await io.send({ text: friendly(error) });
+      const s = this.sessions.get(userId);
+      await io.send({ text: friendly(error), ...(s?.flow && s.lastInput ? { input: s.lastInput } : {}) });
     }
   }
 
@@ -175,7 +181,7 @@ export class BotEngine {
     if (!kind) return io.send({ text: 'Which kind of wallet are you importing?', buttons: [[{ label: 'EVM', data: 'imp:evm' }, { label: 'Solana', data: 'imp:solana' }]] });
     const s = this.session(userId); s.flow = 'import'; s.step = 'key'; s.draft = { kind };
     await io.send({ text: [`Paste the ${KINDS[kind]} private key${kind === 'evm' ? ' or recovery phrase' : ''} as your next message.`, '',
-      'I delete your message as soon as I read it, and the key is stored encrypted. Only import a wallet you are happy for Elpida to hold, and never share this key with anyone else. Send /cancel to stop.'].join('\n') });
+      'I delete your message as soon as I read it, and the key is stored encrypted. Only import a wallet you are happy for Elpida to hold, and never share this key with anyone else. Send /cancel to stop.'].join('\n'), input: { label: kind === 'evm' ? 'Private key or recovery phrase' : 'Private key', max: 400, long: true, secret: true } });
   }
   async startExport(userId, io) {
     if (!this.codes.enabled(userId)) return io.send({ text: 'Set up an authenticator code with /2fa first. Exporting a key always needs one.' });
@@ -190,7 +196,7 @@ export class BotEngine {
     const s = this.session(userId); s.flow = 'totp'; s.step = 'confirm';
     await io.send({ secret: true, deleteAfterMs: 5 * 60_000, text: ['**Set up your authenticator code**', '',
       'In Google Authenticator, Authy or 1Password, add an account with this setup key:', `\`${secret}\``, '', `Or open: ${uri}`, '',
-      'Then send me the 6-digit code it shows. This message deletes itself in 5 minutes.'].join('\n') });
+      'Then send me the 6-digit code it shows. This message deletes itself in 5 minutes.'].join('\n'), input: { label: '6-digit code', max: 6 } });
   }
 
   /* ---------- launch ---------- */
@@ -209,11 +215,11 @@ export class BotEngine {
         if (tiers.length === 1) { d.tier = tiers[0].id; s.step = 'name'; return this.launchStep(userId, io); }
         return io.send({ text: 'Which starting market cap?', buttons: [tiers.map(t => ({ label: `${t.label} start, graduates at $${t.graduationUsd.toLocaleString('en-US')}`, data: `lt:${t.id}` })), [{ label: 'Cancel', data: 'cancel' }]] });
       }
-      case 'name': return io.send({ text: 'What is the token\'s **name**? (up to 40 characters)' });
-      case 'symbol': return io.send({ text: 'And its **ticker**? (1 to 10 letters or digits)' });
-      case 'image': return io.send({ text: 'Send the token\'s **logo** as a photo (square works best, PNG or JPG up to 5 MB).' });
-      case 'description': return io.send({ text: 'A short **description**? Send it, or tap Skip.', buttons: [[{ label: 'Skip', data: 'lskip:description' }]] });
-      case 'links': return io.send({ text: 'Any **links**? Send your X, Telegram, Discord and website links in one message (one per line), or tap Skip.', buttons: [[{ label: 'Skip', data: 'lskip:links' }]] });
+      case 'name': return io.send({ text: 'What is the token\'s **name**? (up to 40 characters)', input: { label: 'Token name', max: 40 } });
+      case 'symbol': return io.send({ text: 'And its **ticker**? (1 to 10 letters or digits)', input: { label: 'Ticker', max: 11 } });
+      case 'image': return io.send({ text: 'Send the token\'s **logo** as a photo (square works best, PNG or JPG up to 5 MB).', input: { kind: 'image' } });
+      case 'description': return io.send({ text: 'A short **description**? Send it, or tap Skip.', buttons: [[{ label: 'Skip', data: 'lskip:description' }]], input: { label: 'Description', max: 1000, long: true } });
+      case 'links': return io.send({ text: 'Any **links**? Send your X, Telegram, Discord and website links in one message (one per line), or tap Skip.', buttons: [[{ label: 'Skip', data: 'lskip:links' }]], input: { label: 'Links, one per line', max: 1000, long: true } });
       case 'fee': {
         const q = await this.launcher.quote({ net, tier: d.tier, provider: this.providerFor(net) });
         d.minFeeBps = q.minFeeBps;
@@ -234,7 +240,7 @@ export class BotEngine {
         const steps = [q.cap / 20n, q.cap / 4n, q.cap / 2n, q.cap].filter(v => v > 0n);
         return io.send({ text: [`How much ${sym} for your **first buy**? It is required, and can take at most 3% of the supply (up to ${fmt(q.cap, dec)} ${sym}).`,
           `Launch fee: about ${fmt(q.launchValue, dec)} ${sym} ($${q.feeUsd}). Wallet balance: ${fmt(q.balance, dec)} ${sym}.`, '', 'Tap an amount or type one.'].join('\n'),
-          buttons: [steps.map(v => ({ label: `${fmt(v, dec, 4)} ${sym}${v === q.cap ? ' (max)' : ''}`, data: `lb:${v.toString()}` })), [{ label: 'Cancel', data: 'cancel' }]] });
+          buttons: [steps.map(v => ({ label: `${fmt(v, dec, 4)} ${sym}${v === q.cap ? ' (max)' : ''}`, data: `lb:${v.toString()}` })), [{ label: 'Cancel', data: 'cancel' }]], input: { label: `First buy in ${sym}`, max: 30 } });
       }
       case 'review': return this.launchReview(userId, io);
       default: return undefined;
@@ -293,9 +299,9 @@ export class BotEngine {
       }
       if (s.step === 'amount') {
         const w = this.store.wallet(userId, d.wallet), b = await mover.balance(w.address);
-        return io.send({ text: `**${esc(w.label)}** holds ${fmt(b, mover.decimals)} ${mover.symbol}. How much do you want to withdraw? Type an amount or tap Max.`, buttons: [[{ label: 'Max', data: 'tmax' }, { label: 'Cancel', data: 'cancel' }]] });
+        return io.send({ text: `**${esc(w.label)}** holds ${fmt(b, mover.decimals)} ${mover.symbol}. How much do you want to withdraw? Type an amount or tap Max.`, buttons: [[{ label: 'Max', data: 'tmax' }, { label: 'Cancel', data: 'cancel' }]], input: { label: `Amount in ${mover.symbol}`, max: 30 } });
       }
-      if (s.step === 'to') return io.send({ text: `Send it to which ${KINDS[kind]} address? Paste it as your next message.` });
+      if (s.step === 'to') return io.send({ text: `Send it to which ${KINDS[kind]} address? Paste it as your next message.`, input: { label: `${KINDS[kind]} address`, max: 64 } });
       if (s.step === 'review') {
         const w = this.store.wallet(userId, d.wallet);
         const value = d.max ? await mover.sweepable(w.address) : BigInt(d.amount);
@@ -319,7 +325,7 @@ export class BotEngine {
         rows.push([{ label: 'Cancel', data: 'cancel' }]);
         return io.send({ text: 'Split into which wallets? New ones are created for you and added to /wallets.', buttons: rows });
       }
-      if (s.step === 'amount') return io.send({ text: `How much ${mover.symbol} should **each** wallet receive? Type an amount like 0.01.` });
+      if (s.step === 'amount') return io.send({ text: `How much ${mover.symbol} should **each** wallet receive? Type an amount like 0.01.`, input: { label: `${mover.symbol} for each wallet`, max: 30 } });
       if (s.step === 'review') {
         const src = this.store.wallet(userId, d.source);
         const targets = d.targets === 'existing' ? this.store.wallets(userId, kind).filter(w => w.id !== src.id).map(w => w.address) : Array.from({ length: d.newCount }, (_, i) => `new wallet ${i + 1}`);
@@ -420,7 +426,7 @@ export class BotEngine {
         const p = s.pending;
         if (!p || p.id !== arg || p.expires < this.now()) { s.pending = null; return io.send({ text: 'That review has expired. Start again from the menu.', buttons: MENU }); }
         if (key === 'no') { s.pending = null; return io.send({ text: 'Cancelled. Nothing was sent.', buttons: MENU }); }
-        if (p.needsCode) { s.flow = 'code'; s.step = 'code'; return io.send({ text: 'Send your 6-digit authenticator code.' }); }
+        if (p.needsCode) { s.flow = 'code'; s.step = 'code'; return io.send({ text: 'Send your 6-digit authenticator code.', input: { label: '6-digit code', max: 6 } }); }
         s.pending = null;
         return this.execute(userId, io, p);
       }
@@ -462,7 +468,7 @@ export class BotEngine {
       await io.deleteIncoming();
       let w;
       try { w = this.wallets.import(userId, d.kind, text); }
-      catch (error) { return io.send({ text: `${friendly(error)} Your message was deleted. Try again or send /cancel.` }); }
+      catch (error) { return io.send({ text: `${friendly(error)} Your message was deleted. Try again or send /cancel.`, input: this.session(userId).lastInput }); }
       this.reset(userId);
       this.store.audit(userId, 'wallet_imported', { kind: w.kind, address: w.address });
       return io.send({ text: `Imported **${esc(w.label)}**:\n\`${w.address}\`\n\nYour message with the key has been deleted.`, buttons: [[{ label: 'Make it default', data: `setdef:${w.id}` }, { label: 'Wallets', data: 'wal' }]] });
@@ -516,7 +522,7 @@ export class BotEngine {
         d.symbol = sym; s.step = 'image'; return this.launchStep(userId, io);
       }
       case 'image':
-        if (event.type !== 'photo' || !event.photo?.dataUrl) return io.send({ text: 'Send the logo as a photo, not a file or link.' });
+        if (event.type !== 'photo' || !event.photo?.dataUrl) return io.send({ text: 'Send the logo as a photo, not a file or link.', input: { kind: 'image' } });
         d.image = event.photo.dataUrl; s.step = 'description'; return this.launchStep(userId, io);
       case 'description':
         if (text.length > 1000) throw new Error('Keep the description to 1,000 characters.');

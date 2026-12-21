@@ -610,8 +610,8 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   // Backups come only from the active server: a standby's data is older and would replace newer copies.
   backupRunner.canRun=canSign;
   if(port!==0){activeLease.start();failoverReplica?.start();backupRunner.start();monitor.tick();}
-  // Chat bots (Telegram; Malik, 21 December 2026): launch and manage tokens from chat with Elpida-held wallets. Off unless
-  // TELEGRAM_BOT_TOKEN and ELPIDA_BOT_WALLET_KEY are set; polls only while this server holds the failover lock.
+  // Chat bots (Telegram and Discord; Malik, 21 December 2026): launch and manage tokens from chat with Elpida-held wallets.
+  // Off unless ELPIDA_BOT_WALLET_KEY and a bot's settings are set; they act only while this server holds the failover lock.
   const botProviders=new Map();
   const chatBots=port===0?null:await startBots({env:process.env,dbPath:dataFile(BOT_DB),networks:evmNetworks,siteUrl:publicUrl??'https://elpida.fun',canRun:()=>activeLease.isActive(),log:e=>console.log(JSON.stringify(e)),
     providerFor:net=>{if(!botProviders.has(net.key))botProviders.set(net.key,new BotRpcProvider(net,process.env,undefined,{cacheTimeout:-1,batchMaxCount:1}));return botProviders.get(net.key);},
@@ -1006,6 +1006,8 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
         return send(404, { error: 'Not found.' });
       }
       if (req.method === 'POST' && url.pathname === '/api/solana-rpc') return rpcProxy ? rpcProxy(req, res, send) : send(404, { error: 'Not found.' });
+      // Discord's signed interactions (apps/bots/discord/bot.mjs): no CSRF token, the Ed25519 signature is the check.
+      if (req.method === 'POST' && url.pathname === '/api/discord/interactions') return chatBots?.discord ? chatBots.discord.handle(req, res) : send(404, { error: 'Not found.' });
       if (req.method !== 'POST' || !url.pathname.startsWith('/api/')) return send(405, { error: 'Method not allowed.' });
       // On standby only reads that happen to be POSTs are served; anything that saves waits for the active server.
       if (!activeLease.isActive() && !STANDBY_POSTS.has(url.pathname)) return send(503, { error: 'Elpida is switching servers. Try again in a minute.' });
