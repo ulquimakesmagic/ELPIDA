@@ -15,7 +15,8 @@
 
 To turn on the chat bot (docs/CHAT_BOTS.md): create a bot with @BotFather, make a master key with
 `openssl rand -hex 32`, and set `TELEGRAM_BOT_TOKEN` and `ELPIDA_BOT_WALLET_KEY` on **both** servers (same values), then
-restart. Keep a safe offline copy of the master key: losing it loses every bot wallet.
+restart. Keep a safe offline copy of the master key: losing it loses every bot wallet. For Discord, follow "Turning on
+Discord" in docs/CHAT_BOTS.md (application ID, public key, bot token, then the interactions URL).
 
 ## Solana: share fees with holders (21 December 2026)
 
