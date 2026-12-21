@@ -54,7 +54,8 @@ export function installSolanaLaunch(Engine) {
       d.description ? `Description: ${esc(d.description).slice(0, 140)}${d.description.length > 140 ? '…' : ''}` : null,
       ...['twitter', 'telegram', 'discord', 'website'].filter(k => d[k]).map(k => `${k[0].toUpperCase()}${k.slice(1)}: ${d[k]}`),
       '', 'Token details are fixed at launch and cannot be changed afterwards.'].filter(v => v !== null).join('\n');
-    if (bal < need) return io.send({ text: `${text}\n\nThis wallet holds ${fmt(bal, 9)} SOL, which is not enough. Send more SOL to \`${w.address}\`, then tap Check again.`, buttons: [[{ label: 'Check again', data: 'lreview', icon: 'refresh', style: 'primary' }, { label: 'Cancel', data: 'cancel', icon: 'cancel' }]] });
+    const fromCash = this.cashOn?.() && w.address === this.wallets.defaultWallet(userId, 'solana')?.address;
+    if (bal < need) return io.send({ text: `${text}\n\nThis wallet holds ${fmt(bal, 9)} SOL, which is not enough. Send more SOL to \`${w.address}\`${fromCash ? ', or pay the rest from your cash' : ''}, then tap Check again.`, buttons: [[{ label: 'Check again', data: 'lreview', icon: 'refresh', style: 'primary' }, { label: 'Cancel', data: 'cancel', icon: 'cancel' }], ...(fromCash ? [[{ label: 'Pay from cash', data: 'cf', icon: 'usdc', style: 'primary' }]] : [])] });
     await this.ask(io, userId, { action: 'launch', payload: { ...d, solTiers: undefined }, text });
   };
 

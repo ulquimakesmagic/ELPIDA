@@ -1,0 +1,353 @@
+// Cash: one USDC balance in the user's Solana wallet that buys any token on any network through Relay or Jupiter
+// (Malik, 21 Dec 2026: "unified usdc balance", "I thought sol was the base chain?", "Users keep SOL").
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Keypair, PublicKey } from '@solana/web3.js';
+import { Interface, MaxUint256, getAddress } from 'ethers';
+import { BotStore } from '../apps/bots/core/store.mjs';
+import { WalletService } from '../apps/bots/core/wallets.mjs';
+import { CodeGuard } from '../apps/bots/core/auth.mjs';
+import { BotEngine, MENU } from '../apps/bots/core/engine.mjs';
+import { RELAY_SOLANA_ID, checkRelayQuote, relayTargets, waitForRelay } from '../apps/bots/core/relay.mjs';
+import { USDC_MINT, usdcAccount, checkSolanaRelayQuote, guardBySimulation, dollars, parseDollars, MAX_SOL_SPEND } from '../apps/bots/core/cash.mjs';
+import { TOKEN_PROGRAM, ATA_PROGRAM } from '../apps/bots/core/token-movers.mjs';
+import { botConfig } from '../apps/bots/index.mjs';
+
+const KEY = Buffer.alloc(32, 9), TREASURY = '0x' + 'f'.repeat(40), FEE_TO = '0x' + 'e'.repeat(40), SOL_TREASURY = Keypair.generate().publicKey.toBase58();
+const BNB_USDC = '0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d', OUTSIDE = '0x04f23F6510664a154a54dB920C910f9116C37777', MINT = Keypair.generate().publicKey.toBase58();
+const RELAY_EVM = '0x' + 'a'.repeat(40), RELAY_SOL = Keypair.generate().publicKey.toBase58(), REQ = '0x' + '1'.repeat(64);
+const COMPUTE = 'ComputeBudget111111111111111111111111111111', SYSTEM = '11111111111111111111111111111111';
+const net = (key, name, symbol, chainId, extra = {}) => ({ key, name, chainId, kind: 'evm', mainnet: true, explorer: 'https://x.example', nativeCurrency: { symbol, decimals: 18 }, v2: { shared: { treasury: TREASURY } }, ...extra });
+const BNB = net('bnb-mainnet', 'BNB Chain', 'BNB', 56, { payoutStable: { address: BNB_USDC, symbol: 'USDC', decimals: 18 } });
+const BASE = net('base-mainnet', 'Base', 'ETH', 8453, { payoutStable: { address: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', symbol: 'USDC', decimals: 6 } });
+const APPROVE = new Interface(['function approve(address,uint256) returns (bool)']);
+const hex = b => Buffer.from(b).toString('hex');
+const u64 = (prefix, v, tail = []) => { const b = Buffer.alloc(prefix.length + 8 + tail.length); Buffer.from(prefix).copy(b); b.writeBigUInt64LE(BigInt(v), prefix.length); Buffer.from(tail).copy(b, prefix.length + 8); return b; };
+
+/** A Solana-origin quote as Relay's Solana adapter reads it: instructions and lookup tables. */
+function solQuote(user, units, { extra = [], transfer = units, out = 99n * 10n ** 18n, outUsd = '24.5' } = {}) {
+  const ata = usdcAccount(user);
+  return { steps: [{ id: 'deposit', kind: 'transaction', requestId: REQ, items: [{ status: 'incomplete', data: { addressLookupTableAddresses: [], instructions: [
+    { programId: COMPUTE, keys: [], data: '02c0270900' },
+    { programId: TOKEN_PROGRAM, keys: [{ pubkey: ata, isSigner: false, isWritable: true }, { pubkey: USDC_MINT, isSigner: false, isWritable: false }, { pubkey: RELAY_SOL, isSigner: false, isWritable: true }, { pubkey: user, isSigner: true, isWritable: false }], data: hex(u64([12], transfer, [6])) },
+    { programId: RELAY_SOL, keys: [{ pubkey: user, isSigner: true, isWritable: true }], data: 'ab' },
+    ...extra] } }] }],
+  details: { currencyIn: { amount: String(units), amountUsd: '25' }, currencyOut: { amount: String(out), minimumAmount: String(out * 98n / 100n), amountUsd: outUsd }, timeEstimate: 12 } };
+}
+/** An EVM-origin quote: approve (unlimited, which the bot rewrites) then the deposit. */
+function evmQuote(user, chainId, token, { to = RELAY_EVM, out = 2_900_000n } = {}) {
+  return { steps: [
+    { id: 'approve', kind: 'transaction', items: [{ data: { chainId, from: user, to: token, data: APPROVE.encodeFunctionData('approve', [RELAY_EVM, MaxUint256]), value: '0' } }] },
+    { id: 'deposit', kind: 'transaction', requestId: REQ, items: [{ data: { chainId, from: user, to, data: '0x1234', value: '0', gas: '200000' } }] }],
+  details: { currencyIn: { amount: '1', amountUsd: '3' }, currencyOut: { amount: String(out), minimumAmount: String(out), amountUsd: '2.9' }, timeEstimate: 20 } };
+}
+
+function harness({ usdc = 100_000_000n, lamports = 50_000_000, relayFee = FEE_TO, elsewhere = 5n * 10n ** 18n } = {}) {
+  let t = 1_000_000_000_000;
+  const store = new BotStore(':memory:', { now: () => t }), wallets = new WalletService({ store, masterKey: KEY }), codes = new CodeGuard({ store, masterKey: KEY, now: () => t });
+  const calls = [], sent = [];
+  const provider = { getBalance: async () => 10n ** 16n };
+  const connection = {
+    getBalance: async () => lamports,
+    getTokenAccountBalance: async () => ({ value: { amount: String(usdc) } }),
+    getParsedAccountInfo: async k => (k.toBase58() === MINT ? { value: { owner: { toBase58: () => TOKEN_PROGRAM }, data: { parsed: { type: 'mint', info: { decimals: 6 } } } } } : { value: null }),
+  };
+  const engine = new BotEngine({ store, wallets, codes, networks: [BNB, BASE], providerFor: n => ({ ...provider, key: n.key }), now: () => t, solanaConnection: () => connection, eventsPerMinute: 1000, market: async () => [],
+    solanaLauncher: { net: { key: 'solana', launchlab: { launchFee: { treasury: SOL_TREASURY } } }, connection: () => connection, tiers: async () => [], execute: async () => ({}) },
+    publishMetadata: async () => 'ipfs://x', relayFeeAddress: relayFee, jupiterKey: 'k' });
+  engine.tokenTools = { findToken: async () => { throw new Error('not Elpida'); }, tokenBalance: async (p, token) => (token === BNB_USDC ? elsewhere : token === OUTSIDE ? 3n * 10n ** 18n : 0n) };
+  engine.anyTokenTools = {
+    lookup: async () => [],
+    evmToken: async (p, a) => (p.key === 'bnb-mainnet' ? { address: a, symbol: 'FOMO', name: 'Fomo', decimals: 18 } : null),
+    solOrder: async a => { calls.push(['solOrder', a]); return { out: 7_000_000n, transaction: 'AAAA', requestId: 'req-12345678' }; },
+    solExecute: async a => { calls.push(['solExecute', a]); return { signature: '5'.repeat(88), out: 7_000_000n }; },
+  };
+  const chains = new Map([[RELAY_SOLANA_ID, { disabled: false, targets: new Set([RELAY_SOL]) }], [56, { disabled: false, targets: new Set([RELAY_EVM]) }], [8453, { disabled: false, targets: new Set([RELAY_EVM]) }]]);
+  const relay = { chains: async () => chains, quote: async body => {
+    calls.push(['quote', body]);
+    if (body.tradeType === 'EXACT_OUTPUT') return solQuote(body.user, 30_000_000n, { out: BigInt(body.amount) });
+    return body.originChainId === RELAY_SOLANA_ID ? solQuote(body.user, BigInt(body.amount), h.solQuoteOptions) : evmQuote(body.user, body.originChainId, body.originCurrency);
+  } };
+  engine.cashTools = {
+    client: () => relay,
+    sendSolana: async (conn, keypair, items, o) => { calls.push(['sendSolana', { items, o, signer: keypair.publicKey.toBase58() }]); return '4'.repeat(88); },
+    sendEvm: async (signer, txs) => { calls.push(['sendEvm', { txs, from: signer.address }]); return '0x' + 'b'.repeat(64); },
+    wait: async (client, requestId) => { calls.push(['wait', requestId]); return { phase: 'done', hash: null }; },
+    fee: async a => { calls.push(['fee', a]); return 'sig'; },
+  };
+  const io = { send: async m => { sent.push(m); return {}; }, deleteIncoming: async () => {} };
+  const say = async (user, type, extra) => { await engine.handle({ userId: user, platform: 'telegram', account: '@m', type, ...extra }, io); return sent.at(-1); };
+  const h = { store, engine, sent, calls, say, wallets, solQuoteOptions: {} };
+  return h;
+}
+const data = m => (m?.buttons ?? []).flat().map(b => b.data).filter(Boolean);
+const confirm = (h, m) => h.say('tg:1', 'button', { data: data(m).find(d => d.startsWith('ok:')) });
+
+test('dollars: shown to the cent, typed with or without a $ sign', () => {
+  assert.equal(dollars(12_345_678n), '$12.34');
+  assert.equal(dollars(1_234_000_000n), '$1,234.00');
+  assert.equal(parseDollars('$25'), 25_000_000n);
+  assert.equal(parseDollars('12.5'), 12_500_000n);
+  assert.throws(() => parseDollars('ten'), /dollar amount/);
+  assert.throws(() => parseDollars('0'), /above zero/);
+});
+
+test('Relay targets: Solana programs are kept as written, EVM addresses lower-cased, token lists ignored', () => {
+  const t = relayTargets({ id: RELAY_SOLANA_ID, vmType: 'svm', contracts: { depository: RELAY_SOL }, currency: { address: USDC_MINT }, erc20Currencies: [{ address: USDC_MINT }] });
+  assert.deepEqual([...t], [RELAY_SOL]);
+  assert.deepEqual([...relayTargets({ id: 56, contracts: { router: RELAY_EVM.toUpperCase().replace('0X', '0x') } })], [RELAY_EVM]);
+  assert.equal(relayTargets({ id: 56, disabled: true, contracts: { router: RELAY_EVM } }).size, 0);
+});
+
+test('Solana-origin quotes: only the user signs, only trusted programs, no more cash than chosen', () => {
+  const user = Keypair.generate().publicKey.toBase58(), targets = new Set([RELAY_SOL]);
+  const ok = checkSolanaRelayQuote(solQuote(user, 25_000_000n), { user, amount: 25_000_000n, targets });
+  assert.equal(ok.requestId, REQ); assert.equal(ok.items[0].instructions.length, 3);
+  assert.throws(() => checkSolanaRelayQuote(solQuote(user, 25_000_000n, { transfer: 26_000_000n }), { user, amount: 25_000_000n, targets }), /more cash/);
+  assert.throws(() => checkSolanaRelayQuote(solQuote(user, 25_000_000n), { user, amount: 25_000_000n, targets: new Set() }), /does not trust/);
+  const stranger = Keypair.generate().publicKey.toBase58();
+  assert.throws(() => checkSolanaRelayQuote(solQuote(user, 1n, { extra: [{ programId: SYSTEM, keys: [{ pubkey: stranger, isSigner: true, isWritable: true }], data: hex(u64([2, 0, 0, 0], 1)) }] }), { user, amount: 1n, targets }), /another signer/);
+  assert.throws(() => checkSolanaRelayQuote(solQuote(user, 1n, { extra: [{ programId: SYSTEM, keys: [{ pubkey: user, isSigner: true, isWritable: true }, { pubkey: stranger, isSigner: false, isWritable: true }], data: hex(u64([2, 0, 0, 0], MAX_SOL_SPEND + 1n)) }] }), { user, amount: 1n, targets }), /more SOL/);
+  // Approve (Token instruction 4) on the user's account: refused.
+  assert.throws(() => checkSolanaRelayQuote(solQuote(user, 1n, { extra: [{ programId: TOKEN_PROGRAM, keys: [{ pubkey: usdcAccount(user), isSigner: false, isWritable: true }, { pubkey: stranger, isSigner: false, isWritable: false }, { pubkey: user, isSigner: true, isWritable: false }], data: hex(u64([4], 1)) }] }), { user, amount: 1n, targets }), /permission/);
+  // A transfer out of another token account the user owns: refused.
+  const q = solQuote(user, 1n); q.steps[0].items[0].data.instructions[1].keys[0].pubkey = stranger;
+  assert.throws(() => checkSolanaRelayQuote(q, { user, amount: 1n, targets }), /other than your cash/);
+  assert.throws(() => checkSolanaRelayQuote({ steps: [{ kind: 'signature', items: [{ data: {} }] }] }, { user, amount: 1n, targets }), /signature/);
+  assert.equal(ATA_PROGRAM.length > 0, true);
+});
+
+test('EVM-origin quotes: an unlimited approve is rewritten to the exact amount; strange targets are refused', () => {
+  const user = '0x' + '2'.repeat(40), q = checkRelayQuote(evmQuote(user, 56, OUTSIDE), { originChainId: 56, user, currency: OUTSIDE, amount: 5n, targets: new Set([RELAY_EVM]) });
+  const [spender, amount] = APPROVE.decodeFunctionData('approve', q.transactions[0].data);
+  assert.equal(String(spender).toLowerCase(), RELAY_EVM); assert.equal(amount, 5n);
+  assert.equal(q.transactions[1].kind, 'deposit');
+  assert.throws(() => checkRelayQuote(evmQuote(user, 56, OUTSIDE, { to: '0x' + '3'.repeat(40) }), { originChainId: 56, user, currency: OUTSIDE, amount: 5n, targets: new Set([RELAY_EVM]) }), /does not trust/);
+  assert.throws(() => checkRelayQuote(evmQuote(user, 1, OUTSIDE), { originChainId: 56, user, currency: OUTSIDE, amount: 5n, targets: new Set([RELAY_EVM]) }), /did not match/);
+});
+
+test('the simulation guard refuses a transaction that would take more cash or SOL than chosen', async () => {
+  const user = Keypair.generate().publicKey.toBase58(), token = amt => { const b = Buffer.alloc(165); b.writeBigUInt64LE(amt, 64); return [b.toString('base64'), 'base64']; };
+  const conn = (after, lamportsAfter = 49_000_000) => ({ getTokenAccountBalance: async () => ({ value: { amount: '100000000' } }), getBalance: async () => 50_000_000,
+    simulateTransaction: async () => ({ value: { err: null, accounts: [{ data: token(after) }, { lamports: lamportsAfter }] } }) });
+  await guardBySimulation(conn(75_000_000n), {}, { user, amount: 25_000_000n });
+  await assert.rejects(guardBySimulation(conn(70_000_000n), {}, { user, amount: 25_000_000n }), /more cash/);
+  await assert.rejects(guardBySimulation(conn(75_000_000n, 0), {}, { user, amount: 25_000_000n }), /more SOL/);
+  await assert.rejects(guardBySimulation({ ...conn(1n), simulateTransaction: async () => ({ value: { err: { InstructionError: [1, { Custom: 1 }] }, logs: ['insufficient funds'] } }) }, {}, { user, amount: 1n }), /Not enough/);
+});
+
+test('Relay status: waits through failure (it can still refund) and reports a refund', async () => {
+  let n = 0, clock = 0;
+  const client = { status: async () => ({ status: ['waiting', 'failure', 'refund'][Math.min(n++, 2)] }) };
+  assert.equal((await waitForRelay(client, REQ, { sleep: async ms => { clock += ms; }, now: () => clock })).phase, 'refunded');
+  const stuck = { status: async () => ({ status: 'pending' }) };
+  assert.equal((await waitForRelay(stuck, REQ, { sleep: async ms => { clock += ms; }, now: () => clock, timeoutMs: 20_000 })).phase, 'slow');
+});
+
+test('home card and /cash show the USDC balance, SOL for fees and USDC on other networks to move in', async () => {
+  const h = harness();
+  let m = await h.say('tg:1', 'command', { command: 'start' });
+  assert.match(m.text, /\*\*Cash:\*\* \$100\.00 USDC · \{e:fuel\} 0\.05 SOL for fees/);
+  assert.ok(MENU.flat().some(b => b.data === 'cash'));
+  m = await h.say('tg:1', 'button', { data: 'cash' });
+  const sol = h.wallets.defaultWallet('tg:1', 'solana').address;
+  assert.match(m.text, /send USDC on Solana to/);
+  assert.ok(m.text.includes(sol));
+  assert.match(m.text, /BNB Chain: 5 USDC/);
+  assert.ok(data(m).includes('cm:bnb-mainnet'));
+  assert.ok(!data(m).includes('cm:base-mainnet'), 'nothing to move on Base');
+});
+
+test('low SOL: the home card warns, and a buy with cash is refused before any quote', async () => {
+  const h = harness({ lamports: 1_000_000 });
+  let m = await h.say('tg:1', 'command', { command: 'start' });
+  assert.match(m.text, /Keep about 0\.01 SOL/);
+  m = await h.say('tg:1', 'text', { text: MINT });
+  m = await h.say('tg:1', 'button', { data: data(m).find(d => /^cb:\w+:10$/.test(d)) });
+  assert.match(m.text, /Keep about 0\.01 SOL in your Solana wallet/);
+  assert.ok(!h.calls.some(c => c[0] === 'solOrder' || c[0] === 'quote'));
+});
+
+test('a Solana token bought with cash: Jupiter swaps 99% of the USDC and 1% goes to the Solana treasury', async () => {
+  const h = harness();
+  let m = await h.say('tg:1', 'text', { text: MINT });
+  assert.match(m.text, /Blue buttons buy with your cash/);
+  m = await h.say('tg:1', 'button', { data: data(m).find(d => /^cb:\w+:25$/.test(d)) });
+  assert.match(m.text, /Spend \$25\.00 of cash on \$/);
+  assert.match(m.text, /Elpida fee: 1% \(about \$0\.25\)/);
+  assert.match(m.text, /Route: Jupiter/);
+  m = await confirm(h, m);
+  const order = h.calls.filter(c => c[0] === 'solOrder').at(-1)[1];
+  assert.equal(order.inputMint, USDC_MINT); assert.equal(order.amount, 24_750_000n); assert.ok(order.taker);
+  const fee = h.calls.find(c => c[0] === 'fee')[1];
+  assert.equal(fee.to, SOL_TREASURY); assert.equal(fee.units, 250_000n);
+  assert.match(m.text, /Bought about 7 \$\S+ with \$25\.00 of cash/);
+});
+
+test('an EVM token bought with cash: Relay from Solana USDC to the user\'s EVM wallet, 1% app fee, gas top-up when empty', async () => {
+  const h = harness();
+  h.engine.providerFor = n => ({ key: n.key, getBalance: async () => 0n });
+  let m = await h.say('tg:1', 'text', { text: OUTSIDE });
+  assert.match(m.text, /\$FOMO\*\* · BNB Chain/);
+  m = await h.say('tg:1', 'button', { data: data(m).find(d => /^cb:\w+:25$/.test(d)) });
+  assert.match(m.text, /Review your buy with cash/);
+  assert.match(m.text, /Elpida fee: 1% \(about \$0\.25\)/);
+  assert.match(m.text, /It arrives in your EVM wallet/);
+  assert.match(m.text, /a little BNB for gas on BNB Chain/);
+  assert.match(m.text, /Route: Relay/);
+  const body = h.calls.find(c => c[0] === 'quote')[1];
+  const sol = h.wallets.defaultWallet('tg:1', 'solana').address, evm = h.wallets.defaultWallet('tg:1', 'evm').address;
+  assert.equal(body.originChainId, RELAY_SOLANA_ID); assert.equal(body.destinationChainId, 56);
+  assert.equal(body.user, sol); assert.equal(body.recipient, evm); assert.equal(body.refundTo, sol);
+  assert.equal(body.originCurrency, USDC_MINT); assert.equal(body.amount, '25000000');
+  assert.deepEqual(body.appFees, [{ recipient: getAddress(FEE_TO), fee: '100' }]);
+  assert.equal(body.topupGas, true);
+  await confirm(h, m);
+  const send = h.calls.find(c => c[0] === 'sendSolana')[1];
+  assert.equal(send.signer, sol); assert.equal(send.o.amount, 25_000_000n);
+  assert.ok(h.sent.some(x => /Relay is delivering it now/.test(x.text)));
+  await h.engine.relayWatch;
+  assert.match(h.sent.at(-1).text, /Your \$FOMO from \$25\.00 of cash arrived/);
+  assert.equal(h.store.trades('tg:1', 'bnb-mainnet', OUTSIDE).length, 1);
+});
+
+test('a price that moved below the review\'s minimum stops the buy before anything is signed', async () => {
+  const h = harness();
+  let m = await h.say('tg:1', 'text', { text: OUTSIDE });
+  m = await h.say('tg:1', 'button', { data: data(m).find(d => /^cb:\w+:10$/.test(d)) });
+  h.solQuoteOptions = { out: 50n * 10n ** 18n };
+  m = await confirm(h, m);
+  assert.match(m.text, /price moved/);
+  assert.ok(!h.calls.some(c => c[0] === 'sendSolana'));
+});
+
+test('no Relay fee address: outside EVM tokens cannot be bought with cash, and nothing is quoted', async () => {
+  const h = harness({ relayFee: null });
+  let m = await h.say('tg:1', 'text', { text: OUTSIDE });
+  m = await h.say('tg:1', 'button', { data: data(m).find(d => /^cb:\w+:10$/.test(d)) });
+  assert.match(m.text, /Relay fee address set up/);
+  assert.ok(!h.calls.some(c => c[0] === 'quote'));
+});
+
+test('selling an EVM token into cash and moving USDC in: Relay to the Solana wallet, approve rewritten to the amount', async () => {
+  const h = harness();
+  let m = await h.say('tg:1', 'text', { text: OUTSIDE });
+  m = await h.say('tg:1', 'button', { data: data(m).find(d => /^cs:\w+:50$/.test(d)) });
+  assert.match(m.text, /Sell 1\.5 \$FOMO on BNB Chain/);
+  assert.match(m.text, /You get about \$2\.90 in cash/);
+  m = await confirm(h, m);
+  const sell = h.calls.find(c => c[0] === 'sendEvm')[1];
+  assert.equal(APPROVE.decodeFunctionData('approve', sell.txs[0].data)[1], 15n * 10n ** 17n);
+  const body = h.calls.filter(c => c[0] === 'quote').at(-1)[1];
+  assert.equal(body.destinationChainId, RELAY_SOLANA_ID); assert.equal(body.recipient, h.wallets.defaultWallet('tg:1', 'solana').address);
+  assert.deepEqual(body.appFees, [{ recipient: getAddress(FEE_TO), fee: '100' }]);
+  await h.engine.relayWatch;
+  m = await h.say('tg:1', 'button', { data: 'cm:bnb-mainnet' });
+  assert.match(m.text, /Move 5 USDC from BNB Chain into your Solana cash/);
+  m = await confirm(h, m);
+  const move = h.calls.filter(c => c[0] === 'quote').at(-1)[1];
+  assert.equal(move.originCurrency, BNB_USDC); assert.equal(move.appFees, undefined, 'no Elpida fee on moving your own USDC');
+  await h.engine.relayWatch;
+  assert.match(h.sent.at(-1).text, /Your USDC arrived\. It is in your cash now/);
+});
+
+test('the server reads the Relay key and fee address from its environment', () => {
+  const c = botConfig({ ELPIDA_BOT_KEY: 'x'.repeat(64), TELEGRAM_BOT_TOKEN: '1:abc', RELAY_API_KEY: 'rk', ELPIDA_RELAY_FEE_ADDRESS: FEE_TO });
+  if (c.enabled) { assert.equal(c.relayKey, 'rk'); assert.equal(c.relayFeeAddress, FEE_TO); }
+  assert.equal(new PublicKey(USDC_MINT).toBase58(), USDC_MINT);
+});
+
+test('launch from cash: a short EVM launch buys exactly the missing coin through Relay, then the launch review comes back', async () => {
+  const h = harness();
+  h.wallets.ensureDefaults('tg:1', 'telegram');
+  const evm = h.wallets.defaultWallet('tg:1', 'evm');
+  h.engine.launcher = { quote: async () => ({ balance: 10n ** 16n, total: 10n ** 17n, gasCost: 10n ** 15n }) };
+  const reviews = [];
+  h.engine.launchReview = async (userId, io) => { reviews.push({ ...h.engine.session(userId).draft }); return io.send({ text: 'launch review' }); };
+  const s = h.engine.session('tg:1'); s.flow = 'launch'; s.step = 'review';
+  s.draft = { chain: 'bnb-mainnet', tier: 't', name: 'Moon', symbol: 'MOON', feeBps: 100, wallet: evm.id, firstBuy: String(5n * 10n ** 16n) };
+  let m = await h.say('tg:1', 'button', { data: 'cf' });
+  assert.match(m.text, /BNB from your cash/);
+  assert.match(m.text, /at most \$/);
+  assert.match(m.text, /Then your launch review comes back/);
+  assert.match(m.text, /No Elpida fee/);
+  const body = h.calls.find(c => c[0] === 'quote')[1];
+  assert.equal(body.tradeType, 'EXACT_OUTPUT'); assert.equal(body.destinationCurrency, '0x0000000000000000000000000000000000000000');
+  assert.equal(body.recipient, evm.address); assert.equal(body.destinationChainId, 56);
+  assert.equal(BigInt(body.amount), (10n ** 17n + 10n ** 15n - 10n ** 16n) * 10500n / 10000n, 'the gap plus 5%');
+  assert.equal(body.appFees, undefined);
+  await confirm(h, m);
+  const send = h.calls.find(c => c[0] === 'sendSolana')[1];
+  assert.equal(send.o.amount, 30_000_000n * 10_300n / 10_000n, 'at most the quoted cash plus slippage');
+  await h.engine.relayWatch;
+  assert.ok(h.sent.some(x => /Your BNB on BNB Chain arrived/.test(x.text ?? '')));
+  assert.equal(reviews.length, 1); assert.equal(reviews[0].name, 'Moon', 'the launch details come back');
+  assert.equal(h.engine.session('tg:1').step, 'review');
+});
+
+test('launch from cash on Solana: Jupiter, only into the cash wallet, sized from SOL\'s price', async () => {
+  const h = harness();
+  h.wallets.ensureDefaults('tg:1', 'telegram');
+  const sol = h.wallets.defaultWallet('tg:1', 'solana').address;
+  const plan = await h.engine.fuelPlan('tg:1', { chain: 'solana', address: sol, need: 5_000_000n });
+  assert.equal(plan.route, 'jupiter'); assert.equal(plan.units, String(7_000_000n * 103n / 100n + 10_000n));
+  await assert.rejects(h.engine.fuelPlan('tg:1', { chain: 'solana', address: Keypair.generate().publicKey.toBase58(), need: 1n }), /only your default Solana wallet/);
+});
+
+test('an Elpida token on an EVM network: cash buys the coin first, then the curve buy is reviewed', async () => {
+  const h = harness();
+  const id = h.engine.keepCard('tg:1', { chain: 'bnb-mainnet', address: OUTSIDE, symbol: 'ELP', decimals: 18, elpida: { feeBps: 100, native: true } });
+  let m = await h.say('tg:1', 'button', { data: `xr:${id}` }).catch(() => null);
+  assert.deepEqual(h.engine.cashCardRows({ chain: 'bnb-mainnet', elpida: { native: true } }, 'z').flat().map(b => b.data), ['cb:z:10', 'cb:z:25', 'cb:z:50', 'cb:z:100', 'cx:z'], 'buys only');
+  const buys = [];
+  h.engine.cardReview = async (userId, io, cardId, side, amount) => { buys.push({ side, amount, card: h.engine.cardOf(userId, cardId) }); return io.send({ text: 'buy review' }); };
+  m = await h.say('tg:1', 'button', { data: `cb:${id}:25` });
+  assert.match(m.text, /BNB from your cash/);
+  assert.match(m.text, /Then you review the buy of \$ELP/);
+  const body = h.calls.find(c => c[0] === 'quote')[1];
+  assert.equal(body.tradeType, 'EXACT_INPUT'); assert.equal(body.amount, '25000000'); assert.equal(body.appFees, undefined);
+  await confirm(h, m);
+  await h.engine.relayWatch;
+  assert.equal(buys.length, 1); assert.equal(buys[0].side, 'buy'); assert.equal(buys[0].card.symbol, 'ELP');
+  assert.equal(buys[0].amount, 99n * 10n ** 18n * 98n / 100n * 9700n / 10000n, 'the guaranteed amount, less 3% kept for gas');
+});
+
+test('tokenized stocks trade with cash like any token, with no region question (Malik, 21 Dec: "let it without a gate")', async () => {
+  const h = harness();
+  const stock = (await import('../config/stocks/base-mainnet.json', { with: { type: 'json' } })).default.stocks[0];
+  const id = h.engine.keepCard('tg:1', { chain: 'base-mainnet', address: stock.address, symbol: stock.symbol, decimals: stock.decimals, elpida: null });
+  const m = await h.say('tg:1', 'button', { data: `cb:${id}:50` });
+  assert.match(m.text, /Review your buy with cash/);
+  assert.doesNotMatch(m.text, /region|country/i);
+  const body = h.calls.find(c => c[0] === 'quote')[1];
+  assert.equal(body.destinationChainId, 8453); assert.equal(body.destinationCurrency.toLowerCase(), stock.address.toLowerCase());
+  assert.deepEqual(body.appFees, [{ recipient: getAddress(FEE_TO), fee: '100' }]);
+});
+
+test('Relay keys: a refused main key switches to the backup once and tells the admins; a 429 retries on the same key', async () => {
+  const { RelayClient } = await import('../apps/bots/core/relay.mjs');
+  const seen = [], failovers = [];
+  const answers = [{ status: 401 }, { status: 429 }, { status: 200, body: { chains: [{ id: 1 }] } }];
+  const fetchImpl = async (url, init) => { seen.push(init.headers['x-api-key']); const a = answers.shift(); return { ok: a.status === 200, status: a.status, headers: { get: () => null }, json: async () => a.body ?? {} }; };
+  const c = new RelayClient({ fetchImpl, apiKey: 'main', backupKey: 'spare', onFailover: s => failovers.push(s), sleep: async () => {} });
+  await c.chains();
+  assert.deepEqual(seen, ['main', 'spare', 'spare'], 'the 429 asked again with the same (backup) key');
+  assert.deepEqual(failovers, [401]);
+  // Without a backup, a refused key is just an error; rate limits never switch keys.
+  const only = new RelayClient({ fetchImpl: async () => ({ ok: false, status: 429, headers: { get: () => null }, json: async () => ({}) }), apiKey: 'main', sleep: async () => {} });
+  await assert.rejects(only.chains(), /busy/);
+  // The engine tells each Telegram admin.
+  const h = harness(), told = [];
+  h.engine.admins = new Set(['tg:6744346194', 'tg:7487712982']); h.engine.deliver = async (id, m) => { told.push([id, m.text]); };
+  h.engine.relayKeyFailed(401);
+  assert.equal(told.length, 2); assert.match(told[0][1], /switched to the backup key/);
+});
+
+test('Robinhood Chain\'s USDG can be moved into cash', async () => {
+  const h = harness();
+  h.engine.networks = [...h.engine.networks, { key: 'robinhood-mainnet', name: 'Robinhood Chain', chainId: 4663, kind: 'evm', nativeCurrency: { symbol: 'ETH', decimals: 18 }, explorer: 'https://x.example', payoutStable: { address: '0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168', symbol: 'USDG', decimals: 6 } }];
+  h.engine.tokenTools.tokenBalance = async (p, token) => (token === '0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168' ? 7_000_000n : 0n);
+  const m = await h.say('tg:1', 'button', { data: 'cash' });
+  assert.match(m.text, /Robinhood Chain: 7 USDG/);
+  assert.ok((m.buttons ?? []).flat().some(b => b.data === 'cm:robinhood-mainnet'));
+});

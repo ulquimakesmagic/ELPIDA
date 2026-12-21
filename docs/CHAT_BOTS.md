@@ -153,6 +153,32 @@ bot sends it again with plain emoji and keeps plain emoji for an hour before try
 4. Commit `config/bot-emoji.json` on a branch (the ids are public), or paste its contents into `ELPIDA_BOT_EMOJI` on
    both servers, then restart.
 
+## Cash (21 December 2026)
+
+One dollar balance for every chain: USDC in the user's default Solana wallet (Malik: "I thought sol was the base
+chain?", then "Users keep SOL"). `/cash` (and the Cash button) shows it, the SOL kept for fees and USDC sitting on other
+networks, with a button to move each into cash. Token cards get $10/$25/$50/$100/$X buttons that buy with cash and
+"50% to cash"/"All to cash" buttons that sell into it.
+- Solana tokens: Jupiter, USDC in or out; Elpida's 1% on outside tokens goes in USDC to the Solana treasury.
+- EVM tokens and USDC on EVM networks: Relay (`apps/bots/core/relay.mjs`), with Elpida's 1% as a Relay app fee paid
+  to `ELPIDA_RELAY_FEE_ADDRESS`. Buys go to the user's own EVM wallet, with a gas top-up from Relay when that wallet
+  has none there and the buy is $10 or more. - Launching from cash: a launch review that is short of the network's coin offers "Pay from cash". Cash buys exactly
+  the missing amount (plus 5%) into the launch wallet, through Relay on EVM networks (an exact-output quote, never more
+  cash than quoted plus slippage) or Jupiter on Solana (cash wallet only), and the launch review comes back to confirm.
+- Elpida's own EVM tokens: the dollar buttons buy the network's coin with cash first, then the usual curve buy is
+  reviewed with 97% of the guaranteed amount (the rest stays for gas). Selling them into cash is not offered yet.
+- Networks: all seven are on Relay. Robinhood Chain's dollar is USDG, which cash also takes in. Relay carries only HYPE
+  on Elysium, so cash can fund launches and Elpida token buys there but cannot take Elysium's USDC in.
+- Tokenized stocks: bought and sold with cash like any token. Malik turned on tokenized stocks for his Relay key and
+  chose no region question in the bot (21 Dec 2026: "let it without a gate"), which keeps that responsibility with him.
+- Relay keys: `RELAY_API_KEY`, and `RELAY_API_KEY_BACKUP` used only when Relay refuses the main key (401 or 403); the
+  admins are messaged. A 429 waits and retries on the same key.
+- Checks (`apps/bots/core/cash.mjs`): EVM transactions only to addresses in Relay's own chain config, approvals
+  rewritten to the exact amount; Solana transactions signed only by the user, only known or Relay-listed programs, no
+  more USDC than chosen or 0.02 SOL, then a simulation that checks the same before sending. Every Relay quote is taken
+  again at Confirm and refused if it gives less than the review's minimum. Relay's status is followed for 10 minutes
+  and the user is told when it lands or is refunded.
+
 ## Risks to keep in mind
 
 - The bot holds users' keys. Anyone with both the database and `ELPIDA_BOT_WALLET_KEY` can take every bot wallet's
