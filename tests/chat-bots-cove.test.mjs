@@ -330,6 +330,9 @@ test('two packs: the interface icons and the tokenized stocks, each its own Tele
     callForm: async (m, f) => { if (m === 'createNewStickerSet') sets.push(f.name); return true; } };
   const made = await createEmojiPack({ api, ownerId: '123456', icons: stocks.icons.slice(0, 1), pack: 'stocks', title: 'Elpida stocks' });
   assert.equal(made.set, 'elpida_stocks_by_ElpidaBot');
+  const { packEmoji } = await import('../apps/bots/telegram/emoji-pack.mjs');
+  for (const name of ICON_NAMES) assert.ok(packEmoji(name).length > 0, `${name} has an emoji for Telegram`);
+  assert.equal(packEmoji('brand1'), '✨'); assert.equal(packEmoji('launch'), ICONS.launch);
   await assert.rejects(createEmojiPack({ api, ownerId: '123456', icons: stocks.icons, pack: 'Bad Name' }), /short lower-case word/);
 });
 

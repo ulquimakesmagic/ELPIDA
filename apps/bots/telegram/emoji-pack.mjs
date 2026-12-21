@@ -47,7 +47,9 @@ export function packFiles(files) {
   return out;
 }
 
-const input = (icon, i) => ({ sticker: `attach://f${i}`, format: 'static', emoji_list: [ICONS[icon.name]], keywords: [icon.name] });
+/** The emoji Telegram files an icon under: its plain emoji, or ✨ for the logo tiles (brand1-3), which have none. */
+export const packEmoji = name => ICONS[name] || '✨';
+const input = (icon, i) => ({ sticker: `attach://f${i}`, format: 'static', emoji_list: [packEmoji(icon.name)], keywords: [icon.name] });
 
 /**
  * Calls Telegram, waiting out a rate limit ("Too Many Requests: retry after N") up to `tries` times. Making 189 emoji
@@ -85,7 +87,7 @@ export async function createEmojiPack({ api, ownerId, icons, pack = 'icons', tit
   if (existing) {
     const have = existing.stickers ?? [];
     const bare = e => String(e ?? '').replace(/[\uFE0E\uFE0F]/g, '');
-    const mismatch = have.length > icons.length || have.some((s, i) => s?.emoji !== undefined && bare(s.emoji) !== bare(ICONS[icons[i].name]));
+    const mismatch = have.length > icons.length || have.some((s, i) => s?.emoji !== undefined && bare(s.emoji) !== bare(packEmoji(icons[i].name)));
     if (mismatch) throw new Error(`The pack ${set} already exists with other emoji. Run again with --replace to make it again.`);
     done = have.length;
     log(`The pack ${set} already has ${done} of ${icons.length} icons; adding the rest.`);
