@@ -1,0 +1,212 @@
+// The token card and its trades (any-token.mjs has the data and the trading). Installed onto BotEngine.
+// Paste an address → which network → the card → Buy/Sell buttons → review (with the fee) → Confirm → trade.
+import { formatUnits } from 'ethers';
+import { addressKind, defaultAnyTools, OUTSIDE_FEE_BPS, SOL_MINT, DEX_CHAINS } from './any-token.mjs';
+import { chainIcon } from './icons.mjs';
+import { fmt, parseNative } from './evm-launch.mjs';
+import { SolanaMover } from './transfers.mjs';
+import { SolanaTokenMover, solanaTokenInfo } from './token-movers.mjs';
+
+const esc = s => String(s ?? '').replace(/[*`{}]/g, '');
+const usd = n => n == null ? '--' : n >= 1e9 ? `$${(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `$${(n / 1e6).toFixed(2)}M` : n >= 1e3 ? `$${(n / 1e3).toFixed(1)}K` : n >= 1 ? `$${n.toFixed(2)}` : n > 0 ? `$${n.toPrecision(3)}` : '$0';
+/** Quick-buy amounts in each native coin (Cove shows dollar amounts; these are the coin the wallet pays in). */
+const BUY_AMOUNTS = { SOL: ['0.1', '0.5', '1', '2'], ETH: ['0.01', '0.05', '0.1', '0.5'], BNB: ['0.05', '0.1', '0.5', '1'] };
+export const LOW_LIQUIDITY_USD = 10_000, VERY_LOW_LIQUIDITY_USD = 1_000, MAX_CARDS = 10;
+const SOLANA = 'solana';
+
+export function installAnyToken(Engine) {
+  const P = Engine.prototype;
+  P.anyTools = function () { return this.anyTokenTools ?? defaultAnyTools; };
+  /** Elpida's 1% on outside tokens: where it goes, or an error when this server has no treasury for the network. */
+  P.outsideFee = function (chain) {
+    if (chain === SOLANA) {
+      const receiver = this.solanaLauncher?.net?.launchlab?.launchFee?.treasury;
+      if (!receiver) throw new Error('Trading outside tokens on Solana needs Elpida\'s fee wallet set up on this server. Nothing was sent.');
+      return { bps: OUTSIDE_FEE_BPS, receiver };
+    }
+    const receiver = this.netByKey(chain)?.v2?.shared?.treasury;
+    if (!/^0x[0-9a-fA-F]{40}$/.test(String(receiver ?? ''))) throw new Error(`Trading outside tokens on ${this.chainName(chain)} needs Elpida's treasury set up for that network. Nothing was sent.`);
+    return { bps: OUTSIDE_FEE_BPS, receiver };
+  };
+  P.nativeOf = function (chain) { return chain === SOLANA ? { symbol: 'SOL', decimals: 9 } : { symbol: this.netByKey(chain).nativeCurrency.symbol, decimals: this.netByKey(chain).nativeCurrency.decimals ?? 18 }; };
+
+  /**
+   * A pasted address, from anywhere in the bot: finds its network (asks when an EVM token is on several), then shows
+   * its card. `chainHint`: the network the user already picked, used when the token is there.
+   */
+  P.pasteAddress = async function (userId, io, text, chainHint = null) {
+    const address = String(text).trim(), kind = addressKind(address), t = this.anyTools();
+    if (!kind) throw new Error('That is not a token address.');
+    const s = this.session(userId); s.flow = null; s.step = null; s.draft = {};
+    if (kind === SOLANA) {
+      if (!this.solanaConnection()) throw new Error('Solana is not connected on this server right now.');
+      return this.openCard(userId, io, { chain: SOLANA, address });
+    }
+    const dex = await t.lookup(address, { fetchImpl: this.fetchImpl }).catch(() => []);
+    const evmNets = this.networks.filter(n => n.kind !== 'solana');
+    let chains = dex.map(d => d.chain).filter(c => evmNets.some(n => n.key === c));
+    if (chainHint && evmNets.some(n => n.key === chainHint) && !chains.includes(chainHint)) {
+      // The network picked first: is the token there?
+      if (await t.evmToken(this.providerFor(this.netByKey(chainHint)), address).catch(() => null)) chains = [chainHint];
+    }
+    if (!chains.length) {
+      // Not on DexScreener: look for the contract on each network.
+      const found = await Promise.all(evmNets.map(async n => (await Promise.race([t.evmToken(this.providerFor(n), address).catch(() => null), new Promise(r => setTimeout(r, 6000).unref?.())])) ? n.key : null));
+      chains = found.filter(Boolean);
+    }
+    if (!chains.length) throw new Error('I could not find that token on any network here.');
+    if (chainHint && chains.includes(chainHint)) chains = [chainHint];
+    if (chains.length === 1) return this.openCard(userId, io, { chain: chains[0], address, dex: dex.find(d => d.chain === chains[0]) });
+    const id = this.keepCard(userId, { address, pending: true });
+    return io.send({ text: 'That token is on several networks. Which one?', buttons: [...chains.map(c => [{ label: this.chainName(c), data: `xc:${id}:${c}`, icon: chainIcon(c) }]), [{ label: 'Cancel', data: 'cancel', icon: 'cancel' }]] });
+  };
+  P.keepCard = function (userId, card) {
+    const s = this.session(userId); s.cards ??= new Map(); s.cardSeq = (s.cardSeq ?? 0) + 1;
+    const id = s.cardSeq.toString(36); s.cards.set(id, card);
+    while (s.cards.size > MAX_CARDS) s.cards.delete(s.cards.keys().next().value);
+    return id;
+  };
+  P.cardOf = function (userId, id) { const c = this.session(userId).cards?.get(id); if (!c) throw new Error('That card has expired. Paste the address again.'); return c; };
+
+  /** Reads the token on its network (and whether Elpida launched it), keeps it as a card and shows it. */
+  P.openCard = async function (userId, io, { chain, address, dex = null }) {
+    const t = this.anyTools();
+    dex ??= (await t.lookup(address, { fetchImpl: this.fetchImpl }).catch(() => [])).find(d => d.chain === chain) ?? null;
+    let token, elpida = null;
+    if (chain === SOLANA) {
+      const names = await this.tokenNames(SOLANA).catch(() => ({}));
+      token = await solanaTokenInfo(this.solanaConnection(), address, names);
+      if (names[address]) elpida = { solana: true };
+    } else {
+      const net = this.netByKey(chain), provider = this.providerFor(net);
+      if (this.canTrade(chain)) elpida = await this.tools().findToken(net, provider, address).catch(() => null);
+      token = elpida ? { address: elpida.address, symbol: elpida.symbol, name: elpida.name, decimals: 18 } : await t.evmToken(provider, address);
+      if (!token) throw new Error(`That address is not a token on ${net.name}.`);
+    }
+    const card = { chain, address: token.address, symbol: dex?.symbol || token.symbol, name: dex?.name || token.name || '', decimals: token.decimals, program: token.program ?? null,
+      elpida: elpida ? (chain === SOLANA ? { solana: true } : { feeBps: elpida.feeBps, native: elpida.native }) : null, dex };
+    const id = this.keepCard(userId, card);
+    return this.showCard(userId, io, id);
+  };
+
+  P.cardBalances = async function (userId, card) {
+    const kind = card.chain === SOLANA ? 'solana' : 'evm', w = this.wallets.defaultWallet(userId, kind), nat = this.nativeOf(card.chain);
+    if (card.chain === SOLANA) {
+      const conn = this.solanaConnection(), m = new SolanaTokenMover(conn, { address: card.address, program: card.program, decimals: card.decimals, symbol: card.symbol });
+      const [coin, held] = await Promise.all([new SolanaMover(conn).balance(w.address).catch(() => null), m.balance(w.address).catch(() => null)]);
+      return { w, coin, held, nat };
+    }
+    const provider = this.providerFor(this.netByKey(card.chain));
+    const [coin, held] = await Promise.all([provider.getBalance(w.address).catch(() => null), this.tools().tokenBalance(provider, card.address, w.address).catch(() => null)]);
+    return { w, coin, held, nat };
+  };
+
+  P.showCard = async function (userId, io, id) {
+    const card = this.cardOf(userId, id), d = card.dex, { w, coin, held, nat } = await this.cardBalances(userId, card);
+    const liq = d?.liquidityUsd ?? null;
+    const warn = liq == null ? null : liq < VERY_LOW_LIQUIDITY_USD ? '{e:warning} **VERY LOW LIQUIDITY**' : liq < LOW_LIQUIDITY_USD ? '{e:warning} **Low liquidity**' : null;
+    const text = [`{e:${chainIcon(card.chain)}} **$${esc(card.symbol)}** · ${this.chainName(card.chain)}${card.name ? `\n${esc(card.name)}` : ''}`, `\`${card.address}\``, '',
+      ...(warn ? [warn, ''] : []),
+      `{e:mcap} MC: ${usd(d?.mcap)} · {e:liquidity} Liq: ${usd(liq)}${d?.priceUsd ? ` · Price: ${usd(d.priceUsd)}` : ''}`,
+      `{e:wallets} ${esc(w.label)}: ${coin == null ? '?' : fmt(coin, nat.decimals, 4)} ${nat.symbol} · ${held == null ? '?' : fmt(held, card.decimals, 2)} ${esc(card.symbol)}`, '',
+      card.elpida ? '{e:verified} Launched on Elpida: its own trading fee applies.' : `{e:fee} Elpida fee on this token: ${OUTSIDE_FEE_BPS / 100}% of each trade.`,
+      `Slippage ${this.slippageOf(userId) / 100}% (/settings).`].join('\n');
+    const amounts = BUY_AMOUNTS[nat.symbol] ?? ['1', '5', '10', '50'];
+    const buttons = [amounts.slice(0, 3).map(a => ({ label: `${a} ${nat.symbol}`, data: `xb:${id}:${a}`, style: 'success' })), [{ label: `${amounts[3]} ${nat.symbol}`, data: `xb:${id}:${amounts[3]}`, style: 'success' }, { label: `X ${nat.symbol}`, data: `xx:${id}:buy`, style: 'success' }],
+      [25, 50, 100].map(p => ({ label: `Sell ${p}%`, data: `xs:${id}:${p}`, style: 'danger' })),
+      [{ label: 'Refresh', data: `xr:${id}`, icon: 'refresh' }, ...(d?.url ? [{ label: 'Chart', url: d.url, icon: 'chart' }] : []), { label: 'Home', data: 'menu', icon: 'home' }]];
+    return io.send({ text, buttons });
+  };
+
+  /** The review: amounts, the expected result, Elpida's fee (outside tokens) and slippage. Confirm runs it. */
+  P.cardReview = async function (userId, io, id, side, amount) {
+    const card = this.cardOf(userId, id), nat = this.nativeOf(card.chain), slippageBps = this.slippageOf(userId), t = this.anyTools();
+    const kind = card.chain === SOLANA ? 'solana' : 'evm', w = this.wallets.defaultWallet(userId, kind);
+    if (amount <= 0n) throw new Error('Enter an amount above zero.');
+    // Elpida's own EVM tokens: the launchpad's own review and fees.
+    if (card.elpida && card.chain !== SOLANA) {
+      if (!card.elpida.native) throw new Error(`${esc(card.symbol)} trades against a token, not ${nat.symbol}. Trade it on elpida.fun.`);
+      const token = await this.tools().findToken(this.netByKey(card.chain), this.providerFor(this.netByKey(card.chain)), card.address);
+      const s = this.session(userId); s.flow = side; s.step = 'review'; s.draft = { chain: card.chain, token, wallet: w.id, amount: amount.toString() };
+      return this.tokenStep(userId, io);
+    }
+    const fee = card.elpida ? null : this.outsideFee(card.chain);
+    let out, feeAmount = 0n;
+    if (card.chain === SOLANA) {
+      const swapIn = side === 'buy' && fee ? amount - amount * BigInt(fee.bps) / 10000n : amount;
+      const o = await t.solOrder({ apiKey: this.jupiterKey, inputMint: side === 'buy' ? SOL_MINT : card.address, outputMint: side === 'buy' ? card.address : SOL_MINT, amount: swapIn, slippageBps, fetchImpl: this.fetchImpl });
+      out = o.out; feeAmount = fee ? (side === 'buy' ? amount - swapIn : o.out * BigInt(fee.bps) / 10000n) : 0n;
+      if (side === 'sell') out -= feeAmount;
+    } else {
+      const net = this.netByKey(card.chain), q = await t.evmQuote({ net, token: card.address, side, amountIn: amount, fee, fetchImpl: this.fetchImpl });
+      out = q.out; feeAmount = fee ? (side === 'buy' ? amount * BigInt(fee.bps) / 10000n : q.out * BigInt(fee.bps) / (10000n - BigInt(fee.bps))) : 0n;
+    }
+    const outSym = side === 'buy' ? esc(card.symbol) : nat.symbol, outDec = side === 'buy' ? card.decimals : nat.decimals;
+    const lines = [`{e:${side}} **Review your ${side}**`, '',
+      side === 'buy' ? `Spend ${fmt(amount, nat.decimals)} ${nat.symbol} on $${esc(card.symbol)} on ${this.chainName(card.chain)}` : `Sell ${fmt(amount, card.decimals, 2)} $${esc(card.symbol)} on ${this.chainName(card.chain)}`,
+      `You get about ${fmt(out, outDec, side === 'buy' ? 2 : 6)} ${outSym}, or less if the price moves up to ${slippageBps / 100}%`,
+      fee ? `Elpida fee: ${fee.bps / 100}% (about ${fmt(feeAmount, nat.decimals, 6)} ${nat.symbol})` : 'Launched on Elpida: no extra Elpida fee',
+      `Route: ${card.chain === SOLANA ? 'Jupiter' : 'KyberSwap'}`, `Wallet: ${esc(w.label)} \`${w.address}\``];
+    return this.ask(io, userId, { action: 'xtrade', payload: { card: { ...card, dex: null }, side, amount: amount.toString(), wallet: w.id, slippageBps, fee }, text: lines.join('\n') });
+  };
+
+  P.runCardTrade = async function (userId, io, p) {
+    const { card, side } = p, amount = BigInt(p.amount), nat = this.nativeOf(card.chain), t = this.anyTools(), w = this.store.wallet(userId, p.wallet);
+    if (!w) throw new Error('That wallet is no longer available.');
+    // The fee must still be the one shown: a server that lost its treasury refuses rather than trade without it.
+    const fee = card.elpida ? null : this.outsideFee(card.chain);
+    if (!card.elpida && (fee.receiver !== p.fee?.receiver || fee.bps !== p.fee?.bps)) throw new Error('The fee changed since your review. Nothing was sent; start again.');
+    await io.send({ text: `{e:pending} ${side === 'buy' ? 'Buying' : 'Selling'}…` });
+    let hash, got;
+    if (card.chain === SOLANA) {
+      const keypair = this.wallets.solanaKeypair(userId, w.id), swapIn = side === 'buy' && fee ? amount - amount * BigInt(fee.bps) / 10000n : amount;
+      const order = await t.solOrder({ apiKey: this.jupiterKey, inputMint: side === 'buy' ? SOL_MINT : card.address, outputMint: side === 'buy' ? card.address : SOL_MINT, amount: swapIn, slippageBps: p.slippageBps, taker: w.address, fetchImpl: this.fetchImpl });
+      const r = await t.solExecute({ apiKey: this.jupiterKey, keypair, order, fetchImpl: this.fetchImpl });
+      hash = r.signature; got = r.out;
+      if (fee) {
+        const owed = side === 'buy' ? amount - swapIn : r.out * BigInt(fee.bps) / 10000n;
+        if (owed > 0n) {
+          try { await t.solTransfer({ connection: this.solanaConnection(), keypair, to: fee.receiver, lamports: owed }); if (side === 'sell') got -= owed; }
+          catch (e) { this.log({ event: 'bot_trade_fee_failed', chain: SOLANA, code: String(e.code ?? e.name ?? 'Error').slice(0, 40) }); this.store.audit(userId, 'trade_fee_unpaid', { chain: SOLANA, token: card.address, owed: owed.toString(), tx: hash }); }
+        }
+      }
+    } else {
+      const net = this.netByKey(card.chain), signer = this.wallets.evmSigner(userId, w.id, this.providerFor(net));
+      const r = await t.evmTrade({ net, signer, token: card.address, side, amountIn: amount, slippageBps: p.slippageBps, fee, fetchImpl: this.fetchImpl, progress: text => { io.send({ text }).catch(() => {}); } });
+      hash = r.hash; got = r.out;
+    }
+    this.store.recordTrade({ userId, network: card.chain, token: card.address, wallet: w.address, side, native: side === 'buy' ? amount : got, tokens: side === 'buy' ? got : amount, tx: hash });
+    this.store.audit(userId, `outside_${side}`, { network: card.chain, token: card.address, wallet: w.address, amount: p.amount, fee: fee ? fee.bps : 0, tx: hash });
+    const text = side === 'buy' ? `{e:check} Bought about ${fmt(got, card.decimals, 2)} $${esc(card.symbol)} for ${fmt(amount, nat.decimals)} ${nat.symbol} on ${this.chainName(card.chain)}.`
+      : `{e:check} Sold ${fmt(amount, card.decimals, 2)} $${esc(card.symbol)} for about ${fmt(got, nat.decimals, 6)} ${nat.symbol} on ${this.chainName(card.chain)}.`;
+    const id = this.keepCard(userId, card);
+    return io.send({ text: `${text}\n${this.txUrl(card.chain, hash)}`, buttons: [[{ label: 'Token', data: `xr:${id}`, icon: 'refresh' }, { label: 'Positions', data: 'go:positions', icon: 'positions' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
+  };
+
+  /** Card buttons: xc (network), xb (buy amount), xx (type an amount), xs (sell share), xr (refresh). */
+  P.cardButton = async function (key, arg, event, io) {
+    const { userId } = event, [id, value] = arg.split(':');
+    if (key === 'xc') { const c = this.cardOf(userId, id); if (!c.pending) return undefined; return this.openCard(userId, io, { chain: value, address: c.address }); }
+    if (key === 'xr') return this.showCard(userId, io, id);
+    if (key === 'xb') return this.cardReview(userId, io, id, 'buy', parseNative(value, this.nativeOf(this.cardOf(userId, id).chain).decimals));
+    if (key === 'xs') {
+      const card = this.cardOf(userId, id), { held } = await this.cardBalances(userId, card), pct = Number(value);
+      if (![25, 50, 100].includes(pct)) return undefined;
+      if (!held) throw new Error(`Your default wallet holds no $${esc(card.symbol)}.`);
+      return this.cardReview(userId, io, id, 'sell', held * BigInt(pct) / 100n);
+    }
+    if (key === 'xx') {
+      const card = this.cardOf(userId, id), s = this.session(userId); s.flow = 'card'; s.step = 'amount'; s.draft = { card: id, side: value === 'sell' ? 'sell' : 'buy' };
+      const nat = this.nativeOf(card.chain);
+      return io.send({ text: s.draft.side === 'buy' ? `How much ${nat.symbol} do you want to spend on $${esc(card.symbol)}?` : `How much $${esc(card.symbol)} do you want to sell?`, input: { label: s.draft.side === 'buy' ? `${nat.symbol} to spend` : `${card.symbol} to sell`, max: 30 } });
+    }
+    return undefined;
+  };
+  P.cardInput = async function (userId, io, text) {
+    const s = this.session(userId), d = s.draft, card = this.cardOf(userId, d.card);
+    const amount = parseNative(text, d.side === 'buy' ? this.nativeOf(card.chain).decimals : card.decimals);
+    s.flow = null; s.step = null;
+    return this.cardReview(userId, io, d.card, d.side, amount);
+  };
+}
+export { formatUnits };

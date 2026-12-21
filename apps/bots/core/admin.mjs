@@ -1,0 +1,113 @@
+// Admin tools in the chat bots (Malik, 21 Dec 2026: "me being admin should have extra privileges like a mass
+// broadcast/mass dm and other necessary admin features"). Admins come from ELPIDA_BOT_ADMINS (user ids like
+// tg:6744346194; a bare number is a Telegram id), never from the database, so nobody can make themselves one.
+// /admin opens the panel: stats, broadcast to every user, a message to one user, ban and unban. Every send and every
+// ban shows a preview and needs Confirm. Broadcasts go out in the background at 20 messages a second (under
+// Telegram's limit of about 30), wait when Telegram asks them to, skip users who blocked the bot, and report the counts.
+export const BROADCAST_PER_SECOND = 20, MAX_BROADCAST_CHARS = 3500;
+const esc = s => String(s ?? '').replace(/[*`{}]/g, '');
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+/** The admin user ids from the environment value: "tg:1,tg:2", "1,2" (Telegram) or "dc:3" (Discord). */
+export function parseAdmins(value) {
+  return [...new Set(String(value ?? '').split(/[\s,]+/).filter(Boolean).map(v => /^\d{3,20}$/.test(v) ? `tg:${v}` : v).filter(v => /^(tg|dc):\d{3,25}$/.test(v)))];
+}
+/** A user id an admin typed: tg:123, dc:123 or a bare Telegram id. */
+export function parseUserId(text) {
+  const v = String(text ?? '').trim();
+  if (/^\d{1,20}$/.test(v)) return `tg:${v}`;
+  if (/^(tg|dc):\d{1,25}$/.test(v)) return v;
+  throw new Error('Send a user id like 6744346194 (Telegram) or dc:123456789012345678 (Discord).');
+}
+
+export function installAdmin(Engine) {
+  const P = Engine.prototype;
+  P.isAdmin = function (userId) { return this.admins?.has(userId) ?? false; };
+
+  P.showAdmin = async function (userId, io) {
+    if (!this.isAdmin(userId)) return io.send({ text: 'Tap a button or send /menu to see what I can do.' });
+    return io.send({ text: '{e:shield} **Admin**\nOnly the admins set on the server see this.', buttons: [
+      [{ label: 'Stats', data: 'ad:stats', icon: 'chart' }, { label: 'Broadcast', data: 'ad:bc', icon: 'bell' }],
+      [{ label: 'Message user', data: 'ad:dm', icon: 'send' }, { label: 'Ban', data: 'ad:ban', icon: 'no' }],
+      [{ label: 'Unban', data: 'ad:unban', icon: 'yes' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
+  };
+
+  P.adminButton = async function (arg, event, io) {
+    const { userId } = event, s = this.session(userId);
+    if (!this.isAdmin(userId)) return undefined;
+    if (arg === 'stats') {
+      const day = this.store.stats(this.now() - 86_400_000);
+      const nets = day.launchesByNetwork.map(r => `${this.chainName(r.network)} ${r.n}`).join(', ') || 'none yet';
+      return io.send({ text: ['{e:chart} **Bot stats**', '',
+        `Users: ${day.users} (${day.telegram} Telegram, ${day.discord} Discord), ${day.newUsers} new in 24 h, ${day.active} active in 24 h, ${day.banned} banned`,
+        `Wallets: ${day.wallets}`, `Launches: ${day.launches}, ${day.newLaunches} in 24 h (${nets})`, `Trades: ${day.trades}, ${day.newTrades} in 24 h`].join('\n'), buttons: [[{ label: 'Admin', data: 'ad:menu', icon: 'shield' }]] });
+    }
+    if (arg === 'menu') return this.showAdmin(userId, io);
+    s.flow = 'admin'; s.draft = {};
+    if (arg === 'bc') { s.step = 'bcText'; return io.send({ text: `Send the message to broadcast to every user, as your next message (up to ${MAX_BROADCAST_CHARS} characters). **Bold** works. You will see a preview first.`, input: { label: 'Broadcast message', max: MAX_BROADCAST_CHARS, long: true } }); }
+    if (arg === 'dm') { s.step = 'dmUser'; return io.send({ text: 'Which user? Send their id (the number /myid shows them).', input: { label: 'User id', max: 30 } }); }
+    if (arg === 'ban' || arg === 'unban') { s.step = arg; return io.send({ text: `Which user to ${arg}? Send their id.`, input: { label: 'User id', max: 30 } }); }
+    return undefined;
+  };
+
+  P.adminInput = async function (userId, io, text) {
+    const s = this.session(userId), d = s.draft;
+    if (!this.isAdmin(userId)) { this.reset(userId); return undefined; }
+    if (s.step === 'bcText') {
+      if (!text || text.length > MAX_BROADCAST_CHARS) throw new Error(`Keep it to ${MAX_BROADCAST_CHARS} characters.`);
+      const n = this.store.userIds('telegram').length;
+      s.flow = null; s.step = null;
+      return this.ask(io, userId, { action: 'broadcast', payload: { text }, text: [`{e:bell} **Broadcast to ${n} Telegram user${n === 1 ? '' : 's'}?** Preview:`, '', '———', text, '———', '', 'Users who blocked the bot are skipped. I report the counts when it is done.'].join('\n') });
+    }
+    if (s.step === 'dmUser') { d.to = parseUserId(text); if (!this.store.user(d.to)) throw new Error('No user with that id has used the bot.'); s.step = 'dmText'; return io.send({ text: `What should I send to ${d.to}?`, input: { label: 'Message', max: MAX_BROADCAST_CHARS, long: true } }); }
+    if (s.step === 'dmText') {
+      if (!text || text.length > MAX_BROADCAST_CHARS) throw new Error(`Keep it to ${MAX_BROADCAST_CHARS} characters.`);
+      const to = d.to; s.flow = null; s.step = null;
+      return this.ask(io, userId, { action: 'admindm', payload: { to, text }, text: [`{e:send} **Send this to ${to}?**`, '', '———', text, '———'].join('\n') });
+    }
+    if (s.step === 'ban' || s.step === 'unban') {
+      const target = parseUserId(text), action = s.step; s.flow = null; s.step = null;
+      if (this.isAdmin(target)) throw new Error('Admins cannot be banned.');
+      if (action === 'ban' && !this.store.user(target)) throw new Error('No user with that id has used the bot.');
+      return this.ask(io, userId, { action: `admin${action}`, payload: { target }, text: action === 'ban' ? `{e:no} **Ban ${target}?** They can no longer use the bot. Their wallets stay as they are; unban gives access back.` : `{e:yes} **Unban ${target}?**` });
+    }
+    return undefined;
+  };
+
+  /** Runs a confirmed admin action. Broadcasts continue in the background; the report arrives when they finish. */
+  P.runAdmin = async function (userId, io, action, p) {
+    if (!this.isAdmin(userId)) throw new Error('Only admins can do that.');
+    if (!this.deliver) throw new Error('Sending to other users is not available on this server.');
+    if (action === 'admindm') {
+      await this.deliver(p.to, { text: p.text });
+      this.store.audit(userId, 'admin_dm', { to: p.to });
+      return io.send({ text: `{e:check} Sent to ${p.to}.`, buttons: [[{ label: 'Admin', data: 'ad:menu', icon: 'shield' }]] });
+    }
+    if (action === 'adminban') { this.store.ban(p.target, userId); this.store.audit(userId, 'admin_ban', { target: p.target }); return io.send({ text: `{e:check} ${p.target} is banned.`, buttons: [[{ label: 'Admin', data: 'ad:menu', icon: 'shield' }]] }); }
+    if (action === 'adminunban') { const was = this.store.unban(p.target); this.store.audit(userId, 'admin_unban', { target: p.target }); return io.send({ text: was ? `{e:check} ${p.target} can use the bot again.` : `${p.target} was not banned.`, buttons: [[{ label: 'Admin', data: 'ad:menu', icon: 'shield' }]] }); }
+    if (action === 'broadcast') {
+      const ids = this.store.userIds('telegram');
+      this.store.audit(userId, 'admin_broadcast', { recipients: ids.length });
+      await io.send({ text: `{e:pending} Sending to ${ids.length} users. I'll report when it's done.` });
+      this.broadcasting = this.broadcast(ids, p.text).then(r => this.deliver(userId, { text: `{e:check} **Broadcast done:** ${r.sent} sent, ${r.blocked} skipped (blocked the bot or deleted their account), ${r.failed} failed.` }).catch(() => {}));
+      return undefined;
+    }
+    return undefined;
+  };
+  P.broadcast = async function (ids, text) {
+    const r = { sent: 0, blocked: 0, failed: 0 }, gap = Math.ceil(1000 / BROADCAST_PER_SECOND);
+    for (const id of ids) {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try { await this.deliver(id, { text }); r.sent++; break; }
+        catch (e) {
+          if (Number(e.code) === 429 && attempt < 2) { await sleep(Math.min(60, Number(e.retryAfter) || 5) * 1000); continue; }
+          if (Number(e.code) === 403 || /blocked|deactivated|chat not found/i.test(String(e.message))) r.blocked++; else r.failed++;
+          break;
+        }
+      }
+      await sleep(gap);
+    }
+    this.log({ event: 'bot_broadcast_done', ...r });
+    return r;
+  };
+}

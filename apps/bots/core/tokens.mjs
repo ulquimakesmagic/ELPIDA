@@ -8,6 +8,9 @@ import { chainIcon } from './icons.mjs';
 import { findToken, quoteTrade, executeTrade, sendToken, lockToken, tokenBalance, DEAD, MAX_LOCK_DAYS, DEFAULT_SLIPPAGE_BPS } from './evm-trade.mjs';
 import { fmt, parseNative } from './evm-launch.mjs';
 import { checkEvmAddress } from './transfers.mjs';
+import { addressKind } from './any-token.mjs';
+import { SolanaTokenMover, solanaTokenInfo } from './token-movers.mjs';
+import { pairRows } from './engine.mjs';
 
 export const TOKEN_FLOWS = new Set(['buy', 'sell', 'send', 'burn', 'lock']);
 export const SLIPPAGES = Object.freeze([100, 300, 500, 1000]);
@@ -38,13 +41,15 @@ export function installTokenTools(Engine) {
 
   P.startTokenFlow = async function (userId, io, op, tokenArg, chain = null) {
     const s = this.session(userId); s.flow = op; s.step = 'chain'; s.draft = tokenArg ? { tokenArg } : {};
-    const nets = this.launchNets().filter(n => op !== 'lock' || n.tokenLock?.address);
-    if (!nets.length) return io.send({ text: op === 'lock' ? 'Token locks are not set up on any network here yet.' : 'Trading from chat is not available on this server right now.' });
+    const nets = this.launchNets().filter(n => op !== 'lock' || n.tokenLock?.address), anyToken = op === 'buy' || op === 'sell';
+    if (!nets.length && !anyToken) return io.send({ text: op === 'lock' ? 'Token locks are not set up on any network here yet.' : 'Trading from chat is not available on this server right now.' });
     // From a list (trending, runners, search): the network is known, so go straight to the token.
     if (chain && nets.some(n => n.key === chain)) { s.draft.chain = chain; s.step = 'token'; return this.tokenStep(userId, io); }
-    const rows = []; for (let i = 0; i < nets.length; i += 2) rows.push(nets.slice(i, i + 2).map(n => ({ label: String(n.name).replace(/ Chain$/, ''), data: `kc:${n.key}`, icon: chainIcon(n.key) })));
-    rows.push([{ label: 'Cancel', data: 'cancel', icon: 'cancel' }]);
-    await io.send({ text: `**${TITLES[op]}.** Which network?`, buttons: rows });
+    // Buy and sell any token (Malik, 21 Dec 2026): every EVM network here and Solana, not only the launchpads.
+    const trade = op === 'buy' || op === 'sell';
+    const items = (trade ? this.networks.filter(n => n.kind !== 'solana') : nets).map(n => ({ label: String(n.name).replace(/ Chain$/, ''), data: `kc:${n.key}`, icon: chainIcon(n.key) }));
+    if (trade && this.solanaConnection()) items.push({ label: 'Solana', data: 'kc:solana', icon: 'solana' });
+    await io.send({ text: `**${TITLES[op]}.** Which network? You can also paste a token address at any time.`, buttons: pairRows(items) });
   };
 
   P.tokenStep = async function (userId, io) {
@@ -111,7 +116,13 @@ export function installTokenTools(Engine) {
   P.tokenButton = async function (key, arg, event, io) {
     const { userId } = event, s = this.session(userId), d = s.draft;
     if (!TOKEN_FLOWS.has(s.flow)) return undefined;
-    if (key === 'kc') { if (s.step !== 'chain') return undefined; if (!this.launchNets().some(n => n.key === arg)) throw new Error('Choose a network from the list.'); d.chain = arg; s.step = 'token'; return this.tokenStep(userId, io); }
+    if (key === 'kc') {
+      if (s.step !== 'chain') return undefined;
+      const trade = s.flow === 'buy' || s.flow === 'sell';
+      if (trade && (arg === 'solana' || (!this.canTrade(arg) && this.netByKey(arg)))) { d.chain = arg; s.step = 'token'; return io.send({ text: `Paste the token's address on ${this.chainName(arg)}.`, input: { label: 'Token address', max: 64 } }); }
+      if (!this.launchNets().some(n => n.key === arg)) throw new Error('Choose a network from the list.');
+      d.chain = arg; s.step = 'token'; return this.tokenStep(userId, io);
+    }
     if (key === 'kt' && s.step === 'token') return this.tokenInput({ userId, type: 'text', text: arg }, io);
     if (key === 'kw') { if (s.step !== 'wallet') return undefined; const w = this.store.wallet(userId, arg); if (w?.kind !== 'evm') throw new Error('Choose an EVM wallet.'); d.wallet = w.id; s.step = 'amount'; return this.tokenStep(userId, io); }
     if (key === 'ka' && s.step === 'amount') return this.tokenInput({ userId, type: 'text', text: arg }, io);
@@ -122,6 +133,13 @@ export function installTokenTools(Engine) {
 
   P.tokenInput = async function (event, io) {
     const { userId } = event, s = this.session(userId), d = s.draft, text = String(event.text ?? '').trim(), net = this.netByKey(d.chain);
+    // Any token, on any network (Malik, 21 Dec 2026): an address of the other kind (a Solana address in an EVM step, or
+    // the reverse), or a token Elpida did not launch, opens its token card instead of an error.
+    if (s.step === 'token' && (s.flow === 'buy' || s.flow === 'sell')) {
+      const kind = addressKind(text), here = d.chain === 'solana' ? 'solana' : 'evm';
+      if (kind && (kind !== here || d.chain === 'solana' || !this.canTrade(d.chain))) return this.pasteAddress(userId, io, text, kind === here ? d.chain : null);
+      if (kind === 'evm') { const found = await this.tools().findToken(net, this.providerFor(net), text).catch(() => null); if (!found) return this.pasteAddress(userId, io, text, d.chain); }
+    }
     if (!net) return io.send({ text: 'Choose a network first.' });
     switch (s.step) {
       case 'token': {
@@ -173,12 +191,32 @@ export function installTokenTools(Engine) {
     return undefined;
   };
 
+  /** A line for a token Elpida did not launch, or undefined for an Elpida token (shown with profit and loss below). */
+  P.outsideHolding = async function (userId, k) {
+    if (k.network === 'solana') {
+      const conn = this.solanaConnection(); if (!conn) return null;
+      const info = await solanaTokenInfo(conn, k.token, await this.tokenNames('solana').catch(() => ({})));
+      const m = new SolanaTokenMover(conn, info); let held = 0n;
+      for (const w of this.store.wallets(userId, 'solana')) held += await m.balance(w.address).catch(() => 0n);
+      return `**$${esc(info.symbol)}** on Solana: ${fmt(held, info.decimals, 2)} held. Paste \`${k.token}\` for its price and to trade.`;
+    }
+    const net = this.netByKey(k.network); if (!net) return null;
+    const provider = this.providerFor(net);
+    if (this.canTrade(net.key) && await this.tools().findToken(net, provider, k.token).then(() => true, () => false)) return undefined;
+    const info = await this.anyTools().evmToken(provider, k.token); if (!info) return null;
+    let held = 0n; for (const w of this.store.wallets(userId, 'evm')) held += await this.tools().tokenBalance(provider, info.address, w.address).catch(() => 0n);
+    return `**$${esc(info.symbol)}** on ${net.name}: ${fmt(held, info.decimals, 2)} held. Paste \`${info.address}\` for its price and to trade.`;
+  };
+
   /** Holdings across the user's EVM wallets for every token they launched or traded here, with profit and loss. */
   P.showTokens = async function (userId, io) {
     const known = this.store.knownTokens(userId), t = this.tools(), lines = [];
     if (!known.length) return io.send({ text: 'You have not launched or traded a token here yet. Use /buy or /launch.', buttons: [[{ label: 'Home', data: 'menu', icon: 'home' }]] });
     await io.send({ text: 'Checking your tokens…' });
     for (const k of known.slice(0, 15)) {
+      // Tokens Elpida did not launch (bought through the token card): what the wallets hold; the card has the price.
+      const outside = await this.outsideHolding(userId, k).catch(() => undefined);
+      if (outside !== undefined) { if (outside) lines.push(outside); continue; }
       const net = this.netByKey(k.network); if (!net) continue;
       const provider = this.providerFor(net);
       try {

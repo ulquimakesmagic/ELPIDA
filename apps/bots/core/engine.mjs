@@ -19,6 +19,9 @@ import { launchNetworks, launchTiers, quoteLaunch, executeLaunch, fmt, parseNati
 import { installTokenTools, TOKEN_FLOWS } from './tokens.mjs';
 import { installSolanaLaunch, SOLANA_CHAIN, GAS_RESERVE as SOL_LAUNCH_RESERVE } from './solana-flow.mjs';
 import { installMarketTools, MarketFeed, WINDOWS } from './market.mjs';
+import { installAnyToken } from './any-token-flow.mjs';
+import { installAdmin } from './admin.mjs';
+import { addressKind } from './any-token.mjs';
 import { chainIcon } from './icons.mjs';
 import { EvmMover, SolanaMover, planSplit, planConsolidate, checkEvmAddress, checkSolanaAddress, SOL_RENT_FLOOR } from './transfers.mjs';
 import { EvmTokenMover, SolanaTokenMover, evmTokenInfo, solanaTokenInfo, evmHoldings, solanaHoldings, planTokenSplit, planTokenConsolidate, MAX_ASSETS_SHOWN } from './token-movers.mjs';
@@ -39,8 +42,8 @@ export class BotEngine {
    * networks: EVM networks (apps/api/evm-networks.mjs). providerFor(net): an ethers provider. solanaConnection(): a
    * web3.js Connection or null. publishMetadata(net, body): an ipfs:// URI. siteUrl: e.g. https://elpida.fun.
    */
-  constructor({ store, wallets, codes, networks = [], providerFor, solanaConnection = () => null, publishMetadata, siteUrl = 'https://elpida.fun', now = () => Date.now(), log = () => {}, launcher = { quote: quoteLaunch, execute: executeLaunch }, eventsPerMinute = EVENTS_PER_MINUTE, solanaLauncher = null, market = null, links = {} }) {
-    Object.assign(this, { solanaLauncher, store, wallets, codes, networks, providerFor, solanaConnection, publishMetadata, siteUrl: siteUrl.replace(/\/$/, ''), now, log, launcher, eventsPerMinute });
+  constructor({ store, wallets, codes, networks = [], providerFor, solanaConnection = () => null, publishMetadata, siteUrl = 'https://elpida.fun', now = () => Date.now(), log = () => {}, launcher = { quote: quoteLaunch, execute: executeLaunch }, eventsPerMinute = EVENTS_PER_MINUTE, solanaLauncher = null, market = null, links = {}, jupiterKey = null, fetchImpl = fetch, admins = [], deliver = null }) {
+    Object.assign(this, { jupiterKey, fetchImpl, deliver, admins: new Set(admins), solanaLauncher, store, wallets, codes, networks, providerFor, solanaConnection, publishMetadata, siteUrl: siteUrl.replace(/\/$/, ''), now, log, launcher, eventsPerMinute });
     // market(): every indexed Elpida token with its activity (apps/bots/core/market.mjs). links: Docs, X and support pages.
     this.market = typeof market === 'function' ? new MarketFeed(market, { now }) : null;
     this.links = { docs: `${this.siteUrl}/#/docs`, x: 'https://x.com/elpidadotfun', support: 'https://t.me/elpidadotfun', ...Object.fromEntries(Object.entries(links ?? {}).filter(([, v]) => /^https:\/\/[^\s]+$/.test(String(v)))) };
@@ -103,9 +106,7 @@ export class BotEngine {
     const nets = launchOnly ? this.launchNets() : this.networks.filter(n => n.kind !== 'solana');
     const items = nets.map(n => ({ label: shortName(n.name), data: `${prefix}:${n.key}`, icon: chainIcon(n.key) }));
     if (solana && !launchOnly && this.solanaConnection()) items.push({ label: 'Solana', data: `${prefix}:${SOLANA}`, icon: 'solana' });
-    const rows = []; for (let i = 0; i < items.length; i += 2) rows.push(items.slice(i, i + 2));
-    rows.push([CANCEL]);
-    return rows;
+    return pairRows(items);
   }
   walletButtons(userId, kind, prefix, { except = null } = {}) {
     const rows = this.store.wallets(userId, kind).filter(w => w.id !== except).map(w => [{ label: `${w.label} · ${shortAddress(w.address)}`, data: `${prefix}:${w.id}`, icon: 'wallets' }]);
@@ -127,6 +128,8 @@ export class BotEngine {
     // Remember what typed input the engine last asked for, so an error can ask for it again (Discord's form button).
     const io = { ...raw, send: m => { if (m.input) this.session(userId).lastInput = m.input; return raw.send(m); } };
     try {
+      // A banned user gets one line and nothing else (admins cannot be banned).
+      if (this.store.banned(userId) && !this.isAdmin(userId)) { if (event.type !== 'button') await io.send({ text: 'Your access to this bot is paused. Contact Elpida support if you think this is a mistake.' }); return; }
       this.wallets.ensureDefaults(userId, event.platform);
       if (event.type === 'command') return await this.command(event, io);
       if (event.type === 'button') return await this.button(event, io);
@@ -145,6 +148,7 @@ export class BotEngine {
     switch (name) {
       case 'start': case 'menu': case 'home': return this.welcome(event, io);
       case 'help': return io.send({ text: HELP });
+      case 'admin': return this.showAdmin(userId, io);
       case 'cancel': this.reset(userId); return io.send({ text: '{e:cancel} Cancelled. Nothing was sent.', buttons: MENU });
       case 'wallets': case 'wallet': return this.showWallets(userId, io);
       case 'balance': case 'balances': return this.showBalances(userId, io);
@@ -323,8 +327,9 @@ export class BotEngine {
     const since = this.now() - 3_600_000;
     if (this.store.launchesSince(userId, since) >= LAUNCHES_PER_HOUR) return io.send({ text: `You can launch up to ${LAUNCHES_PER_HOUR} tokens an hour from chat. Try again later.` });
     const s = this.session(userId); s.flow = 'launch'; s.step = 'chain'; s.draft = {};
-    const buttons = this.chainButtons('lc', { launchOnly: true });
-    if (this.solanaLaunchOn()) buttons.splice(-1, 0, [{ label: 'Solana', data: `lc:${SOLANA_CHAIN}` }]);
+    // Solana sits beside the others with its icon (Malik's screenshot, 21 Dec 2026: it had none and filled the row).
+    const buttons = pairRows([...this.launchNets().map(n => ({ label: shortName(n.name), data: `lc:${n.key}`, icon: chainIcon(n.key) })),
+      ...(this.solanaLaunchOn() ? [{ label: 'Solana', data: `lc:${SOLANA_CHAIN}`, icon: 'solana' }] : [])]);
     await io.send({ text: '**Launch a token.** Which network?', buttons });
   }
   /**
@@ -712,6 +717,8 @@ export class BotEngine {
       }
       case 'cd': { if (s.flow !== 'consolidate' || s.step !== 'dest') return undefined; const w = this.store.wallet(userId, arg); if (!w) throw new Error('Wallet not found.'); d.dest = w.id; s.step = 'review'; return this.transferStep(userId, io); }
       case 'kc': case 'kt': case 'kw': case 'ka': case 'kto': case 'kd': return this.tokenButton(key, arg, event, io);
+      case 'xc': case 'xb': case 'xs': case 'xr': case 'xx': return this.cardButton(key, arg, event, io);
+      case 'ad': return this.adminButton(arg, event, io);
       case 'go': return this.command({ ...event, command: arg }, io);
       default: return undefined;
     }
@@ -753,6 +760,8 @@ export class BotEngine {
       return this.execute(userId, io, p);
     }
     if (s.flow === 'search' && s.step === 'query') return this.searchTokens(userId, io, text);
+    if (s.flow === 'card' && s.step === 'amount') return this.cardInput(userId, io, text);
+    if (s.flow === 'admin') return this.adminInput(userId, io, text);
     if (s.flow === 'launch') return this.launchInput(event, io);
     if (TOKEN_FLOWS.has(s.flow)) return this.tokenInput(event, io);
     if (['split', 'consolidate'].includes(s.flow) && s.step === 'assetAddress') {
@@ -779,6 +788,8 @@ export class BotEngine {
       await io.deleteIncoming();
       return io.send({ text: 'That looked like a private key, so I deleted it. To import a wallet, use /import first.' });
     }
+    // Paste-to-trade (Malik, 21 Dec 2026): a contract address on its own opens its token card, whichever network.
+    if (event.type === 'text' && addressKind(text)) return this.pasteAddress(userId, io, text);
     return io.send({ text: 'Tap a button or send /menu to see what I can do.', buttons: MENU });
   }
   async launchInput(event, io) {
@@ -817,6 +828,8 @@ export class BotEngine {
     this.busy.add(userId);
     try {
       if (p.action === 'launch') return await this.runLaunch(userId, io, p.payload);
+      if (p.action === 'xtrade') return await this.runCardTrade(userId, io, p.payload);
+      if (['broadcast', 'admindm', 'adminban', 'adminunban'].includes(p.action)) return await this.runAdmin(userId, io, p.action, p.payload);
       if (p.action === 'withdraw') return await this.runWithdraw(userId, io, p.payload);
       if (p.action === 'split') return await this.runSplit(userId, io, p.payload);
       if (p.action === 'consolidate') return await this.runConsolidate(userId, io, p.payload);
@@ -881,6 +894,12 @@ export function rpcErrorKind(e) {
   if (/unauthori[sz]ed|forbidden|api key|invalid key/i.test(text)) return 'key refused';
   return 'other error';
 }
+/** Buttons two to a row, then Cancel: beside the last one when it is alone, so no button fills a row by itself. */
+export function pairRows(items) {
+  const rows = []; for (let i = 0; i < items.length; i += 2) rows.push(items.slice(i, i + 2));
+  if (rows.length && rows.at(-1).length === 1) rows.at(-1).push(CANCEL); else rows.push([CANCEL]);
+  return rows;
+}
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), ms).unref?.())]);
 
 /** Buttons that answer one question: front-ends take a card's buttons away once one is pressed, so it cannot be pressed twice. */
@@ -888,7 +907,7 @@ const withTimeout = (p, ms) => Promise.race([p, new Promise((_, reject) => setTi
 export const shortName = name => String(name ?? '').replace(/ Chain$/, '');
 /** $3K, $20K, $1.5M. */
 export const usdShort = n => { const v = Number(n); return v >= 1e6 ? `$${+(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `$${+(v / 1e3).toFixed(1)}K` : `$${v}`; };
-export const ONE_TAP = /^(ok|no|lc|lt|lf|lw|lb|lskip|tc|tw|tmax|tp|ss|st|cd|ta|kc|kt|kw|ka|kto|kd|setdef|gen|imp):/;
+export const ONE_TAP = /^(ok|no|xc|lc|lt|lf|lw|lb|lskip|tc|tw|tmax|tp|ss|st|cd|ta|kc|kt|kw|ka|kto|kd|setdef|gen|imp):/;
 const CANCEL = Object.freeze({ label: 'Cancel', data: 'cancel', icon: 'cancel' });
 /** The main buttons (the home card adds Docs, X and Support links below them). */
 export const MENU = [
@@ -907,6 +926,7 @@ export const HELP = ['{e:docs} **What I can do**', '',
   '/positions: what you hold, its value and your profit or loss',
   '/trending and /runners: the most traded and fastest-rising Elpida tokens, 5m to 24h, by chain',
   '/s or /search: find an Elpida token by ticker, name or address',
+  'Paste any token address (EVM or Solana) to see its card and buy or sell it. Tokens not launched on Elpida carry a 1% Elpida fee.',
   '/deposit: where to send coins on each network',
   '/withdraw: send coins to an outside address (authenticator code needed)',
   '/wallets: your wallets, new ones, imports, default, remove',
@@ -927,3 +947,5 @@ export const HELP = ['{e:docs} **What I can do**', '',
 installTokenTools(BotEngine);
 installSolanaLaunch(BotEngine);
 installMarketTools(BotEngine);
+installAnyToken(BotEngine);
+installAdmin(BotEngine);
