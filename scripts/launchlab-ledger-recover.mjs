@@ -33,13 +33,28 @@ if (!indexDb.endsWith('.sqlite')) throw new Error(`No Solana index database in $
 // credits (Alchemy: "Monthly capacity limit exceeded") does not stop the recovery. Only hosts are printed.
 const { urls } = solanaRpcList(process.env);
 if (!urls.length) throw new Error('SOLANA_RPC_URL is not set.');
-let connection = null;
+// The probe fails fast on a rate limit; the connection then used keeps web3's own retry with backoff, and each
+// transaction read below waits between calls and moves to the next answering RPC on a 429.
+const answering = [];
 for (const url of urls) {
-  const c = new web3.Connection(url, { commitment: 'confirmed', disableRetryOnRateLimit: true });
-  try { await c.getSlot(); connection = c; say({ step: 'rpc', host: rpcHost(url) }); break; }
+  const probe = new web3.Connection(url, { commitment: 'confirmed', disableRetryOnRateLimit: true });
+  try { await probe.getSlot(); answering.push(url); }
   catch (error) { say({ step: 'rpc_skipped', host: rpcHost(url), reason: String(error?.message ?? error).slice(0, 80).replace(/https?:\/\/\S+/g, '<url>') }); }
 }
-if (!connection) throw new Error(`None of the ${urls.length} Solana RPC(s) answered.`);
+if (!answering.length) throw new Error(`None of the ${urls.length} Solana RPC(s) answered.`);
+const connections = answering.map(url => new web3.Connection(url, 'confirmed'));
+const connection = connections[0];
+say({ step: 'rpc', host: rpcHost(answering[0]), answering: answering.length });
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function readTransaction(signature) {
+  let last;
+  for (let attempt = 0; attempt < 4 * connections.length; attempt++) {
+    const c = connections[attempt % connections.length];
+    try { return await c.getParsedTransaction(signature, { maxSupportedTransactionVersion: 0, commitment: 'confirmed' }); }
+    catch (error) { last = error; await sleep(Math.min(8000, 500 * 2 ** Math.floor(attempt / connections.length))); }
+  }
+  throw last;
+}
 const index = { db: new DatabaseSync(indexDb, { readOnly: true }) };
 const treasury = rec.launchFee?.treasury;
 if (!treasury) throw new Error('The LaunchLab record has no treasury.');
@@ -51,7 +66,8 @@ const unknown = await keeper.reconcile({ limit: Number(args.limit) });
 say({ step: 'unknown', wallet: rec.claimFeeWallet, keeperDb, indexDb, count: unknown.length });
 const txs = [];
 for (const signature of unknown) {
-  const tx = await connection.getParsedTransaction(signature, { maxSupportedTransactionVersion: 0, commitment: 'confirmed' });
+  const tx = await readTransaction(signature);
+  await sleep(250);
   if (!tx) throw new Error(`Transaction ${signature} is not available from the RPC.`);
   txs.push({ signature, tx });
 }
