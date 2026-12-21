@@ -18,7 +18,7 @@ const reverts = (promise, ...names) => assert.rejects(promise, e => names.some(n
 
 test('creator holder strategies: share with holders, buy a reward token, buy back and vest; the keeper runs them and can do nothing else', async t => {
   const f = await v2Fixture(t, { vaults: true, convert: true }), keeperAddr = f.addresses[4], art = v4Art('ElpidaV2CreatorRewards');
-  const vaultOf = (...args) => f.deploy(art, keeperAddr, f.hook.target, f.router.target, f.contracts.v3.router.target, f.contracts.v3.weth.target, ...args, ...(args.length === 6 ? [0n, 0n] : []));
+  const vaultOf = (...args) => f.deploy(art, keeperAddr, f.hook.target, f.router.target, f.contracts.v3.router.target, f.contracts.v3.weth.target, ...args, ...(args.length === 6 ? [0n, 0n] : []), ...(args.length <= 8 ? [ZeroAddress] : []));
   // Settings are checked at deployment.
   await reverts(vaultOf(0, 2, ZeroAddress, parseEther('0.001'), 0n, 0n), 'BadTerms');
   await reverts(vaultOf(0, 0, ZeroAddress, 0n, 0n, 0n), 'BadTerms');
@@ -28,7 +28,7 @@ test('creator holder strategies: share with holders, buy a reward token, buy bac
   const buyback = await vaultOf(0, 2, ZeroAddress, parseEther('0.002'), 0n, BigInt(10 * DAY));
   // A USD minimum holding of $100 (version 2): applied by the keeper at the token's last trade price.
   const usdMin = await vaultOf(0, 0, ZeroAddress, parseEther('0.002'), 0n, 0n, 20_000_000n, 100_000_000n);
-  assert.equal(await usdMin.CREATOR_REWARDS_VERSION(), 2n); assert.equal(await usdMin.thresholdUsdE6(), 20_000_000n);
+  assert.equal(await usdMin.CREATOR_REWARDS_VERSION(), 3n); assert.equal(await usdMin.thresholdUsdE6(), 20_000_000n);
   const tokens = {};
   for (const [name, vault] of [['HOLD', holders], ['PAIR', paired], ['BACK', buyback], ['USDM', usdMin]]) tokens[name] = await launchV2(f, { feeBps: 300, symbol: name, reward: vault.target });
 
@@ -100,4 +100,58 @@ test('creator holder strategies: share with holders, buy a reward token, buy bac
   await reverts(holders.claim(0, Wallet.createRandom().address, 1n, []), 'BadProof');
   // The round lists are published for anyone to check.
   assert.ok(keeper.manifest(31337, holders.target, 0, ZeroAddress)?.entries.length >= 2);
+});
+
+// Version 3 (17 December 2026, Malik: holders paid in any asset, "so it isn't limited"): a reward vault can swap through
+// a DEX aggregator fixed at deployment (KyberSwap on mainnets). Here the local Uniswap v3 router stands in for the
+// aggregator: the keeper's route is its exactInputSingle calldata. The vault checks balances, not the route.
+test('creator vault v3: the keeper swaps through the aggregator; a route that sends the output elsewhere is refused', async t => {
+  const f = await v2Fixture(t, { vaults: true, convert: true }), keeperAddr = f.addresses[4], art = v4Art('ElpidaV2CreatorRewards');
+  const v3 = f.contracts.v3, agg = v3.router.target;
+  const deployVault = (swapRouter, weth, poolFee, mode, reward, aggregator) => f.deploy(art, keeperAddr, f.hook.target, f.router.target, swapRouter, weth, poolFee, mode, reward, parseEther('0.002'), 0n, 0n, 0n, 0n, aggregator);
+  // Deployment rules: an aggregator only for REWARD_TOKEN; it must be a contract; REWARD_TOKEN needs a v3 pool or one.
+  await reverts(deployVault(ZeroAddress, ZeroAddress, 0, 0, ZeroAddress, agg), 'BadTerms');
+  await reverts(deployVault(ZeroAddress, ZeroAddress, 0, 1, f.usdc.target, ZeroAddress), 'BadTerms');
+  await reverts(deployVault(ZeroAddress, ZeroAddress, 0, 1, f.usdc.target, Wallet.createRandom().address), 'BadTerms');
+  const vault = await deployVault(ZeroAddress, ZeroAddress, 0, 1, f.usdc.target, agg);
+  assert.equal(await vault.aggregator(), agg); assert.equal(await vault.CREATOR_REWARDS_VERSION(), 3n);
+  const l = await launchV2(f, { feeBps: 300, symbol: 'AGG', reward: vault.target });
+
+  const index = new V2Indexer({ provider: f.provider, factory: f.factory.target, hook: f.hook.target, poolManager: f.manager.target, router: f.router.target });
+  t.after(() => index.close());
+  const ROUTER = new Interface(['function exactInputSingle((address tokenIn,address tokenOut,uint24 fee,address recipient,uint256 amountIn,uint256 amountOutMinimum,uint160 sqrtPriceLimitX96)) payable returns (uint256)']);
+  const routeTo = (recipient, amountIn) => ROUTER.encodeFunctionData('exactInputSingle', [[v3.weth.target, f.usdc.target, 3000, recipient, amountIn, 0n, 0n]]);
+  const asked = [];
+  let chainTime = (await f.provider.getBlock('latest')).timestamp;
+  const keeper = new V2Keeper({ workers: [{ chain: 'local', net: { chainId: 31337, key: 'local' }, provider: f.provider, signer: f.signers[4],
+    deployment: { hook: f.hook.target, airdrop: f.contracts.airdrop.target, holder: f.contracts.holder.target, flywheel: f.contracts.flywheel.target, poolManager: f.manager.target, router: f.router.target, factory: f.factory.target },
+    index: () => index, usdPerUnit: a => (a === ZeroAddress.toLowerCase() ? 2500 : null) }], now: () => chainTime, publicUrl: 'https://elpida.test',
+    routeFor: async q => { asked.push(q); return { to: agg, data: routeTo(q.recipient, q.amountIn) }; } });
+  const w = keeper.workers[0];
+  await f.advance(61);
+  await trade(f, l, { signer: f.signers[1], buy: true, amount: parseEther('0.3') });
+  await trade(f, l, { signer: f.signers[2], buy: true, amount: parseEther('0.1') });
+  // Before the keeper runs: the v3 path is closed on an aggregator-only vault, and a hostile route is refused.
+  await mined(vault.bind(l.token.target)).catch(() => {});
+  const H = await import('../apps/api/v2-keeper.mjs');
+  assert.equal(typeof H.kyberVaultRoute, 'function');
+  const usdcBefore = await Promise.all([1, 2].map(i => f.usdc.balanceOf(f.addresses[i])));
+  chainTime = (await f.provider.getBlock('latest')).timestamp; await index.sync(); keeper.set('local:creator:last', 0);
+  // Collect the fees into the vault first (the keeper does it when below the threshold), then try the attacks.
+  await keeper.creator(w);
+  assert.equal(asked.length, 1, 'the keeper asked for one route');
+  assert.equal(asked[0].tokenIn, ZeroAddress); assert.equal(asked[0].tokenOut, f.usdc.target); assert.equal(asked[0].recipient, vault.target);
+  const round = await vault.rounds(0);
+  assert.equal(round.asset, f.usdc.target, 'paid in USDC, swapped through the aggregator');
+  assert.ok((await f.usdc.balanceOf(f.addresses[1])) > usdcBefore[0] && (await f.usdc.balanceOf(f.addresses[2])) > usdcBefore[1], 'holders received USDC');
+  // Only the keeper can swap; a route paying someone else, or the v3 path, is refused; below the threshold nothing moves.
+  const thief = f.addresses[3];
+  await reverts(vault.connect(f.signers[1]).swapVia(parseEther('0.002'), 1n, routeTo(thief, parseEther('0.002'))), 'OnlyOperator');
+  await f.signers[0].sendTransaction({ to: vault.target, value: parseEther('0.01') }).then(mined);
+  await reverts(vault.connect(f.signers[4]).swapVia(parseEther('0.002'), 1n, routeTo(thief, parseEther('0.002'))), 'BadTerms');
+  await reverts(vault.connect(f.signers[4]).swap(parseEther('0.002'), 1n), 'BadTerms');
+  await reverts(vault.connect(f.signers[4]).swapVia(1n, 1n, routeTo(vault.target, 1n)), 'BelowThreshold');
+  // An honest route at the operator's minimum works, and the allowance is not left behind (native in: none needed).
+  await mined(vault.connect(f.signers[4]).swapVia(parseEther('0.002'), 1n, routeTo(vault.target, parseEther('0.002'))));
+  assert.ok((await vault.available(f.usdc.target)) > 0n);
 });

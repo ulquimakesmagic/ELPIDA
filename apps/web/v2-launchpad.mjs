@@ -601,24 +601,31 @@ async function creatorStrategyVault(w, d, { mode, threshold, thresholdUsd, minim
   if (thresholdRaw <= 0n) throw new Error('Set a distribution threshold above zero. Nothing was submitted.');
   const vesting = m === 2 ? BigInt(Math.round(Number(vestingDays) * 86400)) : 0n;
   if (m === 2 && (vesting < 86400n || vesting > 3650n * 86400n)) throw new Error('Vesting must be between 1 and 3,650 days. Nothing was submitted.');
-  let reward = ZeroAddress, poolFee = 0;
+  let reward = ZeroAddress, poolFee = 0, aggregator = ZeroAddress;
   if (m === 1) {
-    if (!dex?.router || !dex?.factory || !dex?.weth) throw new Error(`There is no Uniswap v3 market on ${w.net.name} for the payout swap. Under Paid in, choose the trading asset. Nothing was submitted.`);
     reward = getAddress(rewardAsset ?? ZeroAddress);
     if (reward.toLowerCase() === feeAsset.toLowerCase()) throw new Error('That payout asset is the trading pair itself: under Paid in, choose the trading asset. Nothing was submitted.');
-    const a = feeAsset === ZeroAddress ? dex.weth : feeAsset, b = reward === ZeroAddress ? dex.weth : reward, factory = new Contract(dex.factory, V3_FACTORY, w.provider);
-    let best = 0n;
-    for (const fee of [100, 500, 3000, 10000]) {
-      const pool = await factory.getPool(a, b, fee); if (/^0x0{40}$/i.test(pool)) continue;
-      const liquidity = await new Contract(pool, ['function liquidity() view returns(uint128)'], w.provider).liquidity();
-      if (liquidity > best) { best = liquidity; poolFee = fee; }
+    // Mainnets (17 Dec 2026, Malik: "so it isn't limited"): the vault can swap through KyberSwap's router, so any asset
+    // Kyber routes to works, stocks included; a direct Uniswap v3 pool is used too where one exists.
+    if (w.net.mainnet && KYBER_CHAINS_WEB.has(w.net.key)) {
+      try { await kyberPairQuote(w.net.key, feeAsset === ZeroAddress ? KYBER_NATIVE : feeAsset, reward === ZeroAddress ? KYBER_NATIVE : reward, thresholdRaw.toString(), { purpose: null }); aggregator = KYBER_ROUTER; }
+      catch { aggregator = ZeroAddress; }
     }
-    if (!poolFee) throw new Error('There is no funded Uniswap v3 pool between the trading pair and that reward asset yet, so fees could not be swapped. Under Paid in, choose another asset or the trading asset. Nothing was submitted.');
+    if (dex?.router && dex?.factory && dex?.weth) {
+      const a = feeAsset === ZeroAddress ? dex.weth : feeAsset, b = reward === ZeroAddress ? dex.weth : reward, factory = new Contract(dex.factory, V3_FACTORY, w.provider);
+      let best = 0n;
+      for (const fee of [100, 500, 3000, 10000]) {
+        const pool = await factory.getPool(a, b, fee); if (/^0x0{40}$/i.test(pool)) continue;
+        const liquidity = await new Contract(pool, ['function liquidity() view returns(uint128)'], w.provider).liquidity();
+        if (liquidity > best) { best = liquidity; poolFee = fee; }
+      }
+    }
+    if (!poolFee && aggregator === ZeroAddress) throw new Error('There is no swap route between the trading pair and that payout asset right now, so fees could not be swapped. Under Paid in, choose another asset or the trading asset. Nothing was submitted.');
   }
   const response = await fetch('/api/v4-artifacts');
   const art = response.ok ? (await response.json()).v2?.creatorRewards : null;
   if (!art?.bytecode) throw new Error('The holder strategy contract is unavailable on this server. Nothing was submitted.');
-  const deployed = await new ContractFactory(art.abi, art.bytecode, w.signer).deploy(keeper.address, d.hook, d.router, dex?.router ?? ZeroAddress, dex?.weth ?? ZeroAddress, poolFee, m, reward, thresholdRaw, minimumRaw, vesting, thresholdUsdE6, minimumHoldingUsdE6);
+  const deployed = await new ContractFactory(art.abi, art.bytecode, w.signer).deploy(keeper.address, d.hook, d.router, poolFee ? dex.router : ZeroAddress, poolFee ? dex.weth : ZeroAddress, poolFee, m, reward, thresholdRaw, minimumRaw, vesting, thresholdUsdE6, minimumHoldingUsdE6, aggregator);
   const r = await w.wait(Promise.resolve(deployed.deploymentTransaction()), 'Deploy your holder strategy vault. Its strategy and settings are fixed for good; the Elpida keeper runs it…');
   await walletCaughtUp(w, r?.tx?.nonce);
   const address = await deployed.getAddress();
@@ -739,10 +746,10 @@ export async function creatorStrategyState({ provider, net, token }) {
   const l = await new Contract(d.hook, V2_HOOK_FEES_ABI, provider).launchOf(token);
   if (!l.creatorVault || l.creatorVault === ZeroAddress || isWalletCode(await provider.getCode(l.creatorVault))) return null;
   const v = new Contract(l.creatorVault, STRATEGY_ABI, provider);
-  let version; try { version = await v.CREATOR_REWARDS_VERSION(); if (version !== 1n && version !== 2n) return null; } catch { return null; }
+  let version; try { version = await v.CREATOR_REWARDS_VERSION(); if (version < 1n || version > 3n) return null; } catch { return null; }
   // Version 2 also records the creator's dollar figures: the threshold as chosen, and the minimum holding value.
   let thresholdUsd = null, minimumHoldingUsd = null;
-  if (version === 2n) { const u = new Contract(l.creatorVault, ['function thresholdUsdE6() view returns(uint256)', 'function minimumHoldingUsdE6() view returns(uint256)'], provider); const [a, b] = await Promise.all([u.thresholdUsdE6(), u.minimumHoldingUsdE6()]); thresholdUsd = a > 0n ? Number(a) / 1e6 : null; minimumHoldingUsd = b > 0n ? Number(b) / 1e6 : null; }
+  if (version >= 2n) { const u = new Contract(l.creatorVault, ['function thresholdUsdE6() view returns(uint256)', 'function minimumHoldingUsdE6() view returns(uint256)'], provider); const [a, b] = await Promise.all([u.thresholdUsdE6(), u.minimumHoldingUsdE6()]); thresholdUsd = a > 0n ? Number(a) / 1e6 : null; minimumHoldingUsd = b > 0n ? Number(b) / 1e6 : null; }
   const [mode, threshold, minimumHolding, vesting, rewardAsset, count] = await Promise.all([v.mode(), v.threshold(), v.minimumHolding(), v.vesting(), v.rewardAsset(), v.roundCount()]);
   let pending = 0n; try { pending = (await new Contract(d.hook, ['function ledgers(address) view returns(uint256[5] owed,uint128[5] paid)'], provider).ledgers(token)).owed[0]; } catch { pending = 0n; }
   const rounds = [];
@@ -833,9 +840,11 @@ async function creatorSplit(w, { wallets, shares }) {
 // /api/public/swap (no Elpida swap fee for this conversion), right before the launch. The router must be Kyber's.
 export const KYBER_ROUTER = '0x6131B5fae19EA4f9D964eAc0408E4408b66337b5';
 export const KYBER_NATIVE = '0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE';
+/** Networks whose swap aggregator (KyberSwap) creator vaults can use; the same list as apps/api/swap.mjs KYBER_CHAINS. */
+const KYBER_CHAINS_WEB = new Set(['base-mainnet', 'bnb-mainnet', 'ethereum-mainnet', 'robinhood-mainnet', 'arbitrum-mainnet', 'hyperevm-mainnet', 'elysium-mainnet']);
 /** Kyber's quote between the native coin and a launch pair asset (base units in and out); `purpose` 'first-buy' or 'pair'. */
 export async function kyberPairQuote(network, tokenIn, tokenOut, amountIn, { purpose = 'first-buy', fetchImpl = fetch } = {}) {
-  const r = await fetchImpl(`/api/public/swap/quote?network=${encodeURIComponent(network)}&tokenIn=${tokenIn}&tokenOut=${tokenOut}&amountIn=${amountIn}&purpose=${purpose}`);
+  const r = await fetchImpl(`/api/public/swap/quote?network=${encodeURIComponent(network)}&tokenIn=${tokenIn}&tokenOut=${tokenOut}&amountIn=${amountIn}${purpose ? `&purpose=${purpose}` : ''}`);
   const q = await r.json().catch(() => ({}));
   if (!r.ok || !q.routeSummary || String(q.router ?? '').toLowerCase() !== KYBER_ROUTER.toLowerCase()) throw new Error(q.error ?? 'No conversion route right now. Use the pair asset, or try a smaller amount.');
   return { routeSummary: q.routeSummary, amountOut: BigInt(q.amountOut ?? '0') };

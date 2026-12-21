@@ -20,16 +20,21 @@ interface ICreatorRewardsWrapped { function deposit() external payable; function
 ///
 /// The strategy and its settings are fixed here for good:
 ///  - HOLDERS: the fees are paid to the token's holders in rounds;
-///  - REWARD_TOKEN: the fees are swapped into a reward asset (Uniswap v3), which is paid to holders;
+///  - REWARD_TOKEN: the fees are swapped into a reward asset, which is paid to holders. Through the network's Uniswap v3
+///    pool (`swap`), or (version 3) through a DEX aggregator fixed at deployment (`swapVia`), for assets with no direct
+///    v3 pool such as tokenized stocks;
 ///  - BUYBACK: the fees buy the token back (the V2 router, so the token's own fee applies), and the tokens vest to
 ///    holders linearly over `vesting` seconds from each round.
 /// The operator (the server keeper) can only: swap fees not yet promised, once at least `threshold` has gathered, into
 /// the strategy's payout asset, with a minimum output; and post a round's Merkle root, covered by funds not yet promised.
+/// An aggregator swap is checked on balances: the vault gives up at most `amountIn` of the fee asset, gains at least
+/// `minOut` of the payout asset, and promised funds stay covered, whatever the route does.
 /// It cannot send money anywhere else. Anyone may pay any listed wallet with its proof. `minimumHolding` is the
 /// snapshot rule the keeper applies (published here so anyone can check a round).
 contract ElpidaV2CreatorRewards {
     /// 2: the creator's USD settings are recorded (thresholdUsdE6, minimumHoldingUsdE6); the keeper applies the USD minimum.
-    uint256 public constant CREATOR_REWARDS_VERSION = 2;
+    /// 3: REWARD_TOKEN can swap through a DEX aggregator fixed at deployment (`aggregator`, `swapVia`).
+    uint256 public constant CREATOR_REWARDS_VERSION = 3;
     uint8 public constant HOLDERS = 0;
     uint8 public constant REWARD_TOKEN = 1;
     uint8 public constant BUYBACK = 2;
@@ -40,6 +45,8 @@ contract ElpidaV2CreatorRewards {
     address public immutable swapRouter;
     address public immutable wrappedNative;
     uint24 public immutable poolFee;
+    /// REWARD_TOKEN only, optional: the DEX aggregator's router (KyberSwap's on mainnets) that `swapVia` calls.
+    address public immutable aggregator;
     uint8 public immutable mode;
     /// REWARD_TOKEN only: what holders are paid in (address(0) for the native coin).
     address public immutable rewardAsset;
@@ -83,12 +90,15 @@ contract ElpidaV2CreatorRewards {
     modifier nonReentrant() { if (entered) revert Reentrancy(); entered = true; _; entered = false; }
     modifier onlyOperator() { if (msg.sender != operator) revert OnlyOperator(); _; }
 
-    constructor(address operator_, address hook_, address router_, address swapRouter_, address wrappedNative_, uint24 poolFee_, uint8 mode_, address rewardAsset_, uint256 threshold_, uint256 minimumHolding_, uint64 vesting_, uint256 thresholdUsdE6_, uint256 minimumHoldingUsdE6_) {
+    constructor(address operator_, address hook_, address router_, address swapRouter_, address wrappedNative_, uint24 poolFee_, uint8 mode_, address rewardAsset_, uint256 threshold_, uint256 minimumHolding_, uint64 vesting_, uint256 thresholdUsdE6_, uint256 minimumHoldingUsdE6_, address aggregator_) {
         if (operator_ == address(0) || hook_ == address(0) || mode_ > BUYBACK || threshold_ == 0) revert BadTerms();
         if (mode_ == BUYBACK && (router_ == address(0) || vesting_ == 0 || vesting_ > 3650 days)) revert BadTerms();
-        if (mode_ == REWARD_TOKEN && (swapRouter_ == address(0) || wrappedNative_ == address(0) || poolFee_ == 0)) revert BadTerms();
+        // REWARD_TOKEN needs a way to swap: a Uniswap v3 pool, an aggregator, or both.
+        bool v3 = swapRouter_ != address(0) && wrappedNative_ != address(0) && poolFee_ != 0;
+        if (mode_ == REWARD_TOKEN && !v3 && aggregator_.code.length == 0) revert BadTerms();
+        if (mode_ != REWARD_TOKEN && aggregator_ != address(0)) revert BadTerms();
         if (mode_ != BUYBACK && vesting_ != 0) revert BadTerms();
-        operator = operator_; hook = hook_; router = router_; swapRouter = swapRouter_; wrappedNative = wrappedNative_; poolFee = poolFee_;
+        operator = operator_; hook = hook_; router = router_; swapRouter = swapRouter_; wrappedNative = wrappedNative_; poolFee = poolFee_; aggregator = aggregator_;
         mode = mode_; rewardAsset = rewardAsset_; threshold = threshold_; minimumHolding = minimumHolding_; vesting = vesting_;
         if (minimumHoldingUsdE6_ > 1_000_000_000_000 || thresholdUsdE6_ > 1_000_000_000_000) revert BadTerms();
         thresholdUsdE6 = thresholdUsdE6_; minimumHoldingUsdE6 = minimumHoldingUsdE6_;
@@ -128,6 +138,7 @@ contract ElpidaV2CreatorRewards {
     function swap(uint256 amountIn, uint256 minOut) external onlyOperator nonReentrant returns (uint256 out) {
         if (token == address(0)) revert NotBound();
         if (mode == HOLDERS || minOut == 0) revert BadTerms();
+        if (mode == REWARD_TOKEN && poolFee == 0) revert BadTerms(); // no v3 pool: `swapVia` only
         if (amountIn < threshold) revert BelowThreshold();
         if (amountIn > available(feeAsset)) revert NotFunded();
         address outAsset = payoutAsset();
@@ -147,6 +158,30 @@ contract ElpidaV2CreatorRewards {
         out = _balance(outAsset) - before;
         if (out < minOut) revert BadTerms();
         emit Swapped(feeAsset, outAsset, amountIn, out);
+    }
+
+    /// REWARD_TOKEN (version 3): swaps `amountIn` of unpromised fees (at least the threshold) into the reward asset
+    /// through the aggregator, with the operator's route `data` (the aggregator's calldata, its recipient this vault).
+    /// Whatever the route does, the vault gives up at most `amountIn` of the fee asset and must gain at least `minOut` of
+    /// the reward asset, and promised funds stay covered. The allowance is exactly `amountIn` and is cleared after.
+    function swapVia(uint256 amountIn, uint256 minOut, bytes calldata data) external onlyOperator nonReentrant returns (uint256 out) {
+        if (token == address(0)) revert NotBound();
+        if (mode != REWARD_TOKEN || aggregator == address(0) || minOut == 0 || data.length < 4) revert BadTerms();
+        if (amountIn < threshold) revert BelowThreshold();
+        if (amountIn > available(feeAsset)) revert NotFunded();
+        address outAsset = rewardAsset;
+        uint256 inBefore = _balance(feeAsset);
+        uint256 outBefore = _balance(outAsset);
+        bool ok;
+        if (feeAsset == address(0)) { (ok,) = aggregator.call{value: amountIn}(data); }
+        else { _approve(feeAsset, aggregator, amountIn); (ok,) = aggregator.call(data); _approve(feeAsset, aggregator, 0); }
+        if (!ok) revert BadTerms();
+        uint256 inAfter = _balance(feeAsset);
+        uint256 outAfter = _balance(outAsset);
+        if (inAfter + amountIn < inBefore || inAfter < reserved[feeAsset] || outAfter < reserved[outAsset]) revert BadTerms();
+        out = outAfter > outBefore ? outAfter - outBefore : 0;
+        if (out < minOut) revert BadTerms();
+        emit Swapped(feeAsset, outAsset, inBefore - inAfter, out);
     }
 
     /// Posts the next round in the payout asset: its Merkle root and total, covered by unpromised funds. A HOLDERS round
