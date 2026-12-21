@@ -2,8 +2,7 @@
 // LaunchLab with Elpida as the platform, through the launch page's own code (launchlabSetup, launchlabTiers,
 // launchlabLaunch in apps/web/launchlab-wallet.mjs). SOL pair, $3K or $20K start, the $10 launch fee in SOL, an optional
 // first buy, in one transaction signed by the user's bot wallet. Works wherever the server's Solana network has a
-// LaunchLab record (deployments/solana-<cluster>-launchlab.json); on mainnet that record appears once Elpida's
-// platform is created (docs/SOLANA_LAUNCHLAB.md, Mainnet runbook).
+// LaunchLab record (deployments/solana-<cluster>-launchlab.json), the same record the site launches with.
 import * as web3 from '@solana/web3.js';
 import { registerBrowserModules } from './modules.mjs';
 
