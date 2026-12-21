@@ -17,7 +17,9 @@ import { V2 } from '../../../packages/core/v2-economics.mjs';
 import { KINDS, shortAddress } from './wallets.mjs';
 import { launchNetworks, launchTiers, quoteLaunch, executeLaunch, fmt, parseNative, supplyPercent } from './evm-launch.mjs';
 import { installTokenTools, TOKEN_FLOWS } from './tokens.mjs';
-import { installSolanaLaunch, SOLANA_CHAIN } from './solana-flow.mjs';
+import { installSolanaLaunch, SOLANA_CHAIN, GAS_RESERVE as SOL_LAUNCH_RESERVE } from './solana-flow.mjs';
+import { installMarketTools, MarketFeed, WINDOWS } from './market.mjs';
+import { chainIcon } from './icons.mjs';
 import { EvmMover, SolanaMover, planSplit, planConsolidate, checkEvmAddress, checkSolanaAddress, SOL_RENT_FLOOR } from './transfers.mjs';
 
 export const SESSION_MS = 20 * 60_000, CONFIRM_MS = 2 * 60_000, SECRET_SHOW_MS = 60_000;
@@ -25,7 +27,7 @@ export const LAUNCHES_PER_HOUR = 5, EVENTS_PER_MINUTE = 40, BALANCE_WALLETS = 10
 const FEE_CHOICES = [100, 125, 150, 200, 300, 400];
 const SOLANA = 'solana';
 
-const esc = s => String(s ?? '').replace(/[*`]/g, '');
+const esc = s => String(s ?? '').replace(/[*`{}]/g, '');
 const pct = bps => `${(bps / 100).toFixed(2)}%`;
 
 export class BotEngine {
@@ -33,8 +35,11 @@ export class BotEngine {
    * networks: EVM networks (apps/api/evm-networks.mjs). providerFor(net): an ethers provider. solanaConnection(): a
    * web3.js Connection or null. publishMetadata(net, body): an ipfs:// URI. siteUrl: e.g. https://elpida.fun.
    */
-  constructor({ store, wallets, codes, networks = [], providerFor, solanaConnection = () => null, publishMetadata, siteUrl = 'https://elpida.fun', now = () => Date.now(), log = () => {}, launcher = { quote: quoteLaunch, execute: executeLaunch }, eventsPerMinute = EVENTS_PER_MINUTE, solanaLauncher = null }) {
+  constructor({ store, wallets, codes, networks = [], providerFor, solanaConnection = () => null, publishMetadata, siteUrl = 'https://elpida.fun', now = () => Date.now(), log = () => {}, launcher = { quote: quoteLaunch, execute: executeLaunch }, eventsPerMinute = EVENTS_PER_MINUTE, solanaLauncher = null, market = null, links = {} }) {
     Object.assign(this, { solanaLauncher, store, wallets, codes, networks, providerFor, solanaConnection, publishMetadata, siteUrl: siteUrl.replace(/\/$/, ''), now, log, launcher, eventsPerMinute });
+    // market(): every indexed Elpida token with its activity (apps/bots/core/market.mjs). links: Docs, X and support pages.
+    this.market = typeof market === 'function' ? new MarketFeed(market, { now }) : null;
+    this.links = { docs: `${this.siteUrl}/#/docs`, x: 'https://x.com/elpidadotfun', support: 'https://t.me/elpidadotfun', ...Object.fromEntries(Object.entries(links ?? {}).filter(([, v]) => /^https:\/\/[^\s]+$/.test(String(v)))) };
     this.sessions = new Map();
     this.busy = new Set();
     this.rate = new Map();
@@ -70,15 +75,15 @@ export class BotEngine {
   }
   chainButtons(prefix, { solana = true, launchOnly = false } = {}) {
     const nets = launchOnly ? this.launchNets() : this.networks.filter(n => n.kind !== 'solana');
-    const items = nets.map(n => ({ label: n.name, data: `${prefix}:${n.key}` }));
-    if (solana && !launchOnly && this.solanaConnection()) items.push({ label: 'Solana', data: `${prefix}:${SOLANA}` });
+    const items = nets.map(n => ({ label: n.name, data: `${prefix}:${n.key}`, icon: chainIcon(n.key) }));
+    if (solana && !launchOnly && this.solanaConnection()) items.push({ label: 'Solana', data: `${prefix}:${SOLANA}`, icon: 'solana' });
     const rows = []; for (let i = 0; i < items.length; i += 2) rows.push(items.slice(i, i + 2));
-    rows.push([{ label: 'Cancel', data: 'cancel' }]);
+    rows.push([CANCEL]);
     return rows;
   }
   walletButtons(userId, kind, prefix, { except = null } = {}) {
-    const rows = this.store.wallets(userId, kind).filter(w => w.id !== except).map(w => [{ label: `${w.label} · ${shortAddress(w.address)}`, data: `${prefix}:${w.id}` }]);
-    rows.push([{ label: 'Cancel', data: 'cancel' }]);
+    const rows = this.store.wallets(userId, kind).filter(w => w.id !== except).map(w => [{ label: `${w.label} · ${shortAddress(w.address)}`, data: `${prefix}:${w.id}`, icon: 'wallets' }]);
+    rows.push([CANCEL]);
     return rows;
   }
   /** A review card waiting for Confirm: one per user, single use, two minutes. */
@@ -86,7 +91,7 @@ export class BotEngine {
     const s = this.session(userId), id = randomBytes(4).toString('hex');
     s.pending = { id, action, payload, needsCode, expires: this.now() + CONFIRM_MS };
     s.flow = null; s.step = null;
-    await io.send({ text: `${text}\n\nThis review is valid for 2 minutes.`, buttons: [[{ label: 'Confirm', data: `ok:${id}` }, { label: 'Cancel', data: `no:${id}` }]] });
+    await io.send({ text: `${text}\n\nThis review is valid for 2 minutes.`, buttons: [[{ label: 'Confirm', data: `ok:${id}`, icon: 'check', style: 'success' }, { label: 'Cancel', data: `no:${id}`, icon: 'cancel', style: 'danger' }]] });
   }
 
   /* ---------- entry ---------- */
@@ -112,7 +117,7 @@ export class BotEngine {
     const s = this.session(userId);
     if (!['cancel'].includes(name)) { s.flow = null; s.step = null; s.draft = {}; }
     switch (name) {
-      case 'start': case 'menu': return this.welcome(event, io);
+      case 'start': case 'menu': case 'home': return this.welcome(event, io);
       case 'help': return io.send({ text: HELP });
       case 'cancel': this.reset(userId); return io.send({ text: 'Cancelled. Nothing was sent.', buttons: MENU });
       case 'wallets': case 'wallet': return this.showWallets(userId, io);
@@ -127,17 +132,78 @@ export class BotEngine {
       case 'launch': return this.startLaunch(userId, io);
       case 'launches': return this.showLaunches(userId, io);
       case 'buy': case 'sell': case 'send': case 'burn': case 'lock': return this.startTokenFlow(userId, io, name, event.args?.[0]);
-      case 'tokens': case 'holdings': case 'pnl': return this.showTokens(userId, io);
+      case 'tokens': case 'holdings': case 'pnl': case 'positions': return this.showTokens(userId, io);
+      case 'deposit': return this.showDeposit(userId, io);
+      case 'trending': return this.showMarket(userId, io, { kind: 'trending', window: WINDOWS.includes(event.args?.[0]) ? event.args[0] : '1h' });
+      case 'runners': return this.showMarket(userId, io, { kind: 'runners', window: WINDOWS.includes(event.args?.[0]) ? event.args[0] : '1h' });
+      case 's': case 'search': return this.searchTokens(userId, io, (event.args ?? []).join(' '));
+      case 'chains': return this.showChains(userId, io);
+      case 'settings': return this.showSettings(userId, io);
+      case 'docs': return io.send({ text: '{e:docs} How Elpida works, fees, rewards and risks are in the docs.', buttons: [[{ label: 'Open the docs', url: this.links.docs, icon: 'docs' }]] });
+      case 'support': return io.send({ text: '{e:support} For help, message Elpida on Telegram or X. Never share a private key or authenticator code with anyone, including support.', buttons: [[{ label: 'Telegram', url: this.links.support, icon: 'support' }, { label: 'X', url: this.links.x, icon: 'x' }]] });
+      case 'myid': return io.send({ text: `Your ${event.platform === 'discord' ? 'Discord' : 'Telegram'} user id is \`${String(userId).split(':')[1] ?? userId}\`.` });
       default: return io.send({ text: 'I do not know that command. Send /help to see what I can do.' });
     }
   }
 
+  /** The home card (Malik, 21 Dec 2026, from Cove): addresses, balances of the default wallets, positions and links. */
   async welcome(event, io) {
     const { userId } = event, evm = this.wallets.defaultWallet(userId, 'evm'), sol = this.wallets.defaultWallet(userId, 'solana');
-    const code = this.codes.enabled(userId) ? 'Authenticator code: on.' : 'Set up an authenticator code with /2fa before withdrawing or exporting a key.';
-    await io.send({ text: [`**Welcome to Elpida.** Launch and manage tokens on ${this.launchNets().map(n => n.name).join(', ')}.`, '',
-      `Your EVM wallet: \`${evm.address}\``, `Your Solana wallet: \`${sol.address}\``, '',
-      'Fund a wallet, then tap Launch. Keep only what you need here: these wallets are held by Elpida for you.', code].join('\n'), buttons: MENU });
+    const balances = await this.defaultBalances(userId), positions = this.store.knownTokens(userId).length;
+    const funded = balances.rows.length ? balances.rows.map(r => `{e:${chainIcon(r.chain)}} ${r.text}`) : ['Nothing yet. Tap **Deposit** to fund a wallet.'];
+    if (balances.failed) funded.push(`{e:warning} ${balances.failed} network${balances.failed === 1 ? '' : 's'} did not answer; tap Balances to try again.`);
+    const code = this.codes.enabled(userId) ? '{e:shield} Authenticator code: on' : '{e:shield} Set up an authenticator code with /2fa before withdrawing or exporting a key.';
+    await io.send({ text: ['{e:home} **Elpida**', (nets => (nets.length ? `Launch and trade on ${nets.join(', ')}.` : 'Your wallets, balances and tokens.'))([...this.launchNets().map(n => n.name), ...(this.solanaLaunchOn() ? ['Solana'] : [])]), '',
+      `{e:wallets} **EVM** \`${evm.address}\``, `{e:solana} **Solana** \`${sol.address}\``, '',
+      '{e:balance} **Balances**', ...funded, '',
+      `{e:positions} **Positions:** ${positions ? `${positions} token${positions === 1 ? '' : 's'} launched or traded here` : 'none yet'}`,
+      code, '', 'These wallets are held by Elpida for you: keep only what you need here.'].join('\n'), buttons: this.homeButtons() });
+  }
+  homeButtons() { return [...MENU, [{ label: 'Docs', url: this.links.docs, icon: 'docs' }, { label: 'X', url: this.links.x, icon: 'x' }, { label: 'Support', url: this.links.support, icon: 'support' }]]; }
+  /** Non-zero balances of the default EVM and Solana wallets on every network, read side by side with a short timeout. */
+  async defaultBalances(userId) {
+    const rows = [], evm = this.wallets.defaultWallet(userId, 'evm'), sol = this.wallets.defaultWallet(userId, 'solana');
+    let failed = 0;
+    const jobs = this.networks.filter(n => n.kind !== 'solana').map(async net => {
+      try { const b = await withTimeout(this.providerFor(net).getBalance(evm.address), 4000); if (b > 0n) rows.push({ chain: net.key, text: `${net.name}: ${fmt(b, net.nativeCurrency.decimals ?? 18, 4)} ${net.nativeCurrency.symbol}` }); }
+      catch { failed++; }
+    });
+    const conn = this.solanaConnection();
+    if (conn && sol) jobs.push((async () => {
+      try { const b = await withTimeout(new SolanaMover(conn).balance(sol.address), 4000); if (b > 0n) rows.push({ chain: SOLANA, text: `Solana: ${fmt(b, 9, 4)} SOL` }); }
+      catch { failed++; }
+    })());
+    await Promise.all(jobs);
+    return { rows: rows.sort((a, b) => a.text.localeCompare(b.text)), failed };
+  }
+  /** Where to send coins: the default addresses, which networks each one covers, with copy buttons. */
+  async showDeposit(userId, io) {
+    const evm = this.wallets.defaultWallet(userId, 'evm'), sol = this.wallets.defaultWallet(userId, 'solana');
+    const evmNets = this.networks.filter(n => n.kind !== 'solana');
+    const lines = ['{e:deposit} **Deposit**', '', 'Send coins to your default wallet on the network you want to use.', '',
+      `{e:wallets} **EVM networks**: \`${evm.address}\``, ...evmNets.map(n => `   {e:${chainIcon(n.key)}} ${n.name}: ${n.nativeCurrency.symbol}`)];
+    if (this.solanaConnection() || this.solanaLaunchOn()) lines.push('', `{e:solana} **Solana**: \`${sol.address}\``, '   SOL');
+    lines.push('', 'The EVM address is the same on every EVM network, so check the network in your wallet or exchange before sending. Other wallets are in /wallets.');
+    const copy = [{ label: 'Copy EVM address', copy: evm.address, icon: 'copy' }];
+    if (this.solanaConnection() || this.solanaLaunchOn()) copy.push({ label: 'Copy Solana address', copy: sol.address, icon: 'copy' });
+    await io.send({ text: lines.join('\n'), buttons: [copy, [{ label: 'Balances', data: 'bal', icon: 'balance' }, { label: 'Wallets', data: 'wal', icon: 'wallets' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
+  }
+  async showChains(userId, io) {
+    const lines = ['{e:chains} **Networks**', ''];
+    for (const n of this.networks.filter(x => x.kind !== 'solana')) {
+      const tiers = launchTiers(n);
+      lines.push(`{e:${chainIcon(n.key)}} **${n.name}** (${n.nativeCurrency.symbol}): ${tiers.length ? `launch at ${tiers.map(t => t.label).join(' or ')}, buy and sell` : 'balances, split, consolidate and withdraw'}`);
+    }
+    if (this.solanaLaunchOn()) lines.push('{e:solana} **Solana** (SOL): launch through Raydium LaunchLab; balances, split, consolidate and withdraw');
+    else if (this.solanaConnection()) lines.push('{e:solana} **Solana** (SOL): balances, split, consolidate and withdraw');
+    await io.send({ text: lines.join('\n'), buttons: [[{ label: 'Launch', data: 'go:launch', icon: 'launch', style: 'success' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
+  }
+  async showSettings(userId, io) {
+    const slip = this.slippageOf(userId), code = this.codes.enabled(userId);
+    await io.send({ text: ['{e:settings} **Settings**', '', `{e:chart} Trade slippage: **${slip / 100}%** (how far the price may move before a buy or sell stops)`,
+      `{e:shield} Authenticator code: ${code ? 'on' : 'off'}`, '{e:wallets} Default wallets: set them in /wallets'].join('\n'),
+      buttons: [[100, 300, 500, 1000].map(b => ({ label: `${b === slip ? '• ' : ''}${b / 100}%`, data: `slip:${b}`, style: b === slip ? 'primary' : undefined })),
+        [...(code ? [] : [{ label: 'Set up 2FA', data: 'go:2fa', icon: 'shield', style: 'primary' }]), { label: 'Wallets', data: 'wal', icon: 'wallets' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
   }
 
   /* ---------- wallets ---------- */
@@ -145,15 +211,15 @@ export class BotEngine {
     const lines = [];
     for (const kind of ['evm', 'solana']) {
       const def = this.wallets.defaultWallet(userId, kind);
-      lines.push(`**${KINDS[kind]} wallets**`);
+      lines.push(`{e:${kind === 'solana' ? 'solana' : 'wallets'}} **${KINDS[kind]} wallets**`);
       for (const w of this.store.wallets(userId, kind)) lines.push(`${w.id === def?.id ? '⭐ ' : ''}${esc(w.label)}${w.origin === 'imported' ? ' (imported)' : ''}: \`${w.address}\``);
       lines.push('');
     }
     await io.send({ text: lines.join('\n').trim(), buttons: [
-      [{ label: 'New EVM wallet', data: 'gen:evm' }, { label: 'New Solana wallet', data: 'gen:solana' }],
-      [{ label: 'Import a wallet', data: 'imp' }, { label: 'Balances', data: 'bal' }],
-      [{ label: 'Set default', data: 'def' }, { label: 'Remove', data: 'rm' }],
-      [{ label: 'Export a key', data: 'exp' }]] });
+      [{ label: 'New EVM wallet', data: 'gen:evm', icon: 'wallets' }, { label: 'New Solana wallet', data: 'gen:solana', icon: 'solana' }],
+      [{ label: 'Import a wallet', data: 'imp', icon: 'key' }, { label: 'Balances', data: 'bal', icon: 'balance' }],
+      [{ label: 'Set default', data: 'def', icon: 'check' }, { label: 'Remove', data: 'rm', icon: 'cancel', style: 'danger' }],
+      [{ label: 'Export a key', data: 'exp', icon: 'key' }, { label: 'Deposit', data: 'go:deposit', icon: 'deposit' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
   }
   async showBalances(userId, io) {
     await io.send({ text: 'Checking balances on every network…' });
@@ -169,7 +235,7 @@ export class BotEngine {
       catch { rows.push(`${esc(w.label)} on Solana: could not read right now`); }
     })());
     await Promise.all(jobs);
-    await io.send({ text: rows.length ? rows.sort().join('\n') : 'All your wallets are empty. Send coins to an address from /wallets to get started.', buttons: MENU });
+    await io.send({ text: rows.length ? ['{e:balance} **Balances**', ...rows.sort()].join('\n') : 'All your wallets are empty. Tap Deposit to see where to send coins.', buttons: [[{ label: 'Deposit', data: 'go:deposit', icon: 'deposit' }, { label: 'Withdraw', data: 'go:withdraw', icon: 'withdraw' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
   }
   /** Whether a picture from this user is wanted now (the launch's logo step), so front-ends download only then. */
   wantsPhoto(userId) { const s = this.sessions.get(userId); return !!s && s.expires > this.now() && s.flow === 'launch' && s.step === 'image'; }
@@ -190,7 +256,7 @@ export class BotEngine {
   async startExport(userId, io) {
     if (!this.codes.enabled(userId)) return io.send({ text: 'Set up an authenticator code with /2fa first. Exporting a key always needs one.' });
     const rows = [...this.store.wallets(userId, 'evm'), ...this.store.wallets(userId, 'solana')].map(w => [{ label: `${KINDS[w.kind]} · ${w.label} · ${shortAddress(w.address)}`, data: `exp:${w.id}` }]);
-    rows.push([{ label: 'Cancel', data: 'cancel' }]);
+    rows.push([CANCEL]);
     await io.send({ text: 'Which wallet\'s key do you want to see?', buttons: rows });
   }
   async startCodeSetup(event, io) {
@@ -213,6 +279,40 @@ export class BotEngine {
     if (this.solanaLaunchOn()) buttons.splice(-1, 0, [{ label: 'Solana', data: `lc:${SOLANA_CHAIN}` }]);
     await io.send({ text: '**Launch a token.** Which network?', buttons });
   }
+  /**
+   * Before any token details are asked: whether one of the user's wallets on this network can pay the launch fee and
+   * network fees. Returns the message to send when none can, or null (also when the balance cannot be read right now,
+   * since the review checks again).
+   */
+  async launchFunding(userId, chain) {
+    try {
+      const kind = chain === SOLANA_CHAIN ? 'solana' : 'evm', list = this.store.wallets(userId, kind).slice(0, BALANCE_WALLETS);
+      let need, sym, dec, name, extra;
+      if (kind === 'solana') {
+        const l = this.solanaLauncher, { PublicKey } = await import('@solana/web3.js');
+        const tiers = await withTimeout(l.tiers({ net: l.net, connection: l.connection() }), 8000);
+        if (!tiers.length) return null;
+        need = tiers.reduce((m, t) => (BigInt(t.feeLamports) < m ? BigInt(t.feeLamports) : m), BigInt(tiers[0].feeLamports)) + SOL_LAUNCH_RESERVE;
+        sym = 'SOL'; dec = 9; name = 'Solana'; extra = `the $${tiers[0].feeUsd} launch fee and about 0.05 SOL for the new accounts`;
+        const balances = await Promise.all(list.map(w => withTimeout(l.connection().getBalance(new PublicKey(w.address)), 6000).then(BigInt)));
+        if (balances.some(b => b >= need)) return null;
+        return this.fundingCard(chain, list, balances, { need, sym, dec, name, extra });
+      }
+      const net = this.netByKey(chain), provider = this.providerFor(net), tier = launchTiers(net)[0];
+      const balances = await Promise.all(list.map(w => withTimeout(provider.getBalance(w.address), 6000)));
+      const best = balances.reduce((m, b) => (b > m ? b : m), 0n);
+      const q = await withTimeout(this.launcher.quote({ net, tier: tier.id, provider }), 8000);
+      need = q.launchValue + q.gasCost; sym = q.symbol; dec = q.decimals; name = net.name; extra = `the $${q.feeUsd} launch fee and network fees, plus your first buy`;
+      if (best >= need) return null;
+      return this.fundingCard(chain, list, balances, { need, sym, dec, name, extra });
+    } catch { return null; }
+  }
+  fundingCard(chain, list, balances, { need, sym, dec, name, extra }) {
+    const best = balances.reduce((m, b) => (b > m ? b : m), 0n), w = list[Math.max(0, balances.indexOf(best))];
+    return { text: [`{e:warning} **Fund a wallet first.** Launching on ${name} needs about **${fmt(need, dec, 4)} ${sym}**: ${extra}.`,
+      `Your best-funded ${name} wallet holds ${fmt(best, dec, 4)} ${sym}.`, '', `Send ${sym} on ${name} to \`${w.address}\`, then tap Check again. I ask for the token details once a wallet can pay, so nothing you type is wasted.`].join('\n'),
+      buttons: [[{ label: 'Copy address', copy: w.address, icon: 'copy' }, { label: 'Check again', data: `lc:${chain}`, icon: 'refresh', style: 'primary' }], [CANCEL]] };
+  }
   async launchStep(userId, io) {
     if (this.session(userId).draft.chain === SOLANA_CHAIN && !['symbol', 'image', 'description', 'links'].includes(this.session(userId).step)) return this.solanaLaunchStep(userId, io);
     const s = this.session(userId), d = s.draft, net = this.netByKey(d.chain);
@@ -220,7 +320,7 @@ export class BotEngine {
       case 'tier': {
         const tiers = launchTiers(net);
         if (tiers.length === 1) { d.tier = tiers[0].id; s.step = 'name'; return this.launchStep(userId, io); }
-        return io.send({ text: 'Which starting market cap?', buttons: [tiers.map(t => ({ label: `${t.label} start, graduates at $${t.graduationUsd.toLocaleString('en-US')}`, data: `lt:${t.id}` })), [{ label: 'Cancel', data: 'cancel' }]] });
+        return io.send({ text: 'Which starting market cap?', buttons: [tiers.map(t => ({ label: `${t.label} start, graduates at $${t.graduationUsd.toLocaleString('en-US')}`, data: `lt:${t.id}` })), [CANCEL]] });
       }
       case 'name': return io.send({ text: 'What is the token\'s **name**? (up to 40 characters)', input: { label: 'Token name', max: 40 } });
       case 'symbol': return io.send({ text: 'And its **ticker**? (1 to 10 letters or digits)', input: { label: 'Ticker', max: 11 } });
@@ -247,7 +347,7 @@ export class BotEngine {
         const steps = [q.cap / 20n, q.cap / 4n, q.cap / 2n, q.cap].filter(v => v > 0n);
         return io.send({ text: [`How much ${sym} for your **first buy**? It is required, and can take at most 3% of the supply (up to ${fmt(q.cap, dec)} ${sym}).`,
           `Launch fee: about ${fmt(q.launchValue, dec)} ${sym} ($${q.feeUsd}). Wallet balance: ${fmt(q.balance, dec)} ${sym}.`, '', 'Tap an amount or type one.'].join('\n'),
-          buttons: [steps.map(v => ({ label: `${fmt(v, dec, 4)} ${sym}${v === q.cap ? ' (max)' : ''}`, data: `lb:${v.toString()}` })), [{ label: 'Cancel', data: 'cancel' }]], input: { label: `First buy in ${sym}`, max: 30 } });
+          buttons: [steps.map(v => ({ label: `${fmt(v, dec, 4)} ${sym}${v === q.cap ? ' (max)' : ''}`, data: `lb:${v.toString()}` })), [CANCEL]], input: { label: `First buy in ${sym}`, max: 30 } });
       }
       case 'review': return this.launchReview(userId, io);
       default: return undefined;
@@ -271,7 +371,7 @@ export class BotEngine {
       d.description ? `Description: ${esc(d.description).slice(0, 140)}${d.description.length > 140 ? '…' : ''}` : null,
       ...['twitter', 'telegram', 'discord', 'website'].filter(k => d[k]).map(k => `${k[0].toUpperCase()}${k.slice(1)}: ${d[k]}`),
       '', 'Token details are fixed at launch and cannot be changed afterwards.'].filter(v => v !== null).join('\n');
-    if (short) return io.send({ text: `${text}\n\nThis wallet holds ${fmt(q.balance, dec)} ${sym}, which is not enough. Send more ${sym} on ${net.name} to \`${w.address}\`, then tap Check again.`, buttons: [[{ label: 'Check again', data: 'lreview' }, { label: 'Cancel', data: 'cancel' }]] });
+    if (short) return io.send({ text: `${text}\n\nThis wallet holds ${fmt(q.balance, dec)} ${sym}, which is not enough. Send more ${sym} on ${net.name} to \`${w.address}\`, then tap Check again.`, buttons: [[{ label: 'Check again', data: 'lreview', icon: 'refresh', style: 'primary' }, CANCEL]] });
     await this.ask(io, userId, { action: 'launch', payload: { ...d }, text });
   }
   async runLaunch(userId, io, d) {
@@ -309,7 +409,7 @@ export class BotEngine {
       }
       if (s.step === 'amount') {
         const w = this.store.wallet(userId, d.wallet), b = await mover.balance(w.address);
-        return io.send({ text: `**${esc(w.label)}** holds ${fmt(b, mover.decimals)} ${mover.symbol}. How much do you want to withdraw? Type an amount or tap Max.`, buttons: [[{ label: 'Max', data: 'tmax' }, { label: 'Cancel', data: 'cancel' }]], input: { label: `Amount in ${mover.symbol}`, max: 30 } });
+        return io.send({ text: `{e:withdraw} **${esc(w.label)}** holds ${fmt(b, mover.decimals)} ${mover.symbol}. How much do you want to withdraw? Tap a share or type an amount.`, buttons: [[{ label: '25%', data: 'tp:25' }, { label: '50%', data: 'tp:50' }, { label: '100%', data: 'tmax' }], [CANCEL]], input: { label: `Amount in ${mover.symbol}`, max: 30 } });
       }
       if (s.step === 'to') return io.send({ text: `Send it to which ${KINDS[kind]} address? Paste it as your next message.`, input: { label: `${KINDS[kind]} address`, max: 64 } });
       if (s.step === 'review') {
@@ -332,7 +432,7 @@ export class BotEngine {
         const others = this.store.wallets(userId, kind).filter(w => w.id !== d.source).length;
         const rows = [[2, 3, 5].map(n => ({ label: `${n} new wallets`, data: `st:new:${n}` })), [10, 20].map(n => ({ label: `${n} new wallets`, data: `st:new:${n}` }))];
         if (others) rows.unshift([{ label: `My other ${others} ${KINDS[kind]} wallet${others === 1 ? '' : 's'}`, data: 'st:existing' }]);
-        rows.push([{ label: 'Cancel', data: 'cancel' }]);
+        rows.push([CANCEL]);
         return io.send({ text: 'Split into which wallets? New ones are created for you and added to /wallets.', buttons: rows });
       }
       if (s.step === 'amount') return io.send({ text: `How much ${mover.symbol} should **each** wallet receive? Type an amount like 0.01.`, input: { label: `${mover.symbol} for each wallet`, max: 30 } });
@@ -428,7 +528,7 @@ export class BotEngine {
       }
       case 'setdef': { const w = this.wallets.setDefault(userId, arg); return io.send({ text: `${esc(w.label)} is now your default ${KINDS[w.kind]} wallet.` }); }
       case 'rm': {
-        if (!arg) { const rows = [...this.store.wallets(userId, 'evm'), ...this.store.wallets(userId, 'solana')].map(w => [{ label: `${KINDS[w.kind]} · ${w.label} · ${shortAddress(w.address)}`, data: `rm:${w.id}` }]); rows.push([{ label: 'Cancel', data: 'cancel' }]); return io.send({ text: 'Remove which wallet from your list? Export its key first if it holds anything.', buttons: rows }); }
+        if (!arg) { const rows = [...this.store.wallets(userId, 'evm'), ...this.store.wallets(userId, 'solana')].map(w => [{ label: `${KINDS[w.kind]} · ${w.label} · ${shortAddress(w.address)}`, data: `rm:${w.id}` }]); rows.push([CANCEL]); return io.send({ text: 'Remove which wallet from your list? Export its key first if it holds anything.', buttons: rows }); }
         const w = this.store.wallet(userId, arg); if (!w) throw new Error('Wallet not found.');
         return this.ask(io, userId, { action: 'remove', payload: { wallet: w.id }, text: `**Remove ${esc(w.label)}** \`${w.address}\` from your list?\n\nIf it holds anything, export its key first with /export. Importing the same key later brings it back.` });
       }
@@ -440,24 +540,45 @@ export class BotEngine {
         s.pending = null;
         return this.execute(userId, io, p);
       }
-      case 'lc': { if (s.flow !== 'launch') return undefined; if (!(arg === SOLANA_CHAIN && this.solanaLaunchOn()) && !this.launchNets().some(n => n.key === arg)) throw new Error('Choose a network from the list.'); d.chain = arg; s.step = 'tier'; return this.launchStep(userId, io); }
-      case 'lt': { if (s.flow !== 'launch') return undefined; if (!(d.chain === SOLANA_CHAIN ? (d.solTiers ?? []) : launchTiers(this.netByKey(d.chain))).some(t => t.id === arg)) throw new Error('Choose a starting market cap from the list.'); d.tier = arg; s.step = 'name'; return this.launchStep(userId, io); }
+      case 'lc': {
+        // Only while the network question is open: a second tap on an old card used to ask for the market cap twice.
+        if (s.flow !== 'launch' || s.step !== 'chain') return undefined;
+        if (!(arg === SOLANA_CHAIN && this.solanaLaunchOn()) && !this.launchNets().some(n => n.key === arg)) throw new Error('Choose a network from the list.');
+        const short = await this.launchFunding(userId, arg);
+        if (short) return io.send(short);
+        d.chain = arg; s.step = 'tier'; return this.launchStep(userId, io);
+      }
+      case 'lt': { if (s.flow !== 'launch' || s.step !== 'tier') return undefined; if (!(d.chain === SOLANA_CHAIN ? (d.solTiers ?? []) : launchTiers(this.netByKey(d.chain))).some(t => t.id === arg)) throw new Error('Choose a starting market cap from the list.'); d.tier = arg; s.step = 'name'; return this.launchStep(userId, io); }
       case 'lskip': { if (s.flow !== 'launch' || s.step !== arg) return undefined; s.step = arg === 'description' ? 'links' : 'fee'; return this.launchStep(userId, io); }
-      case 'lf': { if (s.flow !== 'launch') return undefined; const bps = Number(arg); if (!FEE_CHOICES.includes(bps) || bps < (d.minFeeBps ?? 100)) throw new Error('Choose a fee from the list.'); d.feeBps = bps; s.step = 'wallet'; return this.launchStep(userId, io); }
-      case 'lw': { if (s.flow !== 'launch') return undefined; const w = this.store.wallet(userId, arg); if (w?.kind !== (d.chain === SOLANA_CHAIN ? 'solana' : 'evm')) throw new Error('Choose a wallet from the list.'); d.wallet = w.id; s.step = 'buy'; return this.launchStep(userId, io); }
-      case 'lb': { if (s.flow !== 'launch') return undefined; return this.setFirstBuy(userId, io, BigInt(arg)); }
+      case 'lf': { if (s.flow !== 'launch' || s.step !== 'fee') return undefined; const bps = Number(arg); if (!FEE_CHOICES.includes(bps) || bps < (d.minFeeBps ?? 100)) throw new Error('Choose a fee from the list.'); d.feeBps = bps; s.step = 'wallet'; return this.launchStep(userId, io); }
+      case 'lw': { if (s.flow !== 'launch' || s.step !== 'wallet') return undefined; const w = this.store.wallet(userId, arg); if (w?.kind !== (d.chain === SOLANA_CHAIN ? 'solana' : 'evm')) throw new Error('Choose a wallet from the list.'); d.wallet = w.id; s.step = 'buy'; return this.launchStep(userId, io); }
+      case 'lb': { if (s.flow !== 'launch' || s.step !== 'buy') return undefined; return this.setFirstBuy(userId, io, BigInt(arg)); }
       case 'lreview': { if (!d.firstBuy) return undefined; s.flow = 'launch'; s.step = 'review'; return this.launchReview(userId, io); }
       case 'tc': {
-        if (!['withdraw', 'split', 'consolidate'].includes(s.flow)) return undefined;
+        if (!['withdraw', 'split', 'consolidate'].includes(s.flow) || s.step !== 'chain') return undefined;
         if (arg !== SOLANA && !this.netByKey(arg)) throw new Error('Choose a network from the list.');
         d.chain = arg; s.step = s.flow === 'withdraw' ? 'wallet' : s.flow === 'split' ? 'source' : 'dest';
         return this.transferStep(userId, io);
       }
-      case 'tw': { if (s.flow !== 'withdraw') return undefined; const w = this.store.wallet(userId, arg); if (!w) throw new Error('Wallet not found.'); d.wallet = w.id; s.step = 'amount'; return this.transferStep(userId, io); }
-      case 'tmax': { if (s.flow !== 'withdraw' || s.step !== 'amount') return undefined; d.max = true; s.step = 'to'; return this.transferStep(userId, io); }
-      case 'ss': { if (s.flow !== 'split') return undefined; const w = this.store.wallet(userId, arg); if (!w) throw new Error('Wallet not found.'); d.source = w.id; s.step = 'targets'; return this.transferStep(userId, io); }
-      case 'st': { if (s.flow !== 'split') return undefined; const [mode, n] = arg.split(':'); d.targets = mode === 'existing' ? 'existing' : 'new'; d.newCount = mode === 'new' ? Math.min(20, Math.max(1, Number(n) || 0)) : 0; s.step = 'amount'; return this.transferStep(userId, io); }
-      case 'cd': { if (s.flow !== 'consolidate') return undefined; const w = this.store.wallet(userId, arg); if (!w) throw new Error('Wallet not found.'); d.dest = w.id; s.step = 'review'; return this.transferStep(userId, io); }
+      case 'tw': { if (s.flow !== 'withdraw' || s.step !== 'wallet') return undefined; const w = this.store.wallet(userId, arg); if (!w) throw new Error('Wallet not found.'); d.wallet = w.id; s.step = 'amount'; return this.transferStep(userId, io); }
+      case 'tmax': { if (s.flow !== 'withdraw' || s.step !== 'amount') return undefined; d.max = true; delete d.percent; s.step = 'to'; return this.transferStep(userId, io); }
+      case 'tp': {
+        if (s.flow !== 'withdraw' || s.step !== 'amount') return undefined;
+        const p = Number(arg); if (![25, 50].includes(p)) throw new Error('Choose 25%, 50% or 100%.');
+        const w = this.store.wallet(userId, d.wallet), b = await this.mover(d.chain).balance(w.address), value = b * BigInt(p) / 100n;
+        if (value <= 0n) throw new Error('This wallet is empty.');
+        d.amount = value.toString(); d.max = false; d.percent = p; s.step = 'to'; return this.transferStep(userId, io);
+      }
+      case 'slip': {
+        const b = Number(arg); if (![100, 300, 500, 1000].includes(b)) throw new Error('Choose a slippage from the list.');
+        this.store.setSetting(userId, 'slippageBps', b); this.store.audit(userId, 'settings', { slippageBps: b });
+        return this.showSettings(userId, io);
+      }
+      case 'mk': { const [k, w, c] = arg.split(':'); return this.showMarket(userId, io, { kind: k === 'r' ? 'runners' : 'trending', window: w, chain: c || 'all' }); }
+      case 'qb': return this.quickBuy(userId, io, arg);
+      case 'ss': { if (s.flow !== 'split' || s.step !== 'source') return undefined; const w = this.store.wallet(userId, arg); if (!w) throw new Error('Wallet not found.'); d.source = w.id; s.step = 'targets'; return this.transferStep(userId, io); }
+      case 'st': { if (s.flow !== 'split' || s.step !== 'targets') return undefined; const [mode, n] = arg.split(':'); d.targets = mode === 'existing' ? 'existing' : 'new'; d.newCount = mode === 'new' ? Math.min(20, Math.max(1, Number(n) || 0)) : 0; s.step = 'amount'; return this.transferStep(userId, io); }
+      case 'cd': { if (s.flow !== 'consolidate' || s.step !== 'dest') return undefined; const w = this.store.wallet(userId, arg); if (!w) throw new Error('Wallet not found.'); d.dest = w.id; s.step = 'review'; return this.transferStep(userId, io); }
       case 'kc': case 'kt': case 'kw': case 'ka': case 'kto': case 'kd': return this.tokenButton(key, arg, event, io);
       case 'go': return this.command({ ...event, command: arg }, io);
       default: return undefined;
@@ -499,6 +620,7 @@ export class BotEngine {
       s.pending = null; s.flow = null; s.step = null;
       return this.execute(userId, io, p);
     }
+    if (s.flow === 'search' && s.step === 'query') return this.searchTokens(userId, io, text);
     if (s.flow === 'launch') return this.launchInput(event, io);
     if (TOKEN_FLOWS.has(s.flow)) return this.tokenInput(event, io);
     if (['withdraw', 'split'].includes(s.flow)) {
@@ -601,28 +723,41 @@ export function friendly(error) {
 
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), ms).unref?.())]);
 
+/** Buttons that answer one question: front-ends take a card's buttons away once one is pressed, so it cannot be pressed twice. */
+export const ONE_TAP = /^(ok|no|lc|lt|lf|lw|lb|lskip|tc|tw|tmax|tp|ss|st|cd|kc|kt|kw|ka|kto|kd|setdef|gen|imp):/;
+const CANCEL = Object.freeze({ label: 'Cancel', data: 'cancel', icon: 'cancel' });
+/** The main buttons (the home card adds Docs, X and Support links below them). */
 export const MENU = [
-  [{ label: 'Launch', data: 'go:launch' }, { label: 'Wallets', data: 'wal' }],
-  [{ label: 'Buy', data: 'go:buy' }, { label: 'Sell', data: 'go:sell' }, { label: 'My tokens', data: 'go:tokens' }],
-  [{ label: 'Balances', data: 'bal' }, { label: 'Withdraw', data: 'go:withdraw' }],
-  [{ label: 'Split', data: 'go:split' }, { label: 'Consolidate', data: 'go:consolidate' }],
+  [{ label: 'Launch', data: 'go:launch', icon: 'launch', style: 'success' }],
+  [{ label: 'Buy', data: 'go:buy', icon: 'buy', style: 'success' }, { label: 'Sell', data: 'go:sell', icon: 'sell', style: 'danger' }, { label: 'Positions', data: 'go:positions', icon: 'positions' }],
+  [{ label: 'Trending', data: 'mk:t:1h:all', icon: 'trending' }, { label: 'Runners', data: 'mk:r:1h:all', icon: 'runners' }, { label: 'Search', data: 'go:search', icon: 'search' }],
+  [{ label: 'Deposit', data: 'go:deposit', icon: 'deposit' }, { label: 'Withdraw', data: 'go:withdraw', icon: 'withdraw' }, { label: 'Wallets', data: 'wal', icon: 'wallets' }],
+  [{ label: 'Split', data: 'go:split', icon: 'split' }, { label: 'Consolidate', data: 'go:consolidate', icon: 'consolidate' }, { label: 'Settings', data: 'go:settings', icon: 'settings' }],
 ];
 
-export const HELP = ['**What I can do**', '',
+export const HELP = ['{e:docs} **What I can do**', '',
+  '/home: your addresses, balances and positions',
   '/launch: launch a token (network, name, ticker, logo, links, fee, first buy, then review)',
+  '/buy and /sell: trade an Elpida token with one of your wallets',
+  '/positions: what you hold, its value and your profit or loss',
+  '/trending and /runners: the most traded and fastest-rising Elpida tokens, 5m to 24h, by chain',
+  '/s or /search: find an Elpida token by ticker, name or address',
+  '/deposit: where to send coins on each network',
+  '/withdraw: send coins to an outside address (authenticator code needed)',
   '/wallets: your wallets, new ones, imports, default, remove',
   '/balance: balances across every network',
   '/split: send the same amount from one wallet to several of yours (new or existing)',
   '/consolidate: gather coins from your other wallets into one',
-  '/withdraw: send coins to an outside address (authenticator code needed)',
-  '/export: show a wallet\'s private key (authenticator code needed)',
-  '/2fa: set up your authenticator code',
-  '/buy and /sell: trade an Elpida token with one of your wallets',
-  '/tokens: what you hold, its value and your profit or loss',
   '/send, /burn, /lock: send a token, burn it for good, or lock it until a date',
   '/launches: tokens you launched here',
+  '/chains: the networks and what each one supports',
+  '/settings: trade slippage and your authenticator code',
+  '/export: show a wallet\'s private key (authenticator code needed)',
+  '/2fa: set up your authenticator code',
+  '/docs and /support: the docs and how to reach Elpida',
   '/cancel: stop what you are doing', '',
   'Every launch, trade and transfer shows a review first and needs your Confirm. Wallets here are held by Elpida for you: keep only what you need.'].join('\n');
 
 installTokenTools(BotEngine);
 installSolanaLaunch(BotEngine);
+installMarketTools(BotEngine);

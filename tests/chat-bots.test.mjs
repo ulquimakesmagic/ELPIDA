@@ -162,8 +162,8 @@ const buttonData = m => (m.buttons ?? []).flat().map(b => b.data);
 test('/start shows both default wallets and the menu', async () => {
   const h = harness();
   const m = await h.say('command', { command: 'start' });
-  assert.match(m.text, /Your EVM wallet: `0x[0-9a-fA-F]{40}`/);
-  assert.match(m.text, /Your Solana wallet: `[1-9A-HJ-NP-Za-km-z]{32,44}`/);
+  assert.match(m.text, /\*\*EVM\*\* `0x[0-9a-fA-F]{40}`/);
+  assert.match(m.text, /\*\*Solana\*\* `[1-9A-HJ-NP-Za-km-z]{32,44}`/);
   assert.ok(buttonData(m).includes('go:launch') && buttonData(m).includes('go:split') && buttonData(m).includes('go:consolidate'));
 });
 
@@ -212,13 +212,15 @@ test('a launch walks through every step and sends only after Confirm', async () 
 });
 
 test('a launch review expires after two minutes, and a short wallet is told how much to add', async () => {
-  const h = harness({ balance: 10n ** 15n });
+  const h = harness();
   await h.say('command', { command: 'launch' });
   await h.say('button', { data: 'lc:base-mainnet' });
   await h.say('button', { data: 'lt:standard' });
   await h.say('text', { text: 'Hope' }); await h.say('text', { text: 'HOPE' });
   await h.say('photo', { photo: { dataUrl: 'data:image/png;base64,iVBORw0KGgo=' } });
   await h.say('button', { data: 'lskip:description' }); await h.say('button', { data: 'lskip:links' });
+  // The wallet could pay when the launch started, and has been emptied since.
+  h.balances.set(h.engine.wallets.defaultWallet(h.user, 'evm').address, 10n ** 15n);
   await h.say('button', { data: 'lf:125' });
   let m = await h.say('text', { text: '0.01' });
   assert.match(m.text, /not enough/);

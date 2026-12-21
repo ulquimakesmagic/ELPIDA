@@ -18,6 +18,14 @@ To turn on the chat bot (docs/CHAT_BOTS.md): create a bot with @BotFather, make 
 restart. Keep a safe offline copy of the master key: losing it loses every bot wallet. For Discord, follow "Turning on
 Discord" in docs/CHAT_BOTS.md (application ID, public key, bot token, then the interactions URL).
 
+## Telegram custom emoji for the bot (21 December 2026)
+
+Only when you want Elpida's own icons in the Telegram bot (it shows plain emoji until then). With Premium on the
+account that owns the bot: draw 100×100 PNG icons named as `node scripts/bot-emoji-pack.mjs --list` shows, send `/myid`
+to the bot, then run `TELEGRAM_BOT_TOKEN=… node scripts/bot-emoji-pack.mjs --owner <your id> --dir <folder>`. Commit
+the `config/bot-emoji.json` it writes on a branch (or paste it into `ELPIDA_BOT_EMOJI` on both servers) and restart.
+Details: docs/CHAT_BOTS.md, "Elpida's custom emoji pack".
+
 ## Solana: share fees with holders (21 December 2026)
 
 Nothing to set up beyond what runs today, once Oracle (the keeper) is back:

@@ -6,6 +6,8 @@
 // answers; Cloudflare already sends requests there.
 import { createPublicKey, verify } from 'node:crypto';
 import { imageType, MAX_PHOTO_BYTES } from '../telegram/bot.mjs';
+import { ICONS, drawIcons } from '../core/icons.mjs';
+import { ONE_TAP } from '../core/engine.mjs';
 
 const API = 'https://discord.com/api/v10';
 const EPHEMERAL = 64;
@@ -23,9 +25,17 @@ export function verifySignature(publicKey, signature, timestamp, rawBody, { now 
   } catch { return false; }
 }
 
-/** Engine buttons (any shape) packed into Discord's 5 rows of 5, plus a form button when typed input is wanted. */
-export function components(buttons = [], input) {
-  const flat = buttons.flat().slice(0, 25);
+const STYLE = { primary: 1, secondary: 2, success: 3, danger: 4 };
+/** One engine button as a Discord button: a link for `url`, otherwise a custom_id; plain emoji icons and colours. */
+function discordButton(b, { emoji = true } = {}) {
+  const out = { type: 2, label: String(b.label).slice(0, 80) };
+  if (emoji && b.icon && ICONS[b.icon]) out.emoji = { name: ICONS[b.icon] };
+  if (b.url) return { ...out, style: 5, url: b.url };
+  return { ...out, style: STYLE[b.style] ?? (b.primary ? 1 : b.data === 'cancel' ? 4 : 2), custom_id: String(b.data).slice(0, 100) };
+}
+/** Engine buttons (any shape) packed into Discord's 5 rows of 5, plus a form button when typed input is wanted. Copy buttons are Telegram's only; the address is in the text. */
+export function components(buttons = [], input, { emoji = true } = {}) {
+  const flat = buttons.flat().filter(b => !b.copy).slice(0, 25);
   if (input && input.kind !== 'image') { if (flat.length >= 25) flat.pop(); flat.unshift({ label: `Enter ${input.label ?? 'text'}`.slice(0, 80), data: 'in', primary: true }); }
   const rows = [];
   // Keep the engine's own rows where they fit, so related buttons stay together.
@@ -34,15 +44,15 @@ export function components(buttons = [], input) {
     if (last && last.length < 5 && !(b.data === 'cancel' && last.length >= 3)) last.push(b); else rows.push([b]);
   }
   while (rows.length > 5) { const extra = rows.pop(); rows[rows.length - 1].push(...extra.slice(0, 5 - rows[rows.length - 1].length)); }
-  return rows.map(row => ({ type: 1, components: row.map(b => ({ type: 2, style: b.primary ? 1 : b.data === 'cancel' ? 4 : 2, label: String(b.label).slice(0, 80), custom_id: String(b.data).slice(0, 100) })) }));
+  return rows.map(row => ({ type: 1, components: row.map(b => discordButton(b, { emoji })) }));
 }
 
 /** An engine message as a Discord message body: ephemeral, no mentions, 2,000 characters at most. */
-export function toDiscord({ text, buttons, input }) {
-  let content = String(text ?? '');
+export function toDiscord({ text, buttons, input }, { emoji = true } = {}) {
+  let content = drawIcons(text);
   if (input?.kind === 'image') content += '\n\nUse `/logo` and attach the picture.';
   if (content.length > 1990) content = content.slice(0, 1987) + '…';
-  return { content, flags: EPHEMERAL, allowed_mentions: { parse: [] }, components: components(buttons, input) };
+  return { content, flags: EPHEMERAL, allowed_mentions: { parse: [] }, components: components(buttons, input, { emoji }) };
 }
 
 /** The Discord form for a typed step. */
@@ -51,9 +61,12 @@ export function modalFor(input) {
 }
 
 export const COMMANDS = [
-  ['launch', 'Launch a token'], ['buy', 'Buy a token'], ['sell', 'Sell a token'], ['tokens', 'Your tokens and profit'], ['wallets', 'Your wallets'], ['balance', 'Balances on every network'], ['split', 'Split funds across your wallets'],
-  ['consolidate', 'Gather funds into one wallet'], ['withdraw', 'Send coins out'], ['export', 'Show a private key'], ['send', 'Send a token'], ['burn', 'Burn a token'], ['lock', 'Lock a token'], ['2fa', 'Set up your authenticator code'],
-  ['launches', 'Tokens you launched'], ['menu', 'Main menu'], ['help', 'What I can do'], ['cancel', 'Stop what you are doing']];
+  ['home', 'Addresses, balances and positions'], ['launch', 'Launch a token'], ['buy', 'Buy a token'], ['sell', 'Sell a token'], ['positions', 'Your tokens and profit'],
+  ['deposit', 'Where to send coins'], ['withdraw', 'Send coins out'], ['wallets', 'Your wallets'], ['balance', 'Balances on every network'], ['split', 'Split funds across your wallets'],
+  ['consolidate', 'Gather funds into one wallet'], ['export', 'Show a private key'], ['send', 'Send a token'], ['burn', 'Burn a token'], ['lock', 'Lock a token'], ['2fa', 'Set up your authenticator code'],
+  ['launches', 'Tokens you launched'], ['chains', 'Networks and what each supports'], ['settings', 'Slippage and authenticator code'], ['docs', 'How Elpida works'], ['support', 'Get help'],
+  ['menu', 'Main menu'], ['help', 'What I can do'], ['cancel', 'Stop what you are doing']];
+const WINDOW = { name: 'window', description: 'Time window', type: 3, required: false, choices: ['5m', '1h', '6h', '24h'].map(v => ({ name: v, value: v })) };
 const KIND = { name: 'kind', description: 'EVM or Solana', type: 3, required: false, choices: [{ name: 'EVM', value: 'evm' }, { name: 'Solana', value: 'solana' }] };
 /** Global slash commands, usable in servers, in DMs with the bot and as a user-installed app. */
 export function commandDefinitions() {
@@ -61,6 +74,9 @@ export function commandDefinitions() {
   return [...COMMANDS.map(([name, description]) => ({ ...base, name, description, type: 1 })),
     { ...base, name: 'generate', description: 'Make a new wallet', type: 1, options: [KIND] },
     { ...base, name: 'import', description: 'Import a wallet (the key goes in a private form)', type: 1, options: [KIND] },
+    { ...base, name: 'trending', description: 'Most traded Elpida tokens', type: 1, options: [WINDOW] },
+    { ...base, name: 'runners', description: 'Fastest-rising Elpida tokens', type: 1, options: [WINDOW] },
+    { ...base, name: 'search', description: 'Find an Elpida token', type: 1, options: [{ name: 'query', description: 'Ticker, name or contract address', type: 3, required: true, max_length: 64 }] },
     { ...base, name: 'logo', description: 'Attach your token logo during /launch', type: 1, options: [{ name: 'image', description: 'PNG, JPG, WebP or GIF up to 5 MB', type: 11, required: true }] }];
 }
 
@@ -113,10 +129,12 @@ export class DiscordBot {
     let usedOriginal = !original;
     return {
       send: async message => {
-        const body = toDiscord(message);
         let sent, viaOriginal = false;
-        if (!usedOriginal) { usedOriginal = true; viaOriginal = true; sent = await this.api.editOriginal(token, body); }
-        else sent = await this.api.followup(token, body);
+        // Discord refuses a whole message over one emoji it does not know; send it again without button emoji then.
+        const post = async body => (viaOriginal ? this.api.editOriginal(token, body) : this.api.followup(token, body));
+        if (!usedOriginal) { usedOriginal = true; viaOriginal = true; }
+        try { sent = await post(toDiscord(message)); }
+        catch (error) { if (error.code !== 400) throw error; sent = await post(toDiscord(message, { emoji: false })); }
         if (message.deleteAfterMs > 0) setTimeout(() => this.api.deleteMessage(token, viaOriginal ? '@original' : sent?.id).catch(() => {}), message.deleteAfterMs).unref?.();
         return sent;
       },
@@ -164,8 +182,8 @@ export class DiscordBot {
         if (!input || input.kind === 'image' || !s?.flow) return { response: { type: RESPONSE.MESSAGE, data: { content: 'Nothing to enter right now. Use /menu.', flags: EPHEMERAL } }, after: null };
         return { response: { type: RESPONSE.MODAL, data: modalFor(input) }, after: null };
       }
-      // A review card's buttons go once pressed, so Confirm cannot be pressed twice.
-      if (/^(ok|no):/.test(id)) return { response: { type: RESPONSE.UPDATE_MESSAGE, data: { components: [] } }, after: run({ type: 'button', data: id }, false) };
+      // A question's buttons go once one is pressed, so Confirm cannot be pressed twice and an old step cannot run again.
+      if (ONE_TAP.test(id)) return { response: { type: RESPONSE.UPDATE_MESSAGE, data: { components: [] } }, after: run({ type: 'button', data: id }, false) };
       return { response: { type: RESPONSE.DEFERRED_UPDATE }, after: run({ type: 'button', data: id }, false) };
     }
     if (interaction.type === INTERACTION.MODAL_SUBMIT) {

@@ -16,14 +16,15 @@ const NET = { key: 'solana-mainnet', name: 'Solana', kind: 'solana', mainnet: tr
 function harness({ lamports = 2_000_000_000 } = {}) {
   const store = new BotStore(':memory:'), wallets = new WalletService({ store, masterKey: KEY }), codes = new CodeGuard({ store, masterKey: KEY });
   const executed = [], published = [], sent = [];
-  const connection = { getBalance: async () => lamports };
+  let balance = lamports;
+  const connection = { getBalance: async () => balance };
   const solanaLauncher = { net: NET, connection: () => connection,
     tiers: async () => [{ id: 'lowcap', label: '$3K', startUsd: 3000, graduationUsd: 30000, feeLamports: 50_000_000n, feeUsd: 10 }, { id: 'standard', label: '$20K', startUsd: 20000, graduationUsd: 100000, feeLamports: 50_000_000n, feeUsd: 10 }],
     execute: async args => { executed.push(args); const meta = await args.publishMetadata({ name: args.body.name, symbol: args.body.symbol }); return { hash: 'sig' + meta.uri.length, token: Keypair.generate().publicKey.toBase58() }; } };
   const engine = new BotEngine({ store, wallets, codes, networks: [], providerFor: () => null, solanaLauncher, eventsPerMinute: 1000, publishMetadata: async (net, body) => { published.push({ net, body }); return { uri: 'ipfs://bafysol', storage: 'public-ipfs' }; } });
   const io = { send: async m => { sent.push(m); return {}; }, deleteIncoming: async () => {} };
   const say = async (type, extra) => { await engine.handle({ userId: 'tg:9', platform: 'telegram', account: '@s', type, ...extra }, io); return sent.at(-1); };
-  return { store, engine, executed, published, sent, say };
+  return { store, engine, executed, published, sent, say, setLamports: v => { balance = v; } };
 }
 const data = m => (m.buttons ?? []).flat().map(b => b.data);
 
@@ -61,9 +62,10 @@ test('Solana is offered in /launch when the network has a LaunchLab record, and 
 });
 
 test('a Solana wallet short of the fee and new-account SOL is told how much it holds', async () => {
-  const h = harness({ lamports: 10_000_000 });
+  const h = harness();
   await h.say('command', { command: 'launch' });
   await h.say('button', { data: 'lc:solana' }); await h.say('button', { data: 'lt:lowcap' });
+  h.setLamports(10_000_000);
   await h.say('text', { text: 'A' }); await h.say('text', { text: 'A' });
   await h.say('photo', { photo: { dataUrl: 'data:image/png;base64,iVBORw0KGgo=' } });
   await h.say('button', { data: 'lskip:description' }); await h.say('button', { data: 'lskip:links' });

@@ -73,6 +73,48 @@ Telegram's content protection and deleted after a minute. At most 5 launches per
 7. On **Installation**, tick **Guild Install** and **User Install**, add the `applications.commands` scope (and `bot`
    for servers), and share the install link it shows.
 
+## Home, markets and icons (21 December 2026)
+
+Malik, after looking at Cove's bot: "Add these to the bot". Both bots now have:
+
+- **Home card** (/start, /home): both default addresses, non-zero balances of the default wallets on every network,
+  how many tokens were launched or traded here, the authenticator status, and Docs, X and Support links.
+- **Deposit** (/deposit): the default EVM and Solana addresses, the networks each covers, and copy buttons (Telegram).
+- **Withdraw**: 25%, 50% and 100% buttons, or a typed amount.
+- **Trending and runners** (/trending, /runners): Elpida's own tokens ranked from the server's indexed trades over
+  5m, 1h, 6h or 24h, with a chain filter and Buy buttons (EVM chains; buying on Solana from chat is not built yet).
+  Trending ranks by traders, then trades, then volume; runners by price rise. Volume and market cap are in each
+  token's quote coin, not dollars.
+- **Search** (/s on Telegram, /search on Discord): by ticker, name or contract address.
+- **Settings** (/settings): trade slippage 1%, 3% (default), 5% or 10%, used by every buy and sell review.
+- **/chains, /docs, /support, /positions** (same as /tokens), and **/myid** (shows the user's own Telegram or Discord id).
+- **Icons and colours**: every message and button has an icon; Launch and Buy are green, Sell red, Confirm green and
+  Cancel red. Discord shows plain emoji. Telegram shows Elpida's own custom emoji once the pack exists (below), and
+  plain emoji until then.
+- **Fixes**: a card's buttons go away once one is pressed, and an old card's button no longer runs its step again
+  (the market-cap question was asked twice). Launch checks that a wallet can pay the launch fee and network fees
+  right after the network is picked, before any token details are typed.
+
+Left out on purpose: **/alerts** (needs a watcher that messages people unasked, and a decision on limits) and
+**/refer** (needs a referral reward Elpida has decided on; none exists yet).
+
+### Elpida's custom emoji pack (Telegram)
+
+Telegram shows a bot's custom emoji only while the bot's owner (the account that created it in @BotFather) has
+Telegram Premium, or the bot has a username bought on Fragment. If Premium lapses, Telegram refuses the message, the
+bot sends it again with plain emoji and keeps plain emoji for an hour before trying again.
+
+1. Draw the icons as **100×100 PNG** files (under 64 KB each), named after the icons: `node scripts/bot-emoji-pack.mjs
+   --list` prints the 43 names (home, launch, buy, sell, positions, trending, runners, …, base, bnb, solana). Any
+   icon without a file keeps its plain emoji.
+2. Send `/myid` to the bot to see your numeric Telegram id.
+3. On a machine with the bot token, in the repository folder:
+   `TELEGRAM_BOT_TOKEN=… node scripts/bot-emoji-pack.mjs --owner <your id> --dir <folder>` (add `--replace` to remake
+   the pack later). The bot makes the pack `elpida_icons_by_<bot username>` and writes the emoji ids to
+   `config/bot-emoji.json`.
+4. Commit `config/bot-emoji.json` on a branch (the ids are public), or paste its contents into `ELPIDA_BOT_EMOJI` on
+   both servers, then restart.
+
 ## Risks to keep in mind
 
 - The bot holds users' keys. Anyone with both the database and `ELPIDA_BOT_WALLET_KEY` can take every bot wallet's
