@@ -65,3 +65,18 @@ export async function createEmojiPack({ api, ownerId, icons, title = 'Elpida ico
   icons.forEach((icon, i) => { const id = stickers[i]?.custom_emoji_id; if (!/^\d{5,25}$/.test(String(id ?? ''))) throw new Error(`Telegram gave no emoji id for ${icon.name}.`); ids[icon.name] = String(id); });
   return { set, title, link: `https://t.me/addemoji/${set}`, ids };
 }
+
+/**
+ * Sends the draw script's preview pages to the owner in Telegram, so the icons can be checked on a phone before the pack
+ * is made (Malik, 21 Dec 2026: the stocks' own icons are shown to him first). pages: [{ filename, bytes }]. Makes no pack.
+ */
+export async function sendPreview({ api, ownerId, pages, log = () => {} }) {
+  if (!/^\d{3,20}$/.test(String(ownerId ?? ''))) throw new Error('Give the owner\'s numeric Telegram user id (send /myid to the bot to see it).');
+  if (!pages.length) throw new Error('No preview pages found. Run node scripts/bot-icons-draw.mjs first.');
+  for (const page of pages) {
+    const caption = page.filename === 'preview-stocks.png' ? 'Elpida emoji preview: the tokenized stocks, with where each icon came from.' : `Elpida emoji preview: ${page.filename.replace(/\.png$/, '')}`;
+    await api.callForm('sendPhoto', { chat_id: String(ownerId), caption }, { photo: { bytes: page.bytes, filename: page.filename, type: 'image/png' } });
+    log(`Sent ${page.filename}.`);
+  }
+  return pages.length;
+}
