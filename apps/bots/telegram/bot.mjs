@@ -2,15 +2,40 @@
 // chats only. Only the server holding the failover lock polls (apps/api/active-lease.mjs), so Oracle and Altare never
 // answer the same update. The bot token never appears in logs or errors.
 
+import { ICONS, drawIcons, loadCustomEmoji } from '../core/icons.mjs';
+import { ONE_TAP } from '../core/engine.mjs';
+
 const API = 'https://api.telegram.org';
+/** How long custom emoji stay off after Telegram refuses them (for example when the owner's Premium lapses). */
+export const CUSTOM_EMOJI_OFF_MS = 60 * 60_000;
 export const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 
-/** **bold** and `code` to Telegram HTML, everything else escaped. */
-export function toHtml(text) {
+/**
+ * **bold**, `code` and {e:icon} to Telegram HTML, everything else escaped. `emoji` maps icon names to Elpida's custom
+ * emoji ids; an icon without one is drawn as its plain emoji.
+ */
+export function toHtml(text, emoji = {}) {
   const escaped = String(text ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  return escaped.replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
+  const marked = escaped.replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
+  return drawIcons(marked, (name, plain) => (emoji[name] ? `<tg-emoji emoji-id="${emoji[name]}">${plain}</tg-emoji>` : plain));
 }
-export const keyboard = buttons => (buttons?.length ? { inline_keyboard: buttons.map(row => row.map(b => ({ text: b.label, callback_data: String(b.data).slice(0, 64) }))) } : undefined);
+const STYLES = new Set(['success', 'danger', 'primary']);
+/** Engine buttons as an inline keyboard: callback, link (url) or copy buttons, with an icon and a colour where given. */
+export function keyboard(buttons, emoji = {}) {
+  if (!buttons?.length) return undefined;
+  const one = b => {
+    const custom = b.icon && emoji[b.icon], plain = b.icon && ICONS[b.icon];
+    const out = { text: String(custom || !plain ? b.label : `${plain} ${b.label}`).slice(0, 64) };
+    if (custom) out.icon_custom_emoji_id = custom;
+    if (STYLES.has(b.style)) out.style = b.style;
+    if (b.url) out.url = b.url;
+    else if (b.copy) out.copy_text = { text: String(b.copy).slice(0, 256) };
+    else out.callback_data = String(b.data).slice(0, 64);
+    return out;
+  };
+  return { inline_keyboard: buttons.map(row => row.map(one)) };
+}
+const usesCustom = (text, buttons, emoji) => Object.keys(emoji).length > 0 && (/\{e:[a-z0-9]+\}/.test(String(text ?? '')) || (buttons ?? []).some(r => r.some(b => b.icon && emoji[b.icon])));
 
 /** The engine event for one Telegram update, or null when the bot should ignore it. */
 export function toEvent(update, botUsername = '') {
@@ -52,6 +77,18 @@ export class TelegramApi {
     if (!body.ok) throw Object.assign(new Error(`Telegram ${method} failed: ${String(body.description ?? response.status).slice(0, 120)}`), { code: body.error_code ?? response.status, retryAfter: body.parameters?.retry_after });
     return body.result;
   }
+  /** A call with files (multipart), for the emoji pack: `files` maps attach names to { bytes, filename, type }. */
+  async callForm(method, fields = {}, files = {}, { timeoutMs = 60_000 } = {}) {
+    const form = new FormData();
+    for (const [k, v] of Object.entries(fields)) form.append(k, typeof v === 'string' ? v : JSON.stringify(v));
+    for (const [k, f] of Object.entries(files)) form.append(k, new Blob([f.bytes], { type: f.type }), f.filename);
+    let response;
+    try { response = await this.fetch(`${API}/bot${this.token}/${method}`, { method: 'POST', body: form, signal: AbortSignal.timeout(timeoutMs) }); }
+    catch (error) { throw Object.assign(new Error(`Telegram ${method} unreachable`), { code: error.name === 'TimeoutError' ? 'timeout' : 'network' }); }
+    const body = await response.json().catch(() => ({}));
+    if (!body.ok) throw Object.assign(new Error(`Telegram ${method} failed: ${String(body.description ?? response.status).slice(0, 160)}`), { code: body.error_code ?? response.status });
+    return body.result;
+  }
   /** A photo the user sent, as a data URL, or throws when it is too large or not an image. */
   async downloadImage(fileId) {
     const file = await this.call('getFile', { file_id: fileId });
@@ -67,20 +104,38 @@ export class TelegramApi {
 }
 
 export const COMMANDS = [
-  ['launch', 'Launch a token'], ['buy', 'Buy a token'], ['sell', 'Sell a token'], ['tokens', 'Your tokens and profit'], ['wallets', 'Your wallets'], ['balance', 'Balances on every network'], ['split', 'Split funds across your wallets'],
-  ['consolidate', 'Gather funds into one wallet'], ['withdraw', 'Send coins out'], ['import', 'Import a wallet'], ['export', 'Show a private key'],
-  ['send', 'Send a token'], ['burn', 'Burn a token'], ['lock', 'Lock a token'], ['2fa', 'Set up your authenticator code'], ['launches', 'Tokens you launched'], ['help', 'What I can do'], ['cancel', 'Stop what you are doing']];
+  ['home', 'Addresses, balances and positions'], ['launch', 'Launch a token'], ['buy', 'Buy a token'], ['sell', 'Sell a token'], ['positions', 'Your tokens and profit'],
+  ['trending', 'Most traded Elpida tokens'], ['runners', 'Fastest-rising Elpida tokens'], ['s', 'Search a token by ticker, name or address'],
+  ['deposit', 'Where to send coins'], ['withdraw', 'Send coins out'], ['wallets', 'Your wallets'], ['balance', 'Balances on every network'],
+  ['split', 'Split funds across your wallets'], ['consolidate', 'Gather funds into one wallet'], ['send', 'Send a token'], ['burn', 'Burn a token'], ['lock', 'Lock a token'],
+  ['launches', 'Tokens you launched'], ['chains', 'Networks and what each supports'], ['settings', 'Slippage and authenticator code'], ['import', 'Import a wallet'],
+  ['export', 'Show a private key'], ['2fa', 'Set up your authenticator code'], ['docs', 'How Elpida works'], ['support', 'Get help'], ['help', 'What I can do'], ['cancel', 'Stop what you are doing']];
 
 export class TelegramBot {
   /** canRun(): true while this server may act (holds the failover lock). */
-  constructor({ api, engine, canRun = () => true, log = () => {}, sleep = ms => new Promise(r => setTimeout(r, ms)) }) {
-    Object.assign(this, { api, engine, canRun, log, sleep });
-    this.offset = 0; this.running = false; this.queues = new Map(); this.username = '';
+  constructor({ api, engine, canRun = () => true, log = () => {}, sleep = ms => new Promise(r => setTimeout(r, ms)), emoji = loadCustomEmoji(), now = () => Date.now() }) {
+    Object.assign(this, { api, engine, canRun, log, sleep, emoji, now });
+    this.offset = 0; this.running = false; this.queues = new Map(); this.username = ''; this.customOffUntil = 0;
+  }
+  /** Custom emoji ids to use now: none while Telegram is refusing them. */
+  customEmoji() { return this.now() < this.customOffUntil ? {} : this.emoji; }
+  /** sendMessage, and once more with plain emoji if Telegram refuses the custom ones. */
+  async sendMessage(chatId, { text, buttons, secret }) {
+    const body = emoji => ({ chat_id: chatId, text: toHtml(String(text ?? '').slice(0, 3900), emoji), parse_mode: 'HTML', disable_web_page_preview: true, ...(secret ? { protect_content: true } : {}), ...(keyboard(buttons, emoji) ? { reply_markup: keyboard(buttons, emoji) } : {}) });
+    const emoji = this.customEmoji();
+    try { return await this.api.call('sendMessage', body(emoji)); }
+    catch (error) {
+      if (error.code !== 400 || !usesCustom(text, buttons, emoji)) throw error;
+      const sent = await this.api.call('sendMessage', body({}));
+      this.customOffUntil = this.now() + CUSTOM_EMOJI_OFF_MS;
+      this.log({ event: 'telegram_custom_emoji_off', minutes: CUSTOM_EMOJI_OFF_MS / 60_000 });
+      return sent;
+    }
   }
   io(event) {
     return {
       send: async ({ text, buttons, secret = false, deleteAfterMs = 0 }) => {
-        const sent = await this.api.call('sendMessage', { chat_id: event.chatId, text: toHtml(String(text ?? '').slice(0, 3900)), parse_mode: 'HTML', disable_web_page_preview: true, ...(secret ? { protect_content: true } : {}), ...(keyboard(buttons) ? { reply_markup: keyboard(buttons) } : {}) });
+        const sent = await this.sendMessage(event.chatId, { text, buttons, secret });
         if (deleteAfterMs > 0) setTimeout(() => this.api.call('deleteMessage', { chat_id: event.chatId, message_id: sent.message_id }).catch(() => {}), deleteAfterMs).unref?.();
         return sent;
       },
@@ -93,8 +148,8 @@ export class TelegramBot {
     const io = this.io(event);
     if (event.type === 'button') {
       this.api.call('answerCallbackQuery', { callback_query_id: event.callbackId }).catch(() => {});
-      // A review card's buttons go once pressed, so Confirm cannot be tapped twice.
-      if (/^(ok|no):/.test(event.data) && event.messageId) this.api.call('editMessageReplyMarkup', { chat_id: event.chatId, message_id: event.messageId, reply_markup: { inline_keyboard: [] } }).catch(() => {});
+      // A question's buttons go once one is pressed, so Confirm cannot be tapped twice and an old step cannot run again.
+      if (ONE_TAP.test(event.data) && event.messageId) this.api.call('editMessageReplyMarkup', { chat_id: event.chatId, message_id: event.messageId, reply_markup: { inline_keyboard: [] } }).catch(() => {});
     }
     if (event.type === 'photo') {
       if (this.engine.wantsPhoto && !this.engine.wantsPhoto(event.userId)) { event.type = 'text'; event.text = ''; return this.engine.handle(event, io); }

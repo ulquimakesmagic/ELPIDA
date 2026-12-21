@@ -1,0 +1,67 @@
+// Elpida's custom emoji pack for the Telegram bot (Malik, 21 December 2026: emoji "like that as shown in Cove"; he is
+// getting Telegram Premium for his account). The bot itself makes the pack from a folder of 100×100 pictures named after
+// the icons in apps/bots/core/icons.mjs (launch.png, buy.png, …), then reads each emoji's id. Telegram shows these
+// emoji in the bot's messages and buttons only while the bot's owner has Telegram Premium (or the bot has a Fragment
+// username); without it the bot falls back to plain emoji by itself. Run through scripts/bot-emoji-pack.mjs.
+import { ICONS, ICON_NAMES } from '../core/icons.mjs';
+
+export const PACK_SIZE = 100, FIRST_BATCH = 50, MAX_FILE_BYTES = 64 * 1024;
+
+/** Width and height of a PNG from its header, or null when it is not a PNG. */
+export function pngSize(bytes) {
+  const b = Buffer.from(bytes);
+  if (b.length < 24 || !b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) || b.subarray(12, 16).toString() !== 'IHDR') return null;
+  return { width: b.readUInt32BE(16), height: b.readUInt32BE(20) };
+}
+const isWebp = bytes => { const b = Buffer.from(bytes); return b.length > 12 && b.subarray(0, 4).toString() === 'RIFF' && b.subarray(8, 12).toString() === 'WEBP'; };
+
+/**
+ * The icons found in a folder, in the order of ICON_NAMES: [{ name, bytes, filename, type }]. `files` maps file names to
+ * bytes. Throws on a picture Telegram would refuse, naming the file.
+ */
+export function packFiles(files) {
+  const out = [];
+  for (const name of ICON_NAMES) {
+    const filename = [`${name}.png`, `${name}.webp`].find(f => files.has(f));
+    if (!filename) continue;
+    const bytes = files.get(filename);
+    if (bytes.length > MAX_FILE_BYTES) throw new Error(`${filename} is larger than 64 KB. Save it smaller.`);
+    if (filename.endsWith('.png')) {
+      const size = pngSize(bytes);
+      if (!size) throw new Error(`${filename} is not a PNG picture.`);
+      if (size.width !== PACK_SIZE || size.height !== PACK_SIZE) throw new Error(`${filename} is ${size.width}×${size.height}. Custom emoji must be exactly 100×100.`);
+    } else if (!isWebp(bytes)) throw new Error(`${filename} is not a WebP picture.`);
+    out.push({ name, bytes, filename, type: filename.endsWith('.png') ? 'image/png' : 'image/webp' });
+  }
+  return out;
+}
+
+const input = (icon, i) => ({ sticker: `attach://f${i}`, format: 'static', emoji_list: [ICONS[icon.name]], keywords: [icon.name] });
+
+/**
+ * Makes the pack (or, with replace, deletes and makes it again) and returns { set, title, ids: { name: custom_emoji_id } }.
+ * ownerId: the numeric Telegram id of the bot's owner (the account with Premium). api: a TelegramApi.
+ */
+export async function createEmojiPack({ api, ownerId, icons, title = 'Elpida icons', replace = false, log = () => {} }) {
+  if (!/^\d{3,20}$/.test(String(ownerId ?? ''))) throw new Error('Give the owner\'s numeric Telegram user id (send /myid to the bot to see it).');
+  if (!icons.length) throw new Error('No icon pictures found. Name them after the icons, like launch.png or buy.png.');
+  const me = await api.call('getMe');
+  const set = `elpida_icons_by_${me.username}`;
+  const existing = await api.call('getStickerSet', { name: set }).catch(() => null);
+  if (existing && !replace) throw new Error(`The pack ${set} already exists. Run again with --replace to make it again.`);
+  if (existing) { await api.call('deleteStickerSet', { name: set }); log(`Deleted the old pack ${set}.`); }
+  const first = icons.slice(0, FIRST_BATCH);
+  await api.callForm('createNewStickerSet', { user_id: String(ownerId), name: set, title, sticker_type: 'custom_emoji', stickers: first.map(input) },
+    Object.fromEntries(first.map((icon, i) => [`f${i}`, icon])));
+  log(`Created ${set} with ${first.length} icons.`);
+  for (const icon of icons.slice(FIRST_BATCH)) {
+    await api.callForm('addStickerToSet', { user_id: String(ownerId), name: set, sticker: input(icon, 0) }, { f0: icon });
+    log(`Added ${icon.name}.`);
+  }
+  const made = await api.call('getStickerSet', { name: set });
+  const stickers = made?.stickers ?? [];
+  if (stickers.length !== icons.length) throw new Error(`Telegram lists ${stickers.length} emoji in ${set}, not ${icons.length}. Run again with --replace.`);
+  const ids = {};
+  icons.forEach((icon, i) => { const id = stickers[i]?.custom_emoji_id; if (!/^\d{5,25}$/.test(String(id ?? ''))) throw new Error(`Telegram gave no emoji id for ${icon.name}.`); ids[icon.name] = String(id); });
+  return { set, title, link: `https://t.me/addemoji/${set}`, ids };
+}

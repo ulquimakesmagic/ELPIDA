@@ -65,7 +65,7 @@ test('Discord: a slash command answers privately, then fills in the "thinking" p
   assert.deepEqual(r, { type: RESPONSE.DEFERRED_MESSAGE, data: { flags: 64 } });
   const edit = h.calls.find(c => c.method === 'PATCH');
   assert.match(edit.url, /\/webhooks\/123456789012345678\/tok\/messages\/@original$/);
-  assert.match(edit.body.content, /Your EVM wallet/);
+  assert.match(edit.body.content, /\*\*EVM\*\* `0x/);
   assert.equal(edit.body.flags, 64);
   assert.equal(h.store.wallets('dc:42').length, 2, 'the Discord user got default wallets');
 });

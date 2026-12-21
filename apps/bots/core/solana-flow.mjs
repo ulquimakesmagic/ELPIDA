@@ -6,8 +6,8 @@ import { shortAddress } from './wallets.mjs';
 import { fmt, parseNative } from './evm-launch.mjs';
 
 export const SOLANA_CHAIN = 'solana';
-const esc = s => String(s ?? '').replace(/[*`]/g, '');
-const GAS_RESERVE = 50_000_000n; // about 0.05 SOL for the new accounts and fees, as the launch page asks
+const esc = s => String(s ?? '').replace(/[*`{}]/g, '');
+export const GAS_RESERVE = 50_000_000n; // about 0.05 SOL for the new accounts and fees, as the launch page asks
 
 export function installSolanaLaunch(Engine) {
   const P = Engine.prototype;
@@ -21,7 +21,7 @@ export function installSolanaLaunch(Engine) {
         const tiers = await l.tiers({ net: l.net, connection: l.connection() });
         if (!tiers.length) throw new Error('Solana launches do not fit Raydium\'s limits at today\'s SOL price. Try again later.');
         d.solTiers = tiers.map(t => ({ ...t, feeLamports: String(t.feeLamports) }));
-        return io.send({ text: 'Which starting market cap?', buttons: [tiers.map(t => ({ label: `${t.label} start, graduates at $${t.graduationUsd.toLocaleString('en-US')}`, data: `lt:${t.id}` })), [{ label: 'Cancel', data: 'cancel' }]] });
+        return io.send({ text: 'Which starting market cap?', buttons: [tiers.map(t => ({ label: `${t.label} start, graduates at $${t.graduationUsd.toLocaleString('en-US')}`, data: `lt:${t.id}` })), [{ label: 'Cancel', data: 'cancel', icon: 'cancel' }]] });
       }
       case 'name': return io.send({ text: 'What is the token\'s **name**? (up to 32 characters)', input: { label: 'Token name', max: 32 } });
       case 'fee': s.step = 'wallet'; return this.solanaLaunchStep(userId, io);
@@ -33,7 +33,7 @@ export function installSolanaLaunch(Engine) {
       case 'buy': {
         const w = this.store.wallet(userId, d.wallet), bal = await l.connection().getBalance(new (await import('@solana/web3.js')).PublicKey(w.address));
         return io.send({ text: [`How much SOL for your **first buy**? Optional: tap 0 to skip it.`, `${esc(w.label)} holds ${fmt(BigInt(bal), 9)} SOL. The launch also needs the $${tierOf(d).feeUsd} launch fee in SOL and about 0.05 SOL for the new accounts.`].join('\n'),
-          buttons: [['0', '0.1', '0.5', '1'].map(v => ({ label: `${v} SOL`, data: `lb:${parseNative(v, 9).toString()}` })), [{ label: 'Cancel', data: 'cancel' }]], input: { label: 'First buy in SOL', max: 30 } });
+          buttons: [['0', '0.1', '0.5', '1'].map(v => ({ label: `${v} SOL`, data: `lb:${parseNative(v, 9).toString()}` })), [{ label: 'Cancel', data: 'cancel', icon: 'cancel' }]], input: { label: 'First buy in SOL', max: 30 } });
       }
       case 'review': return this.solanaLaunchReview(userId, io);
       default: return undefined;
@@ -45,7 +45,7 @@ export function installSolanaLaunch(Engine) {
     const { PublicKey } = await import('@solana/web3.js');
     const fee = BigInt(t.feeLamports), buy = BigInt(d.firstBuy), bal = BigInt(await l.connection().getBalance(new PublicKey(w.address)));
     const need = fee + buy + GAS_RESERVE;
-    const text = ['**Review your launch**', '', `**${esc(d.name)}** (${esc(d.symbol)}) on Solana, through Raydium LaunchLab`,
+    const text = ['{e:launch} **Review your launch**', '', `**${esc(d.name)}** (${esc(d.symbol)}) on {e:solana} Solana, through Raydium LaunchLab`,
       `Starting market cap: ${t.label}, graduates into a Raydium pool at $${t.graduationUsd.toLocaleString('en-US')}`,
       'Trading fee: 1.25% (1% shared 50% traders, 30% you, 20% Elpida; 0.25% Raydium)',
       `First buy: ${buy > 0n ? `${fmt(buy, 9)} SOL` : 'none'}`, `Launch fee: ${fmt(fee, 9)} SOL ($${t.feeUsd})`,
@@ -53,7 +53,7 @@ export function installSolanaLaunch(Engine) {
       d.description ? `Description: ${esc(d.description).slice(0, 140)}${d.description.length > 140 ? '…' : ''}` : null,
       ...['twitter', 'telegram', 'discord', 'website'].filter(k => d[k]).map(k => `${k[0].toUpperCase()}${k.slice(1)}: ${d[k]}`),
       '', 'Token details are fixed at launch and cannot be changed afterwards.'].filter(v => v !== null).join('\n');
-    if (bal < need) return io.send({ text: `${text}\n\nThis wallet holds ${fmt(bal, 9)} SOL, which is not enough. Send more SOL to \`${w.address}\`, then tap Check again.`, buttons: [[{ label: 'Check again', data: 'lreview' }, { label: 'Cancel', data: 'cancel' }]] });
+    if (bal < need) return io.send({ text: `${text}\n\nThis wallet holds ${fmt(bal, 9)} SOL, which is not enough. Send more SOL to \`${w.address}\`, then tap Check again.`, buttons: [[{ label: 'Check again', data: 'lreview', icon: 'refresh', style: 'primary' }, { label: 'Cancel', data: 'cancel', icon: 'cancel' }]] });
     await this.ask(io, userId, { action: 'launch', payload: { ...d, solTiers: undefined }, text });
   };
 
@@ -67,10 +67,10 @@ export function installSolanaLaunch(Engine) {
       const r = await this.publishMetadata(net, { network: net.key, ...art, ...details });
       return typeof r === 'string' ? { uri: r, storage: 'public-ipfs' } : r;
     };
-    const result = await l.execute({ net, connection: l.connection(), keypair, body: { name: d.name, symbol: d.symbol, tier: d.tier, firstBuy: (Number(BigInt(d.firstBuy)) / 1e9).toString() }, publishMetadata, progress: text => { io.send({ text }).catch(() => {}); } });
+    const result = await l.execute({ net, connection: l.connection(), keypair, body: { name: d.name, symbol: d.symbol, tier: d.tier, firstBuy: (Number(BigInt(d.firstBuy)) / 1e9).toString() }, publishMetadata, progress: text => { io.send({ text: `{e:pending} ${text}` }).catch(() => {}); } });
     this.store.recordLaunch({ userId, network: net.key, tier: d.tier, token: result.token, tx: result.hash, name: d.name, symbol: d.symbol });
     this.store.audit(userId, 'launch', { network: net.key, tier: d.tier, token: result.token, tx: result.hash, wallet: w.address });
-    await io.send({ text: [`**${esc(d.symbol)} is live on Solana.**`, '', `Token: \`${result.token}\``, `Page: ${this.siteUrl}/#/token/${result.token}?network=${encodeURIComponent(net.key)}`, `Transaction: https://solscan.io/tx/${result.hash}${net.mainnet ? '' : '?cluster=devnet'}`, '', 'Share it with your community. Your 30% creator share can be claimed on the token page.'].join('\n') });
+    await io.send({ text: [`{e:launch} **${esc(d.symbol)} is live on Solana.**`, '', `Token: \`${result.token}\``, `Page: ${this.siteUrl}/#/token/${result.token}?network=${encodeURIComponent(net.key)}`, `Transaction: https://solscan.io/tx/${result.hash}${net.mainnet ? '' : '?cluster=devnet'}`, '', 'Share it with your community. Your 30% creator share can be claimed on the token page.'].join('\n') });
   };
 }
 

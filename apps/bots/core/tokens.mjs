@@ -9,9 +9,10 @@ import { fmt, parseNative } from './evm-launch.mjs';
 import { checkEvmAddress } from './transfers.mjs';
 
 export const TOKEN_FLOWS = new Set(['buy', 'sell', 'send', 'burn', 'lock']);
+export const SLIPPAGES = Object.freeze([100, 300, 500, 1000]);
 const TITLES = { buy: 'Buy a token', sell: 'Sell a token', send: 'Send a token', burn: 'Burn a token', lock: 'Lock a token' };
 const LOCK_DAYS = [30, 90, 180, 365];
-const esc = s => String(s ?? '').replace(/[*`]/g, '');
+const esc = s => String(s ?? '').replace(/[*`{}]/g, '');
 const pctOf = (v, p) => v * BigInt(p) / 100n;
 
 /** The default trading tools: real chain calls. Tests replace them. */
@@ -29,12 +30,19 @@ export function installTokenTools(Engine) {
   const P = Engine.prototype;
   P.tools = function () { return this.tokenTools ?? chainTools; };
 
-  P.startTokenFlow = async function (userId, io, op, tokenArg) {
+  /** Whether buy and sell work on this network from chat (Elpida's EVM launchpads). */
+  P.canTrade = function (chain) { return this.launchNets().some(n => n.key === chain); };
+  /** The user's trade slippage in basis points (/settings), 3% unless they changed it. */
+  P.slippageOf = function (userId) { const v = Number(this.store.settings(userId).slippageBps); return SLIPPAGES.includes(v) ? v : DEFAULT_SLIPPAGE_BPS; };
+
+  P.startTokenFlow = async function (userId, io, op, tokenArg, chain = null) {
     const s = this.session(userId); s.flow = op; s.step = 'chain'; s.draft = tokenArg ? { tokenArg } : {};
     const nets = this.launchNets().filter(n => op !== 'lock' || n.tokenLock?.address);
     if (!nets.length) return io.send({ text: op === 'lock' ? 'Token locks are not set up on any network here yet.' : 'Trading from chat is not available on this server right now.' });
+    // From a list (trending, runners, search): the network is known, so go straight to the token.
+    if (chain && nets.some(n => n.key === chain)) { s.draft.chain = chain; s.step = 'token'; return this.tokenStep(userId, io); }
     const rows = []; for (let i = 0; i < nets.length; i += 2) rows.push(nets.slice(i, i + 2).map(n => ({ label: n.name, data: `kc:${n.key}` })));
-    rows.push([{ label: 'Cancel', data: 'cancel' }]);
+    rows.push([{ label: 'Cancel', data: 'cancel', icon: 'cancel' }]);
     await io.send({ text: `**${TITLES[op]}.** Which network?`, buttons: rows });
   };
 
@@ -55,7 +63,7 @@ export function installTokenTools(Engine) {
           if (!list.length) { this.reset(userId); return io.send({ text: `None of your wallets holds ${esc(d.token.symbol)} on ${net.name}.` }); }
         }
         if (list.length === 1) { d.wallet = list[0].id; s.step = 'amount'; return this.tokenStep(userId, io); }
-        const rows = list.slice(0, 20).map(w => [{ label: `${w.label} · ${shortAddress(w.address)}`, data: `kw:${w.id}` }]); rows.push([{ label: 'Cancel', data: 'cancel' }]);
+        const rows = list.slice(0, 20).map(w => [{ label: `${w.label} · ${shortAddress(w.address)}`, data: `kw:${w.id}` }]); rows.push([{ label: 'Cancel', data: 'cancel', icon: 'cancel' }]);
         return io.send({ text: s.flow === 'buy' ? 'Buy with which wallet?' : `Which wallet's ${esc(d.token.symbol)}?`, buttons: rows });
       }
       case 'amount': {
@@ -63,14 +71,14 @@ export function installTokenTools(Engine) {
         if (s.flow === 'buy') {
           const bal = await provider.getBalance(w.address);
           return io.send({ text: `How much ${sym} do you want to spend on **${esc(d.token.symbol)}**? ${esc(w.label)} holds ${fmt(bal, 18)} ${sym}.`,
-            buttons: [['0.01', '0.05', '0.1', '0.5'].map(v => ({ label: `${v} ${sym}`, data: `ka:${v}` })), [{ label: 'Cancel', data: 'cancel' }]], input: { label: `${sym} to spend`, max: 30 } });
+            buttons: [['0.01', '0.05', '0.1', '0.5'].map(v => ({ label: `${v} ${sym}`, data: `ka:${v}` })), [{ label: 'Cancel', data: 'cancel', icon: 'cancel' }]], input: { label: `${sym} to spend`, max: 30 } });
         }
         const bal = await t.tokenBalance(provider, d.token.address, w.address); d.balance = bal.toString();
         return io.send({ text: `How much **${esc(d.token.symbol)}**? ${esc(w.label)} holds ${fmt(bal, 18, 2)}. Tap a share or type an amount.`,
-          buttons: [[25, 50, 100].map(p => ({ label: `${p}%`, data: `ka:${p}%` })), [{ label: 'Cancel', data: 'cancel' }]], input: { label: `${d.token.symbol} amount`, max: 40 } });
+          buttons: [[25, 50, 100].map(p => ({ label: `${p}%`, data: `ka:${p}%` })), [{ label: 'Cancel', data: 'cancel', icon: 'cancel' }]], input: { label: `${d.token.symbol} amount`, max: 40 } });
       }
       case 'to': return io.send({ text: 'Send it to which address? Paste it, or pick one of your own wallets.', buttons: this.store.wallets(userId, 'evm').filter(w => w.id !== d.wallet).slice(0, 4).map(w => [{ label: `${w.label} · ${shortAddress(w.address)}`, data: `kto:${w.id}` }]), input: { label: 'EVM address', max: 42 } });
-      case 'days': return io.send({ text: 'Lock it for how long? It cannot be withdrawn before the date, and the date can only move later.', buttons: [LOCK_DAYS.map(n => ({ label: n === 365 ? '1 year' : `${n} days`, data: `kd:${n}` })), [{ label: 'Cancel', data: 'cancel' }]], input: { label: `Days (1 to ${MAX_LOCK_DAYS})`, max: 4 } });
+      case 'days': return io.send({ text: 'Lock it for how long? It cannot be withdrawn before the date, and the date can only move later.', buttons: [LOCK_DAYS.map(n => ({ label: n === 365 ? '1 year' : `${n} days`, data: `kd:${n}` })), [{ label: 'Cancel', data: 'cancel', icon: 'cancel' }]], input: { label: `Days (1 to ${MAX_LOCK_DAYS})`, max: 4 } });
       case 'review': return this.tokenReview(userId, io);
       default: return undefined;
     }
@@ -80,21 +88,21 @@ export function installTokenTools(Engine) {
     const s = this.session(userId), d = s.draft, op = s.flow, net = this.netByKey(d.chain), provider = this.providerFor(net), w = this.store.wallet(userId, d.wallet), sym = net.nativeCurrency.symbol, t = this.tools();
     const amount = BigInt(d.amount), tok = esc(d.token.symbol), lines = [];
     if (op === 'buy' || op === 'sell') {
-      const q = await t.quoteTrade({ provider, token: d.token, side: op, amountIn: amount });
-      lines.push(`**Review your ${op}**`, '', op === 'buy' ? `Spend ${fmt(amount, 18)} ${sym} on ${tok} on ${net.name}` : `Sell ${fmt(amount, 18, 2)} ${tok} on ${net.name}`,
+      const slippageBps = this.slippageOf(userId), q = await t.quoteTrade({ provider, token: d.token, side: op, amountIn: amount, slippageBps });
+      lines.push(`{e:${op}} **Review your ${op}**`, '', op === 'buy' ? `Spend ${fmt(amount, 18)} ${sym} on ${tok} on ${net.name}` : `Sell ${fmt(amount, 18, 2)} ${tok} on ${net.name}`,
         op === 'buy' ? `You get about ${fmt(q.out, 18, 2)} ${tok}, at least ${fmt(q.minimum, 18, 2)}` : `You get about ${fmt(q.out, 18)} ${sym}, at least ${fmt(q.minimum, 18)}`,
-        `Trading fee: ${(d.token.feeBps / 100).toFixed(2)}% (50% to traders, 30% to the creator, 20% to Elpida)`, `Price can move up to ${DEFAULT_SLIPPAGE_BPS / 100}% before the trade stops`, `Wallet: ${esc(w.label)} \`${w.address}\``);
-      return this.ask(io, userId, { action: op, payload: { ...d }, text: lines.join('\n') });
+        `Trading fee: ${(d.token.feeBps / 100).toFixed(2)}% (50% to traders, 30% to the creator, 20% to Elpida)`, `Price can move up to ${slippageBps / 100}% before the trade stops (change it in /settings)`, `Wallet: ${esc(w.label)} \`${w.address}\``);
+      return this.ask(io, userId, { action: op, payload: { ...d, slippageBps }, text: lines.join('\n') });
     }
     if (op === 'send') {
       const own = this.store.wallets(userId, 'evm').some(x => x.address.toLowerCase() === d.to.toLowerCase());
-      lines.push('**Review your send**', '', `${fmt(amount, 18, 2)} ${tok} on ${net.name}`, `From: ${esc(w.label)} \`${w.address}\``, `To: \`${d.to}\`${own ? ' (one of your wallets)' : ''}`, '', own ? '' : 'Check the address carefully: a transfer cannot be reversed. After you confirm, I will ask for your authenticator code.');
+      lines.push('{e:send} **Review your send**', '', `${fmt(amount, 18, 2)} ${tok} on ${net.name}`, `From: ${esc(w.label)} \`${w.address}\``, `To: \`${d.to}\`${own ? ' (one of your wallets)' : ''}`, '', own ? '' : 'Check the address carefully: a transfer cannot be reversed. After you confirm, I will ask for your authenticator code.');
       return this.ask(io, userId, { action: 'send', needsCode: !own, payload: { ...d }, text: lines.join('\n').trim() });
     }
-    if (op === 'burn') return this.ask(io, userId, { action: 'burn', payload: { ...d }, text: ['**Review your burn**', '', `Burn ${fmt(amount, 18, 2)} ${tok} on ${net.name} for good`, `From: ${esc(w.label)} \`${w.address}\``, '', 'Burned tokens are sent to the dead address and can never be recovered.'].join('\n') });
+    if (op === 'burn') return this.ask(io, userId, { action: 'burn', payload: { ...d }, text: ['{e:burn} **Review your burn**', '', `Burn ${fmt(amount, 18, 2)} ${tok} on ${net.name} for good`, `From: ${esc(w.label)} \`${w.address}\``, '', 'Burned tokens are sent to the dead address and can never be recovered.'].join('\n') });
     if (op === 'lock') {
       const until = new Date(this.now() + d.days * 86_400_000);
-      return this.ask(io, userId, { action: 'lock', payload: { ...d }, text: ['**Review your lock**', '', `Lock ${fmt(amount, 18, 2)} ${tok} on ${net.name} until ${until.toUTCString().slice(5, 16)}`, `From: ${esc(w.label)} \`${w.address}\``, '', 'Locked tokens show on the token page. Nobody can move them before that date, you included.'].join('\n') });
+      return this.ask(io, userId, { action: 'lock', payload: { ...d }, text: ['{e:lock} **Review your lock**', '', `Lock ${fmt(amount, 18, 2)} ${tok} on ${net.name} until ${until.toUTCString().slice(5, 16)}`, `From: ${esc(w.label)} \`${w.address}\``, '', 'Locked tokens show on the token page. Nobody can move them before that date, you included.'].join('\n') });
     }
     return undefined;
   };
@@ -102,9 +110,9 @@ export function installTokenTools(Engine) {
   P.tokenButton = async function (key, arg, event, io) {
     const { userId } = event, s = this.session(userId), d = s.draft;
     if (!TOKEN_FLOWS.has(s.flow)) return undefined;
-    if (key === 'kc') { if (!this.launchNets().some(n => n.key === arg)) throw new Error('Choose a network from the list.'); d.chain = arg; s.step = 'token'; return this.tokenStep(userId, io); }
+    if (key === 'kc') { if (s.step !== 'chain') return undefined; if (!this.launchNets().some(n => n.key === arg)) throw new Error('Choose a network from the list.'); d.chain = arg; s.step = 'token'; return this.tokenStep(userId, io); }
     if (key === 'kt' && s.step === 'token') return this.tokenInput({ userId, type: 'text', text: arg }, io);
-    if (key === 'kw') { const w = this.store.wallet(userId, arg); if (w?.kind !== 'evm') throw new Error('Choose an EVM wallet.'); d.wallet = w.id; s.step = 'amount'; return this.tokenStep(userId, io); }
+    if (key === 'kw') { if (s.step !== 'wallet') return undefined; const w = this.store.wallet(userId, arg); if (w?.kind !== 'evm') throw new Error('Choose an EVM wallet.'); d.wallet = w.id; s.step = 'amount'; return this.tokenStep(userId, io); }
     if (key === 'ka' && s.step === 'amount') return this.tokenInput({ userId, type: 'text', text: arg }, io);
     if (key === 'kto' && s.step === 'to') { const w = this.store.wallet(userId, arg); if (!w) throw new Error('Wallet not found.'); d.to = w.address; s.step = 'review'; return this.tokenStep(userId, io); }
     if (key === 'kd' && s.step === 'days') return this.tokenInput({ userId, type: 'text', text: arg }, io);
@@ -143,23 +151,23 @@ export function installTokenTools(Engine) {
     const progress = text => { io.send({ text }).catch(() => {}); };
     if (action === 'buy' || action === 'sell') {
       const provider = this.providerFor(net), before = action === 'buy' ? await t.tokenBalance(provider, p.token.address, w.address) : await provider.getBalance(w.address);
-      const r = await t.executeTrade({ signer, token: p.token, side: action, amountIn: amount, progress });
+      const r = await t.executeTrade({ signer, token: p.token, side: action, amountIn: amount, slippageBps: SLIPPAGES.includes(p.slippageBps) ? p.slippageBps : DEFAULT_SLIPPAGE_BPS, progress });
       const after = action === 'buy' ? await t.tokenBalance(provider, p.token.address, w.address) : await provider.getBalance(w.address);
       const got = action === 'buy' ? after - before : (after > before ? after - before : r.minimum);
       this.store.recordTrade({ userId, network: net.key, token: p.token.address, wallet: w.address, side: action, native: action === 'buy' ? amount : got, tokens: action === 'buy' ? got : amount, tx: r.hash });
       this.store.audit(userId, action, { network: net.key, token: p.token.address, wallet: w.address, amount: p.amount, tx: r.hash });
-      return io.send({ text: `${action === 'buy' ? `Bought ${fmt(got, 18, 2)} ${tok} for ${fmt(amount, 18)} ${sym}` : `Sold ${fmt(amount, 18, 2)} ${tok} for about ${fmt(got, 18)} ${sym}`} on ${net.name}.\n${this.txUrl(net.key, r.hash)}`, buttons: [[{ label: 'My tokens', data: 'go:tokens' }, { label: 'Menu', data: 'menu' }]] });
+      return io.send({ text: `${action === 'buy' ? `Bought ${fmt(got, 18, 2)} ${tok} for ${fmt(amount, 18)} ${sym}` : `Sold ${fmt(amount, 18, 2)} ${tok} for about ${fmt(got, 18)} ${sym}`} on ${net.name}.\n${this.txUrl(net.key, r.hash)}`, buttons: [[{ label: 'Positions', data: 'go:tokens', icon: 'positions' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
     }
     if (action === 'send' || action === 'burn') {
       const to = action === 'burn' ? DEAD : p.to, hash = await t.sendToken({ signer, token: p.token.address, to, amount });
       this.store.audit(userId, action, { network: net.key, token: p.token.address, from: w.address, to, amount: p.amount, tx: hash });
-      return io.send({ text: `${action === 'burn' ? `Burned ${fmt(amount, 18, 2)} ${tok}` : `Sent ${fmt(amount, 18, 2)} ${tok} to \`${to}\``} on ${net.name}.\n${this.txUrl(net.key, hash)}`, buttons: [[{ label: 'Menu', data: 'menu' }]] });
+      return io.send({ text: `${action === 'burn' ? `Burned ${fmt(amount, 18, 2)} ${tok}` : `Sent ${fmt(amount, 18, 2)} ${tok} to \`${to}\``} on ${net.name}.\n${this.txUrl(net.key, hash)}`, buttons: [[{ label: 'Home', data: 'menu', icon: 'home' }]] });
     }
     if (action === 'lock') {
       const unlockAt = Math.floor((this.now() + p.days * 86_400_000) / 1000);
       const r = await t.lockToken({ signer, lockAddress: net.tokenLock.address, token: p.token.address, amount, unlockAt, progress });
       this.store.audit(userId, 'lock', { network: net.key, token: p.token.address, wallet: w.address, amount: p.amount, unlockAt, tx: r.hash });
-      return io.send({ text: `Locked ${fmt(amount, 18, 2)} ${tok} on ${net.name} until ${new Date(unlockAt * 1000).toUTCString().slice(5, 16)}. It shows on the token page.\n${this.txUrl(net.key, r.hash)}`, buttons: [[{ label: 'Menu', data: 'menu' }]] });
+      return io.send({ text: `Locked ${fmt(amount, 18, 2)} ${tok} on ${net.name} until ${new Date(unlockAt * 1000).toUTCString().slice(5, 16)}. It shows on the token page.\n${this.txUrl(net.key, r.hash)}`, buttons: [[{ label: 'Home', data: 'menu', icon: 'home' }]] });
     }
     return undefined;
   };
@@ -167,7 +175,7 @@ export function installTokenTools(Engine) {
   /** Holdings across the user's EVM wallets for every token they launched or traded here, with profit and loss. */
   P.showTokens = async function (userId, io) {
     const known = this.store.knownTokens(userId), t = this.tools(), lines = [];
-    if (!known.length) return io.send({ text: 'You have not launched or traded a token here yet. Use /buy or /launch.', buttons: [[{ label: 'Menu', data: 'menu' }]] });
+    if (!known.length) return io.send({ text: 'You have not launched or traded a token here yet. Use /buy or /launch.', buttons: [[{ label: 'Home', data: 'menu', icon: 'home' }]] });
     await io.send({ text: 'Checking your tokens…' });
     for (const k of known.slice(0, 15)) {
       const net = this.netByKey(k.network); if (!net) continue;
@@ -182,6 +190,6 @@ export function installTokenTools(Engine) {
           p.spent > 0n ? `  Profit and loss: ${sign}${fmt(abs, 18)} ${sym}${p.pnlPct === null ? '' : ` (${sign}${Math.abs(p.pnlPct).toFixed(1)}%)`}, spent ${fmt(p.spent, 18)} ${sym}, got back ${fmt(p.received, 18)} ${sym}` : '  No buys recorded here, so no profit figure.');
       } catch { lines.push(`${shortAddress(k.token)} on ${net.name}: could not read right now`); }
     }
-    await io.send({ text: ['**Your tokens**', ...lines, '', 'Profit counts trades made here, at the price you would get selling everything now.'].join('\n'), buttons: [[{ label: 'Buy', data: 'go:buy' }, { label: 'Sell', data: 'go:sell' }], [{ label: 'Menu', data: 'menu' }]] });
+    await io.send({ text: ['{e:positions} **Your positions**', ...lines, '', 'Profit counts trades made here, at the price you would get selling everything now.'].join('\n'), buttons: [[{ label: 'Buy', data: 'go:buy', icon: 'buy', style: 'success' }, { label: 'Sell', data: 'go:sell', icon: 'sell', style: 'danger' }], [{ label: 'Home', data: 'menu', icon: 'home' }]] });
   };
 }

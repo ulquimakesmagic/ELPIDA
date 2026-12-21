@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS bot_audit (
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL, at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS bot_audit_user ON bot_audit (user_id, at);
+CREATE TABLE IF NOT EXISTS bot_settings (user_id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}');
 `;
 
 export class BotStore {
@@ -87,6 +88,14 @@ export class BotStore {
     return this.db.prepare("SELECT DISTINCT network, lower(token) AS token FROM (SELECT network, token FROM bot_trades WHERE user_id = ? UNION SELECT network, token FROM bot_launches WHERE user_id = ? AND token IS NOT NULL)").all(userId, userId);
   }
   launches(userId, limit = 10) { return this.db.prepare('SELECT * FROM bot_launches WHERE user_id = ? ORDER BY id DESC LIMIT ?').all(userId, limit); }
+
+  /** A user's choices from /settings, as an object (empty until they change something). */
+  settings(userId) { try { return JSON.parse(this.db.prepare('SELECT data FROM bot_settings WHERE user_id = ?').get(userId)?.data ?? '{}'); } catch { return {}; } }
+  setSetting(userId, key, value) {
+    const next = { ...this.settings(userId), [key]: value };
+    this.db.prepare('INSERT INTO bot_settings (user_id, data) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET data = excluded.data').run(userId, JSON.stringify(next));
+    return next;
+  }
 
   /** What happened, never a key or code: callers pass addresses, amounts, networks and transaction hashes only. */
   audit(userId, action, detail = {}) { this.db.prepare('INSERT INTO bot_audit (user_id, action, detail, at) VALUES (?, ?, ?, ?)').run(userId, action, JSON.stringify(detail), this.now()); }
