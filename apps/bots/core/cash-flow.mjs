@@ -2,9 +2,10 @@
 // /cash → balance, where to send USDC, SOL for fees, USDC on other networks to move in.
 // Token card → $10/$25/$50/$100/$X buys from cash, 50%/100% sells into cash → review → Confirm → trade.
 import { getAddress } from 'ethers';
-import { RelayClient, RelayError, RELAY_SOLANA_ID, RELAY_REFUSE_BPS, RELAY_WARN_BPS, checkRelayQuote, keptBps, waitForRelay, sendRelayTransactions, relayEta } from './relay.mjs';
+import { RelayClient, RelayError, RELAY_SOLANA_ID, RELAY_NATIVE, RELAY_REFUSE_BPS, RELAY_WARN_BPS, checkRelayQuote, keptBps, waitForRelay, sendRelayTransactions, relayEta } from './relay.mjs';
 import { USDC_MINT, USDC_DECIMALS, SOL_LOW, SOL_SUGGESTED, MOVE_EXCLUDED, CASH_BUYS, TOPUP_MIN_USD, usdcMover, dollars, parseDollars, checkSolanaRelayQuote, sendSolanaItems, sendCashFee } from './cash.mjs';
-import { OUTSIDE_FEE_BPS } from './any-token.mjs';
+import { OUTSIDE_FEE_BPS, SOL_MINT } from './any-token.mjs';
+import { GAS_RESERVE as SOL_LAUNCH_RESERVE } from './solana-flow.mjs';
 import { SolanaMover } from './transfers.mjs';
 import { chainIcon } from './icons.mjs';
 import { fmt } from './evm-launch.mjs';
@@ -14,6 +15,11 @@ const esc = s => String(s ?? '').replace(/[*`{}]/g, '');
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms).unref?.())]);
 /** The smallest USDC balance on another network worth offering to move (Relay's own fee eats smaller ones). */
 export const MOVE_MIN_UNITS = 2_000_000n;
+/** Extra native coin asked for when cash funds a launch, over what the launch review says it needs (prices move). */
+export const FUEL_MARGIN_BPS = 500n;
+/** Share of the delivered coin a cash buy of an Elpida EVM token spends; the rest stays for the trade's gas. */
+export const FUEL_SPEND_BPS = 9700n;
+const big = v => { try { return v == null ? null : BigInt(v); } catch { return null; } };
 
 export const defaultCashTools = {
   client: engine => (engine.relayClient ??= new RelayClient({ fetchImpl: engine.fetchImpl, apiKey: engine.relayKey })),
@@ -72,7 +78,12 @@ export function installCash(Engine) {
 
   /** Cash buttons for a token card, or none when cash cannot trade it (Elpida's own EVM tokens). */
   P.cashCardRows = function (card, id) {
-    if (!this.cashOn() || (card.elpida && card.chain !== SOLANA)) return [];
+    if (!this.cashOn()) return [];
+    const buys = [CASH_BUYS.slice(0, 3).map(a => ({ label: `$${a}`, data: `cb:${id}:${a}`, icon: 'usdc', style: 'primary' })),
+      [{ label: `$${CASH_BUYS[3]}`, data: `cb:${id}:${CASH_BUYS[3]}`, icon: 'usdc', style: 'primary' }, { label: '$ X', data: `cx:${id}`, icon: 'usdc', style: 'primary' }]];
+    // Elpida's own EVM tokens trade on their curve against the native coin: cash buys that coin first, then the buy is
+    // reviewed as usual. Selling them into cash is not offered yet.
+    if (card.elpida && card.chain !== SOLANA) return buys;
     return [CASH_BUYS.slice(0, 3).map(a => ({ label: `$${a}`, data: `cb:${id}:${a}`, icon: 'usdc', style: 'primary' })),
       [{ label: `$${CASH_BUYS[3]}`, data: `cb:${id}:${CASH_BUYS[3]}`, icon: 'usdc', style: 'primary' }, { label: '$ X', data: `cx:${id}`, icon: 'usdc', style: 'primary' }],
       [{ label: '50% to cash', data: `cs:${id}:50`, style: 'danger' }, { label: 'All to cash', data: `cs:${id}:100`, style: 'danger' }]];
@@ -92,7 +103,8 @@ export function installCash(Engine) {
    * Plans one cash trade and quotes it. kind: 'buy' (units of USDC), 'sell' (units of the token), 'move' (USDC units
    * on `chain`). Returns what the review shows and what the run needs. Called again at Confirm with fresh quotes.
    */
-  P.cashPlan = async function (userId, { kind, card, units, chain, keep = false }) {
+  P.cashPlan = async function (userId, { kind, card, units, chain, keep = false, address = null, need = null }) {
+    if (kind === 'fuel') return this.fuelPlan(userId, { chain, address, need, units, keep });
     const sol = this.wallets.defaultWallet(userId, 'solana'), evm = this.wallets.defaultWallet(userId, 'evm'), slippageBps = this.slippageOf(userId);
     const t = this.anyTools();
     if (kind !== 'move' && card.chain === SOLANA) {
@@ -134,16 +146,76 @@ export function installCash(Engine) {
     return { out: q.out.toString(), minOut: q.minOut.toString(), inUsd: q.inUsd, outUsd: q.outUsd, kept, seconds: q.seconds, requestId: q.requestId };
   };
 
-  P.cashReview = async function (userId, io, { kind, id = null, units = null, pct = null, chain = null }) {
+  /**
+   * The native coin of `chain` bought with cash and delivered to `address`: `need` of it exactly (a launch), or
+   * whatever `units` of USDC buys (an Elpida token's curve buy). Solana goes through Jupiter, into the cash wallet only.
+   */
+  P.fuelPlan = async function (userId, { chain, address, need = null, units = null, keep = false }) {
+    const sol = this.wallets.defaultWallet(userId, 'solana'), slippageBps = this.slippageOf(userId), { usdc } = await this.cashBalances(userId);
+    if (usdc == null) throw new Error('Your cash could not be read right now. Try again shortly.');
+    const short = n => new Error(`That needs about ${dollars(n)} of cash, and you have ${dollars(usdc)}. Tap Cash to add USDC on Solana.`);
+    if (chain === SOLANA) {
+      if (address !== sol.address) throw new Error('Cash can fund only your default Solana wallet. Choose it for this launch, or send SOL to the other wallet.');
+      const t = this.anyTools();
+      if (need != null) units = (await t.solOrder({ apiKey: this.jupiterKey, inputMint: SOL_MINT, outputMint: USDC_MINT, amount: need, slippageBps, fetchImpl: this.fetchImpl })).out * 103n / 100n + 10_000n;
+      if (units > usdc) throw short(units);
+      const o = await t.solOrder({ apiKey: this.jupiterKey, inputMint: USDC_MINT, outputMint: SOL_MINT, amount: units, slippageBps, fetchImpl: this.fetchImpl });
+      if (need != null && o.out < need) throw new Error('Jupiter\'s price moved while quoting. Try again.');
+      return { route: 'jupiter', kind: 'fuel', chain, address, need: need?.toString() ?? null, units: units.toString(), swapIn: units.toString(), feeUnits: '0', fee: null, out: o.out.toString(), wallet: sol.id, slippageBps };
+    }
+    const relay = this.relay(), chains = await relay.chains(), solChain = chains.get(RELAY_SOLANA_ID), net = this.netByKey(chain), other = net && chains.get(Number(net.chainId));
+    if (!solChain || solChain.disabled) throw new RelayError('Relay is not carrying Solana right now. Try again later.');
+    if (!net || !other || other.disabled) throw new RelayError(`Relay does not carry ${net?.name ?? 'that network'} right now.`);
+    const body = { tradeType: need != null ? 'EXACT_OUTPUT' : 'EXACT_INPUT', amount: String(need ?? units), slippageTolerance: String(slippageBps),
+      user: sol.address, recipient: getAddress(address), refundTo: sol.address, originChainId: RELAY_SOLANA_ID, destinationChainId: Number(net.chainId), originCurrency: USDC_MINT, destinationCurrency: RELAY_NATIVE };
+    const raw = await relay.quote(body), inUnits = need != null ? big(raw?.details?.currencyIn?.amount) : units;
+    if (inUnits == null || inUnits <= 0n) throw new RelayError('Relay\'s quote had no usable amount.');
+    if (inUnits > usdc) throw short(inUnits);
+    // An exact-output quote may take a little more USDC than quoted (its slippage); never more than that.
+    const cap = need != null ? inUnits * (10000n + BigInt(slippageBps)) / 10000n : inUnits;
+    const q = checkSolanaRelayQuote(raw, { user: sol.address, amount: cap, targets: solChain.targets });
+    if (need != null && q.out < need) throw new RelayError('Relay\'s quote delivers less than the launch needs. Try again.');
+    return { route: 'relay-sol', kind: 'fuel', chain, address, need: need?.toString() ?? null, units: inUnits.toString(), cap: cap.toString(), fee: null, body, wallet: sol.id, ...summary(q), ...(keep ? { checked: q } : {}) };
+  };
+  /** What a launch on the reviewed draft still needs, in the launch wallet's native coin (0n when it is funded). */
+  P.launchShortfall = async function (userId) {
+    const d = this.session(userId).draft, w = this.store.wallet(userId, d.wallet);
+    if (!w || !d.firstBuy) throw new Error('Start the launch again from /launch.');
+    if (d.chain === SOLANA) {
+      const t = d.solTiers?.find(x => x.id === d.tier); if (!t) throw new Error('Choose a starting market cap again.');
+      const bal = BigInt(await this.solanaLauncher.connection().getBalance(new (await import('@solana/web3.js')).PublicKey(w.address)));
+      const need = BigInt(t.feeLamports) + BigInt(d.firstBuy) + SOL_LAUNCH_RESERVE;
+      return { w, need: need > bal ? need - bal : 0n };
+    }
+    const net = this.netByKey(d.chain), q = await this.launcher.quote({ net, tier: d.tier, provider: this.providerFor(net), feeBps: d.feeBps, firstBuy: BigInt(d.firstBuy), from: w.address });
+    const gap = q.total + q.gasCost - q.balance;
+    return { w, need: gap > 0n ? gap * (10000n + FUEL_MARGIN_BPS) / 10000n : 0n };
+  };
+  /** "Fund from cash" on a launch review that is short: buys exactly the missing coin, then shows the review again. */
+  P.fundLaunchFromCash = async function (userId, io) {
+    const s = this.session(userId);
+    if (s.flow !== 'launch' || s.step !== 'review') return undefined;
+    const { w, need } = await this.launchShortfall(userId);
+    if (need === 0n) return this.launchReview(userId, io);
+    this.savedLaunches ??= new Map();
+    this.savedLaunches.set(userId, { ...s.draft });
+    return this.cashReview(userId, io, { kind: 'fuel', chain: s.draft.chain, address: w.address, need, purpose: { launch: true } });
+  };
+
+  P.cashReview = async function (userId, io, { kind, id = null, units = null, pct = null, chain = null, address = null, need = null, purpose = null }) {
     if (!this.cashOn()) throw new Error('Cash needs Solana, which is not connected on this server right now.');
     const card = id ? this.cardOf(userId, id) : null;
-    if (card && card.elpida && card.chain !== SOLANA) throw new Error(`$${esc(card.symbol)} launched on Elpida trades on its own curve. Buy it with ${this.nativeOf(card.chain).symbol} on its card.`);
+    if (card && card.elpida && card.chain !== SOLANA) {
+      // Two steps: cash buys the network's coin into the default EVM wallet, then the curve buy is reviewed as usual.
+      if (kind !== 'buy') throw new Error(`$${esc(card.symbol)} trades on its Elpida curve. Sell it for ${this.nativeOf(card.chain).symbol} on its card.`);
+      return this.cashReview(userId, io, { kind: 'fuel', chain: card.chain, address: this.wallets.defaultWallet(userId, 'evm').address, units, purpose: { card } });
+    }
     const { usdc } = await this.cashBalances(userId);
     if (kind === 'buy') {
       if (usdc == null) throw new Error('Your cash could not be read right now. Try again shortly.');
       if (usdc < units) throw new Error(`You have ${dollars(usdc)} in cash. Tap Cash to add USDC on Solana.`);
     }
-    if (kind === 'buy' || card?.chain === SOLANA) await this.needSol(userId);
+    if (kind === 'buy' || kind === 'fuel' || card?.chain === SOLANA) await this.needSol(userId);
     if (kind === 'sell') {
       const { held, coin, nat } = await this.cardBalances(userId, card);
       if (!held) throw new Error(`Your default wallet holds no $${esc(card.symbol)}.`);
@@ -158,7 +230,7 @@ export function installCash(Engine) {
       if (!(await withTimeout(this.providerFor(net).getBalance(this.wallets.defaultWallet(userId, 'evm').address), 6000).catch(() => 0n))) throw new Error(`Moving USDC from ${net.name} needs a little ${net.nativeCurrency.symbol} there for the network fee.`);
       units = row.units; netName = net.name; decimals = net.payoutStable.decimals ?? 6;
     }
-    const plan = await this.cashPlan(userId, { kind, card, units, chain });
+    const plan = await this.cashPlan(userId, { kind, card, units, chain, address, need });
     const lines = [], route = plan.route === 'jupiter' ? 'Jupiter' : 'Relay';
     const feeText = plan.fee ? `Elpida fee: ${plan.fee.bps / 100}%` : null;
     if (kind === 'buy') {
@@ -171,6 +243,12 @@ export function installCash(Engine) {
       lines.push('{e:sell} **Review your sale to cash**', '', `Sell ${fmt(units, card.decimals, 2)} $${esc(card.symbol)} on ${this.chainName(card.chain)}`,
         `You get about ${dollars(BigInt(plan.out))} in cash${plan.minOut ? `, at least ${dollars(BigInt(plan.minOut))}` : `, or less if the price moves up to ${plan.slippageBps / 100}%`}`);
       if (feeText) lines.push(`${feeText}${plan.route === 'jupiter' ? ` (about ${dollars(BigInt(plan.feeUnits))})` : ', taken from the sale'}`);
+    } else if (kind === 'fuel') {
+      const nat = this.nativeOf(chain), name = this.chainName(chain);
+      lines.push(`{e:usdc} **Review: ${nat.symbol} from your cash**`, '', `Spend ${plan.need && plan.cap ? `about ${dollars(BigInt(plan.units))} (at most ${dollars(BigInt(plan.cap))})` : dollars(BigInt(plan.units))} of cash`,
+        `You get ${plan.need ? '' : 'about '}${fmt(BigInt(plan.need ?? plan.out), nat.decimals, 6)} ${nat.symbol} on ${name}, in \`${address}\``,
+        purpose?.launch ? 'Then your launch review comes back, ready to confirm.' : `Then you review the buy of $${esc(purpose.card.symbol)} with it.`,
+        'No Elpida fee on this step.');
     } else {
       lines.push('{e:bridge} **Review: move USDC into cash**', '', `Move ${fmt(units, decimals, 2)} USDC from ${netName} into your Solana cash`, `You get about ${dollars(BigInt(plan.out))}${plan.minOut ? `, at least ${dollars(BigInt(plan.minOut))}` : ''}`);
     }
@@ -180,21 +258,30 @@ export function installCash(Engine) {
       lines.push(`Arrives in ${relayEta(plan.seconds)}`);
     }
     lines.push(`Route: ${route}`);
-    return this.ask(io, userId, { action: 'cash', payload: { ...plan, card: card ? { ...card, dex: null } : null, cardId: id }, text: lines.join('\n') });
+    const keepCard = c => (c ? { ...c, dex: null } : null);
+    return this.ask(io, userId, { action: 'cash', payload: { ...plan, card: keepCard(card), cardId: id, purpose: purpose?.card ? { card: keepCard(purpose.card) } : purpose }, text: lines.join('\n') });
   };
 
   P.runCash = async function (userId, io, p) {
     const kind = p.kind, card = p.card, units = BigInt(p.units), w = this.store.wallet(userId, p.wallet);
     if (!w) throw new Error('That wallet is no longer available.');
     // The fee must still be the one shown.
-    const feeNow = kind === 'move' ? null : card.chain === SOLANA && p.route === 'jupiter' ? (card.elpida ? null : this.outsideFee(SOLANA)) : this.relayFeeFor(card);
+    const feeNow = kind === 'move' || kind === 'fuel' ? null : card.chain === SOLANA && p.route === 'jupiter' ? (card.elpida ? null : this.outsideFee(SOLANA)) : this.relayFeeFor(card);
     if (JSON.stringify(feeNow) !== JSON.stringify(p.fee ?? null)) throw new Error('The fee changed since your review. Nothing was sent; start again.');
-    await io.send({ text: `{e:pending} ${kind === 'buy' ? 'Buying with cash' : kind === 'sell' ? 'Selling to cash' : 'Moving USDC into cash'}…` });
+    const nat = kind === 'fuel' ? this.nativeOf(p.chain) : null;
+    await io.send({ text: `{e:pending} ${kind === 'buy' ? 'Buying with cash' : kind === 'sell' ? 'Selling to cash' : kind === 'fuel' ? `Getting ${nat.symbol} with cash` : 'Moving USDC into cash'}…` });
     const conn = this.solanaConnection(), t = this.anyTools(), c = this.cash();
     if (p.route === 'jupiter') {
-      const keypair = this.wallets.solanaKeypair(userId, w.id), swapIn = BigInt(p.swapIn);
-      const order = await t.solOrder({ apiKey: this.jupiterKey, inputMint: kind === 'buy' ? USDC_MINT : card.address, outputMint: kind === 'buy' ? card.address : USDC_MINT, amount: swapIn, slippageBps: p.slippageBps, taker: w.address, fetchImpl: this.fetchImpl });
+      const keypair = this.wallets.solanaKeypair(userId, w.id), swapIn = BigInt(p.swapIn), buying = kind === 'buy' || kind === 'fuel';
+      const outMint = kind === 'fuel' ? SOL_MINT : buying ? card.address : USDC_MINT;
+      const order = await t.solOrder({ apiKey: this.jupiterKey, inputMint: buying ? USDC_MINT : card.address, outputMint: outMint, amount: swapIn, slippageBps: p.slippageBps, taker: w.address, fetchImpl: this.fetchImpl });
+      if (kind === 'fuel' && p.need && order.out < BigInt(p.need)) throw new Error('The price moved since your review. Nothing was sent; review it again.');
       const r = await t.solExecute({ apiKey: this.jupiterKey, keypair, order, fetchImpl: this.fetchImpl });
+      if (kind === 'fuel') {
+        this.store.audit(userId, 'cash_fuel', { network: SOLANA, units: p.units, tx: r.signature });
+        await io.send({ text: `{e:check} Swapped ${dollars(units)} of cash for about ${fmt(r.out, 9, 4)} SOL.\n${this.txUrl(SOLANA, r.signature)}` });
+        return this.afterFuel(userId, io, p);
+      }
       let got = r.out;
       if (p.fee) {
         const owed = kind === 'buy' ? BigInt(p.feeUnits) : r.out * BigInt(p.fee.bps) / 10000n;
@@ -208,35 +295,52 @@ export function installCash(Engine) {
       const text = kind === 'buy' ? `{e:check} Bought about ${fmt(got, card.decimals, 2)} $${esc(card.symbol)} with ${dollars(units)} of cash.` : `{e:check} Sold ${fmt(units, card.decimals, 2)} $${esc(card.symbol)} for about ${dollars(got)} in cash.`;
       return io.send({ text: `${text}\n${this.txUrl(SOLANA, r.signature)}`, buttons: this.afterCashButtons(userId, card) });
     }
-    // Relay: quote again (checked the same way) and hold it to the review's minimum.
-    const fresh = await this.cashPlan(userId, { kind, card, units, chain: p.chain, keep: true }), q = fresh.checked;
-    if (q.out < BigInt(p.minOut ?? p.out)) throw new Error('The price moved since your review. Nothing was sent; review it again.');
+    // Relay: quote again (checked the same way) and hold it to the review: no less out, no more cash in.
+    const fresh = await this.cashPlan(userId, { kind, card, units, chain: p.chain, address: p.address, need: p.need != null ? BigInt(p.need) : null, keep: true }), q = fresh.checked;
+    if (q.out < BigInt(p.minOut ?? p.out) || (p.cap && BigInt(fresh.units) > BigInt(p.cap))) throw new Error('The price moved since your review. Nothing was sent; review it again.');
     if (fresh.wallet !== w.id) throw new Error('Your default wallet changed since your review. Nothing was sent; review it again.');
     let hash, origin;
     if (p.route === 'relay-sol') {
-      hash = await c.sendSolana(conn, this.wallets.solanaKeypair(userId, w.id), q.items, { amount: units }); origin = SOLANA;
+      hash = await c.sendSolana(conn, this.wallets.solanaKeypair(userId, w.id), q.items, { amount: BigInt(p.cap ?? p.units) }); origin = SOLANA;
     } else {
       const net = this.netByKey(p.chain), signer = this.wallets.evmSigner(userId, w.id, this.providerFor(net));
       hash = await c.sendEvm(signer, q.transactions, { progress: text => { io.send({ text }).catch(() => {}); } }); origin = net.key;
     }
     if (card && kind === 'buy') this.store.recordTrade({ userId, network: card.chain, token: card.address, wallet: this.wallets.defaultWallet(userId, 'evm').address, side: 'buy', native: 0n, tokens: BigInt(p.out), tx: hash });
     if (card && kind === 'sell') this.store.recordTrade({ userId, network: card.chain, token: card.address, wallet: w.address, side: 'sell', native: 0n, tokens: units, tx: hash });
-    this.store.audit(userId, `cash_${kind}`, { network: origin, token: card?.address ?? null, units: p.units, fee: p.fee ? p.fee.bps : 0, tx: hash });
+    this.store.audit(userId, `cash_${kind}`, { network: kind === 'fuel' ? p.chain : origin, token: card?.address ?? null, units: p.units, fee: p.fee ? p.fee.bps : 0, tx: hash });
     await io.send({ text: `{e:pending} Sent. Relay is delivering it now, usually in ${relayEta(p.seconds)}. I will message you when it lands.\n${this.txUrl(origin, hash)}` });
-    this.watchRelay(userId, io, q.requestId, { kind, card, units, origin });
+    this.watchRelay(userId, io, q.requestId, { kind, card, units, origin, plan: p });
     return undefined;
   };
   /** Waits for Relay in the background and reports the outcome (this.relayWatch is the last one, for tests). */
-  P.watchRelay = function (userId, io, requestId, { kind, card, units, origin }) {
-    const what = kind === 'buy' ? `Your $${esc(card.symbol)} from ${dollars(units)} of cash` : kind === 'sell' ? `Your cash from selling $${esc(card.symbol)}` : 'Your USDC';
+  P.watchRelay = function (userId, io, requestId, { kind, card, units, origin, plan = null }) {
+    const what = kind === 'buy' ? `Your $${esc(card.symbol)} from ${dollars(units)} of cash` : kind === 'sell' ? `Your cash from selling $${esc(card.symbol)}`
+      : kind === 'fuel' ? `Your ${this.nativeOf(plan.chain).symbol} on ${this.chainName(plan.chain)}` : 'Your USDC';
     this.relayWatch = this.cash().wait(this.relay(), requestId, { now: this.now }).then(async r => {
-      const text = r.phase === 'done' ? `{e:check} ${what} arrived.${card && kind === 'buy' ? '' : ' It is in your cash now.'}`
+      this.store.audit(userId, 'cash_relay', { requestId, phase: r.phase });
+      if (r.phase === 'done' && kind === 'fuel') { await io.send({ text: `{e:check} ${what} arrived.` }); return this.afterFuel(userId, io, plan); }
+      const text = r.phase === 'done' ? `{e:check} ${what} arrived.${(card && kind === 'buy') ? '' : ' It is in your cash now.'}`
         : r.phase === 'refunded' ? `{e:warning} Relay could not complete this and refunded it to your wallet on ${this.chainName(origin)}.`
           : `{e:clock} Relay has not finished yet. It refunds anything it cannot deliver. Your request id is \`${requestId}\`.`;
-      this.store.audit(userId, 'cash_relay', { requestId, phase: r.phase });
       await io.send({ text, buttons: this.afterCashButtons(userId, card) });
     }).catch(e => this.log({ event: 'bot_relay_watch_failed', code: String(e.code ?? e.name ?? 'Error').slice(0, 40) }));
     return this.relayWatch;
+  };
+  /** After cash bought a network's coin: the launch review comes back, or the curve buy is reviewed. */
+  P.afterFuel = async function (userId, io, p) {
+    if (p.purpose?.launch) {
+      const saved = this.savedLaunches?.get(userId);
+      if (!saved) return io.send({ text: 'Your launch details expired. Start again with /launch; the coin is in your wallet.' });
+      this.savedLaunches.delete(userId);
+      const s = this.session(userId); s.draft = saved; s.flow = 'launch'; s.step = 'review';
+      return this.launchReview(userId, io);
+    }
+    if (p.purpose?.card) {
+      const id = this.keepCard(userId, p.purpose.card), spend = BigInt(p.minOut ?? p.out) * FUEL_SPEND_BPS / 10000n;
+      return this.cardReview(userId, io, id, 'buy', spend);
+    }
+    return undefined;
   };
   P.afterCashButtons = function (userId, card) {
     const row = [{ label: 'Cash', data: 'cash', icon: 'usdc' }, { label: 'Home', data: 'menu', icon: 'home' }];

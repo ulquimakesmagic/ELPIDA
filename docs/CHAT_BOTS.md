@@ -162,7 +162,11 @@ networks, with a button to move each into cash. Token cards get $10/$25/$50/$100
 - Solana tokens: Jupiter, USDC in or out; Elpida's 1% on outside tokens goes in USDC to the Solana treasury.
 - EVM tokens and USDC on EVM networks: Relay (`apps/bots/core/relay.mjs`), with Elpida's 1% as a Relay app fee paid
   to `ELPIDA_RELAY_FEE_ADDRESS`. Buys go to the user's own EVM wallet, with a gas top-up from Relay when that wallet
-  has none there and the buy is $10 or more. Elpida's own EVM tokens trade on their curve, so cash skips them for now.
+  has none there and the buy is $10 or more. - Launching from cash: a launch review that is short of the network's coin offers "Pay from cash". Cash buys exactly
+  the missing amount (plus 5%) into the launch wallet, through Relay on EVM networks (an exact-output quote, never more
+  cash than quoted plus slippage) or Jupiter on Solana (cash wallet only), and the launch review comes back to confirm.
+- Elpida's own EVM tokens: the dollar buttons buy the network's coin with cash first, then the usual curve buy is
+  reviewed with 97% of the guaranteed amount (the rest stays for gas). Selling them into cash is not offered yet.
 - Checks (`apps/bots/core/cash.mjs`): EVM transactions only to addresses in Relay's own chain config, approvals
   rewritten to the exact amount; Solana transactions signed only by the user, only known or Relay-listed programs, no
   more USDC than chosen or 0.02 SOL, then a simulation that checks the same before sending. Every Relay quote is taken

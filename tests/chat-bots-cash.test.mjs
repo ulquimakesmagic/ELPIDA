@@ -63,7 +63,11 @@ function harness({ usdc = 100_000_000n, lamports = 50_000_000, relayFee = FEE_TO
     solExecute: async a => { calls.push(['solExecute', a]); return { signature: '5'.repeat(88), out: 7_000_000n }; },
   };
   const chains = new Map([[RELAY_SOLANA_ID, { disabled: false, targets: new Set([RELAY_SOL]) }], [56, { disabled: false, targets: new Set([RELAY_EVM]) }], [8453, { disabled: false, targets: new Set([RELAY_EVM]) }]]);
-  const relay = { chains: async () => chains, quote: async body => { calls.push(['quote', body]); return body.originChainId === RELAY_SOLANA_ID ? solQuote(body.user, BigInt(body.amount), h.solQuoteOptions) : evmQuote(body.user, body.originChainId, body.originCurrency); } };
+  const relay = { chains: async () => chains, quote: async body => {
+    calls.push(['quote', body]);
+    if (body.tradeType === 'EXACT_OUTPUT') return solQuote(body.user, 30_000_000n, { out: BigInt(body.amount) });
+    return body.originChainId === RELAY_SOLANA_ID ? solQuote(body.user, BigInt(body.amount), h.solQuoteOptions) : evmQuote(body.user, body.originChainId, body.originCurrency);
+  } };
   engine.cashTools = {
     client: () => relay,
     sendSolana: async (conn, keypair, items, o) => { calls.push(['sendSolana', { items, o, signer: keypair.publicKey.toBase58() }]); return '4'.repeat(88); },
@@ -251,4 +255,59 @@ test('the server reads the Relay key and fee address from its environment', () =
   const c = botConfig({ ELPIDA_BOT_KEY: 'x'.repeat(64), TELEGRAM_BOT_TOKEN: '1:abc', RELAY_API_KEY: 'rk', ELPIDA_RELAY_FEE_ADDRESS: FEE_TO });
   if (c.enabled) { assert.equal(c.relayKey, 'rk'); assert.equal(c.relayFeeAddress, FEE_TO); }
   assert.equal(new PublicKey(USDC_MINT).toBase58(), USDC_MINT);
+});
+
+test('launch from cash: a short EVM launch buys exactly the missing coin through Relay, then the launch review comes back', async () => {
+  const h = harness();
+  h.wallets.ensureDefaults('tg:1', 'telegram');
+  const evm = h.wallets.defaultWallet('tg:1', 'evm');
+  h.engine.launcher = { quote: async () => ({ balance: 10n ** 16n, total: 10n ** 17n, gasCost: 10n ** 15n }) };
+  const reviews = [];
+  h.engine.launchReview = async (userId, io) => { reviews.push({ ...h.engine.session(userId).draft }); return io.send({ text: 'launch review' }); };
+  const s = h.engine.session('tg:1'); s.flow = 'launch'; s.step = 'review';
+  s.draft = { chain: 'bnb-mainnet', tier: 't', name: 'Moon', symbol: 'MOON', feeBps: 100, wallet: evm.id, firstBuy: String(5n * 10n ** 16n) };
+  let m = await h.say('tg:1', 'button', { data: 'cf' });
+  assert.match(m.text, /BNB from your cash/);
+  assert.match(m.text, /at most \$/);
+  assert.match(m.text, /Then your launch review comes back/);
+  assert.match(m.text, /No Elpida fee/);
+  const body = h.calls.find(c => c[0] === 'quote')[1];
+  assert.equal(body.tradeType, 'EXACT_OUTPUT'); assert.equal(body.destinationCurrency, '0x0000000000000000000000000000000000000000');
+  assert.equal(body.recipient, evm.address); assert.equal(body.destinationChainId, 56);
+  assert.equal(BigInt(body.amount), (10n ** 17n + 10n ** 15n - 10n ** 16n) * 10500n / 10000n, 'the gap plus 5%');
+  assert.equal(body.appFees, undefined);
+  await confirm(h, m);
+  const send = h.calls.find(c => c[0] === 'sendSolana')[1];
+  assert.equal(send.o.amount, 30_000_000n * 10_300n / 10_000n, 'at most the quoted cash plus slippage');
+  await h.engine.relayWatch;
+  assert.ok(h.sent.some(x => /Your BNB on BNB Chain arrived/.test(x.text ?? '')));
+  assert.equal(reviews.length, 1); assert.equal(reviews[0].name, 'Moon', 'the launch details come back');
+  assert.equal(h.engine.session('tg:1').step, 'review');
+});
+
+test('launch from cash on Solana: Jupiter, only into the cash wallet, sized from SOL\'s price', async () => {
+  const h = harness();
+  h.wallets.ensureDefaults('tg:1', 'telegram');
+  const sol = h.wallets.defaultWallet('tg:1', 'solana').address;
+  const plan = await h.engine.fuelPlan('tg:1', { chain: 'solana', address: sol, need: 5_000_000n });
+  assert.equal(plan.route, 'jupiter'); assert.equal(plan.units, String(7_000_000n * 103n / 100n + 10_000n));
+  await assert.rejects(h.engine.fuelPlan('tg:1', { chain: 'solana', address: Keypair.generate().publicKey.toBase58(), need: 1n }), /only your default Solana wallet/);
+});
+
+test('an Elpida token on an EVM network: cash buys the coin first, then the curve buy is reviewed', async () => {
+  const h = harness();
+  const id = h.engine.keepCard('tg:1', { chain: 'bnb-mainnet', address: OUTSIDE, symbol: 'ELP', decimals: 18, elpida: { feeBps: 100, native: true } });
+  let m = await h.say('tg:1', 'button', { data: `xr:${id}` }).catch(() => null);
+  assert.deepEqual(h.engine.cashCardRows({ chain: 'bnb-mainnet', elpida: { native: true } }, 'z').flat().map(b => b.data), ['cb:z:10', 'cb:z:25', 'cb:z:50', 'cb:z:100', 'cx:z'], 'buys only');
+  const buys = [];
+  h.engine.cardReview = async (userId, io, cardId, side, amount) => { buys.push({ side, amount, card: h.engine.cardOf(userId, cardId) }); return io.send({ text: 'buy review' }); };
+  m = await h.say('tg:1', 'button', { data: `cb:${id}:25` });
+  assert.match(m.text, /BNB from your cash/);
+  assert.match(m.text, /Then you review the buy of \$ELP/);
+  const body = h.calls.find(c => c[0] === 'quote')[1];
+  assert.equal(body.tradeType, 'EXACT_INPUT'); assert.equal(body.amount, '25000000'); assert.equal(body.appFees, undefined);
+  await confirm(h, m);
+  await h.engine.relayWatch;
+  assert.equal(buys.length, 1); assert.equal(buys[0].side, 'buy'); assert.equal(buys[0].card.symbol, 'ELP');
+  assert.equal(buys[0].amount, 99n * 10n ** 18n * 98n / 100n * 9700n / 10000n, 'the guaranteed amount, less 3% kept for gas');
 });
