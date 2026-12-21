@@ -75,7 +75,7 @@ export class BotEngine {
   }
   chainButtons(prefix, { solana = true, launchOnly = false } = {}) {
     const nets = launchOnly ? this.launchNets() : this.networks.filter(n => n.kind !== 'solana');
-    const items = nets.map(n => ({ label: n.name, data: `${prefix}:${n.key}`, icon: chainIcon(n.key) }));
+    const items = nets.map(n => ({ label: shortName(n.name), data: `${prefix}:${n.key}`, icon: chainIcon(n.key) }));
     if (solana && !launchOnly && this.solanaConnection()) items.push({ label: 'Solana', data: `${prefix}:${SOLANA}`, icon: 'solana' });
     const rows = []; for (let i = 0; i < items.length; i += 2) rows.push(items.slice(i, i + 2));
     rows.push([CANCEL]);
@@ -159,7 +159,7 @@ export class BotEngine {
       `{e:positions} **Positions:** ${positions ? `${positions} token${positions === 1 ? '' : 's'} launched or traded here` : 'none yet'}`,
       code, '', 'These wallets are held by Elpida for you: keep only what you need here.'].join('\n'), buttons: this.homeButtons() });
   }
-  homeButtons() { return [...MENU, [{ label: 'Docs', url: this.links.docs, icon: 'docs' }, { label: 'X', url: this.links.x, icon: 'x' }, { label: 'Support', url: this.links.support, icon: 'support' }]]; }
+  homeButtons() { const [settings] = MENU.at(-1); return [...MENU.slice(0, -1), [settings, { label: 'Support', url: this.links.support, icon: 'support' }], [{ label: 'Docs', url: this.links.docs, icon: 'docs' }, { label: 'X', url: this.links.x, icon: 'x' }]]; }
   /** Non-zero balances of the default EVM and Solana wallets on every network, read side by side with a short timeout. */
   async defaultBalances(userId) {
     const rows = [], evm = this.wallets.defaultWallet(userId, 'evm'), sol = this.wallets.defaultWallet(userId, 'solana');
@@ -184,8 +184,8 @@ export class BotEngine {
       `{e:wallets} **EVM networks**: \`${evm.address}\``, ...evmNets.map(n => `   {e:${chainIcon(n.key)}} ${n.name}: ${n.nativeCurrency.symbol}`)];
     if (this.solanaConnection() || this.solanaLaunchOn()) lines.push('', `{e:solana} **Solana**: \`${sol.address}\``, '   SOL');
     lines.push('', 'The EVM address is the same on every EVM network, so check the network in your wallet or exchange before sending. Other wallets are in /wallets.');
-    const copy = [{ label: 'Copy EVM address', copy: evm.address, icon: 'copy' }];
-    if (this.solanaConnection() || this.solanaLaunchOn()) copy.push({ label: 'Copy Solana address', copy: sol.address, icon: 'copy' });
+    const copy = [{ label: 'Copy EVM', copy: evm.address, icon: 'copy' }];
+    if (this.solanaConnection() || this.solanaLaunchOn()) copy.push({ label: 'Copy Solana', copy: sol.address, icon: 'copy' });
     await io.send({ text: lines.join('\n'), buttons: [copy, [{ label: 'Balances', data: 'bal', icon: 'balance' }, { label: 'Wallets', data: 'wal', icon: 'wallets' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
   }
   async showChains(userId, io) {
@@ -201,9 +201,9 @@ export class BotEngine {
   async showSettings(userId, io) {
     const slip = this.slippageOf(userId), code = this.codes.enabled(userId);
     await io.send({ text: ['{e:settings} **Settings**', '', `{e:chart} Trade slippage: **${slip / 100}%** (how far the price may move before a buy or sell stops)`,
-      `{e:shield} Authenticator code: ${code ? 'on' : 'off'}`, '{e:wallets} Default wallets: set them in /wallets'].join('\n'),
+      `{e:${code ? 'on' : 'off'}} Authenticator code: ${code ? 'on' : 'off'}`, '{e:wallets} Default wallets: set them in /wallets'].join('\n'),
       buttons: [[100, 300, 500, 1000].map(b => ({ label: `${b === slip ? '• ' : ''}${b / 100}%`, data: `slip:${b}`, style: b === slip ? 'primary' : undefined })),
-        [...(code ? [] : [{ label: 'Set up 2FA', data: 'go:2fa', icon: 'shield', style: 'primary' }]), { label: 'Wallets', data: 'wal', icon: 'wallets' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
+        [...(code ? [] : [{ label: '2FA', data: 'go:2fa', icon: 'shield', style: 'primary' }]), { label: 'Wallets', data: 'wal', icon: 'wallets' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
   }
 
   /* ---------- wallets ---------- */
@@ -216,10 +216,10 @@ export class BotEngine {
       lines.push('');
     }
     await io.send({ text: lines.join('\n').trim(), buttons: [
-      [{ label: 'New EVM wallet', data: 'gen:evm', icon: 'wallets' }, { label: 'New Solana wallet', data: 'gen:solana', icon: 'solana' }],
-      [{ label: 'Import a wallet', data: 'imp', icon: 'key' }, { label: 'Balances', data: 'bal', icon: 'balance' }],
-      [{ label: 'Set default', data: 'def', icon: 'check' }, { label: 'Remove', data: 'rm', icon: 'cancel', style: 'danger' }],
-      [{ label: 'Export a key', data: 'exp', icon: 'key' }, { label: 'Deposit', data: 'go:deposit', icon: 'deposit' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
+      [{ label: 'New EVM', data: 'gen:evm', icon: 'generate' }, { label: 'New Solana', data: 'gen:solana', icon: 'solana' }],
+      [{ label: 'Import', data: 'imp', icon: 'import' }, { label: 'Balances', data: 'bal', icon: 'balance' }],
+      [{ label: 'Set default', data: 'def', icon: 'star' }, { label: 'Remove', data: 'rm', icon: 'trash', style: 'danger' }],
+      [{ label: 'Export', data: 'exp', icon: 'key' }, { label: 'Deposit', data: 'go:deposit', icon: 'deposit' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
   }
   async showBalances(userId, io) {
     await io.send({ text: 'Checking balances on every network…' });
@@ -244,7 +244,7 @@ export class BotEngine {
     if (!kind) return io.send({ text: 'Which kind of wallet?', buttons: [[{ label: 'EVM', data: 'gen:evm' }, { label: 'Solana', data: 'gen:solana' }]] });
     const w = this.wallets.generate(userId, kind);
     this.store.audit(userId, 'wallet_generated', { kind, address: w.address });
-    await io.send({ text: `New ${KINDS[kind]} wallet **${esc(w.label)}**:\n\`${w.address}\``, buttons: [[{ label: 'Make it default', data: `setdef:${w.id}` }, { label: 'Wallets', data: 'wal' }]] });
+    await io.send({ text: `New ${KINDS[kind]} wallet **${esc(w.label)}**:\n\`${w.address}\``, buttons: [[{ label: 'Make default', data: `setdef:${w.id}`, icon: 'star' }, { label: 'Wallets', data: 'wal', icon: 'wallets' }]] });
   }
   async startImport(userId, io, kindArg) {
     const kind = kindArg === 'sol' || kindArg === 'solana' ? 'solana' : kindArg === 'evm' ? 'evm' : null;
@@ -320,7 +320,7 @@ export class BotEngine {
       case 'tier': {
         const tiers = launchTiers(net);
         if (tiers.length === 1) { d.tier = tiers[0].id; s.step = 'name'; return this.launchStep(userId, io); }
-        return io.send({ text: 'Which starting market cap?', buttons: [tiers.map(t => ({ label: `${t.label} start, graduates at $${t.graduationUsd.toLocaleString('en-US')}`, data: `lt:${t.id}` })), [CANCEL]] });
+        return io.send({ text: ['Which **starting market cap**?', ...tiers.map(t => `{e:${t.id === 'lowcap' ? 'lowcap' : 'standard'}} ${t.label} start, graduates at $${t.graduationUsd.toLocaleString('en-US')}`)].join('\n'), buttons: [tiers.map(t => ({ label: `${usdShort(t.startUsd)} → ${usdShort(t.graduationUsd)}`, data: `lt:${t.id}`, icon: t.id === 'lowcap' ? 'lowcap' : 'standard' })), [CANCEL]] });
       }
       case 'name': return io.send({ text: 'What is the token\'s **name**? (up to 40 characters)', input: { label: 'Token name', max: 40 } });
       case 'symbol': return io.send({ text: 'And its **ticker**? (1 to 10 letters or digits)', input: { label: 'Ticker', max: 11 } });
@@ -331,8 +331,8 @@ export class BotEngine {
         const q = await this.launcher.quote({ net, tier: d.tier, provider: this.providerFor(net) });
         d.minFeeBps = q.minFeeBps;
         const choices = FEE_CHOICES.filter(b => b >= q.minFeeBps && b <= V2.maxFeeBps);
-        const rows = []; for (let i = 0; i < choices.length; i += 3) rows.push(choices.slice(i, i + 3).map(b => ({ label: `${pct(b)}${b === V2.defaultFeeBps ? ' (default)' : ''}`, data: `lf:${b}` })));
-        return io.send({ text: 'Choose the **trading fee**, fixed for good. It is split 50% to traders (monthly airdrop), 30% to you and 20% to Elpida.', buttons: rows });
+        const rows = []; for (let i = 0; i < choices.length; i += 3) rows.push(choices.slice(i, i + 3).map(b => ({ label: pct(b), data: `lf:${b}`, ...(b === V2.defaultFeeBps ? { style: 'primary' } : {}) })));
+        return io.send({ text: `Choose the **trading fee**, fixed for good. It is split 50% to traders (monthly airdrop), 30% to you and 20% to Elpida. ${pct(V2.defaultFeeBps)} is the default.`, buttons: rows });
       }
       case 'wallet': {
         const list = this.store.wallets(userId, 'evm');
@@ -347,7 +347,7 @@ export class BotEngine {
         const steps = [q.cap / 20n, q.cap / 4n, q.cap / 2n, q.cap].filter(v => v > 0n);
         return io.send({ text: [`How much ${sym} for your **first buy**? It is required, and can take at most 3% of the supply (up to ${fmt(q.cap, dec)} ${sym}).`,
           `Launch fee: about ${fmt(q.launchValue, dec)} ${sym} ($${q.feeUsd}). Wallet balance: ${fmt(q.balance, dec)} ${sym}.`, '', 'Tap an amount or type one.'].join('\n'),
-          buttons: [steps.map(v => ({ label: `${fmt(v, dec, 4)} ${sym}${v === q.cap ? ' (max)' : ''}`, data: `lb:${v.toString()}` })), [CANCEL]], input: { label: `First buy in ${sym}`, max: 30 } });
+          buttons: [steps.slice(0, 2).map(v => ({ label: `${v === q.cap ? 'Max ' : ''}${fmt(v, dec, 4)} ${sym}`, data: `lb:${v.toString()}` })), steps.slice(2).map(v => ({ label: `${v === q.cap ? 'Max ' : ''}${fmt(v, dec, 4)} ${sym}`, data: `lb:${v.toString()}` })), [CANCEL]], input: { label: `First buy in ${sym}`, max: 30 } });
       }
       case 'review': return this.launchReview(userId, io);
       default: return undefined;
@@ -430,7 +430,7 @@ export class BotEngine {
       }
       if (s.step === 'targets') {
         const others = this.store.wallets(userId, kind).filter(w => w.id !== d.source).length;
-        const rows = [[2, 3, 5].map(n => ({ label: `${n} new wallets`, data: `st:new:${n}` })), [10, 20].map(n => ({ label: `${n} new wallets`, data: `st:new:${n}` }))];
+        const rows = [[2, 3, 5].map(n => ({ label: `${n} new`, data: `st:new:${n}`, icon: 'plus' })), [10, 20].map(n => ({ label: `${n} new`, data: `st:new:${n}`, icon: 'plus' }))];
         if (others) rows.unshift([{ label: `My other ${others} ${KINDS[kind]} wallet${others === 1 ? '' : 's'}`, data: 'st:existing' }]);
         rows.push([CANCEL]);
         return io.send({ text: 'Split into which wallets? New ones are created for you and added to /wallets.', buttons: rows });
@@ -603,7 +603,7 @@ export class BotEngine {
       catch (error) { return io.send({ text: `${friendly(error)} Your message was deleted. Try again or send /cancel.`, input: this.session(userId).lastInput }); }
       this.reset(userId);
       this.store.audit(userId, 'wallet_imported', { kind: w.kind, address: w.address });
-      return io.send({ text: `Imported **${esc(w.label)}**:\n\`${w.address}\`\n\nYour message with the key has been deleted.`, buttons: [[{ label: 'Make it default', data: `setdef:${w.id}` }, { label: 'Wallets', data: 'wal' }]] });
+      return io.send({ text: `Imported **${esc(w.label)}**:\n\`${w.address}\`\n\nYour message with the key has been deleted.`, buttons: [[{ label: 'Make default', data: `setdef:${w.id}`, icon: 'star' }, { label: 'Wallets', data: 'wal', icon: 'wallets' }]] });
     }
     if (s.flow === 'totp') {
       await io.deleteIncoming();
@@ -724,6 +724,10 @@ export function friendly(error) {
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), ms).unref?.())]);
 
 /** Buttons that answer one question: front-ends take a card's buttons away once one is pressed, so it cannot be pressed twice. */
+/** A chain's name short enough for a button: Robinhood Chain is Robinhood, BNB Chain is BNB. */
+export const shortName = name => String(name ?? '').replace(/ Chain$/, '');
+/** $3K, $20K, $1.5M. */
+export const usdShort = n => { const v = Number(n); return v >= 1e6 ? `$${+(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `$${+(v / 1e3).toFixed(1)}K` : `$${v}`; };
 export const ONE_TAP = /^(ok|no|lc|lt|lf|lw|lb|lskip|tc|tw|tmax|tp|ss|st|cd|kc|kt|kw|ka|kto|kd|setdef|gen|imp):/;
 const CANCEL = Object.freeze({ label: 'Cancel', data: 'cancel', icon: 'cancel' });
 /** The main buttons (the home card adds Docs, X and Support links below them). */
@@ -732,7 +736,8 @@ export const MENU = [
   [{ label: 'Buy', data: 'go:buy', icon: 'buy', style: 'success' }, { label: 'Sell', data: 'go:sell', icon: 'sell', style: 'danger' }, { label: 'Positions', data: 'go:positions', icon: 'positions' }],
   [{ label: 'Trending', data: 'mk:t:1h:all', icon: 'trending' }, { label: 'Runners', data: 'mk:r:1h:all', icon: 'runners' }, { label: 'Search', data: 'go:search', icon: 'search' }],
   [{ label: 'Deposit', data: 'go:deposit', icon: 'deposit' }, { label: 'Withdraw', data: 'go:withdraw', icon: 'withdraw' }, { label: 'Wallets', data: 'wal', icon: 'wallets' }],
-  [{ label: 'Split', data: 'go:split', icon: 'split' }, { label: 'Consolidate', data: 'go:consolidate', icon: 'consolidate' }, { label: 'Settings', data: 'go:settings', icon: 'settings' }],
+  [{ label: 'Split', data: 'go:split', icon: 'split' }, { label: 'Consolidate', data: 'go:consolidate', icon: 'consolidate' }],
+  [{ label: 'Settings', data: 'go:settings', icon: 'settings' }],
 ];
 
 export const HELP = ['{e:docs} **What I can do**', '',

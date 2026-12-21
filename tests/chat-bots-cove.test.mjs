@@ -53,7 +53,7 @@ test('a second tap on an old network card does not ask for the starting market c
   const h = harness();
   await h.say('command', { command: 'launch' });
   const m = await h.say('button', { data: 'lc:base-mainnet' });
-  assert.match(m.text, /Which starting market cap/);
+  assert.match(m.text, /Which \*\*starting market cap\*\*/);
   const before = h.sent.length;
   await h.say('button', { data: 'lc:base-mainnet' });
   assert.equal(h.sent.length, before, 'the old card does nothing');
@@ -75,7 +75,7 @@ test('Launch checks the wallet can pay before asking for any token details (EVM)
   assert.ok(data(m).includes('lc:base-mainnet'), 'Check again');
   h.balances.set(evm, 10n ** 17n);
   m = await h.say('button', { data: 'lc:base-mainnet' });
-  assert.match(m.text, /Which starting market cap/);
+  assert.match(m.text, /Which \*\*starting market cap\*\*/);
 });
 
 test('Launch checks the wallet can pay before asking for any token details (Solana, as in the screenshots)', async () => {
@@ -87,7 +87,7 @@ test('Launch checks the wallet can pay before asking for any token details (Sola
   assert.match(m.text, /holds 0 SOL/);
   h.setLamports(1_000_000_000);
   m = await h.say('button', { data: 'lc:solana' });
-  assert.match(m.text, /Which starting market cap/);
+  assert.match(m.text, /Which \*\*starting market cap\*\*/);
 });
 
 test('the home card shows addresses, balances, positions and links, with icons and colours', async () => {
@@ -248,8 +248,8 @@ test('market ranking and lines', () => {
   assert.deepEqual(rank(ROWS, { kind: 'trending', window: '24h' }).map(r => r.symbol), ['MOON', 'HOPE', 'SHIBPEPE']);
   assert.deepEqual(rank(ROWS, { kind: 'trending', window: '5m' }).map(r => r.symbol), ['HOPE', 'SHIBPEPE'], 'no trades, no place');
   assert.deepEqual(rank(ROWS, { kind: 'runners', window: '24h', chain: 'base-mainnet' }).map(r => r.symbol), ['MOON']);
-  assert.match(marketLine(ROWS[0], 0, '1h'), /^\{e:n1\} \*\*\$HOPE\*\* · \{e:base\} Base · \{e:up\} \+40\.0% · 12 trades · \{e:volume\} 2 ETH · \{e:mcap\} 2 ETH$/);
-  assert.match(marketLine(ROWS[0], 11, '1h'), /^\*\*12\.\*\* \*\*\$HOPE/, 'past ten, a plain number');
+  assert.match(marketLine(ROWS[0], 0, '1h'), /^\{e:n1\} \*\*\$HOPE\*\* · \{e:base\} Base · \{e:up\} \+40\.0% · 12 trades · \{e:volume\} 2 \{e:ethereum\} ETH · \{e:mcap\} 2 \{e:ethereum\} ETH$/);
+  assert.match(marketLine(ROWS[0], 29, '1h'), /^\*\*30\.\*\* \*\*\$HOPE/, 'past 25, a plain number');
   assert.equal(compact(1234567), '1.2M'); assert.equal(compact(0.00042), '0.00042'); assert.equal(compact(0), '0');
 });
 
@@ -308,4 +308,52 @@ test('a pack of more than 50 icons is made in one call, then the rest one by one
   assert.equal(calls.filter(c => c === 'addStickerToSet').length, 10);
   assert.equal(Object.keys(pack.ids).length, 60);
   assert.ok(ICON_NAMES.length >= 90 && ICON_NAMES.length <= 200, 'room in one Telegram pack (200 at most)');
+});
+
+test('pairs: USDC, USDG, native coins and every tokenized stock in config/stocks have an icon', async () => {
+  const { quoteIcon, underlying, stockIconName, stockTickers } = await import('../apps/bots/core/icons.mjs');
+  assert.equal(underlying('AAPLon'), 'AAPL'); assert.equal(underlying('AAPLc'), 'AAPL'); assert.equal(underlying('TSLAx'), 'TSLA'); assert.equal(underlying('NVDA'), 'NVDA');
+  assert.equal(quoteIcon('USDC'), 'usdc'); assert.equal(quoteIcon('USDG'), 'usdg'); assert.equal(quoteIcon('BNB'), 'bnb'); assert.equal(quoteIcon('MSTRon'), 'tmstr'); assert.equal(quoteIcon('NOPE'), null);
+  const tickers = stockTickers();
+  assert.ok(tickers.length >= 40);
+  for (const t of tickers) assert.ok(ICONS[stockIconName(t)], t);
+  assert.ok(ICON_NAMES.length <= 200, 'one Telegram pack holds 200 at most');
+});
+
+test('every button label fits its row on a phone, on every screen (and Telegram reflows any row that would not)', async () => {
+  const { BUTTON_CHARS, buttonWidth, reflow } = await import('../apps/bots/telegram/bot.mjs');
+  const NETS = [NET, { ...NET, key: 'robinhood-mainnet', name: 'Robinhood Chain' }, { ...NET, key: 'bnb-mainnet', name: 'BNB Chain', nativeCurrency: { symbol: 'BNB', decimals: 18 } }];
+  const h = harness({ solana: true });
+  h.engine.networks = NETS;
+  h.engine.codes.enabled = () => true;
+  const screens = [];
+  const grab = async (type, extra) => { const m = await h.say(type, extra); screens.push([`${type} ${extra.command ?? extra.data ?? extra.text ?? ''}`, m]); return m; };
+  for (const command of ['start', 'wallets', 'deposit', 'settings', 'chains', 'trending', 'runners', 'balance', 'docs', 'support', 'help']) await grab('command', { command });
+  await grab('command', { command: 's', args: ['hope'] });
+  await grab('button', { data: 'mk:r:24h:solana' });
+  await grab('command', { command: 'launch' });
+  await grab('button', { data: 'lc:base-mainnet' });
+  await grab('button', { data: 'lt:lowcap' });
+  await grab('text', { text: 'Hope' }); await grab('text', { text: 'HOPE' });
+  await grab('photo', { photo: { dataUrl: 'data:image/png;base64,iVBORw0KGgo=' } });
+  await grab('button', { data: 'lskip:description' }); await grab('button', { data: 'lskip:links' });
+  await grab('button', { data: 'lf:125' });
+  await grab('command', { command: 'launch' });
+  await grab('button', { data: 'lc:solana' });
+  await grab('command', { command: 'withdraw' }); await grab('button', { data: 'tc:base-mainnet' });
+  await grab('command', { command: 'split' }); await grab('button', { data: 'tc:base-mainnet' });
+  await grab('command', { command: 'buy' }); await grab('button', { data: 'kc:base-mainnet' }); await grab('text', { text: TOKEN });
+  await grab('command', { command: 'lock' });
+  await grab('command', { command: 'generate', args: ['evm'] });
+  const h2 = harness({ balance: 0n }); await h2.say('command', { command: 'launch' }); screens.push(['funding', await h2.say('button', { data: 'lc:base-mainnet' })]);
+  let checked = 0;
+  for (const [name, m] of screens) for (const row of m?.buttons ?? []) for (const b of row) {
+    checked++;
+    assert.ok(buttonWidth(b) <= (BUTTON_CHARS[row.length] ?? 6), `${name}: "${b.label}" is too long for a row of ${row.length}`);
+  }
+  assert.ok(checked > 120, `checked ${checked} buttons`);
+  // The safety net: a row that would not fit is split, and a label too long alone is shortened.
+  const rows = reflow([[{ label: 'A very long label one' }, { label: 'Another long label' }, { label: 'Third' }], [{ label: 'x'.repeat(40), icon: 'buy' }]]);
+  assert.ok(rows.every(r => r.every(b => buttonWidth(b) <= BUTTON_CHARS[r.length])));
+  assert.match(rows.at(-1)[0].label, /…$/);
 });

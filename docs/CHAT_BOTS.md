@@ -88,6 +88,8 @@ Malik, after looking at Cove's bot: "Add these to the bot". Both bots now have:
 - **Search** (/s on Telegram, /search on Discord): by ticker, name or contract address.
 - **Settings** (/settings): trade slippage 1%, 3% (default), 5% or 10%, used by every buy and sell review.
 - **/chains, /docs, /support, /positions** (same as /tokens), and **/myid** (shows the user's own Telegram or Discord id).
+- **Buttons that fit**: every label fits its row on a phone (a test checks every screen), and Telegram splits any row
+  that would not fit. The starting market cap buttons read "$3K → $30K" with the detail in the message.
 - **Icons and colours**: every message and button has an icon; Launch and Buy are green, Sell red, Confirm green and
   Cancel red. Discord shows plain emoji. Telegram shows Elpida's own custom emoji once the pack exists (below), and
   plain emoji until then.
@@ -105,8 +107,11 @@ Telegram Premium, or the bot has a username bought on Fragment. If Premium lapse
 bot sends it again with plain emoji and keeps plain emoji for an hour before trying again.
 
 1. Draw the icons: `node scripts/bot-icons-draw.mjs <folder> --style elpida` makes the chosen set (Malik, 21 Dec
-   2026: "Set a as glass but more icons needed"): 96 icons, lime on dark glass, red for sell and burn, gold, silver
-   and bronze ranks, and each network's logo. `--list` on the pack script prints the names; your own 100×100 PNGs
+   2026: "Set a as glass but more icons needed", then "icons for our tokenized stocks, usdc and other pairs"): 189
+   icons, lime on dark glass: actions, states (on/off, yes/no, pending, failed), ranks 1 to 25 (gold, silver, bronze
+   for the top three), scores 0/10 to 10/10, 99% and 100%, bar pieces for a bonding curve, Elpida's wordmark across
+   three tiles, each network's and USDC/USDG's logo, and a ticker badge for every tokenized stock in config/stocks.
+   Telegram allows 200 emoji in one pack. `--list` on the pack script prints the names; your own 100×100 PNGs
    (under 64 KB) with those names work too, and any icon without a file keeps its plain emoji.
 2. Send `/myid` to the bot to see your numeric Telegram id.
 3. On a machine with the bot token, in the repository folder:
