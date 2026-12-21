@@ -198,7 +198,7 @@ test('operator deploys V2 with its reward contracts from the browser; a creator 
   // Holder strategy: a vault run by the server keeper, its settings fixed at deployment; the token page reads them back.
   await assert.rejects(launchV2(cw, { name: 'Strat', symbol: 'STRAT', feeBps: 300, rewardStrategy: { mode: 'holders', threshold: '0.01', minimumHolding: '1000' } }), /keeper, which is not running/);
   cw.config.v2Keeper = { address: await f.signers[3].getAddress(), active: true };
-  await assert.rejects(launchV2(cw, { name: 'Strat', symbol: 'STRAT', feeBps: 300, rewardStrategy: { mode: 'paired', threshold: '0.01', minimumHolding: '0', rewardAsset: f.usdc.target } }), /no Uniswap v3 market/);
+  await assert.rejects(launchV2(cw, { name: 'Strat', symbol: 'STRAT', feeBps: 300, rewardStrategy: { mode: 'paired', threshold: '0.01', minimumHolding: '0', rewardAsset: f.usdc.target } }), /There is no swap route between the trading pair and that payout asset/);
   await assert.rejects(launchV2(cw, { name: 'Strat', symbol: 'STRAT', feeBps: 300, rewardStrategy: { mode: 'buyback', threshold: '0.01', minimumHolding: '1000', vestingDays: 30 } }), /no longer offered/);
   const strat = await launchV2(cw, { name: 'Strat', symbol: 'STRAT', feeBps: 300, rewardStrategy: { mode: 'holders', threshold: '0.01', minimumHolding: '1000' }, description: '', image: '' });
   const s = await creatorStrategyState({ provider: f.provider, net, token: strat.token });

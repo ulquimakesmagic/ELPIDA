@@ -21,7 +21,7 @@ Solidity 0.8.24, Uniswap v4 hook. Counts are non-comment lines.
 | `contracts/evm/v2/ElpidaV2Distributor.sol` | 164 | Merkle rounds per round and asset, for the trader airdrop and holder rewards. Operator posts the root. Claims have a 12-round window, then expire back to the pool. |
 | `contracts/evm/v2/ElpidaV2UsdcDistributor.sol` | 175 | Version 3. Receives a finished round from its parent distributor and converts it to the payout stablecoin through a Uniswap v3-style router (SwapRouter02, or a deadline-style router such as PancakeSwap). The minimum output is set by the operator. Posts and pays rounds in that stablecoin only. |
 | `contracts/evm/v2/ElpidaV2FlywheelVault.sol` | 78 | Buys back and burns the top-10 tokens with its 10% share. |
-| `contracts/evm/v2/ElpidaV2CreatorRewards.sol` | 156 | Version 2. Creator strategies: share with holders, paired-asset rewards, or buyback. The threshold and minimum holding are immutable, recorded in units and in USD (`thresholdUsdE6`, `minimumHoldingUsdE6`). |
+| `contracts/evm/v2/ElpidaV2CreatorRewards.sol` | 156 | Version 3 (17 Dec 2026: `swapVia` through a DEX aggregator fixed at deployment, checked on balances). Creator strategies: share with holders, paired-asset rewards, or buyback. The threshold and minimum holding are immutable, recorded in units and in USD (`thresholdUsdE6`, `minimumHoldingUsdE6`). |
 | `contracts/evm/v2/ElpidaV2IdentityAllocation.sol` | 80 | Creator fee split across a wallet, a verified X account and a website. |
 | `contracts/evm/v4/ElpidaV4Router.sol` | 83 | The swap router the site uses for V2 pools. |
 | `ElpidaCreate2Deployer` (in `contracts/evm/v4/ElpidaV4Factory.sol`) | small | Places the hook at an address with the right v4 permission bits. |

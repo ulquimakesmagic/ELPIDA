@@ -79,7 +79,8 @@ test('holder strategies on mainnet: Base pins Uniswap v3 for reward swaps; the v
   assert.deepEqual({ ...base.rewardDex }, { factory: '0x33128a8fC17869897dcE68Ed026d694621f6FDfD', router: '0x2626664c2603336E57B271c5C0b26F421741e481', weth: '0x4200000000000000000000000000000000000006', routerVersion: 2 });
   const v2 = read('apps/web/v2-launchpad.mjs');
   assert.match(v2, /const dex = w\.dex \?\? w\.net\.rewardDex \?\? null;/);
-  assert.match(v2, /deploy\(keeper\.address, d\.hook, d\.router, dex\?\.router \?\? ZeroAddress, dex\?\.weth \?\? ZeroAddress/);
+  // The v3 router and WETH go in only when a funded v3 pool was found; otherwise the vault swaps through KyberSwap (v3).
+  assert.match(v2, /deploy\(keeper\.address, d\.hook, d\.router, poolFee \? dex\.router : ZeroAddress, poolFee \? dex\.weth : ZeroAddress/);
 });
 
 // 24 November 2026: the docs page listed no mainnet contracts, offered Elpida tokens as a pair and showed the V2.0 split.

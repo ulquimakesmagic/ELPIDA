@@ -20,6 +20,7 @@ import { KeeperLease, safeError } from '../../packages/core/keeper-lease.mjs';
 import { TokenVerifier } from './token-verifier.mjs';
 import { EWPR_RULES, EWPR_TESTNET_RULES, ewprScores } from '../../packages/core/ewpr.mjs';
 import { EXPLORERS } from '../../scripts/v2-explorer-verify.mjs';
+import { KYBER_API, KYBER_CHAINS, KYBER_ROUTER, NATIVE as KYBER_NATIVE } from './swap.mjs';
 
 const DAY = 86_400, BATCH = 80;
 // Audit of 11 November 2026 (docs/AUDIT_TRIAGE_2026-11-11.md): every transaction goes through send(), which holds the
@@ -54,7 +55,7 @@ const GAS_TARGET = 5n * 10n ** 16n, GAS_SHARE_BPS = 1000n;
 // Creator strategy vaults (contracts/evm/v2/ElpidaV2CreatorRewards.sol): the keeper is their operator.
 const CREATOR = ['function CREATOR_REWARDS_VERSION() view returns(uint256)', 'function operator() view returns(address)', 'function token() view returns(address)', 'function feeAsset() view returns(address)',
   'function mode() view returns(uint8)', 'function threshold() view returns(uint256)', 'function minimumHolding() view returns(uint256)', 'function minimumHoldingUsdE6() view returns(uint256)', 'function vesting() view returns(uint64)', 'function bind(address)',
-  'function payoutAsset() view returns(address)', 'function available(address) view returns(uint256)', 'function roundCount() view returns(uint256)', 'function swap(uint256,uint256) returns(uint256)',
+  'function payoutAsset() view returns(address)', 'function available(address) view returns(uint256)', 'function roundCount() view returns(uint256)', 'function swap(uint256,uint256) returns(uint256)', 'function swapVia(uint256,uint256,bytes) returns(uint256)', 'function aggregator() view returns(address)', 'function poolFee() view returns(uint24)',
   'function postRound(bytes32,uint256,uint32,string) returns(uint256)', 'function claim(uint256,address,uint256,bytes32[]) returns(uint256)', 'function claimMany(uint256,(address account,uint256 amount,bytes32[] proof)[]) returns(uint256)', 'function rounds(uint256) view returns(address asset,bytes32 root,uint128 total,uint128 claimed,uint32 recipients,uint64 postedAt,uint64 vesting)'];
 const DEAD = '0x000000000000000000000000000000000000dead';
 const FLYWHEEL = ['function buyAndBurn(address,uint256,uint256,uint256) returns(uint256)', 'function lastBuy(address) view returns(uint64)'];
@@ -74,8 +75,11 @@ export class V2Keeper {
    * `dailyGas`: native coin the keeper may spend per chain per rolling 24 hours. `confirmations`: blocks to wait for.
    */
   constructor({ workers, path = ':memory:', publicUrl = 'https://elpida.fun', now = () => Math.floor(Date.now() / 1000), log = () => {}, tickMs = 300_000, network = 'testnet', gasTarget = GAS_TARGET, gasShareBps = GAS_SHARE_BPS,
-    confirmations = CONFIRMATIONS, distributions = network !== 'mainnet', dailyGas = DAILY_GAS, maxRoundsPerTick = MAX_ROUNDS_PER_TICK, leaseTtl = 15 * 60, verifier = null, txWaitMs = TX_WAIT_MS, stepMs = STEP_MS }) {
+    confirmations = CONFIRMATIONS, distributions = network !== 'mainnet', dailyGas = DAILY_GAS, maxRoundsPerTick = MAX_ROUNDS_PER_TICK, leaseTtl = 15 * 60, verifier = null, txWaitMs = TX_WAIT_MS, stepMs = STEP_MS, routeFor = null }) {
     this.verifier = verifier;
+    // Aggregator routes for creator vaults of version 3 (KyberSwap on mainnets): ({ network, tokenIn, tokenOut, amountIn,
+    // recipient }) → { to, data }, the router's calldata with the vault as sender and recipient.
+    this.routeFor = routeFor;
     this.gasTarget = gasTarget; this.gasShareBps = gasShareBps;
     Object.assign(this, { workers, publicUrl, now, log, tickMs, network, confirmations, distributions, dailyGas: BigInt(dailyGas), maxRoundsPerTick, txWaitMs, stepMs });
     /** Networks with a job still running past its time limit: Map(network key → job), skipped until it settles. */
@@ -375,7 +379,7 @@ export class V2Keeper {
       if (!known) {
         const vault = (await hook.launchOf(t.address)).creatorVault;
         let ours = false;
-        try { const c = new Contract(vault, CREATOR, w.provider); ours = [1n, 2n].includes(await c.CREATOR_REWARDS_VERSION()) && lower(await c.operator()) === me; } catch { ours = false; }
+        try { const c = new Contract(vault, CREATOR, w.provider); ours = [1n, 2n, 3n].includes(await c.CREATOR_REWARDS_VERSION()) && lower(await c.operator()) === me; } catch { ours = false; }
         this.set(key, ours ? { vault } : false);
         if (!ours) continue;
         known = { vault };
@@ -395,8 +399,21 @@ export class V2Keeper {
     if (fees < threshold && (await hook.ledgers(t.address)).owed[0] > 0n) { await this.collect(w, hook, t.address); fees = await vault.available(feeAsset); }
     if (fees < threshold) return { token: t.address, status: 'gathering', fees: fees.toString(), threshold: threshold.toString(), vested };
     if (Number(mode) !== 0) {
-      const expected = await vault.swap.staticCall(fees, 1n);
-      await this.send(w, () => vault.swap(fees, expected * 97n / 100n));
+      // Version 3 reward vaults with an aggregator (17 Dec 2026, Malik: holders paid in any approved asset, not only
+      // where a direct Uniswap v3 pool exists): the aggregator's route, checked by the vault on balances.
+      let aggregator = ZeroAddress, poolFee = 0n;
+      if (Number(mode) === 1) { try { [aggregator, poolFee] = await Promise.all([vault.aggregator(), vault.poolFee()]); } catch { aggregator = ZeroAddress; poolFee = 1n; } }
+      if (aggregator !== ZeroAddress && (this.routeFor || !poolFee)) {
+        if (!this.routeFor) return { token: t.address, status: 'waiting for an aggregator route' };
+        const out = await vault.payoutAsset();
+        const route = await this.routeFor({ network: w.net.key, tokenIn: feeAsset, tokenOut: out, amountIn: fees, recipient: vault.target });
+        if (String(route?.to ?? '').toLowerCase() !== aggregator.toLowerCase()) throw new Error('The route is not for this vault\'s aggregator.');
+        const expected = await vault.swapVia.staticCall(fees, 1n, route.data);
+        await this.send(w, () => vault.swapVia(fees, expected * 97n / 100n, route.data));
+      } else {
+        const expected = await vault.swap.staticCall(fees, 1n);
+        await this.send(w, () => vault.swap(fees, expected * 97n / 100n));
+      }
     }
     const asset = await vault.payoutAsset(), pool = await vault.available(asset);
     const balances = new Map();
@@ -815,6 +832,29 @@ export function funderFor(chainId, env, fetchImpl = fetch) {
  * On the mainnet site (17 Nov) the networks are mainnets: the keeper runs as 'mainnet' (fee collection and creator
  * rewards only; distributions stay off), uses the private RPC, and skips a network whose plan names another keeper.
  */
+/**
+ * KyberSwap routes for creator vaults (version 3): no Elpida fee, the vault as sender and recipient, 3% slippage on
+ * Kyber's side (the vault also enforces the keeper's own minimum). Only Kyber's router is accepted.
+ */
+export function kyberVaultRoute({ fetchImpl = globalThis.fetch } = {}) {
+  const asKyber = a => (String(a).toLowerCase() === ZeroAddress.toLowerCase() ? KYBER_NATIVE : a);
+  const call = async (url, init) => {
+    const r = await fetchImpl(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(15_000), headers: { accept: 'application/json', 'x-client-id': 'elpida', ...(init?.headers ?? {}) } });
+    const json = await r.json().catch(() => null);
+    if (!r.ok || !json?.data) throw new Error(`KyberSwap: ${String(json?.message ?? r.status).slice(0, 120)}`);
+    return json.data;
+  };
+  return async ({ network, tokenIn, tokenOut, amountIn, recipient }) => {
+    const chain = KYBER_CHAINS[network];
+    if (!chain) throw new Error(`No aggregator on ${network}.`);
+    const q = await call(`${KYBER_API}/${chain}/api/v1/routes?tokenIn=${asKyber(tokenIn)}&tokenOut=${asKyber(tokenOut)}&amountIn=${amountIn}&gasInclude=true`);
+    if (String(q.routerAddress ?? '').toLowerCase() !== KYBER_ROUTER.toLowerCase()) throw new Error('Unexpected aggregator router.');
+    const b = await call(`${KYBER_API}/${chain}/api/v1/route/build`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ routeSummary: q.routeSummary, sender: recipient, recipient, slippageTolerance: 300, deadline: Math.floor(Date.now() / 1000) + 600, source: 'elpida' }) });
+    if (String(b.routerAddress ?? '').toLowerCase() !== KYBER_ROUTER.toLowerCase() || !/^0x[0-9a-fA-F]{8,}$/.test(String(b.data ?? ''))) throw new Error('Unexpected aggregator route.');
+    return { to: KYBER_ROUTER, data: b.data, amountOut: String(b.amountOut ?? '0') };
+  };
+}
+
 export function configuredV2Keeper({ env, networks, indexFor, prices, path, publicUrl, log, stockUsd = () => null }) {
   const key = env.ELPIDA_V2_KEEPER_KEY;
   const valid = !!key && /^(0x)?[0-9a-fA-F]{64}$/.test(key);
@@ -860,7 +900,7 @@ export function configuredV2Keeper({ env, networks, indexFor, prices, path, publ
   // chains (Robinhood Chain, 24 November) keyless, or with ELPIDA_BLOCKSCOUT_API_KEY. On when either key is set; off
   // with ELPIDA_TOKEN_VERIFY=off.
   const verifier = (env.ELPIDA_EXPLORER_API_KEY || env.ELPIDA_BLOCKSCOUT_API_KEY) && env.ELPIDA_TOKEN_VERIFY !== 'off' ? new TokenVerifier({ apiKey: env.ELPIDA_EXPLORER_API_KEY ?? '', blockscoutKey: env.ELPIDA_BLOCKSCOUT_API_KEY ?? '' }) : null;
-  const keeper = new V2Keeper({ workers, path, publicUrl, log, gasTarget, gasShareBps, confirmations, dailyGas, verifier, network: mainnet ? 'mainnet' : 'testnet', ...(distributions === undefined ? {} : { distributions }) });
+  const keeper = new V2Keeper({ workers, path, publicUrl, log, gasTarget, gasShareBps, confirmations, dailyGas, verifier, network: mainnet ? 'mainnet' : 'testnet', routeFor: kyberVaultRoute(), ...(distributions === undefined ? {} : { distributions }) });
   keeper.enabled = true; keeper.address = getAddress(address);
   return keeper;
 }

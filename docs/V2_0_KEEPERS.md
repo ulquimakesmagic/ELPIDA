@@ -83,11 +83,12 @@ token's creator vault. Its strategy and settings are fixed in the contract:
 | Strategy | What the keeper does once the vault holds the threshold |
 |---|---|
 | Share fees with holders | pays the fees to holders |
-| Buy a reward token | swaps the fees into the reward asset on the network's Uniswap v3 pool (fee tier fixed at launch from the deepest funded pool), then pays holders in it |
+| Share fees with holders, paid in another asset (formerly "Buy a reward token") | swaps the fees into the chosen asset, then pays holders in it. On mainnets with KyberSwap (version 3, 17 December 2026) through Kyber's router (`swapVia`), so any asset Kyber routes works, stocks included; otherwise on the network's Uniswap v3 pool (fee tier fixed at launch from the deepest funded pool) |
 | Buy back and vest | buys the token through the V2 router (the token's own fee applies); holders receive it linearly over the vesting period, pushed daily |
 
 - **Job `creator` (hourly).** It finds V2 tokens whose creator vault is such a contract with this keeper as operator, binds it to its token (anyone may; checked against the hook), and collects the creator share from the hook. When the vault holds at least the threshold, it swaps (with a 3% bound on the expected output), then posts a Merkle round and pushes every payout. The list is published at `/api/public/v2-rewards/manifest/<chain>/<vault>/<round>/<asset>`.
 - **Who gets paid.** Holders are paid by their balance at that moment, at least the vault's minimum holding. The pool manager, the hook, the router, the factory, the reward vaults, the vault itself and the burn addresses are excluded. A USD minimum holding is local-simulation only for now.
+- **Aggregator swaps (version 3).** The launch page fixes Kyber's router (`0x6131B5fae19EA4f9D964eAc0408E4408b66337b5`) in the vault when Kyber quotes the pair at launch. The keeper asks Kyber for a route with no Elpida fee, the vault as sender and recipient, and 3% slippage, then calls `swapVia` with at least 97% of the simulated output. The vault checks balances, not the route: it gives up at most the amount in, must gain at least the minimum, and promised funds stay covered; the allowance is exactly the amount and is cleared after. Vaults from before keep their v3 path.
 - **What the keeper cannot do.** It cannot move funds anywhere but to the wallets in a posted round. It cannot post more than the vault holds unpromised, or swap below the threshold or with a zero minimum output. Anyone may pay any listed wallet with its proof.
 - **Where it shows.** The token page shows a **Creator rewards** card with the strategy, settings, what has gathered toward the threshold and the latest rounds. The admin keepers card shows the `creator` job.
 
