@@ -16,7 +16,9 @@ import { storeFrom } from './backup-runner.mjs';
 
 export const PREFIX = 'elpida-replica/';
 export const REPLICA_FILES = Object.freeze(['wallet-profiles.sqlite', 'public-holder-chat.sqlite', 'public-theses.sqlite', 'site-analytics.sqlite', 'metadata-admission.sqlite',
-  'v2-keeper.sqlite', 'v2-keeper-solana.sqlite', 'v2-rewards-solana.sqlite', 'elysium-price-relay.sqlite', 'launchlab-keeper-mainnet.sqlite']);
+  'v2-keeper.sqlite', 'v2-keeper-solana.sqlite', 'v2-rewards-solana.sqlite', 'elysium-price-relay.sqlite', 'launchlab-keeper-mainnet.sqlite',
+  // The chat bots' users and sealed wallet keys (apps/bots): the standby must know every user's wallets.
+  'chat-bots.sqlite']);
 const NAME = /^[a-z0-9-]+\.sqlite$/;
 const quote = s => `"${String(s).replaceAll('"', '""')}"`;
 

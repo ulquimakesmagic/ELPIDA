@@ -1,0 +1,73 @@
+// A chat-bot launch through the real V2 contracts on a local chain (tests/helpers/v2-fixture.mjs): a generated bot
+// wallet is funded, walks the whole Telegram flow and launches with the same factory call as the launch page. Then the
+// split and consolidate flows move real ETH between the user's wallets. Local only, no real funds.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Contract, parseEther } from 'ethers';
+import { v2Fixture, LAUNCH_FEE } from './helpers/v2-fixture.mjs';
+import { BotStore } from '../apps/bots/core/store.mjs';
+import { WalletService } from '../apps/bots/core/wallets.mjs';
+import { CodeGuard } from '../apps/bots/core/auth.mjs';
+import { BotEngine } from '../apps/bots/core/engine.mjs';
+import { quoteLaunch } from '../apps/bots/core/evm-launch.mjs';
+
+const KEY = Buffer.alloc(32, 9);
+const ERC20 = ['function balanceOf(address) view returns(uint256)', 'function symbol() view returns(string)'];
+
+test('a bot wallet launches on the V2 launchpad, then splits and consolidates ETH', { timeout: 240_000 }, async t => {
+  const f = await v2Fixture(t);
+  const net = { key: 'local-v2', name: 'Local chain', kind: 'evm', mainnet: false, explorer: '', nativeCurrency: { symbol: 'ETH', decimals: 18 },
+    v2: { shared: { factory: f.factory.target, hook: f.hook.target, model: 'v2-hook' } }, v4: { poolManager: f.manager.target } };
+  const store = new BotStore(':memory:');
+  const wallets = new WalletService({ store, masterKey: KEY }), codes = new CodeGuard({ store, masterKey: KEY });
+  const sent = [], published = [];
+  const engine = new BotEngine({ store, wallets, codes, networks: [net], providerFor: () => f.provider, publishMetadata: async (_n, body) => { published.push(body); return 'ipfs://bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy'; } });
+  const io = { send: async m => { sent.push(m); return {}; }, deleteIncoming: async () => {} };
+  const say = async (type, extra) => { await engine.handle({ userId: 'tg:1', platform: 'telegram', account: '@a', type, ...extra }, io); return sent.at(-1); };
+  const data = m => (m.buttons ?? []).flat().map(b => b.data);
+
+  await say('command', { command: 'start' });
+  const main = wallets.defaultWallet('tg:1', 'evm');
+  await (await f.signers[0].sendTransaction({ to: main.address, value: parseEther('2') })).wait();
+
+  const q = await quoteLaunch({ net, tier: 'standard', provider: f.provider, from: main.address });
+  assert.equal(q.fee, LAUNCH_FEE);
+  assert.ok(q.cap > 0n && q.minFeeBps === 100);
+
+  await say('command', { command: 'launch' });
+  await say('button', { data: 'lc:local-v2' });               // one tier: straight to the name
+  await say('text', { text: 'Bot Hope' });
+  await say('text', { text: 'BHOPE' });
+  await say('photo', { photo: { dataUrl: 'data:image/png;base64,iVBORw0KGgo=' } });
+  await say('button', { data: 'lskip:description' });
+  await say('button', { data: 'lskip:links' });
+  await say('button', { data: 'lf:125' });
+  let m = await say('text', { text: '0.05' });
+  assert.match(m.text, /Review your launch/, m.text);
+  m = await say('button', { data: data(m).find(d => d.startsWith('ok:')) });
+  assert.match(m.text, /BHOPE is live on Local chain/, m.text);
+  const [launch] = store.launches('tg:1');
+  assert.ok(launch.token);
+  const token = new Contract(launch.token, ERC20, f.provider);
+  assert.equal(await token.symbol(), 'BHOPE');
+  assert.ok(await token.balanceOf(main.address) > 0n, 'the first buy landed in the bot wallet');
+  const info = await f.hook.launchOf(launch.token);
+  assert.equal(info.feeBps ?? 125n, 125n);
+  assert.equal(published[0].symbol, 'BHOPE');
+
+  // Split 0.1 ETH to each of 2 new wallets, then gather it back.
+  await say('command', { command: 'split' });
+  await say('button', { data: 'tc:local-v2' });
+  await say('button', { data: 'st:new:2' });
+  m = await say('text', { text: '0.1' });
+  await say('button', { data: data(m).find(d => d.startsWith('ok:')) });
+  const others = store.wallets('tg:1', 'evm').filter(w => w.id !== main.id);
+  assert.equal(others.length, 2);
+  for (const w of others) assert.equal(await f.provider.getBalance(w.address), parseEther('0.1'));
+  await say('command', { command: 'consolidate' });
+  await say('button', { data: 'tc:local-v2' });
+  m = await say('button', { data: `cd:${main.id}` });
+  await say('button', { data: data(m).find(d => d.startsWith('ok:')) });
+  assert.match(sent.at(-1).text, /from 2 wallets is now in/, sent.at(-1).text);
+  for (const w of others) assert.ok(await f.provider.getBalance(w.address) < parseEther('0.001'), 'each kept only its fee margin');
+});

@@ -1,0 +1,141 @@
+// The Telegram front-end of the Elpida bot (apps/bots/core/engine.mjs). Plain Bot API over fetch, long polling, private
+// chats only. Only the server holding the failover lock polls (apps/api/active-lease.mjs), so Oracle and Altare never
+// answer the same update. The bot token never appears in logs or errors.
+
+const API = 'https://api.telegram.org';
+export const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+
+/** **bold** and `code` to Telegram HTML, everything else escaped. */
+export function toHtml(text) {
+  const escaped = String(text ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return escaped.replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
+}
+export const keyboard = buttons => (buttons?.length ? { inline_keyboard: buttons.map(row => row.map(b => ({ text: b.label, callback_data: String(b.data).slice(0, 64) }))) } : undefined);
+
+/** The engine event for one Telegram update, or null when the bot should ignore it. */
+export function toEvent(update, botUsername = '') {
+  const msg = update.message, cb = update.callback_query;
+  const from = msg?.from ?? cb?.from, chat = msg?.chat ?? cb?.message?.chat;
+  if (!from || from.is_bot || chat?.type !== 'private') return null;
+  const base = { userId: `tg:${from.id}`, platform: 'telegram', account: from.username ? `@${from.username}` : `tg:${from.id}`, chatId: chat.id };
+  if (cb) return { ...base, type: 'button', data: cb.data ?? '', callbackId: cb.id, messageId: cb.message?.message_id };
+  const text = String(msg.text ?? msg.caption ?? '');
+  if (msg.photo?.length || (msg.document && /^image\/(png|jpeg|webp|gif)$/.test(msg.document.mime_type ?? ''))) {
+    const file = msg.photo?.length ? msg.photo[msg.photo.length - 1] : msg.document;
+    return { ...base, type: 'photo', fileId: file.file_id, fileSize: file.file_size ?? 0, text, messageId: msg.message_id };
+  }
+  const m = text.match(/^\/([a-zA-Z0-9_]+)(?:@([A-Za-z0-9_]+))?(?:\s+([\s\S]*))?$/);
+  if (m && (!m[2] || !botUsername || m[2].toLowerCase() === botUsername.toLowerCase())) return { ...base, type: 'command', command: m[1].toLowerCase(), args: (m[3] ?? '').trim().split(/\s+/).filter(Boolean), messageId: msg.message_id };
+  return { ...base, type: 'text', text, messageId: msg.message_id };
+}
+
+/** Detects a picture's type from its first bytes. */
+export function imageType(bytes) {
+  const b = Buffer.from(bytes);
+  if (b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+  if (b.subarray(0, 4).toString() === 'RIFF' && b.subarray(8, 12).toString() === 'WEBP') return 'image/webp';
+  if (/^GIF8[79]a/.test(b.subarray(0, 6).toString())) return 'image/gif';
+  return null;
+}
+
+export class TelegramApi {
+  constructor(token, { fetchImpl = globalThis.fetch } = {}) {
+    if (!/^\d{5,}:[A-Za-z0-9_-]{30,}$/.test(String(token ?? ''))) throw new Error('TELEGRAM_BOT_TOKEN is not a Telegram bot token.');
+    this.token = token; this.fetch = fetchImpl;
+  }
+  async call(method, params = {}, { timeoutMs = 15_000 } = {}) {
+    let response;
+    try { response = await this.fetch(`${API}/bot${this.token}/${method}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(params), signal: AbortSignal.timeout(timeoutMs) }); }
+    catch (error) { throw Object.assign(new Error(`Telegram ${method} unreachable`), { code: error.name === 'TimeoutError' ? 'timeout' : 'network' }); }
+    const body = await response.json().catch(() => ({}));
+    if (!body.ok) throw Object.assign(new Error(`Telegram ${method} failed: ${String(body.description ?? response.status).slice(0, 120)}`), { code: body.error_code ?? response.status, retryAfter: body.parameters?.retry_after });
+    return body.result;
+  }
+  /** A photo the user sent, as a data URL, or throws when it is too large or not an image. */
+  async downloadImage(fileId) {
+    const file = await this.call('getFile', { file_id: fileId });
+    if (!file.file_path || (file.file_size ?? 0) > MAX_PHOTO_BYTES) throw new Error('Use a logo up to 5 MB.');
+    const response = await this.fetch(`${API}/file/bot${this.token}/${file.file_path}`, { signal: AbortSignal.timeout(30_000) }).catch(() => null);
+    if (!response?.ok) throw new Error('I could not download that picture. Send it again.');
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.length > MAX_PHOTO_BYTES) throw new Error('Use a logo up to 5 MB.');
+    const type = imageType(bytes);
+    if (!type) throw new Error('Send the logo as a PNG, JPG, WebP or GIF picture.');
+    return `data:${type};base64,${bytes.toString('base64')}`;
+  }
+}
+
+export const COMMANDS = [
+  ['launch', 'Launch a token'], ['wallets', 'Your wallets'], ['balance', 'Balances on every network'], ['split', 'Split funds across your wallets'],
+  ['consolidate', 'Gather funds into one wallet'], ['withdraw', 'Send coins out'], ['import', 'Import a wallet'], ['export', 'Show a private key'],
+  ['2fa', 'Set up your authenticator code'], ['launches', 'Tokens you launched'], ['help', 'What I can do'], ['cancel', 'Stop what you are doing']];
+
+export class TelegramBot {
+  /** canRun(): true while this server may act (holds the failover lock). */
+  constructor({ api, engine, canRun = () => true, log = () => {}, sleep = ms => new Promise(r => setTimeout(r, ms)) }) {
+    Object.assign(this, { api, engine, canRun, log, sleep });
+    this.offset = 0; this.running = false; this.queues = new Map(); this.username = '';
+  }
+  io(event) {
+    return {
+      send: async ({ text, buttons, secret = false, deleteAfterMs = 0 }) => {
+        const sent = await this.api.call('sendMessage', { chat_id: event.chatId, text: toHtml(String(text ?? '').slice(0, 3900)), parse_mode: 'HTML', disable_web_page_preview: true, ...(secret ? { protect_content: true } : {}), ...(keyboard(buttons) ? { reply_markup: keyboard(buttons) } : {}) });
+        if (deleteAfterMs > 0) setTimeout(() => this.api.call('deleteMessage', { chat_id: event.chatId, message_id: sent.message_id }).catch(() => {}), deleteAfterMs).unref?.();
+        return sent;
+      },
+      deleteIncoming: async () => { if (event.messageId && event.type !== 'button') await this.api.call('deleteMessage', { chat_id: event.chatId, message_id: event.messageId }).catch(() => {}); },
+    };
+  }
+  async process(update) {
+    const event = toEvent(update, this.username);
+    if (!event) return;
+    const io = this.io(event);
+    if (event.type === 'button') {
+      this.api.call('answerCallbackQuery', { callback_query_id: event.callbackId }).catch(() => {});
+      // A review card's buttons go once pressed, so Confirm cannot be tapped twice.
+      if (/^(ok|no):/.test(event.data) && event.messageId) this.api.call('editMessageReplyMarkup', { chat_id: event.chatId, message_id: event.messageId, reply_markup: { inline_keyboard: [] } }).catch(() => {});
+    }
+    if (event.type === 'photo') {
+      if (this.engine.wantsPhoto && !this.engine.wantsPhoto(event.userId)) { event.type = 'text'; event.text = ''; return this.engine.handle(event, io); }
+      try { event.photo = { dataUrl: await this.api.downloadImage(event.fileId) }; }
+      catch (error) { await io.send({ text: error.message }); return; }
+    }
+    await this.engine.handle(event, io);
+  }
+  /** One user's updates run in order; different users run side by side. */
+  enqueue(update) {
+    const id = String(update.message?.from?.id ?? update.callback_query?.from?.id ?? 'anon');
+    const prev = this.queues.get(id) ?? Promise.resolve();
+    const next = prev.then(() => this.process(update)).catch(error => this.log({ event: 'telegram_update_failed', code: String(error.code ?? 'Error').slice(0, 40) })).finally(() => { if (this.queues.get(id) === next) this.queues.delete(id); });
+    this.queues.set(id, next);
+  }
+  async start() {
+    this.running = true;
+    try { const me = await this.api.call('getMe'); this.username = me.username ?? ''; await this.api.call('deleteWebhook', { drop_pending_updates: false }); await this.api.call('setMyCommands', { commands: COMMANDS.map(([command, description]) => ({ command, description })) }); }
+    catch (error) { this.log({ event: 'telegram_start_failed', code: String(error.code ?? 'Error').slice(0, 40) }); }
+    this.log({ event: 'telegram_bot_started', username: this.username || null });
+    this.loop = this.poll();
+    return this;
+  }
+  async poll() {
+    let backoff = 1000;
+    while (this.running) {
+      if (!this.canRun()) { await this.sleep(5000); continue; }
+      try {
+        const updates = await this.api.call('getUpdates', { offset: this.offset, timeout: 25, allowed_updates: ['message', 'callback_query'] }, { timeoutMs: 35_000 });
+        for (const u of updates) { this.offset = Math.max(this.offset, u.update_id + 1); this.enqueue(u); }
+        backoff = 1000;
+        // Telegram holds an empty poll for 25 seconds; a quick empty answer must not turn into a busy loop.
+        if (!updates.length) await this.sleep(250);
+      } catch (error) {
+        if (!this.running) break;
+        // 409: another process is polling this bot (or a webhook is set); wait for it to stop.
+        const wait = error.retryAfter ? error.retryAfter * 1000 : error.code === 409 ? 30_000 : backoff;
+        this.log({ event: 'telegram_poll_error', code: String(error.code ?? 'Error').slice(0, 40), waitMs: wait });
+        await this.sleep(wait); backoff = Math.min(backoff * 2, 60_000);
+      }
+    }
+  }
+  async stop() { this.running = false; await Promise.allSettled([...this.queues.values()]); }
+}

@@ -1,0 +1,79 @@
+// The bots' own database (one SQLite file, copied to the standby server with the other state databases). Users are
+// "tg:<id>" or "dc:<id>". Wallet keys are stored sealed (keystore.mjs); this module never sees a plaintext key.
+import { DatabaseSync } from 'node:sqlite';
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS bot_users (
+  id TEXT PRIMARY KEY, platform TEXT NOT NULL, created_at INTEGER NOT NULL,
+  totp_sealed TEXT, totp_enabled INTEGER NOT NULL DEFAULT 0, totp_last_step INTEGER NOT NULL DEFAULT -1,
+  totp_failures INTEGER NOT NULL DEFAULT 0, totp_locked_until INTEGER NOT NULL DEFAULT 0,
+  default_evm INTEGER, default_sol INTEGER, terms_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS bot_wallets (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('evm','solana')),
+  address TEXT NOT NULL, label TEXT NOT NULL, sealed TEXT NOT NULL, origin TEXT NOT NULL CHECK (origin IN ('generated','imported')),
+  created_at INTEGER NOT NULL, archived INTEGER NOT NULL DEFAULT 0, UNIQUE (user_id, kind, address)
+);
+CREATE INDEX IF NOT EXISTS bot_wallets_user ON bot_wallets (user_id, kind);
+CREATE TABLE IF NOT EXISTS bot_launches (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, network TEXT NOT NULL, tier TEXT NOT NULL,
+  token TEXT, tx TEXT NOT NULL, name TEXT NOT NULL, symbol TEXT NOT NULL, created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS bot_launches_user ON bot_launches (user_id, created_at);
+CREATE TABLE IF NOT EXISTS bot_audit (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL, at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS bot_audit_user ON bot_audit (user_id, at);
+`;
+
+export class BotStore {
+  constructor(path = ':memory:', { now = () => Date.now() } = {}) {
+    this.db = new DatabaseSync(path);
+    this.now = now;
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
+    this.db.exec(SCHEMA);
+  }
+  close() { try { this.db.close(); } catch {} }
+
+  user(id) { return this.db.prepare('SELECT * FROM bot_users WHERE id = ?').get(id) ?? null; }
+  ensureUser(id, platform) {
+    this.db.prepare('INSERT OR IGNORE INTO bot_users (id, platform, created_at) VALUES (?, ?, ?)').run(id, platform, this.now());
+    return this.user(id);
+  }
+  updateUser(id, fields) {
+    const keys = Object.keys(fields).filter(k => ['totp_sealed', 'totp_enabled', 'totp_last_step', 'totp_failures', 'totp_locked_until', 'default_evm', 'default_sol', 'terms_at'].includes(k));
+    if (!keys.length) return;
+    this.db.prepare(`UPDATE bot_users SET ${keys.map(k => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map(k => fields[k] ?? null), id);
+  }
+
+  addWallet({ userId, kind, address, label, sealed, origin }) {
+    const existing = this.db.prepare('SELECT * FROM bot_wallets WHERE user_id = ? AND kind = ? AND address = ?').get(userId, kind, address);
+    if (existing) {
+      if (!existing.archived) throw Object.assign(new Error('That wallet is already in your list.'), { status: 409 });
+      this.db.prepare('UPDATE bot_wallets SET archived = 0, sealed = ?, label = ? WHERE id = ?').run(sealed, label, existing.id);
+      return this.wallet(userId, existing.id);
+    }
+    const r = this.db.prepare('INSERT INTO bot_wallets (user_id, kind, address, label, sealed, origin, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(userId, kind, address, label, sealed, origin, this.now());
+    return this.wallet(userId, Number(r.lastInsertRowid));
+  }
+  wallet(userId, id) { return this.db.prepare('SELECT * FROM bot_wallets WHERE user_id = ? AND id = ? AND archived = 0').get(userId, Number(id)) ?? null; }
+  wallets(userId, kind = null) {
+    return kind ? this.db.prepare('SELECT * FROM bot_wallets WHERE user_id = ? AND kind = ? AND archived = 0 ORDER BY id').all(userId, kind)
+      : this.db.prepare('SELECT * FROM bot_wallets WHERE user_id = ? AND archived = 0 ORDER BY kind, id').all(userId);
+  }
+  renameWallet(userId, id, label) { this.db.prepare('UPDATE bot_wallets SET label = ? WHERE user_id = ? AND id = ?').run(label, userId, Number(id)); }
+  /** Hides a wallet from the list. The sealed key stays, so an accidental removal can be undone by importing again. */
+  archiveWallet(userId, id) { this.db.prepare('UPDATE bot_wallets SET archived = 1 WHERE user_id = ? AND id = ?').run(userId, Number(id)); }
+
+  recordLaunch(row) {
+    this.db.prepare('INSERT INTO bot_launches (user_id, network, tier, token, tx, name, symbol, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(row.userId, row.network, row.tier, row.token ?? null, row.tx, row.name, row.symbol, this.now());
+  }
+  launchesSince(userId, since) { return Number(this.db.prepare('SELECT COUNT(*) AS n FROM bot_launches WHERE user_id = ? AND created_at >= ?').get(userId, since).n); }
+  launches(userId, limit = 10) { return this.db.prepare('SELECT * FROM bot_launches WHERE user_id = ? ORDER BY id DESC LIMIT ?').all(userId, limit); }
+
+  /** What happened, never a key or code: callers pass addresses, amounts, networks and transaction hashes only. */
+  audit(userId, action, detail = {}) { this.db.prepare('INSERT INTO bot_audit (user_id, action, detail, at) VALUES (?, ?, ?, ?)').run(userId, action, JSON.stringify(detail), this.now()); }
+  auditLog(userId, limit = 20) { return this.db.prepare('SELECT action, detail, at FROM bot_audit WHERE user_id = ? ORDER BY id DESC LIMIT ?').all(userId, limit).map(r => ({ ...r, detail: JSON.parse(r.detail) })); }
+}
