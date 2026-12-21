@@ -17,7 +17,7 @@ import { ICON_NAMES } from '../apps/bots/core/icons.mjs';
 
 const ROOT = new URL('../apps/web/assets/', import.meta.url);
 const SPRITE = readFileSync(new URL('icons.svg', ROOT), 'utf8');
-const LIME = '#adff45', RED = '#f77787', AMBER = '#f5c542', TILE = '#08090b', EDGE = '#22281d';
+const LIME = '#adff45', RED = '#f77787', AMBER = '#f5c542', GREY = '#9aa39a', TILE = '#08090b', EDGE = '#22281d';
 // Glyphs the sprite does not have, drawn the Lucide way (24×24, round strokes).
 const EXTRA = {
   rocket: '<path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/>',
@@ -36,6 +36,15 @@ const EXTRA = {
   calendar: '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
   eye: '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>',
   trophy: '<path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/>',
+  'toggle-right': '<rect width="20" height="12" x="2" y="6" rx="6"/><circle cx="16" cy="12" r="2.4" fill="currentColor"/>',
+  'toggle-left': '<rect width="20" height="12" x="2" y="6" rx="6"/><circle cx="8" cy="12" r="2.4"/>',
+  'square-check': '<rect width="18" height="18" x="3" y="3" rx="3"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',
+  'square-x': '<rect width="18" height="18" x="3" y="3" rx="3"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/>',
+  'chevron-up': '<path d="m18 15-6-6-6 6"/>', 'chevron-down': '<path d="m6 9 6 6 6-6"/>',
+  'eye-off': '<path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/>',
+  funnel: '<path d="M10 20a1 1 0 0 0 .553.895l2 1A1 1 0 0 0 14 21v-7a2 2 0 0 1 .517-1.341L21.74 4.67A1 1 0 0 0 21 3H3a1 1 0 0 0-.742 1.67l7.225 7.989A2 2 0 0 1 10 14z"/>',
+  'user-plus': '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6"/><path d="M22 11h-6"/>',
+  telegram: '<circle cx="12" cy="12" r="10"/><path d="M6.5 11.6 17 7.5l-2 9.5-3.6-2.8-1.8 1.7-.4-3.2 5.3-4.4-6.4 3.6z"/>',
   key: '<path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r="1" fill="currentColor"/>',
 };
 /** icon name → [glyph, colour] */
@@ -45,7 +54,7 @@ const GLYPHS = {
   withdraw: ['arrow-up-from-line', LIME], wallets: ['wallet', LIME], split: ['split', LIME], consolidate: ['merge', LIME],
   settings: ['sliders-horizontal', LIME], docs: ['book-open', LIME], x: ['x-logo', LIME], support: ['message-circle', LIME],
   balance: ['coins', LIME], send: ['send', LIME], burn: ['flame', RED], lock: ['lock', LIME], key: ['key', LIME],
-  shield: ['shield-check', LIME], chart: ['chart-line', LIME], chains: ['globe', LIME], copy: ['copy', LIME],
+  shield: ['shield-check', LIME], chart: ['chart-line', LIME], chains: ['layers', LIME], copy: ['copy', LIME],
   refresh: ['refresh-cw', LIME], check: ['circle-check', LIME], cancel: ['x', RED], warning: ['triangle-alert', AMBER],
   clock: ['clock', LIME], up: ['trending-up', LIME], down: ['trending-down', RED], gift: ['gift', LIME],
   swap: ['arrow-down-up', LIME], bridge: ['arrow-left-right', LIME], import: ['folder-open', LIME], export: ['upload', LIME],
@@ -58,10 +67,13 @@ const GLYPHS = {
   next: ['chevron-right', LIME], back: ['chevron-left', LIME], menu: ['menu', LIME], gem: ['gem', LIME], fuel: ['fuel', LIME],
   calendar: ['calendar', LIME], image: ['image', LIME], description: ['file-text', LIME], eye: ['eye', LIME], live: ['radio', LIME],
   testnet: ['flask-conical', AMBER], trophy: ['trophy', AMBER],
+  on: ['toggle-right', LIME], off: ['toggle-left', GREY], yes: ['square-check', LIME], no: ['square-x', RED],
+  caretup: ['chevron-up', LIME], caretdown: ['chevron-down', RED], hidden: ['eye-off', LIME], filter: ['funnel', LIME],
+  telegram: ['telegram', LIME], website: ['globe', LIME], refer: ['user-plus', LIME], lowcap: ['gem', AMBER], standard: ['gem', LIME],
 };
 // Rank badges 1 to 10: gold, silver and bronze for the top three, lime after.
 const RANKS = { n1: '#ffd54a', n2: '#dfe6ee', n3: '#e8a066' };
-const CHAINS = { arbitrum: 'arbitrum-one.svg', base: 'base.png', bnb: 'bnb.svg', robinhood: 'robinhood.png', ethereum: 'ethereum.png', hyperevm: 'hyperevm.svg', elysium: 'elysium.svg', solana: 'solana.svg' };
+const CHAINS = { usdc: '../tokens/usdc.png', usdg: '../tokens/usdg.png', arbitrum: 'arbitrum-one.svg', base: 'base.png', bnb: 'bnb.svg', robinhood: 'robinhood.png', ethereum: 'ethereum.png', hyperevm: 'hyperevm.svg', elysium: 'elysium.svg', solana: 'solana.svg' };
 
 function glyph(name) {
   if (EXTRA[name]) return { body: EXTRA[name], filled: false };
@@ -120,7 +132,7 @@ const dark = (inner, { rim = LIME, glow = LIME } = {}) => `<svg xmlns="http://ww
 <filter id="gl" filterUnits="userSpaceOnUse" x="0" y="0" width="100" height="100"><feGaussianBlur in="SourceGraphic" stdDeviation="2.6" result="b"/><feComponentTransfer in="b" result="b2"><feFuncA type="linear" slope=".7"/></feComponentTransfer><feMerge><feMergeNode in="b2"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>
 <rect x="3" y="3" width="94" height="94" rx="28" fill="url(#t)"/><rect x="3" y="3" width="94" height="94" rx="28" fill="url(#o)"/>
 <rect x="3" y="3" width="94" height="94" rx="28" fill="url(#h)"/><rect x="4" y="4" width="92" height="92" rx="27" fill="none" stroke="url(#r)" stroke-width="2"/>${inner}</svg>`;
-const SHADES = { [LIME]: ['#eaffa3', '#8fe022'], [RED]: ['#ffb3bd', '#ee4f69'], [AMBER]: ['#ffe9a3', '#f2a81f'] };
+const SHADES = { [LIME]: ['#eaffa3', '#8fe022'], [RED]: ['#ffb3bd', '#ee4f69'], [AMBER]: ['#ffe9a3', '#f2a81f'], [GREY]: ['#d6dbd6', '#7d857d'] };
 async function drawElpida(name) {
   if (name === 'home') {
     const mark = readFileSync(new URL('brand/favicon.svg', ROOT), 'utf8').match(/<g fill="#adff45"([^>]*)>([\s\S]*?)<\/g>/);
@@ -132,6 +144,33 @@ async function drawElpida(name) {
       .composite([{ input: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="62" height="62"><circle cx="31" cy="31" r="31"/></svg>'), blend: 'dest-in' }]).png().toBuffer();
     const shine = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><defs><linearGradient id="h" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient></defs><rect x="3" y="3" width="94" height="94" rx="28" fill="url(#h)"/></svg>');
     return sharp(Buffer.from(dark('', { rim: '#ffffff', glow: '#ffffff' }))).composite([{ input: logo, left: 19, top: 19 }, { input: shine }]).png().toBuffer();
+  }
+  if (/^seg(full|half|empty)$/.test(name)) {
+    // Bar pieces: side by side they make one bar (a bonding curve's progress), so they have no tile of their own.
+    const fill = name === 'segfull' ? 100 : name === 'seghalf' ? 50 : 0;
+    return sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><defs><linearGradient id="f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eaffa3"/><stop offset="1" stop-color="#7ccf14"/></linearGradient><linearGradient id="e" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a3026"/><stop offset="1" stop-color="#111410"/></linearGradient></defs>
+<rect x="0" y="33" width="100" height="34" fill="url(#e)"/><rect x="0" y="33" width="${fill}" height="34" fill="url(#f)"/><rect x="0" y="33" width="100" height="6" fill="#fff" fill-opacity=".18"/><rect x="98" y="33" width="2" height="34" fill="#050605" fill-opacity=".6"/></svg>`)).png().toBuffer();
+  }
+  if (/^brand\d$/.test(name)) {
+    // Elpida's wordmark across three tiles (brand1 brand2 brand3 in a row), on one dark glass pill.
+    const i = Number(name.slice(5)) - 1, wm = readFileSync(new URL('brand/elpida-wordmark-dark.svg', ROOT), 'utf8');
+    const strip = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100"><defs><linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#262c22"/><stop offset="1" stop-color="#050605"/></linearGradient><linearGradient id="h" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".2"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient></defs><rect x="2" y="8" width="296" height="84" rx="42" fill="url(#t)"/><rect x="2" y="8" width="296" height="84" rx="42" fill="url(#h)"/><rect x="3" y="9" width="294" height="82" rx="41" fill="none" stroke="${LIME}" stroke-opacity=".45" stroke-width="2"/></svg>`);
+    const word = await sharp(Buffer.from(wm), { density: 600 }).resize(236, 64, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toBuffer();
+    const full = await sharp(strip).composite([{ input: word, left: 32, top: 18 }]).png().toBuffer();
+    return sharp(full).extract({ left: i * 100, top: 0, width: 100, height: 100 }).png().toBuffer();
+  }
+  if (/^s\d+$/.test(name) || /^pct\d+$/.test(name)) {
+    const v = Number(name.replace(/\D/g, '')), score = name.startsWith('s');
+    const c = score ? (v >= 7 ? LIME : v >= 4 ? AMBER : RED) : LIME, label = score ? `${v}/10` : `${v}%`, [top, bottom] = SHADES[c];
+    const grad = `<linearGradient id="m" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${top}"/><stop offset="1" stop-color="${bottom}"/></linearGradient>`;
+    const size = label.length >= 5 ? 27 : label.length === 4 ? 31 : 36;
+    return sharp(Buffer.from(dark(`<defs>${grad}</defs><g filter="url(#gl)"><text x="50" y="${50 + size * 0.36}" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-weight="bold" font-size="${size}" letter-spacing="-1" fill="url(#m)">${label}</text></g>`, { rim: c, glow: c }))).png().toBuffer();
+  }
+  if (/^t[a-z0-9]+$/.test(name) && !GLYPHS[name]) {
+    // A tokenized stock's ticker badge (the same for every issuer), in Elpida's colours rather than the company's logo.
+    const t = name.slice(1).toUpperCase(), size = t.length <= 2 ? 40 : t.length === 3 ? 33 : t.length === 4 ? 27 : 22;
+    const grad = '<linearGradient id="m" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#d9ffa1"/></linearGradient>';
+    return sharp(Buffer.from(dark(`<defs>${grad}</defs><text x="50" y="${54 + size * 0.18}" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-weight="bold" font-size="${size}" letter-spacing="-.5" fill="url(#m)">${t}</text><path d="M28 74 h44" stroke="${LIME}" stroke-width="4" stroke-linecap="round" opacity=".85" filter="url(#gl)"/>`))).png().toBuffer();
   }
   if (/^n\d+$/.test(name) || name === 'new') {
     const c = RANKS[name] ?? LIME, n = name === 'new' ? 'NEW' : name.slice(1);
@@ -166,14 +205,16 @@ const out = process.argv[2];
 if (!out || out.startsWith('--')) { console.error('Usage: node scripts/bot-icons-draw.mjs <output folder>'); process.exit(2); }
 mkdirSync(out, { recursive: true });
 const drawn = [];
-for (const name of ICON_NAMES) { const png = await draw(name); writeFileSync(join(out, `${name}.png`), png); drawn.push({ name, png }); }
-// A preview sheet on Telegram's dark and light backgrounds, with each icon's name.
-const cols = 8, cell = 130, rows = Math.ceil(drawn.length / cols), w = cols * cell, h = rows * cell;
-const sheet = async bg => {
-  const labels = drawn.map((d, i) => `<text x="${(i % cols) * cell + cell / 2}" y="${Math.floor(i / cols) * cell + 122}" font-family="sans-serif" font-size="13" text-anchor="middle" fill="${bg === '#ffffff' ? '#333' : '#bbb'}">${d.name}</text>`).join('');
+for (const name of ICON_NAMES) { if (STYLE !== 'elpida' && !GLYPHS[name] && !CHAINS[name] && name !== 'home') continue; const png = await draw(name); writeFileSync(join(out, `${name}.png`), png); drawn.push({ name, png }); }
+// Preview sheets of 48 icons each on Telegram's dark background, and the first page on its light one.
+const cols = 8, cell = 130, page = 48;
+const sheet = async (items, bg) => {
+  const rows = Math.ceil(items.length / cols), w = cols * cell, h = rows * cell;
+  const labels = items.map((d, i) => `<text x="${(i % cols) * cell + cell / 2}" y="${Math.floor(i / cols) * cell + 122}" font-family="sans-serif" font-size="13" text-anchor="middle" fill="${bg === '#ffffff' ? '#333' : '#bbb'}">${d.name}</text>`).join('');
   return sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="100%" height="100%" fill="${bg}"/>${labels}</svg>`))
-    .composite(drawn.map((d, i) => ({ input: d.png, left: (i % cols) * cell + 15, top: Math.floor(i / cols) * cell + 6 }))).png().toBuffer();
+    .composite(items.map((d, i) => ({ input: d.png, left: (i % cols) * cell + 15, top: Math.floor(i / cols) * cell + 6 }))).png().toBuffer();
 };
-const [onDark, onLight] = [await sheet('#17212b'), await sheet('#ffffff')];
-await sharp({ create: { width: w, height: h * 2, channels: 4, background: '#000' } }).composite([{ input: onDark, left: 0, top: 0 }, { input: onLight, left: 0, top: h }]).png().toFile(join(out, 'preview.png'));
-console.log(`Drew ${drawn.length} icons and preview.png in ${out}`);
+const pages = Math.ceil(drawn.length / page);
+for (let p = 0; p < pages; p++) writeFileSync(join(out, `preview-${p + 1}.png`), await sheet(drawn.slice(p * page, (p + 1) * page), '#17212b'));
+writeFileSync(join(out, 'preview-light.png'), await sheet(drawn.slice(0, page), '#ffffff'));
+console.log(`Drew ${drawn.length} icons and ${pages} preview pages in ${out}`);

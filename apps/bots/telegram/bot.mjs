@@ -20,6 +20,23 @@ export function toHtml(text, emoji = {}) {
   return drawIcons(marked, (name, plain) => (emoji[name] ? `<tg-emoji emoji-id="${emoji[name]}">${plain}</tg-emoji>` : plain));
 }
 const STYLES = new Set(['success', 'danger', 'primary']);
+/**
+ * How many characters a button can show on a phone (Malik, 21 Dec 2026: "all text properly fit into their buttons"), by
+ * how many share its row; an icon takes about two. Telegram cuts longer labels with "…".
+ */
+export const BUTTON_CHARS = Object.freeze({ 1: 32, 2: 16, 3: 11, 4: 8 });
+export const buttonWidth = b => [...String(b.label ?? '')].length + (b.icon ? 2 : 0);
+const fitsRow = row => row.every(b => buttonWidth(b) <= (BUTTON_CHARS[row.length] ?? 6));
+/** Rows split until every label fits its share of the width; a label too long even alone is shortened. */
+export function reflow(rows) {
+  const out = [];
+  const place = row => {
+    if (fitsRow(row) || row.length === 1) { out.push(row.length === 1 && !fitsRow(row) ? [{ ...row[0], label: `${[...row[0].label].slice(0, BUTTON_CHARS[1] - (row[0].icon ? 3 : 1)).join('')}…` }] : row); return; }
+    const half = Math.ceil(row.length / 2); place(row.slice(0, half)); place(row.slice(half));
+  };
+  for (const row of rows ?? []) if (row?.length) place(row);
+  return out;
+}
 /** Engine buttons as an inline keyboard: callback, link (url) or copy buttons, with an icon and a colour where given. */
 export function keyboard(buttons, emoji = {}) {
   if (!buttons?.length) return undefined;
@@ -33,7 +50,7 @@ export function keyboard(buttons, emoji = {}) {
     else out.callback_data = String(b.data).slice(0, 64);
     return out;
   };
-  return { inline_keyboard: buttons.map(row => row.map(one)) };
+  return { inline_keyboard: reflow(buttons).map(row => row.map(one)) };
 }
 const usesCustom = (text, buttons, emoji) => Object.keys(emoji).length > 0 && (/\{e:[a-z0-9]+\}/.test(String(text ?? '')) || (buttons ?? []).some(r => r.some(b => b.icon && emoji[b.icon])));
 
