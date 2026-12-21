@@ -196,12 +196,114 @@ strong{flex:1;min-width:150px}code,span{font-size:14px}span{font-weight:600}foot
     'X-Elpida-Origin':'standby-directory','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"}});
 }
 
+
+// ——— Active-server lock (21 Dec 2026) ———
+// The active-server lock (Malik, 21 December 2026: "constantly check if the Oracle instance is down to automatically
+// switch to Altare, and when Altare's down switch to Oracle, without having both instances at the same time").
+//
+// One row in Cloudflare D1 says which server is active: `holder` ('oracle' or 'altare'), until `expires` (seconds), with
+// a fencing `token` that goes up each time the lock changes hands. Only the holder runs keepers and saves data; the
+// Worker sends every visitor to it. The holder renews every 30 seconds; if it stops for LEASE_TTL, the other server may
+// take the lock (after loading the latest data copy and checking its keeper wallets on chain).
+//
+// Servers call POST /__elpida/lease with JSON { host, action, ts } and the header X-Elpida-Lease: hex HMAC-SHA256 of
+// `${ts}.${body}` under the LEASE_SECRET both servers share; ts must be within a minute of the Worker's clock.
+export const LEASE_TTL = 180;
+export const HOSTS = Object.freeze(['oracle', 'altare']);
+const ACTIONS = new Set(['acquire', 'renew', 'release', 'status']);
+const SKEW = 60;
+
+const hex = bytes => [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2, '0')).join('');
+export async function leaseSignature(secret, ts, body) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return hex(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${ts}.${body}`)));
+}
+const same = (a, b) => { if (a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; };
+
+const SCHEMA = 'CREATE TABLE IF NOT EXISTS lease (id INTEGER PRIMARY KEY CHECK (id = 1), holder TEXT NOT NULL DEFAULT \'\', token INTEGER NOT NULL DEFAULT 0, expires INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL DEFAULT 0)';
+async function ready(db) {
+  await db.prepare(SCHEMA).run();
+  await db.prepare('INSERT OR IGNORE INTO lease (id) VALUES (1)').run();
+}
+/** The lock as stored: { holder, token, expires, now, active } (`active`: held and not expired). */
+export async function currentLease(db, now) {
+  await ready(db);
+  const row = await db.prepare('SELECT holder, token, expires FROM lease WHERE id = 1').first();
+  return { holder: row?.holder || null, token: Number(row?.token ?? 0), expires: Number(row?.expires ?? 0), now, active: !!row?.holder && Number(row.expires) > now };
+}
+
+/**
+ * One request from a server. acquire: take the lock if it is free or expired, or extend it if `host` holds it (the
+ * token goes up only when it changes hands). renew: extend only if `host` holds it. release: give it up. status: read.
+ * The compare-and-set is a single UPDATE … WHERE, so two servers can never both get it.
+ */
+export async function leaseRequest(db, { host, action }, now) {
+  await ready(db);
+  if (action === 'acquire' || action === 'renew') {
+    const until = now + LEASE_TTL;
+    const sql = action === 'acquire'
+      ? 'UPDATE lease SET holder = ?1, token = CASE WHEN holder = ?1 THEN token ELSE token + 1 END, expires = ?2, updated = ?3 WHERE id = 1 AND (holder = ?1 OR holder = \'\' OR expires <= ?3) RETURNING holder, token, expires'
+      : 'UPDATE lease SET expires = ?2, updated = ?3 WHERE id = 1 AND holder = ?1 RETURNING holder, token, expires';
+    const row = await db.prepare(sql).bind(host, until, now).first();
+    const state = await currentLease(db, now);
+    return { ...state, granted: !!row && row.holder === host };
+  }
+  if (action === 'release') await db.prepare('UPDATE lease SET expires = 0, updated = ?2 WHERE id = 1 AND holder = ?1').bind(host, now).run();
+  return { ...(await currentLease(db, now)), granted: false };
+}
+
+/** Checks a server's signed request; returns { host, action } or a Response to send back. */
+export async function readLeaseRequest(request, secret, now) {
+  const bad = (status, error) => Response.json({ error }, { status, headers: { 'Cache-Control': 'no-store' } });
+  if (!secret || secret.length < 32) return bad(503, 'The lock is not configured.');
+  if (request.method !== 'POST') return bad(405, 'POST only.');
+  const body = await request.text();
+  if (body.length > 512) return bad(413, 'Too large.');
+  let data; try { data = JSON.parse(body); } catch { return bad(400, 'Invalid JSON.'); }
+  const ts = Number(data?.ts);
+  if (!Number.isSafeInteger(ts) || Math.abs(ts - now) > SKEW) return bad(401, 'Clock or timestamp out of range.');
+  const sig = String(request.headers.get('X-Elpida-Lease') ?? '');
+  if (!/^[0-9a-f]{64}$/.test(sig) || !same(sig, await leaseSignature(secret, ts, body))) return bad(401, 'Bad signature.');
+  if (!HOSTS.includes(data.host) || !ACTIONS.has(data.action)) return bad(400, 'Unknown host or action.');
+  return { host: data.host, action: data.action };
+}
+
+// The lock as the Worker last read it (5 seconds): which server visitors go to.
+let leaseSeen;
+async function activeHost(db){
+  const now=Math.floor(Date.now()/1000);
+  if(leaseSeen&&leaseSeen.until>Date.now())return leaseSeen.lease;
+  let lease=null;try{lease=await currentLease(db,now);}catch{lease=null;}
+  leaseSeen={lease,until:Date.now()+5000};
+  return lease;
+}
+// The whole site from Altare while it holds the lock: every method, header and cookie, unchanged.
+async function fromStandby(request,url){
+  const target=new URL(standby);target.pathname=url.pathname;target.search=url.search;
+  const headers=new Headers(request.headers);headers.delete('Host');
+  const r=await fetch(target,{method:request.method,headers,body:['GET','HEAD'].includes(request.method)?undefined:request.body,redirect:'manual'});
+  const out=new Response(r.body,r);out.headers.set('X-Elpida-Origin','standby-active');
+  return out;
+}
+
 export default {
-  async fetch(request){
+  async fetch(request,env={}){
     const url=new URL(request.url);
     if(url.origin==='http://elpida.fun'){url.protocol='https:';return Response.redirect(url.href,308);}
     if(url.origin!==site)return paused();
+    // Servers renew or take the lock here (signed; see leaseRequest).
+    if(url.pathname==='/__elpida/lease'){
+      if(!env.LEASE_DB)return Response.json({error:'The lock is not configured.'},{status:503});
+      const now=Math.floor(Date.now()/1000), req=await readLeaseRequest(request,env.LEASE_SECRET,now);
+      if(req instanceof Response)return req;
+      return Response.json(await leaseRequest(env.LEASE_DB,req,now),{headers:{'Cache-Control':'no-store'}});
+    }
     try{
+      // The active server gets everyone. With no active holder (the lock not set up, or both silent), the health-based
+      // routing below applies: Oracle when ready, else Altare's partial service.
+      const lease=env.LEASE_DB?await activeHost(env.LEASE_DB):null;
+      if(lease?.active&&lease.holder==='oracle')return await fetch(request);
+      if(lease?.active&&lease.holder==='altare')return await fromStandby(request,url);
       const decision=await route(request.method==='POST'||url.pathname==='/api/config'||url.pathname==='/api/public/swap/quote'||url.pathname==='/api/public/solana-swap/order'||url.pathname==='/');
       if(decision?.primary)return await fetch(request);
       if(!decision||request.headers.has('Authorization'))return paused();
