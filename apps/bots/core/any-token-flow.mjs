@@ -117,6 +117,7 @@ export function installAnyToken(Engine) {
     const buttons = [amounts.slice(0, 3).map(a => ({ label: `${a} ${nat.symbol}`, data: `xb:${id}:${a}`, style: 'success' })), [{ label: `${amounts[3]} ${nat.symbol}`, data: `xb:${id}:${amounts[3]}`, style: 'success' }, { label: `X ${nat.symbol}`, data: `xx:${id}:buy`, style: 'success' }],
       [25, 50, 100].map(p => ({ label: `Sell ${p}%`, data: `xs:${id}:${p}`, style: 'danger' })),
       ...this.cashCardRows(card, id),
+      [{ label: 'TP / SL', data: `xo:${id}`, icon: 'chart' }],
       [{ label: 'Refresh', data: `xr:${id}:r`, icon: 'refresh' }, ...(d?.url ? [{ label: 'Chart', url: d.url, icon: 'chart' }] : []), { label: 'Home', data: 'menu', icon: 'home' }]];
     return this.show(io, { text, buttons }, replace);
   };

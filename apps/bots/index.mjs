@@ -49,5 +49,7 @@ export async function startBots({ env = process.env, dbPath, networks, providerF
     return telegram.sendMessage(String(userId).slice(3), message);
   };
   const discord = config.discord ? await new DiscordBot({ api: new DiscordApi({ ...config.discord, fetchImpl }), engine, publicKey: config.discord.publicKey, canRun, log }).start() : null;
-  return { engine, telegram, discord, store, async close() { await telegram?.stop(); store.close(); } };
+  // Take profit, stop loss and trailing stops: checked only on the server holding the failover lock.
+  const stopOrders = engine.startOrders({ canRun });
+  return { engine, telegram, discord, store, async close() { stopOrders(); await telegram?.stop(); store.close(); } };
 }

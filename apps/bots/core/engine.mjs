@@ -22,6 +22,7 @@ import { installMarketTools, MarketFeed, WINDOWS } from './market.mjs';
 import { installAnyToken } from './any-token-flow.mjs';
 import { installAdmin } from './admin.mjs';
 import { installCash } from './cash-flow.mjs';
+import { installOrders } from './orders.mjs';
 import { feeAddress } from './relay.mjs';
 import { addressKind } from './any-token.mjs';
 import { chainIcon } from './icons.mjs';
@@ -171,6 +172,7 @@ export class BotEngine {
       case 'tokens': case 'holdings': case 'pnl': case 'positions': return this.showTokens(userId, io);
       case 'deposit': return this.showDeposit(userId, io);
       case 'cash': return this.showCash(userId, io);
+      case 'orders': return this.showOrders(userId, io);
       case 'trending': return this.showMarket(userId, io, { kind: 'trending', window: WINDOWS.includes(event.args?.[0]) ? event.args[0] : '1h' });
       case 'runners': return this.showMarket(userId, io, { kind: 'runners', window: WINDOWS.includes(event.args?.[0]) ? event.args[0] : '1h' });
       case 's': case 'search': return this.searchTokens(userId, io, (event.args ?? []).join(' '));
@@ -730,6 +732,7 @@ export class BotEngine {
       case 'ad': return this.adminButton(arg, event, io);
       case 'cash': case 'cb': case 'cx': case 'cs': case 'cm': return this.cashButton(key, arg, event, io);
       case 'cf': return this.fundLaunchFromCash(userId, io);
+      case 'orders': case 'xo': case 'oc': case 'os': case 'ox': return this.orderButton(key, arg, event, io);
       case 'go': return this.command({ ...event, command: arg }, io);
       default: return undefined;
     }
@@ -842,6 +845,7 @@ export class BotEngine {
       if (p.action === 'launch') return await this.runLaunch(userId, io, p.payload);
       if (p.action === 'xtrade') return await this.runCardTrade(userId, io, p.payload);
       if (p.action === 'cash') return await this.runCash(userId, io, p.payload);
+      if (p.action === 'order') return await this.runOrder(userId, io, p.payload);
       if (['broadcast', 'admindm', 'adminban', 'adminunban'].includes(p.action)) return await this.runAdmin(userId, io, p.action, p.payload);
       if (p.action === 'withdraw') return await this.runWithdraw(userId, io, p.payload);
       if (p.action === 'split') return await this.runSplit(userId, io, p.payload);
@@ -940,6 +944,7 @@ export const HELP = ['{e:docs} **What I can do**', '',
   '/trending and /runners: the most traded and fastest-rising Elpida tokens, 5m to 24h, by chain',
   '/s or /search: find an Elpida token by ticker, name or address',
   'Paste any token address (EVM or Solana) to see its card and buy or sell it. Tokens not launched on Elpida carry a 1% Elpida fee.',
+  '/orders: your take profit, stop loss and trailing stop orders (set them from a token card with TP / SL)',
   '/cash: one USDC balance (in your Solana wallet) that buys any token on any network, and takes sales back in',
   '/deposit: where to send coins on each network',
   '/withdraw: send coins to an outside address (authenticator code needed)',
@@ -964,3 +969,4 @@ installMarketTools(BotEngine);
 installAnyToken(BotEngine);
 installAdmin(BotEngine);
 installCash(BotEngine);
+installOrders(BotEngine);

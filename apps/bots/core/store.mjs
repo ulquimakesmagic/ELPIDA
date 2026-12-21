@@ -31,6 +31,14 @@ CREATE TABLE IF NOT EXISTS bot_audit (
 CREATE INDEX IF NOT EXISTS bot_audit_user ON bot_audit (user_id, at);
 CREATE TABLE IF NOT EXISTS bot_settings (user_id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}');
 CREATE TABLE IF NOT EXISTS bot_bans (user_id TEXT PRIMARY KEY, by TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS bot_orders (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, chain TEXT NOT NULL, token TEXT NOT NULL, wallet INTEGER NOT NULL,
+  card TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('tp','sl','trail')), bps INTEGER NOT NULL, sell_pct INTEGER NOT NULL,
+  ref_price TEXT NOT NULL, high_price TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'active', note TEXT,
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS bot_orders_state ON bot_orders (state, id);
+CREATE INDEX IF NOT EXISTS bot_orders_user ON bot_orders (user_id, state);
 `;
 
 export class BotStore {
@@ -89,6 +97,19 @@ export class BotStore {
     return this.db.prepare("SELECT DISTINCT network, CASE WHEN network = 'solana' THEN token ELSE lower(token) END AS token FROM (SELECT network, token FROM bot_trades WHERE user_id = ? UNION SELECT network, token FROM bot_launches WHERE user_id = ? AND token IS NOT NULL)").all(userId, userId);
   }
   launches(userId, limit = 10) { return this.db.prepare('SELECT * FROM bot_launches WHERE user_id = ? ORDER BY id DESC LIMIT ?').all(userId, limit); }
+
+  /* Take profit, stop loss and trailing stop orders (Malik, 21 Dec 2026: "for trades add trailing stop loss/take profits"). */
+  addOrder({ userId, chain, token, wallet, card, kind, bps, sellPct, refPrice }) {
+    const t = this.now();
+    return Number(this.db.prepare('INSERT INTO bot_orders (user_id, chain, token, wallet, card, kind, bps, sell_pct, ref_price, high_price, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(userId, chain, token, wallet, JSON.stringify(card), kind, bps, sellPct, String(refPrice), String(refPrice), t, t).lastInsertRowid);
+  }
+  order(id) { const r = this.db.prepare('SELECT * FROM bot_orders WHERE id = ?').get(id); return r ? { ...r, card: JSON.parse(r.card) } : null; }
+  orders(userId, state = 'active') { return this.db.prepare('SELECT * FROM bot_orders WHERE user_id = ? AND state = ? ORDER BY id').all(userId, state).map(r => ({ ...r, card: JSON.parse(r.card) })); }
+  activeOrders(limit = 200) { return this.db.prepare("SELECT * FROM bot_orders WHERE state = 'active' ORDER BY id LIMIT ?").all(limit).map(r => ({ ...r, card: JSON.parse(r.card) })); }
+  /** Moves an order on only from the state given, so two ticks can never both fire it. True when it moved. */
+  setOrderState(id, from, to, note = null) { return this.db.prepare('UPDATE bot_orders SET state = ?, note = ?, updated_at = ? WHERE id = ? AND state = ?').run(to, note, this.now(), id, from).changes === 1; }
+  setOrderHigh(id, price) { this.db.prepare('UPDATE bot_orders SET high_price = ?, updated_at = ? WHERE id = ?').run(String(price), this.now(), id); }
 
   /* Admin (Malik, 21 Dec 2026): bans, every user for a broadcast, and counts. */
   ban(userId, by) { this.db.prepare('INSERT OR REPLACE INTO bot_bans (user_id, by, at) VALUES (?, ?, ?)').run(userId, by, this.now()); }

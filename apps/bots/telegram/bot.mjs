@@ -123,7 +123,7 @@ export class TelegramApi {
 export const COMMANDS = [
   ['home', 'Addresses, balances and positions'], ['launch', 'Launch a token'], ['buy', 'Buy a token'], ['sell', 'Sell a token'], ['positions', 'Your tokens and profit'],
   ['trending', 'Most traded Elpida tokens'], ['runners', 'Fastest-rising Elpida tokens'], ['s', 'Search a token by ticker, name or address'],
-  ['cash', 'Your USDC cash: buy and launch on any chain'], ['deposit', 'Where to send coins'], ['withdraw', 'Send coins out'], ['wallets', 'Your wallets'], ['generate', 'Make new wallets'], ['balance', 'Balances on every network'],
+  ['cash', 'Your USDC cash: buy and launch on any chain'], ['orders', 'Take profit, stop loss and trailing stops'], ['deposit', 'Where to send coins'], ['withdraw', 'Send coins out'], ['wallets', 'Your wallets'], ['generate', 'Make new wallets'], ['balance', 'Balances on every network'],
   ['split', 'Split funds across your wallets'], ['consolidate', 'Gather funds into one wallet'], ['send', 'Send a token'], ['burn', 'Burn a token'], ['lock', 'Lock a token'],
   ['launches', 'Tokens you launched'], ['chains', 'Networks and what each supports'], ['settings', 'Slippage and authenticator code'], ['import', 'Import a wallet'],
   ['export', 'Show a private key'], ['2fa', 'Set up your authenticator code'], ['docs', 'How Elpida works'], ['support', 'Get help'], ['myid', 'Your Telegram user id'], ['help', 'What I can do'], ['cancel', 'Stop what you are doing']];

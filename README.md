@@ -60,7 +60,8 @@ Other networks: `deployments/<network>-mainnet-v23.json` and `deployments/<netwo
 Launch and trade tokens on 7 chains from one USDC balance. Details are in [chat bots](docs/CHAT_BOTS.md).
 - **Launch from chat** on every chain, Solana included: name, ticker, logo, links, fee and first buy, then a review and Confirm.
 - **Wallets held for the user:** an EVM and a Solana wallet made on first use, more on demand (up to 10 at once), imports, a default per kind, and key export behind an authenticator code.
-- **Buy any token:** paste any EVM or Solana address to get a token card with market cap, liquidity, balance and quick buys. Tokens not launched on Elpida carry a 1% Elpida fee.
+- **Buy any token:** paste any EVM or Solana address to get a token card with market cap, liquidity, balance and quick buys. Tokens not launched on Elpida carry a 1% Elpida fee; Elpida's own tokens a 0.45% bot fee on top of their trading fee.
+- **Take profit, stop loss and trailing stops** set from a token card, run by the bot.
 - **Cash:** one USDC balance in the user's Solana wallet that buys any token on any network, takes sales back in, pays for launches on any chain ("Pay from cash") and buys Elpida's own EVM tokens. Users keep a little SOL for fees. Cross-chain moves go through Relay; every transaction is checked, and Solana ones are simulated, before signing.
 - **Tokenized stocks:** traded like any token, with their own icons.
 - **Split and consolidate** any asset across the user's wallets: native coins, launched tokens, stablecoins, stocks.
@@ -81,6 +82,7 @@ Settings live in `.env` (see [`.env.example`](.env.example)). Never commit real 
 - `ELPIDA_BOT_ADMINS`: Telegram ids allowed to use `/admin`
 - `JUPITER_API_KEY`: Solana trades
 - `RELAY_API_KEY`, optional `RELAY_API_KEY_BACKUP` (used only if Relay refuses the main key), and `ELPIDA_RELAY_FEE_ADDRESS` (the EVM address Relay credits the 1% fee on cash trades to)
+- optional `CODEX_API_KEY`: Codex token data for the bot's token cards (DexScreener without it)
 - optional `ELPIDA_TELEGRAM_BOT_USERNAME`: the bot's username for the site's link on a server where the bot itself is off
 
 Step-by-step setup is in [chat bots](docs/CHAT_BOTS.md) and [human actions](docs/HUMAN_ACTIONS.md).
