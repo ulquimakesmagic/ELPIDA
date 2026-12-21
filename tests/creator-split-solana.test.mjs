@@ -79,5 +79,5 @@ test('the launch form offers splits and X, website and GitHub allocations on Lau
   assert.match(flow, /body\.creatorSplit = policy\.recipients; \}/);
   assert.match(flow, /The split is saved in the token\\'s metadata, whose address is written on chain at launch, so it can never change\./);
   const wallet = readFileSync(new URL('../apps/web/launchlab-wallet.mjs', import.meta.url), 'utf8');
-  assert.match(wallet, /const published = await publishMetadata\(\{ name, symbol, \.\.\.\(creatorSplit \? \{ creatorSplit \} : \{\}\) \}\);/);
+  assert.match(wallet, /const published = await publishMetadata\(\{ name, symbol, \.\.\.\(holderRewards \? \{ holderRewards \} : creatorSplit \? \{ creatorSplit \} : \{\}\) \}\);/, 'a split, or (21 Dec 2026) holder rewards instead');
 });
