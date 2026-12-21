@@ -54,3 +54,28 @@ test('BNB retries the entire log range in contiguous pieces preserving filters',
   await p.read({method:'eth_getLogs',params:[filter],id:1});
   assert.deepEqual(pieces,[{...filter,toBlock:'0x1f4'},{...filter,fromBlock:'0x1f5'}]);
 });
+
+test('Alchemy retries a short live gap in inclusive windows, and fails closed on a missing piece',async t=>{
+  const ranges=[];
+  let fail=false;
+  const p=mock(t,(host,method,params)=>{
+    if(method==='eth_chainId')return '0x1';
+    if(method==='eth_blockNumber')return '0x400';
+    if(host==='logs.example')return new Response(null,{status:429});
+    const {fromBlock,toBlock}=params[0];
+    ranges.push([Number(fromBlock),Number(toBlock)]);
+    if(fail && Number(fromBlock)===11)return null;
+    return [];
+  },{chainId:1,rpcUrl:'https://eth-mainnet.g.alchemy.com/v2/testkey1'},{ELPIDA_INDEX_RPC_1:'https://logs.example'});
+  const query={id:1,method:'eth_getLogs',params:[{fromBlock:'0x1',toBlock:'0x15'}]};
+  assert.deepEqual(await p.read(query),[]);
+  assert.deepEqual(ranges,[[1,10],[11,20],[21,21]]);
+  fail=true;
+  await assert.rejects(p.read(query),/healthy/);
+  assert.equal(p.lastFailure.method,'eth_getLogs');
+  assert.ok(!JSON.stringify(p.lastFailure).includes('testkey1'));
+  const attempts=ranges.length;
+  p.cooldown.clear();
+  await assert.rejects(p.read({...query,params:[{fromBlock:'0x1',toBlock:'0x3e8'}]}),/healthy/);
+  assert.equal(ranges.length,attempts);
+});

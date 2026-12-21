@@ -3,7 +3,7 @@ import { JsonRpcProvider } from 'ethers';
 import { configuredIndexRpcUrls, serverRpcUrls } from '../../packages/core/mainnets.mjs';
 
 const unique = urls => [...new Set(urls.filter(Boolean))];
-const bnbLogs = ['https://56.rpc.thirdweb.com','https://bsc.api.pocket.network'];
+const bnbLogs = ['https://56.rpc.thirdweb.com','https://bsc.api.pocket.network','https://bsc-mainnet.gateway.tatum.io'];
 const methods = new Set(['eth_chainId','eth_blockNumber','eth_getBlockByNumber','eth_getBlockByHash',
   'eth_getLogs','eth_call','eth_getCode','eth_getBalance','eth_getTransactionReceipt','eth_getTransactionByHash']);
 const hex = n => '0x'+n.toString(16);
@@ -32,6 +32,7 @@ export class IndexReadPool extends JsonRpcProvider {
     this.pools=indexPools(net,env);
     this.requestRpc=request;
     this.heads=new Map();
+    this.lastFailure=null;
     this.validUntil=new Map();
     this.cooldown=new Map();
     this.preferred=new Map();
@@ -56,7 +57,13 @@ export class IndexReadPool extends JsonRpcProvider {
     const {method,params}=payload;
     // A lagging replica can return an empty success for a range above its own tip.
     if(method==='eth_getLogs' && quantity(params[0].toBlock)>(this.heads.get(url)??-1)){
-      const height=quantity(await this.rpc(url,{jsonrpc:'2.0',id:0,method:'eth_blockNumber',params:[]}));
+      const current=async()=>quantity(await this.rpc(url,{jsonrpc:'2.0',id:0,method:'eth_blockNumber',params:[]}));
+      let height=await current();
+      const gap=quantity(params[0].toBlock)-height;
+      if(gap>0 && gap<=8){
+        await new Promise(resolve=>setTimeout(resolve,750));
+        height=await current();
+      }
       if(!(height>=quantity(params[0].toBlock)))throw exhausted();
       this.heads.set(url,height);
     }
@@ -89,24 +96,31 @@ export class IndexReadPool extends JsonRpcProvider {
     for(const url of candidates){
       const key=group+':'+url;
       if(this.cooldown.get(key)>Date.now())continue;
-      if(size>10 && new URL(url).hostname.endsWith('.g.alchemy.com'))continue;
+      const alchemy=new URL(url).hostname.endsWith('.g.alchemy.com');
+      // Bound the number of free-tier calls. Never fan a BNB archive scan into hundreds of requests.
+      if(alchemy && size>200)continue;
+      let step=alchemy ? 10 : Infinity;
+      if(this.idExpected===56 && url===bnbLogs[1])step=500;
+      if(this.idExpected===56 && url===bnbLogs[2])step=100;
       try{
         let result;
         // Some public providers have different limits even behind the same load balancer.
-        if(this.idExpected===56 && size>500 && url===bnbLogs[1]){
+        if(size>step){
           result=[];
-          for(let i=from;i<=to;i+=500){
-            const range={...filter,fromBlock:hex(i),toBlock:hex(Math.min(i+499,to))};
+          for(let i=from;i<=to;i+=step){
+            const range={...filter,fromBlock:hex(i),toBlock:hex(Math.min(i+step-1,to))};
             result.push(...await this.checked(url,{...payload,params:[range]}));
           }
         }else result=await this.checked(url,payload);
-        this.preferred.set(group,url);
+        // Retry the wider log endpoints first once their cooldown expires.
+        if(!(size>step))this.preferred.set(group,url);
         return result;
       }catch{
         if(this.destroyed)throw exhausted();
         this.cooldown.set(key,Date.now()+6000);
       }
     }
+    this.lastFailure={method,at:new Date().toISOString()};
     throw exhausted();
   }
   async _send(payload){

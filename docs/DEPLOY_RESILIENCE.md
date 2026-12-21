@@ -117,3 +117,8 @@ chain queue. No keeper or transaction submission uses this transport.
 Check /api/public/status for read-pool, falling primary AND legacy lag, recent
 indexedThrough and lastSuccess, and clear errors before enabling any chain.
 Disable by removing ELPIDA_INDEX_POOL and restarting. Preserve all databases.
+
+For short gaps up to 200 blocks, Alchemy log fallback uses at most twenty
+10-block requests per endpoint. Configure ELPIDA_STAGING_LOG_RANGE_4663=200
+to bound Robinhood catch-up. The last BNB log fallback uses 100-block Tatum
+windows. lastRpcFailure is historical and reports only method and timestamp.
