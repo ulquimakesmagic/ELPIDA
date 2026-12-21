@@ -31,15 +31,16 @@ export function botConfig(env = process.env) {
 
 /**
  * dbPath: the SQLite file. networks: EVM networks. providerFor(net), solanaConnection(), publishMetadata(net, body),
+ * solanaLauncher ({ net, connection(), tiers, execute }: apps/bots/solana/launch.mjs, or null),
  * canRun(): see BotEngine and the front-ends. Returns { engine, telegram, discord, close() } or null when off.
  */
-export async function startBots({ env = process.env, dbPath, networks, providerFor, solanaConnection, publishMetadata, siteUrl, canRun, log = () => {}, fetchImpl }) {
+export async function startBots({ env = process.env, dbPath, networks, providerFor, solanaConnection, solanaLauncher = null, publishMetadata, siteUrl, canRun, log = () => {}, fetchImpl }) {
   const config = botConfig(env);
   if (!config.enabled) { log({ event: 'chat_bots_off', reason: config.reason }); return null; }
   const store = new BotStore(dbPath);
   const wallets = new WalletService({ store, masterKey: config.key });
   const codes = new CodeGuard({ store, masterKey: config.key });
-  const engine = new BotEngine({ store, wallets, codes, networks, providerFor, solanaConnection, publishMetadata, siteUrl, log });
+  const engine = new BotEngine({ store, wallets, codes, networks, providerFor, solanaConnection, solanaLauncher, publishMetadata, siteUrl, log });
   const telegram = config.telegramToken ? await new TelegramBot({ api: new TelegramApi(config.telegramToken, { fetchImpl }), engine, canRun, log }).start() : null;
   const discord = config.discord ? await new DiscordBot({ api: new DiscordApi({ ...config.discord, fetchImpl }), engine, publicKey: config.discord.publicKey, canRun, log }).start() : null;
   return { engine, telegram, discord, store, async close() { await telegram?.stop(); store.close(); } };

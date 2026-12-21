@@ -43,6 +43,7 @@ import { configuredLaunchLabKeeper } from './launchlab-keeper.mjs';
 import { configuredLease } from './active-lease.mjs';
 import { configuredReplica } from './failover-replica.mjs';
 import { startBots, BOT_DB } from '../bots/index.mjs';
+import { solanaLaunchTiers, executeSolanaLaunch } from '../bots/solana/launch.mjs';
 import { RotatingRpcProvider as BotRpcProvider } from './rotating-provider.mjs';
 import { KeeperLease } from '../../packages/core/keeper-lease.mjs';
 // Reads the site makes with POST: served on a standby server too (nothing is saved).
@@ -616,11 +617,13 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   const chatBots=port===0?null:await startBots({env:process.env,dbPath:dataFile(BOT_DB),networks:evmNetworks,siteUrl:publicUrl??'https://elpida.fun',canRun:()=>activeLease.isActive(),log:e=>console.log(JSON.stringify(e)),
     providerFor:net=>{if(!botProviders.has(net.key))botProviders.set(net.key,new BotRpcProvider(net,process.env,undefined,{cacheTimeout:-1,batchMaxCount:1}));return botProviders.get(net.key);},
     solanaConnection,
+    // Solana launches (Raydium LaunchLab), offered once this network has a LaunchLab record (on mainnet: after the platform is created).
+    solanaLauncher:solanaNet?.launchlab&&(process.env.ELPIDA_MODE!=='mainnet'||solanaNet.mainnet)?{net:solanaNet,connection:solanaConnection,tiers:solanaLaunchTiers,execute:executeSolanaLaunch}:null,
     publishMetadata:async(net,body)=>{
       const pinned=metadataStore.status().publicEnabled;
       if(net.mainnet&&!pinned)throw new Error('Launching needs public IPFS pinning, which is not set up on this server yet. Nothing was submitted.');
       if(!pinned&&!durableStorage())throw new Error('Token details cannot be stored on this server right now. Nothing was submitted.');
-      return (await metadataStore.publish(body,pinned,{provisional:true})).uri;
+      return {uri:(await metadataStore.publish(body,pinned,{provisional:true})).uri,storage:pinned?'public-ipfs':'elpida-hosted'};
     }}).catch(error=>{console.log(JSON.stringify({event:'chat_bots_unavailable',code:String(error.code??error.name??'Error').slice(0,40)}));return null;});
   // The public read API for builders (/api/v1; docs/PUBLIC_API.md): stable, documented, rate limited per client.
   const apiV1=publicApiV1({networks:()=>evmNetworks,index:publicIndex,origin:()=>canonicalOrigin(),ewpr:w=>v2Keeper.ewprStatus?.(w)??null,clientIp:req=>clientAddress(req)});
