@@ -10,6 +10,7 @@ import { CodeGuard } from './core/auth.mjs';
 import { BotEngine } from './core/engine.mjs';
 import { TelegramApi, TelegramBot } from './telegram/bot.mjs';
 import { DiscordApi, DiscordBot } from './discord/bot.mjs';
+import { parseAdmins } from './core/admin.mjs';
 
 export const BOT_DB = 'chat-bots.sqlite';
 
@@ -26,7 +27,7 @@ export function botConfig(env = process.env) {
     if (!/^\d{15,25}$/.test(String(env.DISCORD_APPLICATION_ID ?? '')) || !/^[0-9a-f]{64}$/i.test(String(env.DISCORD_PUBLIC_KEY ?? ''))) return { enabled: false, reason: 'DISCORD_APPLICATION_ID and DISCORD_PUBLIC_KEY must both be set (the application ID and the hex public key from the Discord developer portal).' };
     discord = { applicationId: env.DISCORD_APPLICATION_ID, publicKey: env.DISCORD_PUBLIC_KEY, botToken: env.DISCORD_BOT_TOKEN || null };
   }
-  return { enabled: true, key, telegramToken, discord };
+  return { enabled: true, key, telegramToken, discord, admins: parseAdmins(env.ELPIDA_BOT_ADMINS), jupiterKey: env.JUPITER_API_KEY || null };
 }
 
 /**
@@ -40,8 +41,13 @@ export async function startBots({ env = process.env, dbPath, networks, providerF
   const store = new BotStore(dbPath);
   const wallets = new WalletService({ store, masterKey: config.key });
   const codes = new CodeGuard({ store, masterKey: config.key });
-  const engine = new BotEngine({ store, wallets, codes, networks, providerFor, solanaConnection, solanaLauncher, publishMetadata, siteUrl, log, market, links });
+  const engine = new BotEngine({ store, wallets, codes, networks, providerFor, solanaConnection, solanaLauncher, publishMetadata, siteUrl, log, market, links, admins: config.admins, jupiterKey: config.jupiterKey, ...(fetchImpl ? { fetchImpl } : {}) });
   const telegram = config.telegramToken ? await new TelegramBot({ api: new TelegramApi(config.telegramToken, { fetchImpl }), engine, canRun, log }).start() : null;
+  // Admin broadcasts and messages reach Telegram users through the Telegram bot (Discord bots cannot message a user first).
+  engine.deliver = async (userId, message) => {
+    if (!telegram || !String(userId).startsWith('tg:')) throw Object.assign(new Error('Only Telegram users can be messaged.'), { code: 'unsupported' });
+    return telegram.sendMessage(String(userId).slice(3), message);
+  };
   const discord = config.discord ? await new DiscordBot({ api: new DiscordApi({ ...config.discord, fetchImpl }), engine, publicKey: config.discord.publicKey, canRun, log }).start() : null;
   return { engine, telegram, discord, store, async close() { await telegram?.stop(); store.close(); } };
 }

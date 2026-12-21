@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS bot_audit (
 );
 CREATE INDEX IF NOT EXISTS bot_audit_user ON bot_audit (user_id, at);
 CREATE TABLE IF NOT EXISTS bot_settings (user_id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}');
+CREATE TABLE IF NOT EXISTS bot_bans (user_id TEXT PRIMARY KEY, by TEXT NOT NULL, at INTEGER NOT NULL);
 `;
 
 export class BotStore {
@@ -80,14 +81,32 @@ export class BotStore {
   /** Bot trades, for cost and profit: amounts as decimal strings in base units. */
   recordTrade({ userId, network, token, wallet, side, native, tokens, tx }) {
     this.db.prepare('INSERT INTO bot_trades (user_id, network, token, wallet, side, native, tokens, tx, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(userId, network, token.toLowerCase(), wallet, side, String(native), String(tokens), tx, this.now());
+      .run(userId, network, network === 'solana' ? token : token.toLowerCase(), wallet, side, String(native), String(tokens), tx, this.now());
   }
   trades(userId, network, token) { return this.db.prepare('SELECT * FROM bot_trades WHERE user_id = ? AND network = ? AND token = ? ORDER BY id').all(userId, network, token.toLowerCase()); }
   /** Every token this user launched or traded here, as { network, token }. */
   knownTokens(userId) {
-    return this.db.prepare("SELECT DISTINCT network, lower(token) AS token FROM (SELECT network, token FROM bot_trades WHERE user_id = ? UNION SELECT network, token FROM bot_launches WHERE user_id = ? AND token IS NOT NULL)").all(userId, userId);
+    return this.db.prepare("SELECT DISTINCT network, CASE WHEN network = 'solana' THEN token ELSE lower(token) END AS token FROM (SELECT network, token FROM bot_trades WHERE user_id = ? UNION SELECT network, token FROM bot_launches WHERE user_id = ? AND token IS NOT NULL)").all(userId, userId);
   }
   launches(userId, limit = 10) { return this.db.prepare('SELECT * FROM bot_launches WHERE user_id = ? ORDER BY id DESC LIMIT ?').all(userId, limit); }
+
+  /* Admin (Malik, 21 Dec 2026): bans, every user for a broadcast, and counts. */
+  ban(userId, by) { this.db.prepare('INSERT OR REPLACE INTO bot_bans (user_id, by, at) VALUES (?, ?, ?)').run(userId, by, this.now()); }
+  unban(userId) { return this.db.prepare('DELETE FROM bot_bans WHERE user_id = ?').run(userId).changes > 0; }
+  banned(userId) { return !!this.db.prepare('SELECT 1 FROM bot_bans WHERE user_id = ?').get(userId); }
+  userIds(platform) { return this.db.prepare('SELECT u.id FROM bot_users u LEFT JOIN bot_bans b ON b.user_id = u.id WHERE u.platform = ? AND b.user_id IS NULL ORDER BY u.created_at').all(platform).map(r => r.id); }
+  stats(since) {
+    const one = (sql, ...a) => Number(Object.values(this.db.prepare(sql).get(...a) ?? { n: 0 })[0] ?? 0);
+    return {
+      users: one('SELECT COUNT(*) FROM bot_users'), newUsers: one('SELECT COUNT(*) FROM bot_users WHERE created_at >= ?', since),
+      telegram: one("SELECT COUNT(*) FROM bot_users WHERE platform = 'telegram'"), discord: one("SELECT COUNT(*) FROM bot_users WHERE platform = 'discord'"),
+      active: one('SELECT COUNT(DISTINCT user_id) FROM bot_audit WHERE at >= ?', since), banned: one('SELECT COUNT(*) FROM bot_bans'),
+      wallets: one('SELECT COUNT(*) FROM bot_wallets WHERE archived = 0'),
+      launches: one('SELECT COUNT(*) FROM bot_launches'), newLaunches: one('SELECT COUNT(*) FROM bot_launches WHERE created_at >= ?', since),
+      trades: one('SELECT COUNT(*) FROM bot_trades'), newTrades: one('SELECT COUNT(*) FROM bot_trades WHERE at >= ?', since),
+      launchesByNetwork: this.db.prepare('SELECT network, COUNT(*) AS n FROM bot_launches GROUP BY network ORDER BY n DESC').all(),
+    };
+  }
 
   /** A user's choices from /settings, as an object (empty until they change something). */
   settings(userId) { try { return JSON.parse(this.db.prepare('SELECT data FROM bot_settings WHERE user_id = ?').get(userId)?.data ?? '{}'); } catch { return {}; } }

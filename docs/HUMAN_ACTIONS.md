@@ -31,6 +31,14 @@ account that owns the bot, send `/myid` to the bot, then on the server in the El
    it writes on a branch (or paste it into `ELPIDA_BOT_EMOJI` on both servers) and restart.
 Details: docs/CHAT_BOTS.md, "Elpida's custom emoji pack".
 
+## Bot admin and trading any token (21 December 2026)
+
+1. Add `ELPIDA_BOT_ADMINS=6744346194,7487712982` to `.env` on both servers and restart. Then `/admin` in the bot
+   opens stats, broadcast, message a user, ban and unban (only for those two accounts).
+2. Trading Solana tokens Elpida did not launch needs `JUPITER_API_KEY` (the site's Solana swap already uses it).
+3. The 1% fee on outside tokens goes to the treasury each network already uses for launch fees. A network with no
+   treasury set refuses outside trades rather than trading without the fee.
+
 ## Bot balances: "networks did not answer" (21 December 2026)
 
 The bot's home card names any network whose RPC did not answer. To see why, on the server in the Elpida folder run

@@ -32,6 +32,21 @@ meant to fake volume or hide one holder behind many wallets.
 - `apps/bots/core/evm-launch.mjs`: the launch page's V2 factory call (same checks, fee, 3% first-buy cap, slippage),
   native pair. Token details are pinned by the server's own metadata store and their IPFS URI goes into the launch.
 - `apps/bots/core/transfers.mjs`: split and consolidate plans (fees and Solana's rent minimum checked first).
+- Any token (Malik, 21 Dec 2026: "buy any token too", with "an extra 1percent trade fee" on tokens Elpida did not
+  launch): `apps/bots/core/any-token.mjs` and `any-token-flow.mjs`. Paste a contract address anywhere: 0x is EVM
+  (DexScreener's pairs say which network, and a contract check covers networks it does not list; the bot asks when the
+  token is on several), base58 is Solana. The card shows market cap, liquidity (a warning under $10K, a stronger one
+  under $1K), price and the default wallet's balances, with quick buys in the native coin, sells of 25/50/100%, refresh
+  and a chart link. Elpida's own EVM tokens keep the launchpad router and its fees. Other tokens trade through KyberSwap
+  (EVM; the router address is checked, as on the site's Swap) and Jupiter's Metis router (Solana; the site's
+  transaction check, and JUPITER_API_KEY). The 1% goes to the launchpad's treasury (`v2.shared.treasury` on EVM, taken
+  by Kyber in the native coin; the LaunchLab launch-fee treasury on Solana, sent in SOL after the swap). With no
+  treasury for a network, the bot refuses the trade. The review shows the fee before Confirm. Buy lists every network
+  and Solana; a Solana address pasted in an EVM step (or the reverse) opens its card.
+- Admin (Malik, 21 Dec 2026): `ELPIDA_BOT_ADMINS` (Telegram ids, or `tg:`/`dc:` ids) set who may use `/admin`:
+  stats, broadcast to every Telegram user (preview, Confirm, 20 a second, waits on Telegram's 429s, skips users who
+  blocked the bot, reports the counts), a message to one user, ban and unban. Admins cannot be banned; a banned user
+  gets one line and nothing else. Admin rights never come from the database.
 - `apps/bots/core/token-movers.mjs` (Malik, 21 Dec 2026: "any asset the chain supports"): split and consolidate any
   token, not only the native coin. ERC-20s on EVM, SPL and Token-2022 on Solana (xStocks are Token-2022). After the
   network (and, for a split, the source wallet) the bot asks what to move: the native coin, the tokens the wallets hold
