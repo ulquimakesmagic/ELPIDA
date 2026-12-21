@@ -4,6 +4,7 @@
 // the launch page's LaunchLab code (apps/bots/solana/launch.mjs).
 import { shortAddress } from './wallets.mjs';
 import { fmt, parseNative } from './evm-launch.mjs';
+const usdShort = n => { const v = Number(n); return v >= 1e6 ? `$${+(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `$${+(v / 1e3).toFixed(1)}K` : `$${v}`; };
 
 export const SOLANA_CHAIN = 'solana';
 const esc = s => String(s ?? '').replace(/[*`{}]/g, '');
@@ -21,7 +22,7 @@ export function installSolanaLaunch(Engine) {
         const tiers = await l.tiers({ net: l.net, connection: l.connection() });
         if (!tiers.length) throw new Error('Solana launches do not fit Raydium\'s limits at today\'s SOL price. Try again later.');
         d.solTiers = tiers.map(t => ({ ...t, feeLamports: String(t.feeLamports) }));
-        return io.send({ text: 'Which starting market cap?', buttons: [tiers.map(t => ({ label: `${t.label} start, graduates at $${t.graduationUsd.toLocaleString('en-US')}`, data: `lt:${t.id}` })), [{ label: 'Cancel', data: 'cancel', icon: 'cancel' }]] });
+        return io.send({ text: ['Which **starting market cap**?', ...tiers.map(t => `{e:${t.id === 'lowcap' ? 'lowcap' : 'standard'}} ${t.label} start, graduates into a Raydium pool at $${t.graduationUsd.toLocaleString('en-US')}`)].join('\n'), buttons: [tiers.map(t => ({ label: `${usdShort(t.startUsd)} → ${usdShort(t.graduationUsd)}`, data: `lt:${t.id}`, icon: t.id === 'lowcap' ? 'lowcap' : 'standard' })), [{ label: 'Cancel', data: 'cancel', icon: 'cancel' }]] });
       }
       case 'name': return io.send({ text: 'What is the token\'s **name**? (up to 32 characters)', input: { label: 'Token name', max: 32 } });
       case 'fee': s.step = 'wallet'; return this.solanaLaunchStep(userId, io);
@@ -33,7 +34,7 @@ export function installSolanaLaunch(Engine) {
       case 'buy': {
         const w = this.store.wallet(userId, d.wallet), bal = await l.connection().getBalance(new (await import('@solana/web3.js')).PublicKey(w.address));
         return io.send({ text: [`How much SOL for your **first buy**? Optional: tap 0 to skip it.`, `${esc(w.label)} holds ${fmt(BigInt(bal), 9)} SOL. The launch also needs the $${tierOf(d).feeUsd} launch fee in SOL and about 0.05 SOL for the new accounts.`].join('\n'),
-          buttons: [['0', '0.1', '0.5', '1'].map(v => ({ label: `${v} SOL`, data: `lb:${parseNative(v, 9).toString()}` })), [{ label: 'Cancel', data: 'cancel', icon: 'cancel' }]], input: { label: 'First buy in SOL', max: 30 } });
+          buttons: [['0', '0.1'].map(v => ({ label: v === '0' ? 'No first buy' : `${v} SOL`, data: `lb:${parseNative(v, 9).toString()}` })), ['0.5', '1'].map(v => ({ label: `${v} SOL`, data: `lb:${parseNative(v, 9).toString()}` })), [{ label: 'Cancel', data: 'cancel', icon: 'cancel' }]], input: { label: 'First buy in SOL', max: 30 } });
       }
       case 'review': return this.solanaLaunchReview(userId, io);
       default: return undefined;
