@@ -87,3 +87,23 @@ test('reading a transaction: rent for a new token account is not a payment; seve
   const batch = ptx({ at: 1, keys: [W, creator, stranger], instructions: [transfer(creator, 1), transfer(stranger, 2)] });
   assert.equal(classify(readMoves(batch, { wallet: W, programId: launchlab.programId })).kind, 'unexplained');
 });
+
+// 21 Dec 2026, Altare's dry run: Oracle paid the treasury 0.0027875 SOL for a claim that swept 0.0178875 SOL. The keeper
+// had recorded the 0.0139375 SOL it read before claiming; the rest arrived in between and stayed in the wallet unsplit.
+test('a treasury payment for less than the claim swept: the claim is recorded at the amount the keeper used', () => {
+  const keeper = setup(), vault = keeper.ll.platformFeeVault(keeper.platformId, WSOL_MINT).toBase58();
+  const bal = (i, amount) => ({ accountIndex: i, mint: WSOL_MINT, owner: 'vault-authority', uiTokenAmount: { amount } });
+  const plan = planRecovery({ keeper, txs: [
+    { signature: 'claimP', tx: ptx({ at: 5_000, keys: [W, vault], instructions: [{ programId: launchlab.programId, accounts: [], data: '' }], pre: [bal(1, '17887500')], post: [bal(1, '0')] }) },
+    { signature: 'treasuryP', tx: ptx({ at: 5_001, keys: [W, T], instructions: [transfer(T, 2_787_500)] }) },
+  ] });
+  assert.equal(plan.unexplained.length, 0);
+  assert.deepEqual(plan.claims.map(c => [c.lamports, c.treasury, c.creators, c.airdrop, c.swept]), [['13937500', '2787500', '4181250', '6968750', '17887500']]);
+  assert.deepEqual(plan.treasury.map(t => [t.signature, t.claim]), [['treasuryP', 'claimP']]);
+  // Much later, or for a share no smaller amount explains, it stays unexplained.
+  const late = planRecovery({ keeper, txs: [
+    { signature: 'claimQ', tx: ptx({ at: 5_000, keys: [W, vault], instructions: [{ programId: launchlab.programId, accounts: [], data: '' }], pre: [bal(1, '17887500')], post: [bal(1, '0')] }) },
+    { signature: 'treasuryQ', tx: ptx({ at: 9_000, keys: [W, T], instructions: [transfer(T, 2_787_500)] }) },
+  ] });
+  assert.deepEqual(late.unexplained.map(u => u.signature), ['treasuryQ']);
+});

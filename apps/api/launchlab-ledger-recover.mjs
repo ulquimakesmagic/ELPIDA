@@ -109,8 +109,21 @@ export function planRecovery({ keeper, txs }) {
     if (c.to === treasuryWallet) {
       const paidAlready = new Set(plan.treasury.map(t => t.claim));
       const claim = claimsAt(q.symbol, at).filter(x => !x.treasury_sig && !paidAlready.has(x.signature) && big(x.treasury) === c.amount).sort((a, b) => a.at - b.at)[0];
-      if (claim) plan.treasury.push({ signature, at, claim: claim.signature, amount: String(c.amount), asset: q.symbol });
-      else plan.unexplained.push({ signature, at, reason: `${c.amount} ${q.symbol} to the treasury matches no claim's treasury share` });
+      if (claim) { plan.treasury.push({ signature, at, claim: claim.signature, amount: String(c.amount), asset: q.symbol }); continue; }
+      // The keeper records the amount it read in the vault just before claiming; fees that arrive in between are swept
+      // too but stay in the wallet unsplit (claim()). So a treasury payment can be 20% of less than the claim swept: the
+      // recovered claim then takes the amount the keeper used (21 Dec 2026: 0.0027875 SOL for a 0.0178875 SOL sweep).
+      const recorded = c.amount * 5n;
+      const partial = plan.claims.filter(x => x.asset === q.symbol && !x.recorded && !paidAlready.has(x.signature) && x.at <= at && at - x.at <= 600 && big(x.lamports) > recorded)
+        .sort((a, b) => b.at - a.at)[0];
+      if (partial && splitClaim(recorded).treasury === c.amount) {
+        const { treasury, creators, airdrop } = splitClaim(recorded);
+        Object.assign(partial, { swept: partial.lamports, lamports: String(recorded), treasury: String(treasury), creators: String(creators), airdrop: String(airdrop), recorded: true,
+          note: `recorded as ${recorded} (the amount the keeper read before claiming); ${big(partial.lamports) - recorded} more was swept and stays in the wallet unsplit` });
+        plan.treasury.push({ signature, at, claim: partial.signature, amount: String(c.amount), asset: q.symbol });
+        continue;
+      }
+      plan.unexplained.push({ signature, at, reason: `${c.amount} ${q.symbol} to the treasury matches no claim's treasury share` });
       continue;
     }
     const reserve = reserveAt(q.symbol, at), exact = [], capped = [];
