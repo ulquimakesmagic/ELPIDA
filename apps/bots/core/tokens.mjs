@@ -4,6 +4,7 @@
 // Trades use one wallet at a time.
 import { formatUnits } from 'ethers';
 import { shortAddress } from './wallets.mjs';
+import { chainIcon } from './icons.mjs';
 import { findToken, quoteTrade, executeTrade, sendToken, lockToken, tokenBalance, DEAD, MAX_LOCK_DAYS, DEFAULT_SLIPPAGE_BPS } from './evm-trade.mjs';
 import { fmt, parseNative } from './evm-launch.mjs';
 import { checkEvmAddress } from './transfers.mjs';
@@ -41,7 +42,7 @@ export function installTokenTools(Engine) {
     if (!nets.length) return io.send({ text: op === 'lock' ? 'Token locks are not set up on any network here yet.' : 'Trading from chat is not available on this server right now.' });
     // From a list (trending, runners, search): the network is known, so go straight to the token.
     if (chain && nets.some(n => n.key === chain)) { s.draft.chain = chain; s.step = 'token'; return this.tokenStep(userId, io); }
-    const rows = []; for (let i = 0; i < nets.length; i += 2) rows.push(nets.slice(i, i + 2).map(n => ({ label: n.name, data: `kc:${n.key}` })));
+    const rows = []; for (let i = 0; i < nets.length; i += 2) rows.push(nets.slice(i, i + 2).map(n => ({ label: String(n.name).replace(/ Chain$/, ''), data: `kc:${n.key}`, icon: chainIcon(n.key) })));
     rows.push([{ label: 'Cancel', data: 'cancel', icon: 'cancel' }]);
     await io.send({ text: `**${TITLES[op]}.** Which network?`, buttons: rows });
   };
@@ -52,7 +53,7 @@ export function installTokenTools(Engine) {
       case 'token': {
         if (d.tokenArg) { const arg = d.tokenArg; delete d.tokenArg; return this.tokenInput({ userId, type: 'text', text: arg }, io); }
         const recent = this.store.knownTokens(userId).filter(k => k.network === net.key).slice(-4);
-        const buttons = recent.length ? [recent.map(k => ({ label: shortAddress(k.token), data: `kt:${k.token}` }))] : [];
+        const buttons = []; for (let i = 0; i < recent.length; i += 2) buttons.push(recent.slice(i, i + 2).map(k => ({ label: shortAddress(k.token), data: `kt:${k.token}` })));
         return io.send({ text: `Paste the token's contract address on ${net.name}.`, buttons, input: { label: 'Token address', max: 42 } });
       }
       case 'wallet': {
@@ -71,14 +72,14 @@ export function installTokenTools(Engine) {
         if (s.flow === 'buy') {
           const bal = await provider.getBalance(w.address);
           return io.send({ text: `How much ${sym} do you want to spend on **${esc(d.token.symbol)}**? ${esc(w.label)} holds ${fmt(bal, 18)} ${sym}.`,
-            buttons: [['0.01', '0.05', '0.1', '0.5'].map(v => ({ label: `${v} ${sym}`, data: `ka:${v}` })), [{ label: 'Cancel', data: 'cancel', icon: 'cancel' }]], input: { label: `${sym} to spend`, max: 30 } });
+            buttons: [['0.01', '0.05'].map(v => ({ label: `${v} ${sym}`, data: `ka:${v}` })), ['0.1', '0.5'].map(v => ({ label: `${v} ${sym}`, data: `ka:${v}` })), [{ label: 'Cancel', data: 'cancel', icon: 'cancel' }]], input: { label: `${sym} to spend`, max: 30 } });
         }
         const bal = await t.tokenBalance(provider, d.token.address, w.address); d.balance = bal.toString();
         return io.send({ text: `How much **${esc(d.token.symbol)}**? ${esc(w.label)} holds ${fmt(bal, 18, 2)}. Tap a share or type an amount.`,
           buttons: [[25, 50, 100].map(p => ({ label: `${p}%`, data: `ka:${p}%` })), [{ label: 'Cancel', data: 'cancel', icon: 'cancel' }]], input: { label: `${d.token.symbol} amount`, max: 40 } });
       }
       case 'to': return io.send({ text: 'Send it to which address? Paste it, or pick one of your own wallets.', buttons: this.store.wallets(userId, 'evm').filter(w => w.id !== d.wallet).slice(0, 4).map(w => [{ label: `${w.label} · ${shortAddress(w.address)}`, data: `kto:${w.id}` }]), input: { label: 'EVM address', max: 42 } });
-      case 'days': return io.send({ text: 'Lock it for how long? It cannot be withdrawn before the date, and the date can only move later.', buttons: [LOCK_DAYS.map(n => ({ label: n === 365 ? '1 year' : `${n} days`, data: `kd:${n}` })), [{ label: 'Cancel', data: 'cancel', icon: 'cancel' }]], input: { label: `Days (1 to ${MAX_LOCK_DAYS})`, max: 4 } });
+      case 'days': return io.send({ text: 'Lock it for how long? It cannot be withdrawn before the date, and the date can only move later.', buttons: [LOCK_DAYS.slice(0, 2).map(n => ({ label: `${n} days`, data: `kd:${n}` })), LOCK_DAYS.slice(2).map(n => ({ label: n === 365 ? '1 year' : `${n} days`, data: `kd:${n}` })), [{ label: 'Cancel', data: 'cancel', icon: 'cancel' }]], input: { label: `Days (1 to ${MAX_LOCK_DAYS})`, max: 4 } });
       case 'review': return this.tokenReview(userId, io);
       default: return undefined;
     }

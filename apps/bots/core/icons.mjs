@@ -2,11 +2,26 @@
 // The engine writes {e:name} in its text and gives buttons an `icon` name; each front-end draws them. Telegram uses
 // Elpida's own custom emoji pack when one is set up (config/bot-emoji.json, made by scripts/bot-emoji-pack.mjs; the bot's
 // owner needs Telegram Premium) and the plain emoji below otherwise. Discord always uses the plain emoji.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
+/** The underlying ticker of a tokenized stock symbol: AAPLon, AAPLc, AAPLx and AAPL are all AAPL. */
+export const underlying = symbol => String(symbol ?? '').match(/^([A-Z0-9.]+?)(on|c|x)?$/)?.[1] ?? null;
+/** The icon name of a stock's badge: t and the ticker in lower case, without dots (BRK.B is tbrkb). */
+export const stockIconName = ticker => `t${String(ticker).toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+/** Every stock ticker listed in config/stocks/*.json, once each, in order. */
+export function stockTickers(dir = fileURLToPath(new URL('../../../config/stocks/', import.meta.url))) {
+  const out = new Set();
+  let files = []; try { files = readdirSync(dir).filter(f => f.endsWith('.json')).sort(); } catch { return []; }
+  for (const f of files) {
+    let list = []; try { list = JSON.parse(readFileSync(`${dir}/${f}`, 'utf8')).stocks ?? []; } catch { continue; }
+    for (const x of list) { const t = underlying(x?.symbol); if (t) out.add(t); }
+  }
+  return [...out];
+}
+
 /** Every icon the bots use, with the plain emoji shown when there is no custom one. The pack's files use these names. */
-export const ICONS = Object.freeze({
+const BASE_ICONS = {
   home: '🏠', launch: '🚀', buy: '🟢', sell: '🔴', positions: '💼', trending: '📊', runners: '⚡', search: '🔍',
   deposit: '📥', withdraw: '📤', wallets: '👛', split: '🔀', consolidate: '🧲', settings: '⚙️', docs: '📘', x: '✖️',
   support: '💬', balance: '💰', send: '📨', burn: '🔥', lock: '🔒', key: '🔑', shield: '🛡️', chart: '📈', chains: '🌐',
@@ -19,9 +34,29 @@ export const ICONS = Object.freeze({
   liquidity: '💧', mcap: '💲', volume: '📊', graduated: '⛰️', sprout: '🌱', pin: '📌', link: '🔗', external: '↗️', bell: '🔔',
   unlock: '🔓', trash: '🗑️', edit: '✏️', plus: '➕', minus: '➖', next: '▶️', back: '◀️', menu: '📋', gem: '💎', fuel: '⛽',
   calendar: '📅', image: '🖼️', description: '📝', eye: '👁️', live: '📡', testnet: '🧪', trophy: '🏆',
-});
-/** The rank icon for a place in a list (1 to 10), or null past ten. */
-export const rankIcon = i => (i >= 0 && i < 10 ? `n${i + 1}` : null);
+  // From the packs Malik sent for reference (Cove, MevX, TokenScan, Monsta Labs): more ranks, scores, states and pieces.
+  ...Object.fromEntries(Array.from({ length: 15 }, (_, i) => [`n${i + 11}`, '🔢'])),
+  ...Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`s${i}`, i >= 7 ? '🟩' : i >= 4 ? '🟨' : '🟥'])),
+  pct99: '💯', pct100: '💯', on: '🟢', off: '⚪', yes: '✅', no: '❌', caretup: '🔼', caretdown: '🔽', hidden: '🙈',
+  filter: '🗂️', telegram: '✈️', website: '🌐', refer: '🤝', usdc: '💵', lowcap: '💠', standard: '💎',
+  segfull: '🟩', seghalf: '🟨', segempty: '⬛', brand1: '', brand2: '', brand3: '', usdg: '💵',
+  // Pairs (Malik, 21 Dec 2026: "icons for our tokenized stocks, usdc and other pairs"): one ticker badge per stock in
+  // config/stocks, whichever issuer (AAPLon, AAPLc and AAPL share the AAPL badge).
+};
+// A ticker whose badge name matches an icon above (RASH would be trash) keeps the icon and gets no badge.
+export const ICONS = Object.freeze({ ...BASE_ICONS, ...Object.fromEntries(stockTickers().map(t => [stockIconName(t), '📈']).filter(([n]) => !Object.hasOwn(BASE_ICONS, n))) });
+const COINS = { USDC: 'usdc', USDG: 'usdg', ETH: 'ethereum', WETH: 'ethereum', BNB: 'bnb', WBNB: 'bnb', SOL: 'solana', WSOL: 'solana', HYPE: 'hyperevm', WHYPE: 'hyperevm' };
+/** The icon for a quote coin or pair (USDC, ETH, a tokenized stock), or null when there is none. */
+export function quoteIcon(symbol) {
+  const s = String(symbol ?? '');
+  if (COINS[s.toUpperCase()]) return COINS[s.toUpperCase()];
+  const t = underlying(s), name = t && stockIconName(t);
+  return name && Object.hasOwn(ICONS, name) ? name : null;
+}
+/** The rank icon for a place in a list (1 to 25), or null past that. */
+export const rankIcon = i => (i >= 0 && i < 25 ? `n${i + 1}` : null);
+/** A bar of `n` segments filled to `share` (0 to 1), as icon marks: for a bonding curve's progress. */
+export const barIcons = (share, n = 5) => Array.from({ length: n }, (_, i) => { const f = Math.max(0, Math.min(1, share * n - i)); return `{e:${f >= 0.75 ? 'segfull' : f >= 0.25 ? 'seghalf' : 'segempty'}}`; }).join('');
 export const ICON_NAMES = Object.freeze(Object.keys(ICONS));
 
 /** The chain icon for a network key such as base-mainnet, bnb-testnet or solana. */
