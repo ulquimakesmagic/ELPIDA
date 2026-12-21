@@ -14,7 +14,7 @@
 // offered (Malik, 21 Dec 2026), nor anything meant to fake volume or hide one holder behind many wallets.
 import { randomBytes } from 'node:crypto';
 import { V2 } from '../../../packages/core/v2-economics.mjs';
-import { KINDS, shortAddress } from './wallets.mjs';
+import { KINDS, shortAddress, MAX_WALLETS_PER_KIND } from './wallets.mjs';
 import { launchNetworks, launchTiers, quoteLaunch, executeLaunch, fmt, parseNative, supplyPercent } from './evm-launch.mjs';
 import { installTokenTools, TOKEN_FLOWS } from './tokens.mjs';
 import { installSolanaLaunch, SOLANA_CHAIN, GAS_RESERVE as SOL_LAUNCH_RESERVE } from './solana-flow.mjs';
@@ -23,6 +23,8 @@ import { chainIcon } from './icons.mjs';
 import { EvmMover, SolanaMover, planSplit, planConsolidate, checkEvmAddress, checkSolanaAddress, SOL_RENT_FLOOR } from './transfers.mjs';
 
 export const SESSION_MS = 20 * 60_000, CONFIRM_MS = 2 * 60_000, SECRET_SHOW_MS = 60_000;
+/** The most wallets made in one tap. */
+export const MAX_GENERATE = 10;
 export const LAUNCHES_PER_HOUR = 5, EVENTS_PER_MINUTE = 40, BALANCE_WALLETS = 10;
 const FEE_CHOICES = [100, 125, 150, 200, 300, 400];
 const SOLANA = 'solana';
@@ -122,7 +124,7 @@ export class BotEngine {
       case 'cancel': this.reset(userId); return io.send({ text: '{e:cancel} Cancelled. Nothing was sent.', buttons: MENU });
       case 'wallets': case 'wallet': return this.showWallets(userId, io);
       case 'balance': case 'balances': return this.showBalances(userId, io);
-      case 'generate': case 'new': return this.startGenerate(userId, io, event.args?.[0]);
+      case 'generate': case 'new': return this.startGenerate(userId, io, event.args?.[0], event.args?.[1]);
       case 'import': return this.startImport(userId, io, event.args?.[0]);
       case 'export': return this.startExport(userId, io);
       case '2fa': case 'code': return this.startCodeSetup(event, io);
@@ -242,12 +244,26 @@ export class BotEngine {
   }
   /** Whether a picture from this user is wanted now (the launch's logo step), so front-ends download only then. */
   wantsPhoto(userId) { const s = this.sessions.get(userId); return !!s && s.expires > this.now() && s.flow === 'launch' && s.step === 'image'; }
-  async startGenerate(userId, io, kindArg) {
+  /** New wallets, one or several at once (Malik, 21 Dec 2026: "generate more wallets", then "Add both"). */
+  async startGenerate(userId, io, kindArg, countArg) {
     const kind = kindArg === 'sol' || kindArg === 'solana' ? 'solana' : kindArg === 'evm' ? 'evm' : null;
-    if (!kind) return io.send({ text: 'Which kind of wallet?', buttons: [[{ label: 'EVM', data: 'gen:evm' }, { label: 'Solana', data: 'gen:solana' }]] });
-    const w = this.wallets.generate(userId, kind);
-    this.store.audit(userId, 'wallet_generated', { kind, address: w.address });
-    await io.send({ text: `New ${KINDS[kind]} wallet **${esc(w.label)}**:\n\`${w.address}\``, buttons: [[{ label: 'Make default', data: `setdef:${w.id}`, icon: 'star' }, { label: 'Wallets', data: 'wal', icon: 'wallets' }]] });
+    if (!kind && /^\d+$/.test(String(kindArg ?? ''))) countArg = kindArg;
+    if (!kind) { const n = Number(countArg) > 0 ? `:${Math.min(MAX_GENERATE, Number(countArg))}` : ''; return io.send({ text: 'Which kind of wallet?', buttons: [[{ label: 'EVM', data: `gen:evm${n}`, icon: 'wallets' }, { label: 'Solana', data: `gen:solana${n}`, icon: 'solana' }]] }); }
+    const room = MAX_WALLETS_PER_KIND - this.store.wallets(userId, kind).length;
+    if (room <= 0) return io.send({ text: `{e:warning} You have ${MAX_WALLETS_PER_KIND} ${KINDS[kind]} wallets, the most you can keep. Remove one you no longer use first.`, buttons: [[{ label: 'Remove', data: 'rm', icon: 'trash' }, { label: 'Wallets', data: 'wal', icon: 'wallets' }]] });
+    const count = Number(countArg);
+    if (!Number.isInteger(count) || count < 1) {
+      const sizes = [1, 3, 5, 10].filter(n => n <= room);
+      if (room < 10 && !sizes.includes(room)) sizes.push(room);
+      return io.send({ text: `How many new ${KINDS[kind]} wallets? You can add up to ${room} more.`, buttons: [sizes.map(n => ({ label: String(n), data: `gen:${kind}:${n}` })), [CANCEL]] });
+    }
+    const made = [];
+    for (let i = 0; i < Math.min(count, room, MAX_GENERATE); i++) made.push(this.wallets.generate(userId, kind));
+    for (const w of made) this.store.audit(userId, 'wallet_generated', { kind, address: w.address });
+    const text = made.length === 1 ? `{e:check} New ${KINDS[kind]} wallet **${esc(made[0].label)}**:\n\`${made[0].address}\``
+      : [`{e:check} **${made.length} new ${KINDS[kind]} wallets**`, ...made.map(w => `${esc(w.label)}: \`${w.address}\``), '', 'Tap Split to fund them from your default wallet.'].join('\n');
+    const first = made.length === 1 ? { label: 'Make default', data: `setdef:${made[0].id}`, icon: 'star' } : { label: 'Split', data: 'go:split', icon: 'split' };
+    await io.send({ text, buttons: [[first, { label: 'Wallets', data: 'wal', icon: 'wallets' }]] });
   }
   async startImport(userId, io, kindArg) {
     const kind = kindArg === 'sol' || kindArg === 'solana' ? 'solana' : kindArg === 'evm' ? 'evm' : null;
@@ -259,6 +275,9 @@ export class BotEngine {
   async startExport(userId, io) {
     if (!this.codes.enabled(userId)) return io.send({ text: 'Set up an authenticator code with /2fa first. Exporting a key always needs one.' });
     const rows = [...this.store.wallets(userId, 'evm'), ...this.store.wallets(userId, 'solana')].map(w => [{ label: `${KINDS[w.kind]} · ${w.label} · ${shortAddress(w.address)}`, data: `exp:${w.id}` }]);
+    // Every key of one kind at once, for a backup (Malik, 21 Dec 2026: "Add both").
+    const all = ['evm', 'solana'].filter(k => this.store.wallets(userId, k).length > 1).map(k => ({ label: `All ${KINDS[k]}`, data: `exp:all-${k}`, icon: 'key' }));
+    if (all.length) rows.push(all);
     rows.push([CANCEL]);
     await io.send({ text: 'Which wallet\'s key do you want to see?', buttons: rows });
   }
@@ -517,11 +536,17 @@ export class BotEngine {
       case 'menu': return this.welcome(event, io);
       case 'wal': return this.showWallets(userId, io);
       case 'bal': return this.showBalances(userId, io);
-      case 'gen': return this.startGenerate(userId, io, arg);
+      case 'gen': { const [k, n] = arg.split(':'); return this.startGenerate(userId, io, k, n); }
       case 'imp': return this.startImport(userId, io, arg);
       case 'exp': {
         if (!arg) return this.startExport(userId, io);
         if (!this.codes.enabled(userId)) return io.send({ text: 'Set up an authenticator code with /2fa first. Exporting a key always needs one.' });
+        const allKind = { 'all-evm': 'evm', 'all-solana': 'solana' }[arg];
+        if (allKind) {
+          const n = this.store.wallets(userId, allKind).length;
+          if (!n) throw new Error('Wallet not found.');
+          return this.ask(io, userId, { action: 'exportAll', needsCode: true, payload: { kind: allKind }, text: `**Show the private keys of all ${n} ${KINDS[allKind]} wallets?**\n\nAnyone who sees them can take everything in these wallets. Make sure nobody is looking at your screen. The keys are shown once and deleted after a minute.` });
+        }
         const w = this.store.wallet(userId, arg); if (!w) throw new Error('Wallet not found.');
         return this.ask(io, userId, { action: 'export', needsCode: true, payload: { wallet: w.id }, text: `**Show the private key of ${esc(w.label)}?**\n\`${w.address}\`\n\nAnyone who sees it can take everything in this wallet. Make sure nobody is looking at your screen. The key is shown once and deleted after a minute.` });
       }
@@ -693,6 +718,15 @@ export class BotEngine {
         this.store.audit(userId, 'key_exported', { kind: w.kind, address: w.address });
         return io.send({ secret: true, deleteAfterMs: SECRET_SHOW_MS, text: `**Private key of ${esc(w.label)}**\n\`${secret}\`\n\nThis message deletes itself in 1 minute. Never share it.` });
       }
+      if (p.action === 'exportAll') {
+        const list = this.store.wallets(userId, p.payload.kind), lines = list.map(w => `${esc(w.label)}: \`${w.address}\`\n\`${this.wallets.secret(userId, w.id)}\``);
+        this.store.audit(userId, 'keys_exported', { kind: p.payload.kind, count: list.length });
+        // In parts of at most 1,800 characters, so each fits one Discord message (Telegram allows more).
+        const parts = [];
+        for (const line of lines) { if (!parts.length || parts.at(-1).length + line.length + 2 > 1800) parts.push(''); parts[parts.length - 1] += `${parts.at(-1) ? '\n\n' : ''}${line}`; }
+        for (const [i, part] of parts.entries()) await io.send({ secret: true, deleteAfterMs: SECRET_SHOW_MS, text: `**Private keys of your ${KINDS[p.payload.kind]} wallets${parts.length > 1 ? ` (${i + 1} of ${parts.length})` : ''}**\n\n${part}\n\nThis message deletes itself in 1 minute. Never share these keys.` });
+        return undefined;
+      }
       return undefined;
     } finally { this.busy.delete(userId); }
   }
@@ -767,6 +801,7 @@ export const HELP = ['{e:docs} **What I can do**', '',
   '/deposit: where to send coins on each network',
   '/withdraw: send coins to an outside address (authenticator code needed)',
   '/wallets: your wallets, new ones, imports, default, remove',
+  '/generate evm 5 or /generate sol 5: make up to 10 new wallets at once (25 of each kind at most)',
   '/balance: balances across every network',
   '/split: send the same amount from one wallet to several of yours (new or existing)',
   '/consolidate: gather coins from your other wallets into one',
@@ -774,7 +809,7 @@ export const HELP = ['{e:docs} **What I can do**', '',
   '/launches: tokens you launched here',
   '/chains: the networks and what each one supports',
   '/settings: trade slippage and your authenticator code',
-  '/export: show a wallet\'s private key (authenticator code needed)',
+  '/export: show one wallet\'s private key, or all of one kind (authenticator code needed)',
   '/2fa: set up your authenticator code',
   '/docs and /support: the docs and how to reach Elpida',
   '/cancel: stop what you are doing', '',

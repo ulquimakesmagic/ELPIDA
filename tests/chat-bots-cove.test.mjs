@@ -5,6 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Keypair } from '@solana/web3.js';
+import { codeAt, stepOf } from '../apps/bots/core/totp.mjs';
 import { BotStore } from '../apps/bots/core/store.mjs';
 import { WalletService } from '../apps/bots/core/wallets.mjs';
 import { CodeGuard } from '../apps/bots/core/auth.mjs';
@@ -45,7 +46,7 @@ function harness({ balance = 10n ** 18n, lamports = 2_000_000_000, solana = fals
   engine.tokenTools = { findToken: async (net, p, a) => ({ address: a, symbol: 'HOPE', native: true, feeBps: 125 }), tokenBalance: async () => 0n, quoteTrade: async ({ amountIn, slippageBps }) => ({ out: amountIn * 1000n, minimum: amountIn * 1000n * BigInt(10000 - slippageBps) / 10000n, slippageBps }), executeTrade: async () => ({}), sendToken: async () => '0x', lockToken: async () => ({}) };
   const io = { send: async m => { sent.push(m); return {}; }, deleteIncoming: async () => {} };
   const user = 'tg:77', say = async (type, extra) => { await engine.handle({ userId: user, platform: 'telegram', account: '@m', type, ...extra }, io); return sent.at(-1); };
-  return { store, engine, sent, say, user, balances, setLamports: v => { sol = v; }, advance: ms => { t += ms; } };
+  return { store, engine, sent, say, user, balances, setLamports: v => { sol = v; }, advance: ms => { t += ms; }, now: () => t };
 }
 const data = m => (m?.buttons ?? []).flat().map(b => b.data).filter(Boolean);
 const flat = m => (m?.buttons ?? []).flat();
@@ -412,4 +413,62 @@ test('the home card names the networks that did not answer and logs why, without
   const errs = logs.filter(e => e.event === 'bot_balance_unavailable');
   assert.deepEqual(errs.map(e => e.error), ['HTTP 403', 'HTTP 403', 'HTTP 403']);
   assert.ok(!JSON.stringify(logs).includes('SECRETKEY'));
+});
+
+test('several wallets in one tap, up to the limit of 25 per kind', async () => {
+  const h = harness();
+  await h.say('command', { command: 'start' });
+  let m = await h.say('button', { data: 'gen:solana' });
+  assert.match(m.text, /How many new Solana wallets\? You can add up to 24 more/);
+  assert.deepEqual(data(m), ['gen:solana:1', 'gen:solana:3', 'gen:solana:5', 'gen:solana:10', 'cancel']);
+  m = await h.say('button', { data: 'gen:solana:10' });
+  assert.match(m.text, /10 new Solana wallets/);
+  assert.equal(h.store.wallets(h.user, 'solana').length, 11);
+  assert.ok(data(m).includes('go:split'));
+  await h.say('command', { command: 'generate', args: ['sol', '50'] });
+  assert.equal(h.store.wallets(h.user, 'solana').length, 21, 'at most 10 in one go');
+  m = await h.say('button', { data: 'gen:solana' });
+  assert.match(m.text, /up to 4 more/);
+  assert.deepEqual(data(m), ['gen:solana:1', 'gen:solana:3', 'gen:solana:4', 'cancel']);
+  await h.say('button', { data: 'gen:solana:4' });
+  m = await h.say('button', { data: 'gen:solana:1' });
+  assert.match(m.text, /the most you can keep/);
+  assert.equal(h.store.wallets(h.user, 'solana').length, 25);
+  m = await h.say('command', { command: 'generate', args: ['3'] });
+  assert.deepEqual(data(m), ['gen:evm:3', 'gen:solana:3']);
+  m = await h.say('button', { data: 'gen:evm:3' });
+  assert.match(m.text, /3 new EVM wallets/);
+});
+
+test('all keys of one kind at once, only with the authenticator code, deleted after a minute, in parts that fit Discord', async () => {
+  const h = harness();
+  await h.say('command', { command: 'start' });
+  await h.say('command', { command: 'generate', args: ['sol', '10'] });
+  await h.say('command', { command: 'generate', args: ['sol', '10'] });
+  let m = await h.say('command', { command: 'export' });
+  assert.match(m.text, /\/2fa first/);
+  m = await h.say('command', { command: '2fa' });
+  const secret = m.text.match(/`([A-Z2-7]{32})`/)[1];
+  await h.say('text', { text: codeAt(secret, stepOf(h.now())) });
+  m = await h.say('command', { command: 'export' });
+  assert.ok(data(m).includes('exp:all-solana'));
+  assert.ok(!data(m).includes('exp:all-evm'), 'one EVM wallet: no "All EVM" button');
+  m = await h.say('button', { data: 'exp:all-solana' });
+  assert.match(m.text, /all 21 Solana wallets/);
+  assert.match(m.text, /Anyone who sees them can take everything/);
+  m = await h.say('button', { data: data(m).find(d => d.startsWith('ok:')) });
+  assert.match(m.text, /authenticator code/);
+  const before = h.sent.length;
+  await h.say('text', { text: '000000' });
+  assert.ok(!h.sent.slice(before).some(x => x.secret), 'a wrong code shows nothing');
+  h.advance(30_000);
+  await h.say('text', { text: codeAt(secret, stepOf(h.now())) });
+  const keys = h.sent.slice(before).filter(x => x.secret);
+  assert.ok(keys.length >= 2, 'split into parts');
+  for (const k of keys) { assert.equal(k.deleteAfterMs, 60_000); assert.ok(k.text.length <= 2000); assert.match(k.text, /deletes itself in 1 minute/); }
+  const all = keys.map(k => k.text).join('\n');
+  for (const w of h.store.wallets(h.user, 'solana')) assert.ok(all.includes(h.engine.wallets.secret(h.user, w.id)));
+  const log = h.store.auditLog(h.user);
+  assert.equal(log[0].action, 'keys_exported');
+  assert.ok(!JSON.stringify(log).includes(h.engine.wallets.secret(h.user, h.store.wallets(h.user, 'solana')[0].id)), 'the audit log never holds a key');
 });
