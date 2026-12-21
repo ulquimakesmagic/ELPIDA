@@ -2,7 +2,7 @@
 // Makes Elpida's custom emoji pack for the Telegram bot and saves its ids to config/bot-emoji.json
 // (apps/bots/telegram/emoji-pack.mjs). Run on a machine with the bot token, from the repository folder:
 //
-//   TELEGRAM_BOT_TOKEN=… node scripts/bot-emoji-pack.mjs --owner <your numeric Telegram id> --dir <folder of 100x100 PNGs> [--replace]
+//   node --env-file=.env scripts/bot-emoji-pack.mjs --owner <your numeric Telegram id> --dir <folder of 100x100 PNGs> [--replace]
 //
 // Add --preview to have the bot send you the preview pages from bot-icons-draw.mjs first; it makes no pack then.
 // Send /myid to the bot to see your numeric id. The pictures are named after the icons (node scripts/bot-emoji-pack.mjs
@@ -17,6 +17,7 @@ const args = process.argv.slice(2), flag = name => { const i = args.indexOf(`--$
 if (args.includes('--list')) { for (const n of ICON_NAMES) console.log(`${n}.png  (shown as ${ICONS[n]} without the pack)`); process.exit(0); }
 const dir = flag('dir'), owner = flag('owner');
 if (!dir || !owner) { console.error('Usage: node scripts/bot-emoji-pack.mjs --owner <numeric Telegram id> --dir <folder> [--preview] [--replace] [--title "Elpida icons"]'); process.exit(2); }
+if (!process.env.TELEGRAM_BOT_TOKEN) { console.error('No TELEGRAM_BOT_TOKEN. Run it as node --env-file=.env scripts/bot-emoji-pack.mjs … in the Elpida folder.'); process.exit(2); }
 try {
   if (args.includes('--preview')) {
     const order = f => f === 'preview-stocks.png' ? 0 : f === 'preview-light.png' ? 99 : Number(f.match(/\d+/)?.[0] ?? 50);

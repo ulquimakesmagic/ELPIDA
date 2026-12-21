@@ -151,7 +151,7 @@ export class BotEngine {
     const { userId } = event, evm = this.wallets.defaultWallet(userId, 'evm'), sol = this.wallets.defaultWallet(userId, 'solana');
     const balances = await this.defaultBalances(userId), positions = this.store.knownTokens(userId).length;
     const funded = balances.rows.length ? balances.rows.map(r => `{e:${chainIcon(r.chain)}} ${r.text}`) : ['Nothing yet. Tap **Deposit** to fund a wallet.'];
-    if (balances.failed) funded.push(`{e:warning} ${balances.failed} network${balances.failed === 1 ? '' : 's'} did not answer; tap Balances to try again.`);
+    if (balances.failed) funded.push(`{e:warning} ${esc(nameList(balances.failedNames))} did not answer; tap Balances to try again.`);
     const code = this.codes.enabled(userId) ? '{e:shield} Authenticator code: on' : '{e:shield} Set up an authenticator code with /2fa before withdrawing or exporting a key.';
     await io.send({ text: ['{e:home} **Elpida**', (nets => (nets.length ? `Launch and trade on ${nets.join(', ')}.` : 'Your wallets, balances and tokens.'))([...this.launchNets().map(n => n.name), ...(this.solanaLaunchOn() ? ['Solana'] : [])]), '',
       `{e:wallets} **EVM** \`${evm.address}\``, `{e:solana} **Solana** \`${sol.address}\``, '',
@@ -163,18 +163,21 @@ export class BotEngine {
   /** Non-zero balances of the default EVM and Solana wallets on every network, read side by side with a short timeout. */
   async defaultBalances(userId) {
     const rows = [], evm = this.wallets.defaultWallet(userId, 'evm'), sol = this.wallets.defaultWallet(userId, 'solana');
-    let failed = 0;
+    const failedNames = [];
+    // A network that does not answer is named on the card and logged with the kind of error (never the RPC address,
+    // which can hold a key), so the server's RPC settings can be checked (Malik, 21 Dec 2026: "6 networks did not answer").
+    const fail = (key, name, e) => { failedNames.push(name); this.log({ event: 'bot_balance_unavailable', network: key, error: rpcErrorKind(e) }); };
     const jobs = this.networks.filter(n => n.kind !== 'solana').map(async net => {
-      try { const b = await withTimeout(this.providerFor(net).getBalance(evm.address), 4000); if (b > 0n) rows.push({ chain: net.key, text: `${net.name}: ${fmt(b, net.nativeCurrency.decimals ?? 18, 4)} ${net.nativeCurrency.symbol}` }); }
-      catch { failed++; }
+      try { const b = await withTimeout(this.providerFor(net).getBalance(evm.address), 6000); if (b > 0n) rows.push({ chain: net.key, text: `${net.name}: ${fmt(b, net.nativeCurrency.decimals ?? 18, 4)} ${net.nativeCurrency.symbol}` }); }
+      catch (e) { fail(net.key, shortName(net.name), e); }
     });
     const conn = this.solanaConnection();
     if (conn && sol) jobs.push((async () => {
-      try { const b = await withTimeout(new SolanaMover(conn).balance(sol.address), 4000); if (b > 0n) rows.push({ chain: SOLANA, text: `Solana: ${fmt(b, 9, 4)} SOL` }); }
-      catch { failed++; }
+      try { const b = await withTimeout(new SolanaMover(conn).balance(sol.address), 6000); if (b > 0n) rows.push({ chain: SOLANA, text: `Solana: ${fmt(b, 9, 4)} SOL` }); }
+      catch (e) { fail(SOLANA, 'Solana', e); }
     })());
     await Promise.all(jobs);
-    return { rows: rows.sort((a, b) => a.text.localeCompare(b.text)), failed };
+    return { rows: rows.sort((a, b) => a.text.localeCompare(b.text)), failed: failedNames.length, failedNames: failedNames.sort() };
   }
   /** Where to send coins: the default addresses, which networks each one covers, with copy buttons. */
   async showDeposit(userId, io) {
@@ -721,6 +724,20 @@ export function friendly(error) {
   return 'Something went wrong. Nothing was sent. Try again in a moment.';
 }
 
+/** "Base", "Base and BNB", "Base, BNB and Solana", or "Base, BNB and 4 more". */
+const nameList = n => n.length <= 1 ? (n[0] ?? '') : n.length > 3 ? `${n.slice(0, 2).join(', ')} and ${n.length - 2} more` : `${n.slice(0, -1).join(', ')} and ${n.at(-1)}`;
+/** What kind of failure an RPC read had, for the log: never the message itself, which can hold the RPC address and key. */
+export function rpcErrorKind(e) {
+  const text = `${e?.code ?? ''} ${e?.shortMessage ?? ''} ${e?.message ?? ''}`, status = e?.info?.responseStatus ?? text.match(/\b(?:HTTP|status)[ :=]*(\d{3})\b/i)?.[1];
+  if (/timeout|TIMEOUT/.test(text)) return 'timeout';
+  if (/429|rate.?limit|too many requests/i.test(text)) return 'rate limited (429)';
+  if (status) return `HTTP ${String(status).slice(0, 3)}`;
+  if (/ENOTFOUND|EAI_AGAIN/.test(text)) return 'address not found (DNS)';
+  if (/ECONNREFUSED|ECONNRESET|fetch failed|network|socket/i.test(text)) return 'could not connect';
+  if (/capacity|exceeded|quota|monthly/i.test(text)) return 'plan limit reached';
+  if (/unauthori[sz]ed|forbidden|api key|invalid key/i.test(text)) return 'key refused';
+  return 'other error';
+}
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), ms).unref?.())]);
 
 /** Buttons that answer one question: front-ends take a card's buttons away once one is pressed, so it cannot be pressed twice. */

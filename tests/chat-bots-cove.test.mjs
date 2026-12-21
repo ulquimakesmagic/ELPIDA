@@ -396,3 +396,20 @@ test('the preview pages go to the owner in Telegram before any pack is made', as
   await assert.rejects(sendPreview({ api, ownerId: 'me', pages: [{ filename: 'preview-1.png', bytes: Buffer.from('y') }] }), /numeric/);
 });
 
+
+test('the home card names the networks that did not answer and logs why, without the RPC address', async () => {
+  const store = new BotStore(':memory:'), wallets = new WalletService({ store, masterKey: KEY }), codes = new CodeGuard({ store, masterKey: KEY });
+  const nets = ['Base', 'BNB Chain', 'Ethereum', 'HyperEVM'].map((name, i) => ({ ...NET, key: `n${i}`, name }));
+  const logs = [];
+  const fail = new Error('bad response (status=403, url="https://x.g.alchemy.com/v2/SECRETKEY")');
+  const providerFor = net => ({ getBalance: async () => { if (net.key === 'n0') return 10n ** 18n; throw fail; } });
+  const engine = new BotEngine({ store, wallets, codes, networks: nets, providerFor, log: e => logs.push(e), market: async () => [] });
+  const sent = [];
+  await engine.handle({ userId: 'tg:5', platform: 'telegram', account: '@m', type: 'command', command: 'start' }, { send: async m => { sent.push(m); return {}; }, deleteIncoming: async () => {} });
+  const text = sent.at(-1).text;
+  assert.match(text, /BNB, Ethereum and HyperEVM did not answer/);
+  assert.match(text, /Base: 1 ETH/);
+  const errs = logs.filter(e => e.event === 'bot_balance_unavailable');
+  assert.deepEqual(errs.map(e => e.error), ['HTTP 403', 'HTTP 403', 'HTTP 403']);
+  assert.ok(!JSON.stringify(logs).includes('SECRETKEY'));
+});

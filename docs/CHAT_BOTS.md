@@ -106,7 +106,7 @@ Telegram shows a bot's custom emoji only while the bot's owner (the account that
 Telegram Premium, or the bot has a username bought on Fragment. If Premium lapses, Telegram refuses the message, the
 bot sends it again with plain emoji and keeps plain emoji for an hour before trying again.
 
-1. Draw the icons: `node scripts/bot-icons-draw.mjs <folder> --style elpida` makes the chosen set (Malik, 21 Dec
+1. Draw the icons: `node --env-file=.env scripts/bot-icons-draw.mjs <folder> --style elpida` makes the chosen set (Malik, 21 Dec
    2026: "Set a as glass but more icons needed", then "icons for our tokenized stocks, usdc and other pairs"): 189
    icons, lime on dark glass: actions, states (on/off, yes/no, pending, failed), ranks 1 to 25 (gold, silver, bronze
    for the top three), scores 0/10 to 10/10, 99% and 100%, bar pieces for a bonding curve, Elpida's wordmark across
@@ -121,7 +121,8 @@ bot sends it again with plain emoji and keeps plain emoji for an hour before try
    (under 64 KB) with those names work too, and any icon without a file keeps its plain emoji.
 2. Send `/myid` to the bot to see your numeric Telegram id.
 3. On a machine with the bot token, in the repository folder:
-   `TELEGRAM_BOT_TOKEN=… node scripts/bot-emoji-pack.mjs --owner <your id> --dir <folder> --preview` first: the bot
+   `node --env-file=.env scripts/bot-emoji-pack.mjs --owner <your id> --dir <folder> --preview` first (the token comes
+   from `.env`): the bot
    sends you the preview pages (stocks first) and makes no pack. Then the same command without `--preview` (add
    `--replace` to remake the pack later). The bot makes the pack `elpida_icons_by_<bot username>` and writes the emoji ids to
    `config/bot-emoji.json`.
