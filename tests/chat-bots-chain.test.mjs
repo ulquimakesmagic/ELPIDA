@@ -60,6 +60,7 @@ test('a bot wallet launches on the V2 launchpad, splits and consolidates ETH, tr
   // Split 0.1 ETH to each of 2 new wallets, then gather it back.
   await say('command', { command: 'split' });
   await say('button', { data: 'tc:local-v2' });
+  await say('button', { data: 'ta:native' });
   await say('button', { data: 'st:new:2' });
   m = await say('text', { text: '0.1' });
   await say('button', { data: data(m).find(d => d.startsWith('ok:')) });
@@ -68,6 +69,7 @@ test('a bot wallet launches on the V2 launchpad, splits and consolidates ETH, tr
   for (const w of others) assert.equal(await f.provider.getBalance(w.address), parseEther('0.1'));
   await say('command', { command: 'consolidate' });
   await say('button', { data: 'tc:local-v2' });
+  await say('button', { data: 'ta:native' });
   m = await say('button', { data: `cd:${main.id}` });
   await say('button', { data: data(m).find(d => d.startsWith('ok:')) });
   assert.match(sent.at(-1).text, /from 2 wallets is now in/, sent.at(-1).text);
@@ -114,6 +116,34 @@ test('a bot wallet launches on the V2 launchpad, splits and consolidates ETH, tr
   m = await say('button', { data: data(m).find(d => d.startsWith('ok:')) });
   assert.match(m.text, /Locked/, m.text);
   assert.ok(await token.balanceOf(tokenLock.target) > 0n);
+  // Split the launched token (not only ETH, Malik 21 Dec 2026) from the main wallet to the other two, then gather it back.
+  const before = await token.balanceOf(main.address), otherBefore = await Promise.all(others.map(w => token.balanceOf(w.address)));
+  await say('command', { command: 'split' });
+  await say('button', { data: 'tc:local-v2' });
+  m = await say('button', { data: `ss:${main.id}` });
+  assert.ok(data(m).includes(`ta:${launch.token}`) || data(m).includes(`ta:${String(launch.token).toLowerCase()}`) || data(m).some(d => d.toLowerCase() === `ta:${String(launch.token).toLowerCase()}`), m.text);
+  assert.match(m.text, /BHOPE: /, 'lists the token the wallet holds');
+  m = await say('button', { data: data(m).find(d => d.toLowerCase() === `ta:${String(launch.token).toLowerCase()}`) });
+  m = await say('button', { data: 'st:existing' });
+  assert.match(m.text, /How much BHOPE should \*\*each\*\*/, m.text);
+  m = await say('text', { text: '1000' });
+  assert.match(m.text, /Review your split/, m.text);
+  assert.match(m.text, /1000 BHOPE to each of 2/, m.text);
+  m = await say('button', { data: data(m).find(d => d.startsWith('ok:')) });
+  assert.match(m.text, /Done: 1000 BHOPE sent to each of 2 wallets/, m.text);
+  for (const [i, w] of others.entries()) assert.equal(await token.balanceOf(w.address), otherBefore[i] + parseEther('1000'));
+  assert.equal(await token.balanceOf(main.address), before - parseEther('2000'));
+  await say('command', { command: 'consolidate' });
+  await say('button', { data: 'tc:local-v2' });
+  m = await say('button', { data: data(sent.at(-1)).find(d => d.toLowerCase() === `ta:${String(launch.token).toLowerCase()}`) });
+  m = await say('button', { data: `cd:${main.id}` });
+  assert.match(m.text, /Review your consolidation/, m.text);
+  // The ETH consolidation above left the third wallet without enough ETH for a token transfer: it is named and skipped.
+  assert.match(m.text, new RegExp(`Skipped, with no ETH for the fee: ${others[1].label}`), m.text);
+  m = await say('button', { data: data(m).find(d => d.startsWith('ok:')) });
+  assert.match(m.text, /BHOPE from 1 wallet is now in .*1 wallet kept its BHOPE/, m.text);
+  assert.equal(await token.balanceOf(others[0].address), 0n);
+  assert.equal(await token.balanceOf(others[1].address), parseEther('1000'));
   m = await say('command', { command: 'tokens' });
   assert.match(m.text, /BHOPE\*\* on Local chain/, m.text);
   assert.match(m.text, /Profit and loss/);

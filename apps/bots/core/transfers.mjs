@@ -1,8 +1,8 @@
-// Moving coins between a user's own wallets (split, consolidate) and out to another address (withdraw). Native coins
-// only: ETH/BNB/HYPE/… on the EVM chains and SOL on Solana. Every plan is shown to the user and confirmed before
+// Moving coins between a user's own wallets (split, consolidate) and out to another address (withdraw). This file
+// moves native coins (tokens: token-movers.mjs): ETH/BNB/HYPE/… on the EVM chains and SOL on Solana. Every plan is shown to the user and confirmed before
 // `execute` runs; each transfer is sent one after another and reported, so a failure part-way says what already went.
-import { getAddress, isAddress } from 'ethers';
-import { PublicKey, SystemProgram, Transaction, sendAndConfirmTransaction, LAMPORTS_PER_SOL } from '@solana/web3.js';
+import { getAddress, isAddress, Wallet } from 'ethers';
+import { PublicKey, Keypair, SystemProgram, Transaction, sendAndConfirmTransaction, LAMPORTS_PER_SOL } from '@solana/web3.js';
 
 export const EVM_TRANSFER_GAS = 21_000n;
 export const SOL_FEE = 5_000n;               // lamports per signature
@@ -22,6 +22,8 @@ export function checkSolanaAddress(text) {
 
 /** EVM chain adapter: `provider` is an ethers provider for `net`. */
 export class EvmMover {
+  /** A random address that holds nothing, standing in for a wallet not made yet. */
+  static freshAddress() { return Wallet.createRandom().address; }
   constructor(net, provider) { this.net = net; this.provider = provider; this.symbol = net.nativeCurrency.symbol; this.decimals = net.nativeCurrency.decimals ?? 18; }
   balance(address) { return this.provider.getBalance(address); }
   async feePerTransfer() { const f = await this.provider.getFeeData(); return (f.maxFeePerGas ?? f.gasPrice ?? 0n) * EVM_TRANSFER_GAS; }
@@ -38,6 +40,7 @@ export class EvmMover {
 
 /** Solana adapter: `connection` is a web3.js Connection. */
 export class SolanaMover {
+  static freshAddress() { return Keypair.generate().publicKey.toBase58(); }
   constructor(connection) { this.connection = connection; this.symbol = 'SOL'; this.decimals = 9; }
   async balance(address) { return BigInt(await this.connection.getBalance(new PublicKey(address), 'confirmed')); }
   async feePerTransfer() { return SOL_FEE; }

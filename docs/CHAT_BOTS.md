@@ -32,6 +32,15 @@ meant to fake volume or hide one holder behind many wallets.
 - `apps/bots/core/evm-launch.mjs`: the launch page's V2 factory call (same checks, fee, 3% first-buy cap, slippage),
   native pair. Token details are pinned by the server's own metadata store and their IPFS URI goes into the launch.
 - `apps/bots/core/transfers.mjs`: split and consolidate plans (fees and Solana's rent minimum checked first).
+- `apps/bots/core/token-movers.mjs` (Malik, 21 Dec 2026: "any asset the chain supports"): split and consolidate any
+  token, not only the native coin. ERC-20s on EVM, SPL and Token-2022 on Solana (xStocks are Token-2022). After the
+  network (and, for a split, the source wallet) the bot asks what to move: the native coin, the tokens the wallets hold
+  (Solana: every token account; EVM: tokens launched or traded here and the chain's tokenized stocks), or any token
+  address pasted. Fees are paid in the native coin: a split checks the source holds enough for every transfer
+  (on Solana, plus the rent of each receiver's new token account); a consolidation skips, and names, wallets with no
+  coin for the fee.
+- Wallets: up to 10 made in one tap (`/generate sol 5`), 25 of each kind; `/export` also offers every key of one kind
+  at once, behind the authenticator code, deleted after a minute and sent in parts that fit Discord.
 - `apps/bots/discord/bot.mjs`: Discord's HTTP interactions at `POST /api/discord/interactions`, verified with the
   application's Ed25519 public key (no gateway connection). Every reply is ephemeral. Answers only while this server
   holds the failover lock; while Elpida is in partial service (Cloudflare's standby), Discord shows the command as failed.

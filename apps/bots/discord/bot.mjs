@@ -72,7 +72,7 @@ const KIND = { name: 'kind', description: 'EVM or Solana', type: 3, required: fa
 export function commandDefinitions() {
   const base = { integration_types: [0, 1], contexts: [0, 1, 2] };
   return [...COMMANDS.map(([name, description]) => ({ ...base, name, description, type: 1 })),
-    { ...base, name: 'generate', description: 'Make a new wallet', type: 1, options: [KIND] },
+    { ...base, name: 'generate', description: 'Make new wallets', type: 1, options: [KIND, { name: 'count', description: 'How many, 1 to 10', type: 4, required: false, min_value: 1, max_value: 10 }] },
     { ...base, name: 'import', description: 'Import a wallet (the key goes in a private form)', type: 1, options: [KIND] },
     { ...base, name: 'trending', description: 'Most traded Elpida tokens', type: 1, options: [WINDOW] },
     { ...base, name: 'runners', description: 'Fastest-rising Elpida tokens', type: 1, options: [WINDOW] },
