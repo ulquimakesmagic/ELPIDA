@@ -68,7 +68,7 @@ import {UploadAdmission} from './upload-admission.mjs';
 import {configuredBackup} from './backup-runner.mjs';
 import {OperationsMonitor,evaluateOperations} from './operations-health.mjs';
 import {tmpdir} from 'node:os';
-import {Contract,keccak256,formatUnits,parseUnits} from 'ethers';
+import {Contract,keccak256,formatUnits,parseUnits,Network} from 'ethers';
 import {HolderTheses,thesisIdentity} from './holder-theses.mjs';
 import {walletData,nativeBalanceReader} from './wallet-data.mjs';
 import {WalletProfiles} from './wallet-profiles.mjs';
@@ -617,7 +617,9 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   // Off unless ELPIDA_BOT_WALLET_KEY and a bot's settings are set; they act only while this server holds the failover lock.
   const botProviders=new Map();
   const chatBots=port===0?null:await startBots({env:process.env,dbPath:dataFile(BOT_DB),networks:evmNetworks,siteUrl:publicUrl??'https://elpida.fun',canRun:()=>activeLease.isActive(),log:e=>console.log(JSON.stringify(e)),
-    providerFor:net=>{if(!botProviders.has(net.key))botProviders.set(net.key,new BotRpcProvider(net,process.env,undefined,{cacheTimeout:-1,batchMaxCount:1}));return botProviders.get(net.key);},
+    // The chain id is known, so the bots' providers skip ethers' network detection: one RPC call less per first read,
+    // and no endless retry when an RPC is down (21 Dec 2026: home card "6 networks did not answer").
+    providerFor:net=>{if(!botProviders.has(net.key))botProviders.set(net.key,new BotRpcProvider(net,process.env,Network.from(net.chainId),{cacheTimeout:-1,batchMaxCount:1,staticNetwork:Network.from(net.chainId)}));return botProviders.get(net.key);},
     solanaConnection,
     // Trending, runners and search (apps/bots/core/market.mjs): every indexed Elpida token with its 5m to 24h activity.
     market:()=>{const rows=[],row=(chain,chainName,t,index,sol,quote)=>{try{rows.push({chain,chainName,address:t.address,symbol:t.symbol,name:t.name,quoteSymbol:t.quoteSymbol??quote,spotPrice:t.spotPrice??null,supply:t.supply??null,market:marketActivity(index.db,t.address,{solana:sol})});}catch{}};

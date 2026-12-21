@@ -21,11 +21,25 @@ Discord" in docs/CHAT_BOTS.md (application ID, public key, bot token, then the i
 ## Telegram custom emoji for the bot (21 December 2026)
 
 Only when you want Elpida's own icons in the Telegram bot (it shows plain emoji until then). With Premium on the
-account that owns the bot, send `/myid` to the bot, then on the server in the Elpida folder:
-`node scripts/bot-icons-draw.mjs /tmp/elpida-icons --style elpida` and
-`TELEGRAM_BOT_TOKEN=… node scripts/bot-emoji-pack.mjs --owner <your id> --dir /tmp/elpida-icons`. Commit
-the `config/bot-emoji.json` it writes on a branch (or paste it into `ELPIDA_BOT_EMOJI` on both servers) and restart.
+account that owns the bot, send `/myid` to the bot, then on the server in the Elpida folder, with Elpida running:
+1. `node --env-file=.env scripts/bot-icons-draw.mjs /tmp/elpida-icons --style elpida` (it reads the stocks' own token icons from the
+   running server; add `--site <address>` if Elpida is not on port 3000 here). It names any stock with no icon.
+2. `node --env-file=.env scripts/bot-emoji-pack.mjs --owner <your id> --dir /tmp/elpida-icons --preview` (it takes the
+   bot token from `.env`, so you never paste it): the bot
+   sends you the preview pages, stocks first. No pack is made yet.
+3. If they look right, run the same command without `--preview` to make the pack. Commit the `config/bot-emoji.json`
+   it writes on a branch (or paste it into `ELPIDA_BOT_EMOJI` on both servers) and restart.
 Details: docs/CHAT_BOTS.md, "Elpida's custom emoji pack".
+
+## Bot balances: "networks did not answer" (21 December 2026)
+
+The bot's home card names any network whose RPC did not answer. To see why, on the server in the Elpida folder run
+`node --env-file=.env scripts/bot-rpc-check.mjs`. It prints each network's result (OK and how fast, or timeout, HTTP
+403, rate limited, plan limit reached …) and whether it uses a private RPC or the public fallback, showing only the
+host. For each failed network, set a working private RPC as `ELPIDA_RPC_<chain id>` in `.env` (Base 8453, BNB 56,
+Robinhood 4663, Ethereum 1, HyperEVM 999, Elysium 99901; Solana uses `SOLANA_RPC_URL`), restart Elpida and run the
+check again. An Alchemy key that reached its monthly limit fails every chain that uses it; `ALCHEMY_API_KEYS` adds
+spare keys the server moves to.
 
 ## Solana: share fees with holders (21 December 2026)
 
