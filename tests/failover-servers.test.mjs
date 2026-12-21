@@ -99,3 +99,20 @@ test('the Solana keeper on standby signs nothing, and halts after a takeover if 
   active = true;
   await assert.rejects(k.sendOnce('x', []), e => e.code === 'LAUNCHLAB_RECONCILE', 'halted until checked');
 });
+
+// 21 Dec 2026: a web merge of #594 dropped the Worker's lock routing and the Solana keeper's lock check without any test
+// failing to parse. These guard the wiring itself.
+test('the failover wiring is in place: Worker routing, every signer gated', async () => {
+  const { readFileSync } = await import('node:fs');
+  const read = p => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
+  const w = read('ops/cloudflare/partial-service.js'), server = read('apps/api/server.mjs'), keeper = read('apps/api/launchlab-keeper.mjs');
+  assert.match(w, /if\(lease\?\.active&&lease\.holder==='oracle'\)return await fetch\(request\);/);
+  assert.match(w, /if\(lease\?\.active&&lease\.holder==='altare'\)return await fromStandby\(request,url\);/);
+  assert.match(server, /configuredLaunchLabKeeper\(\{env:process\.env,canSign,/);
+  assert.match(server, /KeeperLease\.external = \(\) => activeLease\.isActive\(\);/);
+  assert.match(server, /createElysiumRelay\(\{[^)]*canSign,/);
+  assert.match(server, /backupRunner\.canRun=canSign;/);
+  assert.match(keeper, /metadataDocument = null, swapper = null, holderAccounts = null, canSign = null,/);
+  assert.match(keeper, /new LaunchLabKeeper\(\{[^)]*metadataDocument, canSign \}\)/);
+  assert.match(read('apps/api/launchlab-holder-swap.mjs'), /if \(keeper\.canSign && !keeper\.canSign\(\)\) throw/);
+});

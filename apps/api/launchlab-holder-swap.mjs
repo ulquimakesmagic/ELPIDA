@@ -96,6 +96,8 @@ export function jupiterSwapper(keeper, swap, { usdOf = async () => null, slippag
     rest.forEach((a, i) => { if (!a) return; const data = Buffer.from(a.data[0], 'base64'); post.tokens.set(watched[i], { mint: mintOf(web3, data), amount: amountOf(data) }); });
     const problems = balanceProblems({ pre, post, inputMint, outputMint, amountIn: BigInt(amount), minOut });
     if (problems.length) throw Object.assign(new Error(`Refused Jupiter's swap: ${problems.join('; ')}.`), { code: 'LAUNCHLAB_SWAP_REFUSED' });
+    // The failover lock (21 Dec 2026): a server on standby never signs.
+    if (keeper.canSign && !keeper.canSign()) throw Object.assign(new Error('lease_lost: this server is on standby'), { code: 'lease_lost' });
     tx.sign([payer]);
     const signature = base58(tx.signatures[0]);
     db.prepare('INSERT INTO pending(key, signature, last_valid) VALUES(?,?,?)').run(key, signature, Number(order.lastValidBlockHeight || 0) || (await c.getBlockHeight('confirmed')) + 300);

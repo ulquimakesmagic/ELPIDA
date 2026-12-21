@@ -147,7 +147,7 @@ test('the Solana launch form offers holders for SOL and USDC pairs while the kee
   assert.match(read('apps/web/solana-wallet.mjs'), /\.\.\.\(holderRewards \? \{ holderRewards \} : \{\}\) \}\), proof/);
   assert.match(read('apps/api/metadata-store.mjs'), /document\.holderRewards = checkedHolderRewards\(body\.holderRewards\);/);
   assert.match(read('apps/api/server.mjs'), /launchlabHolders: launchlabKeeper \? \{ swap: Boolean\(launchlabKeeper\.swapper\) \} : null/);
-  assert.match(read('apps/api/server.mjs'), /configuredLaunchLabKeeper\(\{env:process\.env,web3:solanaWeb3,swap:solanaSwap,/);
+  assert.match(read('apps/api/server.mjs'), /configuredLaunchLabKeeper\(\{env:process\.env,canSign,web3:solanaWeb3,swap:solanaSwap,/);
   assert.match(read('apps/web/launchlab-creator-view.mjs'), /if \(s\?\.holders\) return drawHolders\(s\);/);
 });
 

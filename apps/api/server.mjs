@@ -482,7 +482,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   // set and the deployment recorded `v2`.
   // Raydium LaunchLab keeper (15 December 2026): claims Elpida's platform fees and splits them 50% monthly trader airdrop, 30% to each token's creator, 20% treasury.
   let launchlabKeeper=null,launchlabTimer=null;
-  if(port!==0&&solanaIndex?.launchlab)try{launchlabKeeper=configuredLaunchLabKeeper({env:process.env,web3:solanaWeb3,swap:solanaSwap,connection:solanaIndex.connection,solanaNet,index:solanaIndex,metadataDocument:uri=>metadataStore.document(uri),path:dataFile(`launchlab-keeper-${solanaNet.cluster}.sqlite`),log:e=>console.log(JSON.stringify(e)),
+  if(port!==0&&solanaIndex?.launchlab)try{launchlabKeeper=configuredLaunchLabKeeper({env:process.env,canSign,web3:solanaWeb3,swap:solanaSwap,connection:solanaIndex.connection,solanaNet,index:solanaIndex,metadataDocument:uri=>metadataStore.document(uri),path:dataFile(`launchlab-keeper-${solanaNet.cluster}.sqlite`),log:e=>console.log(JSON.stringify(e)),
     priceUsd:()=>{const p=priceSnapshot()[solanaNet.key];return p?.status==='fresh'&&p.usd>0?p.usd:null;}});
     if(launchlabKeeper){solanaFollowers.add(launchlabKeeper);launchlabTimer=setInterval(()=>launchlabKeeper.tick(),3_600_000);launchlabTimer.unref?.();setTimeout(()=>launchlabKeeper.tick(),60_000).unref?.();console.log(JSON.stringify({event:'launchlab_keeper_started',network:solanaNet.key,claimWallet:launchlabKeeper.payer.publicKey.toBase58()}));}
   }catch(error){console.log(JSON.stringify({event:'launchlab_keeper_disabled',network:solanaNet.key,reason:String(error.message).slice(0,160)}));}
