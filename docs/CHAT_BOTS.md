@@ -12,7 +12,11 @@ can generate more and import their own; the bot holds the keys. Built in four PR
    launchpad's own router (one wallet per trade, 3% price protection), `/send`, `/burn` (to the dead address), `/lock`
    (the chain's Elpida token-lock contract) and `/tokens` (holdings, value and profit or loss from trades made here).
    A send outside the user's own wallets needs the authenticator code.
-4. Solana launches through Raydium LaunchLab.
+4. **Solana launches** (PR 4) through Raydium LaunchLab with Elpida as the platform, using the launch page's own
+   LaunchLab code (`apps/bots/solana/launch.mjs`): SOL pair, $3K or $20K start, the $10 launch fee in SOL, optional first
+   buy. Offered wherever the server's Solana network has a LaunchLab record; on mainnet that is
+   `deployments/solana-mainnet-launchlab.json` (platform `FZ6Zi…M5QB`, created 15 Dec 2026), the same record the site uses.
+   On the mainnet site, a devnet record is never offered.
 
 Left out on purpose (Malik confirmed, 21 Dec): coordinated buying from several wallets right after a launch, and anything
 meant to fake volume or hide one holder behind many wallets.

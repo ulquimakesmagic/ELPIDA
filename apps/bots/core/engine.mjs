@@ -17,6 +17,7 @@ import { V2 } from '../../../packages/core/v2-economics.mjs';
 import { KINDS, shortAddress } from './wallets.mjs';
 import { launchNetworks, launchTiers, quoteLaunch, executeLaunch, fmt, parseNative, supplyPercent } from './evm-launch.mjs';
 import { installTokenTools, TOKEN_FLOWS } from './tokens.mjs';
+import { installSolanaLaunch, SOLANA_CHAIN } from './solana-flow.mjs';
 import { EvmMover, SolanaMover, planSplit, planConsolidate, checkEvmAddress, checkSolanaAddress, SOL_RENT_FLOOR } from './transfers.mjs';
 
 export const SESSION_MS = 20 * 60_000, CONFIRM_MS = 2 * 60_000, SECRET_SHOW_MS = 60_000;
@@ -32,8 +33,8 @@ export class BotEngine {
    * networks: EVM networks (apps/api/evm-networks.mjs). providerFor(net): an ethers provider. solanaConnection(): a
    * web3.js Connection or null. publishMetadata(net, body): an ipfs:// URI. siteUrl: e.g. https://elpida.fun.
    */
-  constructor({ store, wallets, codes, networks = [], providerFor, solanaConnection = () => null, publishMetadata, siteUrl = 'https://elpida.fun', now = () => Date.now(), log = () => {}, launcher = { quote: quoteLaunch, execute: executeLaunch }, eventsPerMinute = EVENTS_PER_MINUTE }) {
-    Object.assign(this, { store, wallets, codes, networks, providerFor, solanaConnection, publishMetadata, siteUrl: siteUrl.replace(/\/$/, ''), now, log, launcher, eventsPerMinute });
+  constructor({ store, wallets, codes, networks = [], providerFor, solanaConnection = () => null, publishMetadata, siteUrl = 'https://elpida.fun', now = () => Date.now(), log = () => {}, launcher = { quote: quoteLaunch, execute: executeLaunch }, eventsPerMinute = EVENTS_PER_MINUTE, solanaLauncher = null }) {
+    Object.assign(this, { solanaLauncher, store, wallets, codes, networks, providerFor, solanaConnection, publishMetadata, siteUrl: siteUrl.replace(/\/$/, ''), now, log, launcher, eventsPerMinute });
     this.sessions = new Map();
     this.busy = new Set();
     this.rate = new Map();
@@ -204,13 +205,16 @@ export class BotEngine {
 
   /* ---------- launch ---------- */
   async startLaunch(userId, io) {
-    if (!this.launchNets().length) return io.send({ text: 'Launching from chat is not available on this server right now.' });
+    if (!this.launchNets().length && !this.solanaLaunchOn()) return io.send({ text: 'Launching from chat is not available on this server right now.' });
     const since = this.now() - 3_600_000;
     if (this.store.launchesSince(userId, since) >= LAUNCHES_PER_HOUR) return io.send({ text: `You can launch up to ${LAUNCHES_PER_HOUR} tokens an hour from chat. Try again later.` });
     const s = this.session(userId); s.flow = 'launch'; s.step = 'chain'; s.draft = {};
-    await io.send({ text: '**Launch a token.** Which network?', buttons: this.chainButtons('lc', { launchOnly: true }) });
+    const buttons = this.chainButtons('lc', { launchOnly: true });
+    if (this.solanaLaunchOn()) buttons.splice(-1, 0, [{ label: 'Solana', data: `lc:${SOLANA_CHAIN}` }]);
+    await io.send({ text: '**Launch a token.** Which network?', buttons });
   }
   async launchStep(userId, io) {
+    if (this.session(userId).draft.chain === SOLANA_CHAIN && !['symbol', 'image', 'description', 'links'].includes(this.session(userId).step)) return this.solanaLaunchStep(userId, io);
     const s = this.session(userId), d = s.draft, net = this.netByKey(d.chain);
     switch (s.step) {
       case 'tier': {
@@ -250,6 +254,7 @@ export class BotEngine {
     }
   }
   async launchReview(userId, io) {
+    if (this.session(userId).draft.chain === SOLANA_CHAIN) return this.solanaLaunchReview(userId, io);
     const d = this.session(userId).draft, net = this.netByKey(d.chain), w = this.store.wallet(userId, d.wallet);
     const q = await this.launcher.quote({ net, tier: d.tier, provider: this.providerFor(net), feeBps: d.feeBps, firstBuy: BigInt(d.firstBuy), from: w.address });
     const tier = launchTiers(net).find(t => t.id === d.tier), dec = q.decimals, sym = q.symbol;
@@ -270,11 +275,12 @@ export class BotEngine {
     await this.ask(io, userId, { action: 'launch', payload: { ...d }, text });
   }
   async runLaunch(userId, io, d) {
+    if (d.chain === SOLANA_CHAIN) return this.runSolanaLaunch(userId, io, d);
     const net = this.netByKey(d.chain), w = this.store.wallet(userId, d.wallet);
     if (!net || !w) throw new Error('That wallet or network is no longer available.');
     const signer = this.wallets.evmSigner(userId, w.id, this.providerFor(net));
     const body = { network: net.key, name: d.name, symbol: d.symbol, description: d.description ?? '', image: d.image, website: d.website ?? '', twitter: d.twitter ?? '', telegram: d.telegram ?? '', discord: d.discord ?? '', brandingCrop: { image: { x: 0.5, y: 0.5, zoom: 1, rotation: 0 } } };
-    const result = await this.launcher.execute({ signer, net, tier: d.tier, name: d.name, symbol: d.symbol, feeBps: d.feeBps, firstBuy: BigInt(d.firstBuy), publish: () => this.publishMetadata(net, body), progress: text => { io.send({ text }).catch(() => {}); } });
+    const result = await this.launcher.execute({ signer, net, tier: d.tier, name: d.name, symbol: d.symbol, feeBps: d.feeBps, firstBuy: BigInt(d.firstBuy), publish: async () => { const r = await this.publishMetadata(net, body); return typeof r === 'string' ? r : r.uri; }, progress: text => { io.send({ text }).catch(() => {}); } });
     this.store.recordLaunch({ userId, network: net.key, tier: d.tier, token: result.token, tx: result.hash, name: d.name, symbol: d.symbol });
     if (result.token && result.bought) this.store.recordTrade({ userId, network: net.key, token: result.token, wallet: w.address, side: 'buy', native: d.firstBuy, tokens: result.bought, tx: result.hash });
     this.store.audit(userId, 'launch', { network: net.key, tier: d.tier, token: result.token, tx: result.hash, wallet: w.address });
@@ -434,11 +440,11 @@ export class BotEngine {
         s.pending = null;
         return this.execute(userId, io, p);
       }
-      case 'lc': { if (s.flow !== 'launch') return undefined; if (!this.launchNets().some(n => n.key === arg)) throw new Error('Choose a network from the list.'); d.chain = arg; s.step = 'tier'; return this.launchStep(userId, io); }
-      case 'lt': { if (s.flow !== 'launch') return undefined; if (!launchTiers(this.netByKey(d.chain)).some(t => t.id === arg)) throw new Error('Choose a starting market cap from the list.'); d.tier = arg; s.step = 'name'; return this.launchStep(userId, io); }
+      case 'lc': { if (s.flow !== 'launch') return undefined; if (!(arg === SOLANA_CHAIN && this.solanaLaunchOn()) && !this.launchNets().some(n => n.key === arg)) throw new Error('Choose a network from the list.'); d.chain = arg; s.step = 'tier'; return this.launchStep(userId, io); }
+      case 'lt': { if (s.flow !== 'launch') return undefined; if (!(d.chain === SOLANA_CHAIN ? (d.solTiers ?? []) : launchTiers(this.netByKey(d.chain))).some(t => t.id === arg)) throw new Error('Choose a starting market cap from the list.'); d.tier = arg; s.step = 'name'; return this.launchStep(userId, io); }
       case 'lskip': { if (s.flow !== 'launch' || s.step !== arg) return undefined; s.step = arg === 'description' ? 'links' : 'fee'; return this.launchStep(userId, io); }
       case 'lf': { if (s.flow !== 'launch') return undefined; const bps = Number(arg); if (!FEE_CHOICES.includes(bps) || bps < (d.minFeeBps ?? 100)) throw new Error('Choose a fee from the list.'); d.feeBps = bps; s.step = 'wallet'; return this.launchStep(userId, io); }
-      case 'lw': { if (s.flow !== 'launch') return undefined; const w = this.store.wallet(userId, arg); if (w?.kind !== 'evm') throw new Error('Choose an EVM wallet.'); d.wallet = w.id; s.step = 'buy'; return this.launchStep(userId, io); }
+      case 'lw': { if (s.flow !== 'launch') return undefined; const w = this.store.wallet(userId, arg); if (w?.kind !== (d.chain === SOLANA_CHAIN ? 'solana' : 'evm')) throw new Error('Choose a wallet from the list.'); d.wallet = w.id; s.step = 'buy'; return this.launchStep(userId, io); }
       case 'lb': { if (s.flow !== 'launch') return undefined; return this.setFirstBuy(userId, io, BigInt(arg)); }
       case 'lreview': { if (!d.firstBuy) return undefined; s.flow = 'launch'; s.step = 'review'; return this.launchReview(userId, io); }
       case 'tc': {
@@ -460,7 +466,7 @@ export class BotEngine {
 
   async setFirstBuy(userId, io, value) {
     const s = this.session(userId), d = s.draft;
-    if (value <= 0n) throw new Error('The first buy is required: enter an amount above zero.');
+    if (value < 0n || (value === 0n && d.chain !== SOLANA_CHAIN)) throw new Error('The first buy is required: enter an amount above zero.');
     if (d.cap && value > BigInt(d.cap)) throw new Error('That is more than 3% of the supply. Choose a smaller amount.');
     d.firstBuy = value.toString(); s.step = 'review';
     return this.launchReview(userId, io);
@@ -520,7 +526,7 @@ export class BotEngine {
     const { userId } = event, s = this.session(userId), d = s.draft, text = String(event.text ?? '').trim();
     switch (s.step) {
       case 'name':
-        if (!text || text.length > 40 || new TextEncoder().encode(text).length > 64) throw new Error('Use a name of 1 to 40 characters.');
+        if (d.chain === SOLANA_CHAIN ? (!text || new TextEncoder().encode(text).length > 32) : (!text || text.length > 40 || new TextEncoder().encode(text).length > 64)) throw new Error(d.chain === SOLANA_CHAIN ? 'Use a name of up to 32 characters.' : 'Use a name of 1 to 40 characters.');
         d.name = text; s.step = 'symbol'; return this.launchStep(userId, io);
       case 'symbol': {
         const sym = text.replace(/^\$/, '').toUpperCase();
@@ -538,6 +544,7 @@ export class BotEngine {
         s.step = 'fee'; return this.launchStep(userId, io);
       }
       case 'buy': {
+        if (d.chain === SOLANA_CHAIN) return this.setFirstBuy(userId, io, parseNative(text, 9));
         const net = this.netByKey(d.chain);
         return this.setFirstBuy(userId, io, parseNative(text, net.nativeCurrency.decimals ?? 18));
       }
@@ -618,3 +625,4 @@ export const HELP = ['**What I can do**', '',
   'Every launch, trade and transfer shows a review first and needs your Confirm. Wallets here are held by Elpida for you: keep only what you need.'].join('\n');
 
 installTokenTools(BotEngine);
+installSolanaLaunch(BotEngine);
