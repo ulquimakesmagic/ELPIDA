@@ -299,6 +299,11 @@ export default {
       return Response.json(await leaseRequest(env.LEASE_DB,req,now),{headers:{'Cache-Control':'no-store'}});
     }
     try{
+      // The active server gets everyone. With no active holder (the lock not set up, or both silent), the health-based
+      // routing below applies: Oracle when ready, else Altare's partial service.
+      const lease=env.LEASE_DB?await activeHost(env.LEASE_DB):null;
+      if(lease?.active&&lease.holder==='oracle')return await fetch(request);
+      if(lease?.active&&lease.holder==='altare')return await fromStandby(request,url);
       const decision=await route(request.method==='POST'||url.pathname==='/api/config'||url.pathname==='/api/public/swap/quote'||url.pathname==='/api/public/solana-swap/order'||url.pathname==='/');
       if(decision?.primary)return await fetch(request);
       if(!decision||request.headers.has('Authorization'))return paused();

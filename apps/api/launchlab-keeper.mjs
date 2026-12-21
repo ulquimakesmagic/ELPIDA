@@ -72,15 +72,14 @@ const STOCK_MINIMUMS = Object.freeze({ claim: 5, creator: 1 });
 export const roundId = (month, symbol) => (symbol === 'SOL' ? month : `${month}:${symbol}`);
 
 export class LaunchLabKeeper {
-  constructor({ web3, connection, launchlab, network, payer, treasury, index, path = ':memory:', log = () => {}, now = () => Date.now() / 1000, priceUsd, metadataDocument = null, canSign = null,
-  constructor({ web3, connection, launchlab, network, payer, treasury, index, path = ':memory:', log = () => {}, now = () => Date.now() / 1000, priceUsd, metadataDocument = null, swapper = null, holderAccounts = null,
+  constructor({ web3, connection, launchlab, network, payer, treasury, index, path = ':memory:', log = () => {}, now = () => Date.now() / 1000, priceUsd, metadataDocument = null, swapper = null, holderAccounts = null, canSign = null,
     minClaimLamports = 10_000_000n, minCreatorPayLamports = 1_000_000n, gasReserveLamports = 50_000_000n, batchSize = 10, settleSeconds = 3_600 }) {
     if (!launchlab || !payer || !treasury || !index) throw new Error('LaunchLab keeper needs the platform record, its claim wallet, a treasury and the index.');
     if (payer.publicKey.toBase58() !== launchlab.claimFeeWallet) throw new Error('ELPIDA_LAUNCHLAB_KEEPER_KEY is not the platform\'s fee-claim wallet.');
     if (String(launchlab.feeRate) !== EXPECTED_FEES.feeRate || String(launchlab.creatorFeeRate) !== EXPECTED_FEES.creatorFeeRate)
       throw new Error('The LaunchLab platform must charge a 1% platform fee and a 0% creator fee: run scripts/launchlab-platform.mjs set-fees --fee-bps 100 --creator-fee-bps 0 first.');
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
-    Object.assign(this, { web3, connection, launchlab, network, payer, index, log, now, priceUsd, metadataDocument, swapper, minClaimLamports: BigInt(minClaimLamports), minCreatorPayLamports: BigInt(minCreatorPayLamports), gasReserveLamports: BigInt(gasReserveLamports), batchSize, settleSeconds });
+    Object.assign(this, { web3, connection, launchlab, network, payer, index, log, now, priceUsd, metadataDocument, swapper, canSign, minClaimLamports: BigInt(minClaimLamports), minCreatorPayLamports: BigInt(minCreatorPayLamports), gasReserveLamports: BigInt(gasReserveLamports), batchSize, settleSeconds });
     // Creators earn from trades made once the platform charged 1% / 0% (before that LaunchLab paid them its creator fee).
     this.creatorsSince = launchlab.feesChangedAt ? Math.floor(Date.parse(launchlab.feesChangedAt) / 1000) : 0;
     this.queue = Promise.resolve();
@@ -750,7 +749,7 @@ export class LaunchLabKeeper {
 }
 
 /** The keeper from the environment, or null when it is not configured. */
-export function configuredLaunchLabKeeper({ env, web3, connection, solanaNet, index, path, log, priceUsd, metadataDocument = null, swap = null }) {
+export function configuredLaunchLabKeeper({ env, web3, connection, solanaNet, index, path, log, priceUsd, metadataDocument = null, swap = null, canSign = null }) {
   if (!env.ELPIDA_LAUNCHLAB_KEEPER_KEY || !solanaNet?.launchlab) return null;
   // Spaces, quotes or a line ending around the value (easy to add in a .env file) are not part of the address.
   // The treasury defaults to the platform record's launch-fee treasury (the Squads vault on mainnet).
@@ -759,7 +758,7 @@ export function configuredLaunchLabKeeper({ env, web3, connection, solanaNet, in
   if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(treasury)) throw new Error('ELPIDA_LAUNCHLAB_TREASURY is not a Solana address (check the .env line for extra characters).');
   let payer;
   try { payer = web3.Keypair.fromSecretKey(Uint8Array.from(JSON.parse(env.ELPIDA_LAUNCHLAB_KEEPER_KEY))); } catch { throw new Error('ELPIDA_LAUNCHLAB_KEEPER_KEY must be a keypair JSON byte array'); }
-  const keeper = new LaunchLabKeeper({ web3, connection, launchlab: solanaNet.launchlab, network: solanaNet, payer, treasury, index, path, log, priceUsd, metadataDocument });
+  const keeper = new LaunchLabKeeper({ web3, connection, launchlab: solanaNet.launchlab, network: solanaNet, payer, treasury, index, path, log, priceUsd, metadataDocument, canSign });
   // Holder rounds paid in the other asset swap through Jupiter (JUPITER_API_KEY), checked on the wallet's balances.
   const usdc = keeper.quotes.find(q => q.symbol === 'USDC')?.mint;
   if (swap?.available) keeper.swapper = jupiterSwapper(keeper, swap, { usdOf: async mint => (mint === WSOL_MINT ? await priceUsd?.() : mint === usdc ? 1 : null) });
