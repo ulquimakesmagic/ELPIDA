@@ -105,7 +105,8 @@ Telegram Premium, or the bot has a username bought on Fragment. If Premium lapse
 bot sends it again with plain emoji and keeps plain emoji for an hour before trying again.
 
 1. Draw the icons as **100×100 PNG** files (under 64 KB each), named after the icons: `node scripts/bot-emoji-pack.mjs
-   --list` prints the 43 names (home, launch, buy, sell, positions, trending, runners, …, base, bnb, solana). Any
+   --list` prints the 41 names (home, launch, buy, sell, positions, trending, runners, …, base, bnb, solana), or run
+   `node scripts/bot-icons-draw.mjs <folder>` for the drafted set in Elpida's style. Any
    icon without a file keeps its plain emoji.
 2. Send `/myid` to the bot to see your numeric Telegram id.
 3. On a machine with the bot token, in the repository folder:
