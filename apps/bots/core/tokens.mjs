@@ -89,20 +89,20 @@ export function installTokenTools(Engine) {
     const amount = BigInt(d.amount), tok = esc(d.token.symbol), lines = [];
     if (op === 'buy' || op === 'sell') {
       const slippageBps = this.slippageOf(userId), q = await t.quoteTrade({ provider, token: d.token, side: op, amountIn: amount, slippageBps });
-      lines.push(`**Review your ${op}**`, '', op === 'buy' ? `Spend ${fmt(amount, 18)} ${sym} on ${tok} on ${net.name}` : `Sell ${fmt(amount, 18, 2)} ${tok} on ${net.name}`,
+      lines.push(`{e:${op}} **Review your ${op}**`, '', op === 'buy' ? `Spend ${fmt(amount, 18)} ${sym} on ${tok} on ${net.name}` : `Sell ${fmt(amount, 18, 2)} ${tok} on ${net.name}`,
         op === 'buy' ? `You get about ${fmt(q.out, 18, 2)} ${tok}, at least ${fmt(q.minimum, 18, 2)}` : `You get about ${fmt(q.out, 18)} ${sym}, at least ${fmt(q.minimum, 18)}`,
         `Trading fee: ${(d.token.feeBps / 100).toFixed(2)}% (50% to traders, 30% to the creator, 20% to Elpida)`, `Price can move up to ${slippageBps / 100}% before the trade stops (change it in /settings)`, `Wallet: ${esc(w.label)} \`${w.address}\``);
       return this.ask(io, userId, { action: op, payload: { ...d, slippageBps }, text: lines.join('\n') });
     }
     if (op === 'send') {
       const own = this.store.wallets(userId, 'evm').some(x => x.address.toLowerCase() === d.to.toLowerCase());
-      lines.push('**Review your send**', '', `${fmt(amount, 18, 2)} ${tok} on ${net.name}`, `From: ${esc(w.label)} \`${w.address}\``, `To: \`${d.to}\`${own ? ' (one of your wallets)' : ''}`, '', own ? '' : 'Check the address carefully: a transfer cannot be reversed. After you confirm, I will ask for your authenticator code.');
+      lines.push('{e:send} **Review your send**', '', `${fmt(amount, 18, 2)} ${tok} on ${net.name}`, `From: ${esc(w.label)} \`${w.address}\``, `To: \`${d.to}\`${own ? ' (one of your wallets)' : ''}`, '', own ? '' : 'Check the address carefully: a transfer cannot be reversed. After you confirm, I will ask for your authenticator code.');
       return this.ask(io, userId, { action: 'send', needsCode: !own, payload: { ...d }, text: lines.join('\n').trim() });
     }
-    if (op === 'burn') return this.ask(io, userId, { action: 'burn', payload: { ...d }, text: ['**Review your burn**', '', `Burn ${fmt(amount, 18, 2)} ${tok} on ${net.name} for good`, `From: ${esc(w.label)} \`${w.address}\``, '', 'Burned tokens are sent to the dead address and can never be recovered.'].join('\n') });
+    if (op === 'burn') return this.ask(io, userId, { action: 'burn', payload: { ...d }, text: ['{e:burn} **Review your burn**', '', `Burn ${fmt(amount, 18, 2)} ${tok} on ${net.name} for good`, `From: ${esc(w.label)} \`${w.address}\``, '', 'Burned tokens are sent to the dead address and can never be recovered.'].join('\n') });
     if (op === 'lock') {
       const until = new Date(this.now() + d.days * 86_400_000);
-      return this.ask(io, userId, { action: 'lock', payload: { ...d }, text: ['**Review your lock**', '', `Lock ${fmt(amount, 18, 2)} ${tok} on ${net.name} until ${until.toUTCString().slice(5, 16)}`, `From: ${esc(w.label)} \`${w.address}\``, '', 'Locked tokens show on the token page. Nobody can move them before that date, you included.'].join('\n') });
+      return this.ask(io, userId, { action: 'lock', payload: { ...d }, text: ['{e:lock} **Review your lock**', '', `Lock ${fmt(amount, 18, 2)} ${tok} on ${net.name} until ${until.toUTCString().slice(5, 16)}`, `From: ${esc(w.label)} \`${w.address}\``, '', 'Locked tokens show on the token page. Nobody can move them before that date, you included.'].join('\n') });
     }
     return undefined;
   };

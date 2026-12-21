@@ -2,7 +2,7 @@
 // ranked from the server's indexed trades over 5 minutes to 24 hours, with a chain filter. Read-only. The server passes
 // `rows()`, which lists every indexed Elpida token with its market activity (apps/api/market-activity.mjs windows);
 // this module caches it for 30 seconds and ranks it.
-import { chainIcon } from './icons.mjs';
+import { chainIcon, rankIcon } from './icons.mjs';
 
 export const WINDOWS = Object.freeze(['5m', '1h', '6h', '24h']);
 export const MARKET_TTL_MS = 30_000, MARKET_ROWS = 10;
@@ -57,11 +57,12 @@ export const marketCap = r => (Number(r.spotPrice) || 0) * (Number(r.supply) || 
 /** One line per token for a list. */
 export function marketLine(r, i, window) {
   const w = r.market?.[window] ?? {}, q = esc(r.quoteSymbol ?? '');
-  const parts = [`{e:${chainIcon(r.chain)}} **${i + 1}. $${esc(r.symbol)}** · ${esc(r.chainName)}`];
+  const rank = rankIcon(i) ? `{e:${rankIcon(i)}}` : `**${i + 1}.**`;
+  const parts = [`${rank} **$${esc(r.symbol)}** · {e:${chainIcon(r.chain)}} ${esc(r.chainName)}`];
   if (Number.isFinite(w.change)) parts.push(`{e:${w.change >= 0 ? 'up' : 'down'}} ${signed(w.change)}`);
   parts.push(`${trades(w)} trades`);
-  if (volume(w) > 0) parts.push(`vol ${compact(volume(w))} ${q}`);
-  if (marketCap(r) > 0) parts.push(`mc ${compact(marketCap(r))} ${q}`);
+  if (volume(w) > 0) parts.push(`{e:volume} ${compact(volume(w))} ${q}`);
+  if (marketCap(r) > 0) parts.push(`{e:mcap} ${compact(marketCap(r))} ${q}`);
   return parts.join(' · ');
 }
 

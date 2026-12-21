@@ -21,8 +21,9 @@ Discord" in docs/CHAT_BOTS.md (application ID, public key, bot token, then the i
 ## Telegram custom emoji for the bot (21 December 2026)
 
 Only when you want Elpida's own icons in the Telegram bot (it shows plain emoji until then). With Premium on the
-account that owns the bot: draw 100×100 PNG icons named as `node scripts/bot-emoji-pack.mjs --list` shows, send `/myid`
-to the bot, then run `TELEGRAM_BOT_TOKEN=… node scripts/bot-emoji-pack.mjs --owner <your id> --dir <folder>`. Commit
+account that owns the bot, send `/myid` to the bot, then on the server in the Elpida folder:
+`node scripts/bot-icons-draw.mjs /tmp/elpida-icons --style elpida` and
+`TELEGRAM_BOT_TOKEN=… node scripts/bot-emoji-pack.mjs --owner <your id> --dir /tmp/elpida-icons`. Commit
 the `config/bot-emoji.json` it writes on a branch (or paste it into `ELPIDA_BOT_EMOJI` on both servers) and restart.
 Details: docs/CHAT_BOTS.md, "Elpida's custom emoji pack".
 

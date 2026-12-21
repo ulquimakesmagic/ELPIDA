@@ -11,8 +11,17 @@ export const ICONS = Object.freeze({
   deposit: '📥', withdraw: '📤', wallets: '👛', split: '🔀', consolidate: '🧲', settings: '⚙️', docs: '📘', x: '✖️',
   support: '💬', balance: '💰', send: '📨', burn: '🔥', lock: '🔒', key: '🔑', shield: '🛡️', chart: '📈', chains: '🌐',
   copy: '📋', refresh: '🔄', check: '✅', cancel: '✖️', warning: '⚠️', clock: '⏱️', up: '📈', down: '📉', gift: '🎁',
-  base: '🔵', bnb: '🟡', robinhood: '🏹', ethereum: '💎', hyperevm: '🌊', elysium: '✨', solana: '🟣',
+  base: '🔵', bnb: '🟡', robinhood: '🏹', ethereum: '💎', hyperevm: '🌊', elysium: '✨', solana: '🟣', arbitrum: '🔷',
+  // Added with the glass set (Malik, 21 Dec 2026: "Set a as glass but more icons needed").
+  n1: '🥇', n2: '🥈', n3: '🥉', n4: '4️⃣', n5: '5️⃣', n6: '6️⃣', n7: '7️⃣', n8: '8️⃣', n9: '9️⃣', n10: '🔟',
+  swap: '🔃', bridge: '🌉', import: '📂', export: '📤', generate: '✨', new: '🆕', pending: '⏳', failed: '❗', info: 'ℹ️',
+  help: '❓', pnl: '🕯️', fee: '💸', receipt: '🧾', history: '🕘', star: '⭐', verified: '☑️', user: '👤', holders: '👥',
+  liquidity: '💧', mcap: '💲', volume: '📊', graduated: '⛰️', sprout: '🌱', pin: '📌', link: '🔗', external: '↗️', bell: '🔔',
+  unlock: '🔓', trash: '🗑️', edit: '✏️', plus: '➕', minus: '➖', next: '▶️', back: '◀️', menu: '📋', gem: '💎', fuel: '⛽',
+  calendar: '📅', image: '🖼️', description: '📝', eye: '👁️', live: '📡', testnet: '🧪', trophy: '🏆',
 });
+/** The rank icon for a place in a list (1 to 10), or null past ten. */
+export const rankIcon = i => (i >= 0 && i < 10 ? `n${i + 1}` : null);
 export const ICON_NAMES = Object.freeze(Object.keys(ICONS));
 
 /** The chain icon for a network key such as base-mainnet, bnb-testnet or solana. */

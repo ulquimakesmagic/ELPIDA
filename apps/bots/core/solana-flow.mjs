@@ -45,7 +45,7 @@ export function installSolanaLaunch(Engine) {
     const { PublicKey } = await import('@solana/web3.js');
     const fee = BigInt(t.feeLamports), buy = BigInt(d.firstBuy), bal = BigInt(await l.connection().getBalance(new PublicKey(w.address)));
     const need = fee + buy + GAS_RESERVE;
-    const text = ['**Review your launch**', '', `**${esc(d.name)}** (${esc(d.symbol)}) on Solana, through Raydium LaunchLab`,
+    const text = ['{e:launch} **Review your launch**', '', `**${esc(d.name)}** (${esc(d.symbol)}) on {e:solana} Solana, through Raydium LaunchLab`,
       `Starting market cap: ${t.label}, graduates into a Raydium pool at $${t.graduationUsd.toLocaleString('en-US')}`,
       'Trading fee: 1.25% (1% shared 50% traders, 30% you, 20% Elpida; 0.25% Raydium)',
       `First buy: ${buy > 0n ? `${fmt(buy, 9)} SOL` : 'none'}`, `Launch fee: ${fmt(fee, 9)} SOL ($${t.feeUsd})`,
@@ -67,10 +67,10 @@ export function installSolanaLaunch(Engine) {
       const r = await this.publishMetadata(net, { network: net.key, ...art, ...details });
       return typeof r === 'string' ? { uri: r, storage: 'public-ipfs' } : r;
     };
-    const result = await l.execute({ net, connection: l.connection(), keypair, body: { name: d.name, symbol: d.symbol, tier: d.tier, firstBuy: (Number(BigInt(d.firstBuy)) / 1e9).toString() }, publishMetadata, progress: text => { io.send({ text }).catch(() => {}); } });
+    const result = await l.execute({ net, connection: l.connection(), keypair, body: { name: d.name, symbol: d.symbol, tier: d.tier, firstBuy: (Number(BigInt(d.firstBuy)) / 1e9).toString() }, publishMetadata, progress: text => { io.send({ text: `{e:pending} ${text}` }).catch(() => {}); } });
     this.store.recordLaunch({ userId, network: net.key, tier: d.tier, token: result.token, tx: result.hash, name: d.name, symbol: d.symbol });
     this.store.audit(userId, 'launch', { network: net.key, tier: d.tier, token: result.token, tx: result.hash, wallet: w.address });
-    await io.send({ text: [`**${esc(d.symbol)} is live on Solana.**`, '', `Token: \`${result.token}\``, `Page: ${this.siteUrl}/#/token/${result.token}?network=${encodeURIComponent(net.key)}`, `Transaction: https://solscan.io/tx/${result.hash}${net.mainnet ? '' : '?cluster=devnet'}`, '', 'Share it with your community. Your 30% creator share can be claimed on the token page.'].join('\n') });
+    await io.send({ text: [`{e:launch} **${esc(d.symbol)} is live on Solana.**`, '', `Token: \`${result.token}\``, `Page: ${this.siteUrl}/#/token/${result.token}?network=${encodeURIComponent(net.key)}`, `Transaction: https://solscan.io/tx/${result.hash}${net.mainnet ? '' : '?cluster=devnet'}`, '', 'Share it with your community. Your 30% creator share can be claimed on the token page.'].join('\n') });
   };
 }
 

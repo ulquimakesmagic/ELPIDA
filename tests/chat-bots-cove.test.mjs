@@ -130,10 +130,10 @@ test('trending ranks by traders in the window, runners by price rise, with windo
   const h = harness();
   let m = await h.say('command', { command: 'trending' });
   assert.match(m.text, /Trending on Elpida\*\* · 1h/);
-  assert.match(m.text.split('\n').find(l => l.includes('1.')), /MOON/, 'MOON has the most traders over 1 hour');
+  assert.match(m.text.split('\n').find(l => l.startsWith('{e:n1}')), /MOON/, 'MOON has the most traders over 1 hour');
   assert.ok(['mk:t:5m:all', 'mk:t:1h:all', 'mk:t:6h:all', 'mk:t:24h:all', 'mk:t:1h:base-mainnet', 'mk:t:1h:solana'].every(d => data(m).includes(d)));
   m = await h.say('button', { data: 'mk:r:1h:all' });
-  const lines = m.text.split('\n').filter(l => /\*\*\d\./.test(l));
+  const lines = m.text.split('\n').filter(l => /^\{e:n\d+\}/.test(l));
   assert.deepEqual(lines.map(l => l.match(/\$([A-Z]+)/)[1]), ['SHIBPEPE', 'HOPE'], 'runners: biggest rise first, and only rises');
   assert.match(lines[0], /\+150\.0%/);
   assert.ok(data(m).includes('qb:1') && !data(m).includes('qb:0'), 'Buy only where the bot can trade (not Solana)');
@@ -170,7 +170,7 @@ test('settings change the trade slippage, which the buy review then uses', async
   const ok = data(m).find(d => d.startsWith('ok:'));
   assert.ok(ok);
   assert.equal(h.engine.session(h.user).pending.payload.slippageBps, 500);
-  assert.equal((await h.say('button', { data: 'slip:42' })).text, 'Choose a slippage from the list.');
+  assert.equal((await h.say('button', { data: 'slip:42' })).text, '{e:failed} Choose a slippage from the list.');
 });
 
 test('the command list covers the new commands on both front-ends, and help names them', () => {
@@ -248,7 +248,8 @@ test('market ranking and lines', () => {
   assert.deepEqual(rank(ROWS, { kind: 'trending', window: '24h' }).map(r => r.symbol), ['MOON', 'HOPE', 'SHIBPEPE']);
   assert.deepEqual(rank(ROWS, { kind: 'trending', window: '5m' }).map(r => r.symbol), ['HOPE', 'SHIBPEPE'], 'no trades, no place');
   assert.deepEqual(rank(ROWS, { kind: 'runners', window: '24h', chain: 'base-mainnet' }).map(r => r.symbol), ['MOON']);
-  assert.match(marketLine(ROWS[0], 0, '1h'), /^\{e:base\} \*\*1\. \$HOPE\*\* · Base · \{e:up\} \+40\.0% · 12 trades · vol 2 ETH · mc 2 ETH$/);
+  assert.match(marketLine(ROWS[0], 0, '1h'), /^\{e:n1\} \*\*\$HOPE\*\* · \{e:base\} Base · \{e:up\} \+40\.0% · 12 trades · \{e:volume\} 2 ETH · \{e:mcap\} 2 ETH$/);
+  assert.match(marketLine(ROWS[0], 11, '1h'), /^\*\*12\.\*\* \*\*\$HOPE/, 'past ten, a plain number');
   assert.equal(compact(1234567), '1.2M'); assert.equal(compact(0.00042), '0.00042'); assert.equal(compact(0), '0');
 });
 
@@ -293,4 +294,18 @@ test('the bot makes the custom emoji pack and maps each icon to its emoji id', a
   assert.deepEqual(create.files, ['f0', 'f1']);
   await assert.rejects(createEmojiPack({ api, ownerId: '123456', icons }), /already exists/);
   await assert.rejects(createEmojiPack({ api, ownerId: 'me', icons }), /numeric Telegram user id/);
+});
+
+test('a pack of more than 50 icons is made in one call, then the rest one by one', async () => {
+  const calls = [];
+  let made = 0;
+  const api = {
+    call: async (method) => { calls.push(method); if (method === 'getMe') return { username: 'ElpidaBot' }; if (method === 'getStickerSet') { if (!made++) throw new Error('STICKERSET_INVALID'); return { stickers: Array.from({ length: 60 }, (_, i) => ({ custom_emoji_id: String(5000000000000000000n + BigInt(i)) })) }; } return true; },
+    callForm: async (method, fields) => { calls.push(method); if (method === 'createNewStickerSet') assert.equal(fields.stickers.length, 50); return true; },
+  };
+  const names = ICON_NAMES.slice(0, 60), icons = packFiles(new Map(names.map(n => [`${n}.png`, png(100, 100)])));
+  const pack = await createEmojiPack({ api, ownerId: '123456', icons });
+  assert.equal(calls.filter(c => c === 'addStickerToSet').length, 10);
+  assert.equal(Object.keys(pack.ids).length, 60);
+  assert.ok(ICON_NAMES.length >= 90 && ICON_NAMES.length <= 200, 'room in one Telegram pack (200 at most)');
 });

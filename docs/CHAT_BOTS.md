@@ -104,10 +104,10 @@ Telegram shows a bot's custom emoji only while the bot's owner (the account that
 Telegram Premium, or the bot has a username bought on Fragment. If Premium lapses, Telegram refuses the message, the
 bot sends it again with plain emoji and keeps plain emoji for an hour before trying again.
 
-1. Draw the icons as **100×100 PNG** files (under 64 KB each), named after the icons: `node scripts/bot-emoji-pack.mjs
-   --list` prints the 41 names (home, launch, buy, sell, positions, trending, runners, …, base, bnb, solana), or run
-   `node scripts/bot-icons-draw.mjs <folder>` (add `--style glass` for the glossy set) for the drafted sets. Any
-   icon without a file keeps its plain emoji.
+1. Draw the icons: `node scripts/bot-icons-draw.mjs <folder> --style elpida` makes the chosen set (Malik, 21 Dec
+   2026: "Set a as glass but more icons needed"): 96 icons, lime on dark glass, red for sell and burn, gold, silver
+   and bronze ranks, and each network's logo. `--list` on the pack script prints the names; your own 100×100 PNGs
+   (under 64 KB) with those names work too, and any icon without a file keeps its plain emoji.
 2. Send `/myid` to the bot to see your numeric Telegram id.
 3. On a machine with the bot token, in the repository folder:
    `TELEGRAM_BOT_TOKEN=… node scripts/bot-emoji-pack.mjs --owner <your id> --dir <folder>` (add `--replace` to remake

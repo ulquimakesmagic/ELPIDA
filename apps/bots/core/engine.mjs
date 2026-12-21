@@ -91,7 +91,7 @@ export class BotEngine {
     const s = this.session(userId), id = randomBytes(4).toString('hex');
     s.pending = { id, action, payload, needsCode, expires: this.now() + CONFIRM_MS };
     s.flow = null; s.step = null;
-    await io.send({ text: `${text}\n\nThis review is valid for 2 minutes.`, buttons: [[{ label: 'Confirm', data: `ok:${id}`, icon: 'check', style: 'success' }, { label: 'Cancel', data: `no:${id}`, icon: 'cancel', style: 'danger' }]] });
+    await io.send({ text: `${text}\n\n{e:clock} This review is valid for 2 minutes.`, buttons: [[{ label: 'Confirm', data: `ok:${id}`, icon: 'check', style: 'success' }, { label: 'Cancel', data: `no:${id}`, icon: 'cancel', style: 'danger' }]] });
   }
 
   /* ---------- entry ---------- */
@@ -108,7 +108,7 @@ export class BotEngine {
     } catch (error) {
       this.log({ event: 'bot_error', platform: event.platform, code: String(error.code ?? error.name ?? 'Error').slice(0, 40) });
       const s = this.sessions.get(userId);
-      await io.send({ text: friendly(error), ...(s?.flow && s.lastInput ? { input: s.lastInput } : {}) });
+      await io.send({ text: `{e:failed} ${friendly(error)}`, ...(s?.flow && s.lastInput ? { input: s.lastInput } : {}) });
     }
   }
 
@@ -119,7 +119,7 @@ export class BotEngine {
     switch (name) {
       case 'start': case 'menu': case 'home': return this.welcome(event, io);
       case 'help': return io.send({ text: HELP });
-      case 'cancel': this.reset(userId); return io.send({ text: 'Cancelled. Nothing was sent.', buttons: MENU });
+      case 'cancel': this.reset(userId); return io.send({ text: '{e:cancel} Cancelled. Nothing was sent.', buttons: MENU });
       case 'wallets': case 'wallet': return this.showWallets(userId, io);
       case 'balance': case 'balances': return this.showBalances(userId, io);
       case 'generate': case 'new': return this.startGenerate(userId, io, event.args?.[0]);
@@ -359,16 +359,16 @@ export class BotEngine {
     const q = await this.launcher.quote({ net, tier: d.tier, provider: this.providerFor(net), feeBps: d.feeBps, firstBuy: BigInt(d.firstBuy), from: w.address });
     const tier = launchTiers(net).find(t => t.id === d.tier), dec = q.decimals, sym = q.symbol;
     const short = q.balance < q.total + q.gasCost;
-    const text = ['**Review your launch**', '',
-      `**${esc(d.name)}** (${esc(d.symbol)}) on ${net.name}`,
-      `Starting market cap: ${tier.label}, graduates at $${tier.graduationUsd.toLocaleString('en-US')}`,
-      `Trading fee: ${pct(d.feeBps)}, fixed for good (50% traders, 30% you, 20% Elpida)`,
-      `Liquidity: locked from launch in a Uniswap v4 pool`,
-      `First buy: ${fmt(q.firstBuy, dec)} ${sym}, about ${supplyPercent(q.tokens)}% of the supply`,
-      `Launch fee: ${fmt(q.launchValue, dec)} ${sym} ($${q.feeUsd}, any unused part is refunded by the contract)`,
-      `Total: ${fmt(q.total, dec)} ${sym} plus about ${fmt(q.gasCost, dec)} ${sym} gas`,
-      `From: ${esc(w.label)} \`${w.address}\``,
-      d.description ? `Description: ${esc(d.description).slice(0, 140)}${d.description.length > 140 ? '…' : ''}` : null,
+    const text = ['{e:launch} **Review your launch**', '',
+      `**${esc(d.name)}** (${esc(d.symbol)}) on {e:${chainIcon(net.key)}} ${net.name}`,
+      `{e:mcap} Starting market cap: ${tier.label}, graduates at $${tier.graduationUsd.toLocaleString('en-US')}`,
+      `{e:fee} Trading fee: ${pct(d.feeBps)}, fixed for good (50% traders, 30% you, 20% Elpida)`,
+      `{e:liquidity} Liquidity: locked from launch in a Uniswap v4 pool`,
+      `{e:buy} First buy: ${fmt(q.firstBuy, dec)} ${sym}, about ${supplyPercent(q.tokens)}% of the supply`,
+      `{e:receipt} Launch fee: ${fmt(q.launchValue, dec)} ${sym} ($${q.feeUsd}, any unused part is refunded by the contract)`,
+      `{e:balance} Total: ${fmt(q.total, dec)} ${sym} plus about ${fmt(q.gasCost, dec)} ${sym} gas`,
+      `{e:wallets} From: ${esc(w.label)} \`${w.address}\``,
+      d.description ? `{e:description} Description: ${esc(d.description).slice(0, 140)}${d.description.length > 140 ? '…' : ''}` : null,
       ...['twitter', 'telegram', 'discord', 'website'].filter(k => d[k]).map(k => `${k[0].toUpperCase()}${k.slice(1)}: ${d[k]}`),
       '', 'Token details are fixed at launch and cannot be changed afterwards.'].filter(v => v !== null).join('\n');
     if (short) return io.send({ text: `${text}\n\nThis wallet holds ${fmt(q.balance, dec)} ${sym}, which is not enough. Send more ${sym} on ${net.name} to \`${w.address}\`, then tap Check again.`, buttons: [[{ label: 'Check again', data: 'lreview', icon: 'refresh', style: 'primary' }, CANCEL]] });
@@ -380,16 +380,16 @@ export class BotEngine {
     if (!net || !w) throw new Error('That wallet or network is no longer available.');
     const signer = this.wallets.evmSigner(userId, w.id, this.providerFor(net));
     const body = { network: net.key, name: d.name, symbol: d.symbol, description: d.description ?? '', image: d.image, website: d.website ?? '', twitter: d.twitter ?? '', telegram: d.telegram ?? '', discord: d.discord ?? '', brandingCrop: { image: { x: 0.5, y: 0.5, zoom: 1, rotation: 0 } } };
-    const result = await this.launcher.execute({ signer, net, tier: d.tier, name: d.name, symbol: d.symbol, feeBps: d.feeBps, firstBuy: BigInt(d.firstBuy), publish: async () => { const r = await this.publishMetadata(net, body); return typeof r === 'string' ? r : r.uri; }, progress: text => { io.send({ text }).catch(() => {}); } });
+    const result = await this.launcher.execute({ signer, net, tier: d.tier, name: d.name, symbol: d.symbol, feeBps: d.feeBps, firstBuy: BigInt(d.firstBuy), publish: async () => { const r = await this.publishMetadata(net, body); return typeof r === 'string' ? r : r.uri; }, progress: text => { io.send({ text: `{e:pending} ${text}` }).catch(() => {}); } });
     this.store.recordLaunch({ userId, network: net.key, tier: d.tier, token: result.token, tx: result.hash, name: d.name, symbol: d.symbol });
     if (result.token && result.bought) this.store.recordTrade({ userId, network: net.key, token: result.token, wallet: w.address, side: 'buy', native: d.firstBuy, tokens: result.bought, tx: result.hash });
     this.store.audit(userId, 'launch', { network: net.key, tier: d.tier, token: result.token, tx: result.hash, wallet: w.address });
-    await io.send({ text: [`**${esc(d.symbol)} is live on ${net.name}.**`, '', result.token ? `Token: \`${result.token}\`` : null, result.token ? `Page: ${this.tokenUrl(net, result.token)}` : null, `Transaction: ${this.txUrl(net.key, result.hash)}`, '', 'Share it with your community. Your 30% creator share can be claimed on the token page.'].filter(v => v !== null).join('\n'), buttons: MENU });
+    await io.send({ text: [`{e:launch} **${esc(d.symbol)} is live on ${net.name}.**`, '', result.token ? `Token: \`${result.token}\`` : null, result.token ? `Page: ${this.tokenUrl(net, result.token)}` : null, `Transaction: ${this.txUrl(net.key, result.hash)}`, '', 'Share it with your community. Your 30% creator share can be claimed on the token page.'].filter(v => v !== null).join('\n'), buttons: MENU });
   }
   async showLaunches(userId, io) {
     const rows = this.store.launches(userId);
     if (!rows.length) return io.send({ text: 'You have not launched a token from chat yet. Tap Launch to start.', buttons: MENU });
-    await io.send({ text: ['**Your launches**', ...rows.map(r => { const net = this.netByKey(r.network); return `${esc(r.symbol)} on ${net?.name ?? r.network}: ${r.token && net ? this.tokenUrl(net, r.token) : this.txUrl(r.network, r.tx)}`; })].join('\n') });
+    await io.send({ text: ['{e:history} **Your launches**', ...rows.map(r => { const net = this.netByKey(r.network); return `${esc(r.symbol)} on ${net?.name ?? r.network}: ${r.token && net ? this.tokenUrl(net, r.token) : this.txUrl(r.network, r.tx)}`; })].join('\n') });
   }
 
   /* ---------- withdraw, split, consolidate ---------- */
@@ -419,7 +419,7 @@ export class BotEngine {
         const fee = await mover.feePerTransfer(), balance = await mover.balance(w.address);
         if (balance < value + fee) throw new Error(`This wallet holds ${fmt(balance, mover.decimals)} ${mover.symbol}, not enough for that amount plus the network fee.`);
         return this.ask(io, userId, { action: 'withdraw', needsCode: true, payload: { chain: d.chain, wallet: w.id, to: d.to, value: value.toString() },
-          text: ['**Review your withdrawal**', '', `${fmt(value, mover.decimals)} ${mover.symbol} on ${this.chainName(d.chain)}`, `From: ${esc(w.label)} \`${w.address}\``, `To: \`${d.to}\``, `Network fee: about ${fmt(fee, mover.decimals)} ${mover.symbol}`, '', 'Check the address carefully: a transfer cannot be reversed. After you confirm, I will ask for your authenticator code.'].join('\n') });
+          text: ['{e:withdraw} **Review your withdrawal**', '', `${fmt(value, mover.decimals)} ${mover.symbol} on ${this.chainName(d.chain)}`, `From: ${esc(w.label)} \`${w.address}\``, `To: \`${d.to}\``, `Network fee: about ${fmt(fee, mover.decimals)} ${mover.symbol}`, '', 'Check the address carefully: a transfer cannot be reversed. After you confirm, I will ask for your authenticator code.'].join('\n') });
       }
     }
     if (s.flow === 'split') {
@@ -443,7 +443,7 @@ export class BotEngine {
         const fee = await mover.feePerTransfer(), balance = await mover.balance(src.address), total = each * BigInt(count), fees = fee * BigInt(count);
         if (balance < total + fees) throw new Error(`That needs ${fmt(total + fees, mover.decimals)} ${mover.symbol} with fees, and ${esc(src.label)} holds ${fmt(balance, mover.decimals)}.`);
         return this.ask(io, userId, { action: 'split', payload: { chain: d.chain, source: src.id, targets: d.targets, newCount: d.newCount ?? 0, each: each.toString() },
-          text: ['**Review your split**', '', `${fmt(each, mover.decimals)} ${mover.symbol} to each of ${count} ${d.targets === 'existing' ? 'of your other wallets' : 'new wallets'} on ${this.chainName(d.chain)}`, `From: ${esc(src.label)} \`${src.address}\``, `Total: ${fmt(total, mover.decimals)} ${mover.symbol} plus about ${fmt(fees, mover.decimals)} ${mover.symbol} in fees`].join('\n') });
+          text: ['{e:split} **Review your split**', '', `${fmt(each, mover.decimals)} ${mover.symbol} to each of ${count} ${d.targets === 'existing' ? 'of your other wallets' : 'new wallets'} on ${this.chainName(d.chain)}`, `From: ${esc(src.label)} \`${src.address}\``, `Total: ${fmt(total, mover.decimals)} ${mover.symbol} plus about ${fmt(fees, mover.decimals)} ${mover.symbol} in fees`].join('\n') });
       }
     }
     if (s.flow === 'consolidate') {
@@ -454,7 +454,7 @@ export class BotEngine {
         const plan = await planConsolidate(mover, sources.map(w => w.address), dest.address);
         const label = a => esc(sources.find(w => w.address === a)?.label ?? shortAddress(a));
         return this.ask(io, userId, { action: 'consolidate', payload: { chain: d.chain, dest: dest.id },
-          text: ['**Review your consolidation**', '', `Into: ${esc(dest.label)} \`${dest.address}\` on ${this.chainName(d.chain)}`, ...plan.rows.map(r => `${label(r.from)}: ${fmt(r.value, mover.decimals)} ${mover.symbol}`), `Total: ${fmt(plan.total, mover.decimals)} ${mover.symbol}`, '', 'Each wallet keeps just enough for its own network fee. Amounts are read again when you confirm.'].join('\n') });
+          text: ['{e:consolidate} **Review your consolidation**', '', `Into: ${esc(dest.label)} \`${dest.address}\` on ${this.chainName(d.chain)}`, ...plan.rows.map(r => `${label(r.from)}: ${fmt(r.value, mover.decimals)} ${mover.symbol}`), `Total: ${fmt(plan.total, mover.decimals)} ${mover.symbol}`, '', 'Each wallet keeps just enough for its own network fee. Amounts are read again when you confirm.'].join('\n') });
       }
     }
     return undefined;
@@ -468,7 +468,7 @@ export class BotEngine {
     await io.send({ text: 'Sending…' });
     const hash = await mover.send(this.signerFor(userId, p.chain, w.id), p.to, BigInt(p.value));
     this.store.audit(userId, 'withdraw', { chain: p.chain, from: w.address, to: p.to, value: p.value, tx: hash });
-    await io.send({ text: `Sent ${fmt(BigInt(p.value), mover.decimals)} ${mover.symbol} to \`${p.to}\`.\n${this.txUrl(p.chain, hash)}`, buttons: MENU });
+    await io.send({ text: `{e:check} Sent ${fmt(BigInt(p.value), mover.decimals)} ${mover.symbol} to \`${p.to}\`.\n${this.txUrl(p.chain, hash)}`, buttons: MENU });
   }
   async runSplit(userId, io, p) {
     const kind = this.kindOf(p.chain), mover = this.mover(p.chain), src = this.store.wallet(userId, p.source);
@@ -488,7 +488,7 @@ export class BotEngine {
       catch (error) { this.store.audit(userId, 'split_partial', { chain: p.chain, sent: done.length, of: plan.rows.length }); throw new Error(`Stopped after ${done.length} of ${plan.rows.length} transfers: ${friendly(error)}`); }
     }
     this.store.audit(userId, 'split', { chain: p.chain, from: src.address, each: p.each, to: done.map(d => d.to), txs: done.map(d => d.hash) });
-    await io.send({ text: `Done: ${fmt(BigInt(p.each), mover.decimals)} ${mover.symbol} sent to each of ${done.length} wallets on ${this.chainName(p.chain)}.`, buttons: MENU });
+    await io.send({ text: `{e:check} Done: ${fmt(BigInt(p.each), mover.decimals)} ${mover.symbol} sent to each of ${done.length} wallets on ${this.chainName(p.chain)}.`, buttons: MENU });
   }
   async runConsolidate(userId, io, p) {
     const kind = this.kindOf(p.chain), mover = this.mover(p.chain), dest = this.store.wallet(userId, p.dest);
@@ -502,7 +502,7 @@ export class BotEngine {
       catch (error) { this.log({ event: 'bot_consolidate_skip', chain: p.chain, code: String(error.code ?? 'Error').slice(0, 40) }); }
     }
     this.store.audit(userId, 'consolidate', { chain: p.chain, to: dest.address, moved: moved.toString(), count });
-    await io.send({ text: `Done: ${fmt(moved, mover.decimals)} ${mover.symbol} from ${count} wallet${count === 1 ? '' : 's'} is now in ${esc(dest.label)}.${count < plan.rows.length ? ` ${plan.rows.length - count} transfer${plan.rows.length - count === 1 ? '' : 's'} did not go through; their coins stayed where they were.` : ''}`, buttons: MENU });
+    await io.send({ text: `{e:check} Done: ${fmt(moved, mover.decimals)} ${mover.symbol} from ${count} wallet${count === 1 ? '' : 's'} is now in ${esc(dest.label)}.${count < plan.rows.length ? ` ${plan.rows.length - count} transfer${plan.rows.length - count === 1 ? '' : 's'} did not go through; their coins stayed where they were.` : ''}`, buttons: MENU });
   }
 
   /* ---------- buttons ---------- */
@@ -510,7 +510,7 @@ export class BotEngine {
     const { userId } = event, [key, ...rest] = String(event.data ?? '').split(':'), arg = rest.join(':');
     const s = this.session(userId), d = s.draft;
     switch (key) {
-      case 'cancel': this.reset(userId); return io.send({ text: 'Cancelled. Nothing was sent.', buttons: MENU });
+      case 'cancel': this.reset(userId); return io.send({ text: '{e:cancel} Cancelled. Nothing was sent.', buttons: MENU });
       case 'menu': return this.welcome(event, io);
       case 'wal': return this.showWallets(userId, io);
       case 'bal': return this.showBalances(userId, io);
@@ -535,7 +535,7 @@ export class BotEngine {
       case 'ok': case 'no': {
         const p = s.pending;
         if (!p || p.id !== arg || p.expires < this.now()) { s.pending = null; return io.send({ text: 'That review has expired. Start again from the menu.', buttons: MENU }); }
-        if (key === 'no') { s.pending = null; return io.send({ text: 'Cancelled. Nothing was sent.', buttons: MENU }); }
+        if (key === 'no') { s.pending = null; return io.send({ text: '{e:cancel} Cancelled. Nothing was sent.', buttons: MENU }); }
         if (p.needsCode) { s.flow = 'code'; s.step = 'code'; return io.send({ text: 'Send your 6-digit authenticator code.', input: { label: '6-digit code', max: 6 } }); }
         s.pending = null;
         return this.execute(userId, io, p);
