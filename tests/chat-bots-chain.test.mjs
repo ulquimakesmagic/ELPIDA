@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Contract, parseEther } from 'ethers';
-import { v2Fixture, LAUNCH_FEE } from './helpers/v2-fixture.mjs';
+import { v2Fixture, LAUNCH_FEE, v4Art } from './helpers/v2-fixture.mjs';
 import { BotStore } from '../apps/bots/core/store.mjs';
 import { WalletService } from '../apps/bots/core/wallets.mjs';
 import { CodeGuard } from '../apps/bots/core/auth.mjs';
@@ -13,15 +13,17 @@ import { quoteLaunch } from '../apps/bots/core/evm-launch.mjs';
 
 const KEY = Buffer.alloc(32, 9);
 const ERC20 = ['function balanceOf(address) view returns(uint256)', 'function symbol() view returns(string)'];
+const DEAD = '0x000000000000000000000000000000000000dEaD';
 
-test('a bot wallet launches on the V2 launchpad, then splits and consolidates ETH', { timeout: 240_000 }, async t => {
+test('a bot wallet launches on the V2 launchpad, splits and consolidates ETH, trades, burns and locks', { timeout: 240_000 }, async t => {
   const f = await v2Fixture(t);
+  const tokenLock = await f.deploy(v4Art('ElpidaTokenLock'));
   const net = { key: 'local-v2', name: 'Local chain', kind: 'evm', mainnet: false, explorer: '', nativeCurrency: { symbol: 'ETH', decimals: 18 },
-    v2: { shared: { factory: f.factory.target, hook: f.hook.target, model: 'v2-hook' } }, v4: { poolManager: f.manager.target } };
+    v2: { shared: { factory: f.factory.target, hook: f.hook.target, router: f.router.target, model: 'v2-hook' } }, v4: { poolManager: f.manager.target }, tokenLock: { address: tokenLock.target } };
   const store = new BotStore(':memory:');
   const wallets = new WalletService({ store, masterKey: KEY }), codes = new CodeGuard({ store, masterKey: KEY });
   const sent = [], published = [];
-  const engine = new BotEngine({ store, wallets, codes, networks: [net], providerFor: () => f.provider, publishMetadata: async (_n, body) => { published.push(body); return 'ipfs://bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy'; } });
+  const engine = new BotEngine({ store, wallets, codes, networks: [net], providerFor: () => f.provider, eventsPerMinute: 1000, publishMetadata: async (_n, body) => { published.push(body); return 'ipfs://bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy'; } });
   const io = { send: async m => { sent.push(m); return {}; }, deleteIncoming: async () => {} };
   const say = async (type, extra) => { await engine.handle({ userId: 'tg:1', platform: 'telegram', account: '@a', type, ...extra }, io); return sent.at(-1); };
   const data = m => (m.buttons ?? []).flat().map(b => b.data);
@@ -70,4 +72,49 @@ test('a bot wallet launches on the V2 launchpad, then splits and consolidates ET
   await say('button', { data: data(m).find(d => d.startsWith('ok:')) });
   assert.match(sent.at(-1).text, /from 2 wallets is now in/, sent.at(-1).text);
   for (const w of others) assert.ok(await f.provider.getBalance(w.address) < parseEther('0.001'), 'each kept only its fee margin');
+  // Buy with a second wallet, sell half, then burn and lock some of the creator's tokens.
+  const second = others[0];
+  await say('command', { command: 'buy' });
+  await say('button', { data: 'kc:local-v2' });
+  m = await say('text', { text: launch.token });
+  assert.ok(data(m).includes(`kw:${second.id}`), m.text);
+  await (await f.signers[0].sendTransaction({ to: second.address, value: parseEther('0.5') })).wait();
+  await say('button', { data: `kw:${second.id}` });
+  m = await say('button', { data: 'ka:0.1' });
+  assert.match(m.text, /Review your buy/, m.text);
+  m = await say('button', { data: data(m).find(d => d.startsWith('ok:')) });
+  assert.match(m.text, /Bought [\d.,]+ BHOPE for 0\.1 ETH/, m.text);
+  const held = await token.balanceOf(second.address);
+  assert.ok(held > 0n);
+  await say('command', { command: 'sell' });
+  await say('button', { data: 'kc:local-v2' });
+  m = await say('text', { text: launch.token });
+  if (data(m).some(d => d.startsWith('kw:'))) await say('button', { data: `kw:${second.id}` });
+  m = await say('button', { data: 'ka:50%' });
+  assert.match(m.text, /Review your sell/, m.text);
+  m = await say('button', { data: data(m).find(d => d.startsWith('ok:')) });
+  assert.match(m.text, /Sold/, m.text);
+  assert.equal(await token.balanceOf(second.address), held - held / 2n);
+  const deadBefore = await token.balanceOf(DEAD), mine = await token.balanceOf(main.address);
+  await say('command', { command: 'burn' });
+  await say('button', { data: 'kc:local-v2' });
+  m = await say('text', { text: launch.token });
+  if (data(m).some(d => d.startsWith('kw:'))) m = await say('button', { data: `kw:${main.id}` });
+  m = await say('button', { data: 'ka:25%' });
+  m = await say('button', { data: data(m).find(d => d.startsWith('ok:')) });
+  assert.match(m.text, /Burned/, m.text);
+  assert.equal(await token.balanceOf(DEAD) - deadBefore, mine / 4n);
+  await say('command', { command: 'lock' });
+  await say('button', { data: 'kc:local-v2' });
+  m = await say('text', { text: launch.token });
+  if (data(m).some(d => d.startsWith('kw:'))) m = await say('button', { data: `kw:${main.id}` });
+  await say('button', { data: 'ka:50%' });
+  m = await say('button', { data: 'kd:30' });
+  assert.match(m.text, /Review your lock/, m.text);
+  m = await say('button', { data: data(m).find(d => d.startsWith('ok:')) });
+  assert.match(m.text, /Locked/, m.text);
+  assert.ok(await token.balanceOf(tokenLock.target) > 0n);
+  m = await say('command', { command: 'tokens' });
+  assert.match(m.text, /BHOPE\*\* on Local chain/, m.text);
+  assert.match(m.text, /Profit and loss/);
 });

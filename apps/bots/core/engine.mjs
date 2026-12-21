@@ -16,6 +16,7 @@ import { randomBytes } from 'node:crypto';
 import { V2 } from '../../../packages/core/v2-economics.mjs';
 import { KINDS, shortAddress } from './wallets.mjs';
 import { launchNetworks, launchTiers, quoteLaunch, executeLaunch, fmt, parseNative, supplyPercent } from './evm-launch.mjs';
+import { installTokenTools, TOKEN_FLOWS } from './tokens.mjs';
 import { EvmMover, SolanaMover, planSplit, planConsolidate, checkEvmAddress, checkSolanaAddress, SOL_RENT_FLOOR } from './transfers.mjs';
 
 export const SESSION_MS = 20 * 60_000, CONFIRM_MS = 2 * 60_000, SECRET_SHOW_MS = 60_000;
@@ -31,8 +32,8 @@ export class BotEngine {
    * networks: EVM networks (apps/api/evm-networks.mjs). providerFor(net): an ethers provider. solanaConnection(): a
    * web3.js Connection or null. publishMetadata(net, body): an ipfs:// URI. siteUrl: e.g. https://elpida.fun.
    */
-  constructor({ store, wallets, codes, networks = [], providerFor, solanaConnection = () => null, publishMetadata, siteUrl = 'https://elpida.fun', now = () => Date.now(), log = () => {}, launcher = { quote: quoteLaunch, execute: executeLaunch } }) {
-    Object.assign(this, { store, wallets, codes, networks, providerFor, solanaConnection, publishMetadata, siteUrl: siteUrl.replace(/\/$/, ''), now, log, launcher });
+  constructor({ store, wallets, codes, networks = [], providerFor, solanaConnection = () => null, publishMetadata, siteUrl = 'https://elpida.fun', now = () => Date.now(), log = () => {}, launcher = { quote: quoteLaunch, execute: executeLaunch }, eventsPerMinute = EVENTS_PER_MINUTE }) {
+    Object.assign(this, { store, wallets, codes, networks, providerFor, solanaConnection, publishMetadata, siteUrl: siteUrl.replace(/\/$/, ''), now, log, launcher, eventsPerMinute });
     this.sessions = new Map();
     this.busy = new Set();
     this.rate = new Map();
@@ -50,7 +51,7 @@ export class BotEngine {
   limited(userId) {
     const minute = Math.floor(this.now() / 60_000), r = this.rate.get(userId);
     if (!r || r.minute !== minute) { this.rate.set(userId, { minute, n: 1 }); if (this.rate.size > 10_000) this.rate.clear(); return false; }
-    return ++r.n > EVENTS_PER_MINUTE;
+    return ++r.n > this.eventsPerMinute;
   }
   launchNets() { return launchNetworks(this.networks); }
   netByKey(key) { return this.networks.find(n => n.key === key) ?? null; }
@@ -124,6 +125,8 @@ export class BotEngine {
       case 'consolidate': return this.startTransfer(userId, io, 'consolidate');
       case 'launch': return this.startLaunch(userId, io);
       case 'launches': return this.showLaunches(userId, io);
+      case 'buy': case 'sell': case 'send': case 'burn': case 'lock': return this.startTokenFlow(userId, io, name, event.args?.[0]);
+      case 'tokens': case 'holdings': case 'pnl': return this.showTokens(userId, io);
       default: return io.send({ text: 'I do not know that command. Send /help to see what I can do.' });
     }
   }
@@ -273,6 +276,7 @@ export class BotEngine {
     const body = { network: net.key, name: d.name, symbol: d.symbol, description: d.description ?? '', image: d.image, website: d.website ?? '', twitter: d.twitter ?? '', telegram: d.telegram ?? '', discord: d.discord ?? '', brandingCrop: { image: { x: 0.5, y: 0.5, zoom: 1, rotation: 0 } } };
     const result = await this.launcher.execute({ signer, net, tier: d.tier, name: d.name, symbol: d.symbol, feeBps: d.feeBps, firstBuy: BigInt(d.firstBuy), publish: () => this.publishMetadata(net, body), progress: text => { io.send({ text }).catch(() => {}); } });
     this.store.recordLaunch({ userId, network: net.key, tier: d.tier, token: result.token, tx: result.hash, name: d.name, symbol: d.symbol });
+    if (result.token && result.bought) this.store.recordTrade({ userId, network: net.key, token: result.token, wallet: w.address, side: 'buy', native: d.firstBuy, tokens: result.bought, tx: result.hash });
     this.store.audit(userId, 'launch', { network: net.key, tier: d.tier, token: result.token, tx: result.hash, wallet: w.address });
     await io.send({ text: [`**${esc(d.symbol)} is live on ${net.name}.**`, '', result.token ? `Token: \`${result.token}\`` : null, result.token ? `Page: ${this.tokenUrl(net, result.token)}` : null, `Transaction: ${this.txUrl(net.key, result.hash)}`, '', 'Share it with your community. Your 30% creator share can be claimed on the token page.'].filter(v => v !== null).join('\n'), buttons: MENU });
   }
@@ -448,6 +452,7 @@ export class BotEngine {
       case 'ss': { if (s.flow !== 'split') return undefined; const w = this.store.wallet(userId, arg); if (!w) throw new Error('Wallet not found.'); d.source = w.id; s.step = 'targets'; return this.transferStep(userId, io); }
       case 'st': { if (s.flow !== 'split') return undefined; const [mode, n] = arg.split(':'); d.targets = mode === 'existing' ? 'existing' : 'new'; d.newCount = mode === 'new' ? Math.min(20, Math.max(1, Number(n) || 0)) : 0; s.step = 'amount'; return this.transferStep(userId, io); }
       case 'cd': { if (s.flow !== 'consolidate') return undefined; const w = this.store.wallet(userId, arg); if (!w) throw new Error('Wallet not found.'); d.dest = w.id; s.step = 'review'; return this.transferStep(userId, io); }
+      case 'kc': case 'kt': case 'kw': case 'ka': case 'kto': case 'kd': return this.tokenButton(key, arg, event, io);
       case 'go': return this.command({ ...event, command: arg }, io);
       default: return undefined;
     }
@@ -489,6 +494,7 @@ export class BotEngine {
       return this.execute(userId, io, p);
     }
     if (s.flow === 'launch') return this.launchInput(event, io);
+    if (TOKEN_FLOWS.has(s.flow)) return this.tokenInput(event, io);
     if (['withdraw', 'split'].includes(s.flow)) {
       const mover = this.mover(d.chain);
       if (s.step === 'amount') {
@@ -548,6 +554,7 @@ export class BotEngine {
       if (p.action === 'withdraw') return await this.runWithdraw(userId, io, p.payload);
       if (p.action === 'split') return await this.runSplit(userId, io, p.payload);
       if (p.action === 'consolidate') return await this.runConsolidate(userId, io, p.payload);
+      if (TOKEN_FLOWS.has(p.action)) return await this.runTokenAction(userId, io, p.action, p.payload);
       if (p.action === 'remove') { const w = this.store.wallet(userId, p.payload.wallet); this.wallets.remove(userId, p.payload.wallet); this.store.audit(userId, 'wallet_removed', { address: w?.address }); return io.send({ text: 'Removed from your list.', buttons: MENU }); }
       if (p.action === 'export') {
         const w = this.store.wallet(userId, p.payload.wallet), secret = this.wallets.secret(userId, w.id);
@@ -589,6 +596,7 @@ const withTimeout = (p, ms) => Promise.race([p, new Promise((_, reject) => setTi
 
 export const MENU = [
   [{ label: 'Launch', data: 'go:launch' }, { label: 'Wallets', data: 'wal' }],
+  [{ label: 'Buy', data: 'go:buy' }, { label: 'Sell', data: 'go:sell' }, { label: 'My tokens', data: 'go:tokens' }],
   [{ label: 'Balances', data: 'bal' }, { label: 'Withdraw', data: 'go:withdraw' }],
   [{ label: 'Split', data: 'go:split' }, { label: 'Consolidate', data: 'go:consolidate' }],
 ];
@@ -602,6 +610,11 @@ export const HELP = ['**What I can do**', '',
   '/withdraw: send coins to an outside address (authenticator code needed)',
   '/export: show a wallet\'s private key (authenticator code needed)',
   '/2fa: set up your authenticator code',
+  '/buy and /sell: trade an Elpida token with one of your wallets',
+  '/tokens: what you hold, its value and your profit or loss',
+  '/send, /burn, /lock: send a token, burn it for good, or lock it until a date',
   '/launches: tokens you launched here',
   '/cancel: stop what you are doing', '',
-  'Every launch and transfer shows a review first and needs your Confirm. Wallets here are held by Elpida for you: keep only what you need.'].join('\n');
+  'Every launch, trade and transfer shows a review first and needs your Confirm. Wallets here are held by Elpida for you: keep only what you need.'].join('\n');
+
+installTokenTools(BotEngine);

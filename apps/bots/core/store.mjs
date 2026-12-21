@@ -20,6 +20,11 @@ CREATE TABLE IF NOT EXISTS bot_launches (
   token TEXT, tx TEXT NOT NULL, name TEXT NOT NULL, symbol TEXT NOT NULL, created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS bot_launches_user ON bot_launches (user_id, created_at);
+CREATE TABLE IF NOT EXISTS bot_trades (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, network TEXT NOT NULL, token TEXT NOT NULL, wallet TEXT NOT NULL,
+  side TEXT NOT NULL CHECK (side IN ('buy','sell')), native TEXT NOT NULL, tokens TEXT NOT NULL, tx TEXT NOT NULL, at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS bot_trades_user ON bot_trades (user_id, network, token);
 CREATE TABLE IF NOT EXISTS bot_audit (
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL, at INTEGER NOT NULL
 );
@@ -71,6 +76,16 @@ export class BotStore {
       .run(row.userId, row.network, row.tier, row.token ?? null, row.tx, row.name, row.symbol, this.now());
   }
   launchesSince(userId, since) { return Number(this.db.prepare('SELECT COUNT(*) AS n FROM bot_launches WHERE user_id = ? AND created_at >= ?').get(userId, since).n); }
+  /** Bot trades, for cost and profit: amounts as decimal strings in base units. */
+  recordTrade({ userId, network, token, wallet, side, native, tokens, tx }) {
+    this.db.prepare('INSERT INTO bot_trades (user_id, network, token, wallet, side, native, tokens, tx, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(userId, network, token.toLowerCase(), wallet, side, String(native), String(tokens), tx, this.now());
+  }
+  trades(userId, network, token) { return this.db.prepare('SELECT * FROM bot_trades WHERE user_id = ? AND network = ? AND token = ? ORDER BY id').all(userId, network, token.toLowerCase()); }
+  /** Every token this user launched or traded here, as { network, token }. */
+  knownTokens(userId) {
+    return this.db.prepare("SELECT DISTINCT network, lower(token) AS token FROM (SELECT network, token FROM bot_trades WHERE user_id = ? UNION SELECT network, token FROM bot_launches WHERE user_id = ? AND token IS NOT NULL)").all(userId, userId);
+  }
   launches(userId, limit = 10) { return this.db.prepare('SELECT * FROM bot_launches WHERE user_id = ? ORDER BY id DESC LIMIT ?').all(userId, limit); }
 
   /** What happened, never a key or code: callers pass addresses, amounts, networks and transaction hashes only. */

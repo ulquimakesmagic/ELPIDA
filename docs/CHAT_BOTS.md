@@ -8,7 +8,10 @@ can generate more and import their own; the bot holds the keys. Built in four PR
    consolidate (native coins: ETH, BNB, HYPE, … and SOL).
 2. **Discord** on the same core (PR 2): slash commands, private replies only, Discord forms for typed steps, `/logo`
    with an attached picture. Same users' flows, wallets and checks as Telegram; a Discord user is `dc:<id>`.
-3. Trading and token tools: buy and sell launched tokens, send, burn, lock, holdings and profit cards.
+3. **Trading and token tools** (PR 3): `/buy` and `/sell` Elpida V2 tokens paired with the native coin through the
+   launchpad's own router (one wallet per trade, 3% price protection), `/send`, `/burn` (to the dead address), `/lock`
+   (the chain's Elpida token-lock contract) and `/tokens` (holdings, value and profit or loss from trades made here).
+   A send outside the user's own wallets needs the authenticator code.
 4. Solana launches through Raydium LaunchLab.
 
 Left out on purpose (Malik confirmed, 21 Dec): coordinated buying from several wallets right after a launch, and anything

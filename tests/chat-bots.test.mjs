@@ -390,3 +390,66 @@ test('the bots stay off without both secrets, and their database is copied to th
   assert.ok(REPLICA_FILES.includes('chat-bots.sqlite'));
   assert.equal(walletAad('tg:1', 'evm', '0xA'), 'elpida-bot-wallet:tg:1:evm:0xA');
 });
+
+/* ---------- trading and token tools (PR 3) ---------- */
+import { profitOf } from '../apps/bots/core/tokens.mjs';
+
+test('profit and loss counts what was spent, got back and is still held', () => {
+  const trades = [{ side: 'buy', native: '100', tokens: '1000' }, { side: 'sell', native: '80', tokens: '500' }];
+  const p = profitOf(trades, 500n, 60n);
+  assert.equal(p.spent, 100n); assert.equal(p.received, 80n); assert.equal(p.pnl, 40n); assert.equal(p.pnlPct, 40);
+  assert.equal(profitOf([], 5n, 1n).pnlPct, null);
+});
+
+test('token tools: a send outside your wallets needs the code, one between your wallets does not; trades check the pair', async () => {
+  const h = harness();
+  const TOKEN = '0x' + 'c'.repeat(40), sent = [];
+  h.engine.tokenTools = {
+    findToken: async (_n, _p, a) => ({ address: a.toLowerCase() === TOKEN ? TOKEN : a, symbol: a.toLowerCase() === TOKEN ? 'HOPE' : 'USDP', native: a.toLowerCase() === TOKEN, feeBps: 125, launchpad: {} }),
+    tokenBalance: async () => 1000n * 10n ** 18n,
+    quoteTrade: async ({ amountIn }) => ({ out: amountIn, minimum: amountIn }),
+    executeTrade: async () => ({ hash: '0x' + 'd'.repeat(64), minimum: 1n }),
+    sendToken: async args => { sent.push(args); return '0x' + 'e'.repeat(64); },
+    lockToken: async () => ({ hash: '0x' + 'f'.repeat(64), id: 1 }),
+  };
+  let m = await h.say('command', { command: 'lock' });
+  assert.match(m.text, /not set up/, 'no lock contract on this network');
+  await h.say('command', { command: 'buy' });
+  await h.say('button', { data: 'kc:base-mainnet' });
+  m = await h.say('text', { text: '0x' + '9'.repeat(40) });
+  assert.match(m.text, /trades against a token/);
+  await h.say('command', { command: 'sell' });
+  await h.say('button', { data: 'kc:base-mainnet' });
+  await h.say('text', { text: TOKEN });
+  m = await h.say('text', { text: '5000' });
+  assert.match(m.text, /more than this wallet holds/);
+  // Send to an outside address: needs the authenticator code.
+  m = await h.say('command', { command: '2fa' });
+  const secret = m.text.match(/`([A-Z2-7]{32})`/)[1];
+  await h.say('text', { text: codeAt(secret, stepOf(h.now())) });
+  await h.say('command', { command: 'send' });
+  await h.say('button', { data: 'kc:base-mainnet' });
+  await h.say('text', { text: TOKEN });
+  await h.say('button', { data: 'ka:50%' });
+  m = await h.say('text', { text: Wallet.createRandom().address });
+  assert.match(m.text, /authenticator code/);
+  m = await h.say('button', { data: buttonData(m).find(d => d.startsWith('ok:')) });
+  assert.match(m.text, /6-digit/);
+  assert.equal(sent.length, 0);
+  h.advance(30_000);
+  await h.say('text', { text: codeAt(secret, stepOf(h.now())) });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].amount, 500n * 10n ** 18n);
+  // Send to one of your own wallets: no code.
+  const other = h.engine.wallets.generate(h.user, 'evm');
+  await h.say('command', { command: 'send' });
+  await h.say('button', { data: 'kc:base-mainnet' });
+  await h.say('text', { text: TOKEN });
+  await h.say('button', { data: `kw:${h.engine.wallets.defaultWallet(h.user, 'evm').id}` });
+  await h.say('button', { data: 'ka:25%' });
+  m = await h.say('button', { data: `kto:${other.id}` });
+  assert.match(m.text, /one of your wallets/);
+  await h.say('button', { data: buttonData(m).find(d => d.startsWith('ok:')) });
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].to, other.address);
+});
