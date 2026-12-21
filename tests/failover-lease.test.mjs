@@ -2,15 +2,9 @@
 // everyone to it; the other takes over only after the holder has been silent for LEASE_TTL.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
+import { fakeD1 } from './helpers/fake-d1.mjs';
 import worker, { leaseRequest, leaseSignature, LEASE_TTL } from '../ops/cloudflare/partial-service.js';
 
-/** Cloudflare D1's statement API over node:sqlite (D1 is SQLite). */
-export function fakeD1() {
-  const db = new DatabaseSync(':memory:');
-  const stmt = (sql, args = []) => ({ bind: (...a) => stmt(sql, a), first: async () => db.prepare(sql).get(...args) ?? null, run: async () => db.prepare(sql).run(...args), all: async () => ({ results: db.prepare(sql).all(...args) }) });
-  return { prepare: sql => stmt(sql), raw: db };
-}
 
 test('the lock: one holder; renewing keeps it; the other gets it only once it has expired, with a new token', async () => {
   const db = fakeD1(); let now = 1_000;

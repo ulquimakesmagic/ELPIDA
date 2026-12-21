@@ -26,7 +26,7 @@ export class BackupRunner{
    // The local copy of the latest snapshot is gone (the work folder does not survive a redeploy): the mirror gets the next one.
    waitingForNextBackup:!!this.mirror&&!!this.state.lastRemoteId&&this.state.mirrorRemoteId!==this.state.lastRemoteId&&!this.snapshotReady(this.state.lastRemoteId)}};}
  save(){if(this.statePath){mkdirSync(dirname(this.statePath),{recursive:true});writeFileSync(this.statePath+'.tmp',JSON.stringify(this.state));renameSync(this.statePath+'.tmp',this.statePath);}}
- async tick(){if(this.stopped||!this.store||this.running)return;if(this.mirror&&this.mirrorReachable===undefined){this.running=this.checkMirror();try{await this.running;}finally{this.running=null;}}const last=Date.parse(this.state.lastAttempt);const firstWalletBackup=this.walletPath&&!this.state.walletLastSuccess&&!this.state.lastError;
+ async tick(){if(this.stopped||!this.store||this.running||(this.canRun&&!this.canRun()))return;if(this.mirror&&this.mirrorReachable===undefined){this.running=this.checkMirror();try{await this.running;}finally{this.running=null;}}const last=Date.parse(this.state.lastAttempt);const firstWalletBackup=this.walletPath&&!this.state.walletLastSuccess&&!this.state.lastError;
   if(!firstWalletBackup&&Number.isFinite(last)&&this.now()-last<(this.state.lastError?3600000:this.intervalMs)){if(this.mirrorDue()){this.running=this.copyToMirror(this.state.lastRemoteId);try{await this.running;}finally{this.running=null;}}return;}this.running=this.run();try{await this.running;}finally{this.running=null;}}
  /** The latest verified snapshot is not on the mirror yet and the last mirror attempt was over an hour ago. */
  mirrorDue(){const s=this.state,last=Date.parse(s.mirrorLastAttempt);return !!this.mirror&&!!s.lastRemoteId&&s.mirrorRemoteId!==s.lastRemoteId&&s.workIds.includes(s.lastRemoteId)&&this.snapshotReady(s.lastRemoteId)&&(!Number.isFinite(last)||this.now()-last>=3600000);}
@@ -94,7 +94,7 @@ export class BackupRunner{
  async close(){this.stopped=true;clearTimeout(this.startTimer);clearInterval(this.timer);if(this.running)await this.running;this.store?.close?.();this.mirror?.close?.();}
 }
 const MIRROR='ELPIDA_BACKUP_MIRROR_S3_',REQUIRED=['ENDPOINT','BUCKET','ACCESS_KEY_ID','SECRET_ACCESS_KEY'];
-function storeFrom(env,prefix){return new BackupStore({endpoint:env[prefix+'ENDPOINT'],bucket:env[prefix+'BUCKET'],region:env[prefix+'REGION']??'auto',accessKeyId:env[prefix+'ACCESS_KEY_ID'],secretAccessKey:env[prefix+'SECRET_ACCESS_KEY'],pathStyle:env[prefix+'PATH_STYLE']==='true'});}
+export function storeFrom(env,prefix){return new BackupStore({endpoint:env[prefix+'ENDPOINT'],bucket:env[prefix+'BUCKET'],region:env[prefix+'REGION']??'auto',accessKeyId:env[prefix+'ACCESS_KEY_ID'],secretAccessKey:env[prefix+'SECRET_ACCESS_KEY'],pathStyle:env[prefix+'PATH_STYLE']==='true'});}
 /** The optional mirror: all of its settings or none, and never the primary bucket again. Uses the same encryption key. */
 export function mirrorFrom(env){
  const set=REQUIRED.filter(n=>env[MIRROR+n]);if(!set.length)return null;

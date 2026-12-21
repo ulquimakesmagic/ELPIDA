@@ -70,14 +70,14 @@ const STOCK_MINIMUMS = Object.freeze({ claim: 5, creator: 1 });
 export const roundId = (month, symbol) => (symbol === 'SOL' ? month : `${month}:${symbol}`);
 
 export class LaunchLabKeeper {
-  constructor({ web3, connection, launchlab, network, payer, treasury, index, path = ':memory:', log = () => {}, now = () => Date.now() / 1000, priceUsd, metadataDocument = null,
+  constructor({ web3, connection, launchlab, network, payer, treasury, index, path = ':memory:', log = () => {}, now = () => Date.now() / 1000, priceUsd, metadataDocument = null, canSign = null,
     minClaimLamports = 10_000_000n, minCreatorPayLamports = 1_000_000n, gasReserveLamports = 50_000_000n, batchSize = 10, settleSeconds = 3_600 }) {
     if (!launchlab || !payer || !treasury || !index) throw new Error('LaunchLab keeper needs the platform record, its claim wallet, a treasury and the index.');
     if (payer.publicKey.toBase58() !== launchlab.claimFeeWallet) throw new Error('ELPIDA_LAUNCHLAB_KEEPER_KEY is not the platform\'s fee-claim wallet.');
     if (String(launchlab.feeRate) !== EXPECTED_FEES.feeRate || String(launchlab.creatorFeeRate) !== EXPECTED_FEES.creatorFeeRate)
       throw new Error('The LaunchLab platform must charge a 1% platform fee and a 0% creator fee: run scripts/launchlab-platform.mjs set-fees --fee-bps 100 --creator-fee-bps 0 first.');
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
-    Object.assign(this, { web3, connection, launchlab, network, payer, index, log, now, priceUsd, metadataDocument, minClaimLamports: BigInt(minClaimLamports), minCreatorPayLamports: BigInt(minCreatorPayLamports), gasReserveLamports: BigInt(gasReserveLamports), batchSize, settleSeconds });
+    Object.assign(this, { web3, connection, launchlab, network, payer, index, log, now, priceUsd, metadataDocument, canSign, minClaimLamports: BigInt(minClaimLamports), minCreatorPayLamports: BigInt(minCreatorPayLamports), gasReserveLamports: BigInt(gasReserveLamports), batchSize, settleSeconds });
     // Creators earn from trades made once the platform charged 1% / 0% (before that LaunchLab paid them its creator fee).
     this.creatorsSince = launchlab.feesChangedAt ? Math.floor(Date.parse(launchlab.feesChangedAt) / 1000) : 0;
     this.queue = Promise.resolve();
@@ -396,6 +396,9 @@ export class LaunchLabKeeper {
    * transaction is cleared and sent anew; one still in flight makes this tick stop (code LAUNCHLAB_TX_PENDING).
    */
   async sendOnce(key, instructions) {
+    // The failover lock (21 Dec 2026): a server on standby never signs.
+    if (this.canSign && !this.canSign()) throw Object.assign(new Error('lease_lost: this server is on standby'), { code: 'lease_lost' });
+    if (this.halted) throw Object.assign(new Error('The claim wallet sent transactions this ledger does not know; check them before paying again.'), { code: 'LAUNCHLAB_RECONCILE' });
     const c = this.connection, row = this.db.prepare('SELECT signature, last_valid FROM pending WHERE key=?').get(key);
     if (row) {
       const { value: [status] } = await c.getSignatureStatuses([row.signature], { searchTransactionHistory: true });
@@ -414,6 +417,28 @@ export class LaunchLabKeeper {
     if (confirmed?.value?.err) { this.db.prepare('DELETE FROM pending WHERE key=?').run(key); throw Object.assign(new Error('Transaction failed on chain.'), { code: 'LAUNCHLAB_TX_FAILED' }); }
     this.db.prepare('DELETE FROM pending WHERE key=?').run(key);
     return signature;
+  }
+  /**
+   * Before this server becomes active (failover, 21 Dec 2026): the claim wallet's recent transactions it signed that this
+   * ledger does not know. Any found means the other server paid something after the data copy this server loaded, so
+   * the keeper halts (sendOnce refuses, code LAUNCHLAB_RECONCILE) until someone records them; nothing is paid twice.
+   */
+  async reconcile({ limit = 200 } = {}) {
+    const known = new Set();
+    for (const { name } of this.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all())
+      for (const { name: col } of this.db.prepare(`PRAGMA table_info(${name})`).all())
+        if (/^(signature|treasury_sig|swap_sig)$/.test(col)) for (const r of this.db.prepare(`SELECT ${col} AS s FROM ${name} WHERE ${col} IS NOT NULL`).all()) known.add(r.s);
+    const me = this.payer.publicKey.toBase58(), unknown = [];
+    const sigs = await this.connection.getSignaturesForAddress(this.payer.publicKey, { limit }, 'confirmed');
+    for (const s of sigs) {
+      if (s.err || known.has(s.signature)) continue;
+      const tx = await this.connection.getTransaction(s.signature, { commitment: 'confirmed', maxSupportedTransactionVersion: 0 }).catch(() => null);
+      const keys = tx?.transaction?.message?.staticAccountKeys ?? tx?.transaction?.message?.accountKeys ?? [];
+      if (String(keys[0]?.toBase58?.() ?? keys[0] ?? '') === me) unknown.push(s.signature);
+    }
+    this.halted = unknown.length ? unknown : null;
+    if (unknown.length) this.log({ event: 'launchlab_reconcile_unknown', network: this.network?.key, signatures: unknown.slice(0, 20), count: unknown.length });
+    return unknown;
   }
   async balance() { return BigInt(await this.connection.getBalance(this.payer.publicKey, 'confirmed')); }
 
@@ -566,6 +591,7 @@ export class LaunchLabKeeper {
 
   tick() { return this.serial(() => this.#tick()); }
   async #tick() {
+    if (this.canSign && !this.canSign()) return;
     await this.loadSplits();
     try { await this.claim(); await this.syncLpFees(); await this.airdrop(); this.lastError = null; }
     catch (error) { this.lastError = String(error.code ?? error.name ?? 'KEEPER_ERROR').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 64); this.log({ event: 'launchlab_keeper_error', network: this.network?.key, code: this.lastError }); }
@@ -573,7 +599,7 @@ export class LaunchLabKeeper {
 }
 
 /** The keeper from the environment, or null when it is not configured. */
-export function configuredLaunchLabKeeper({ env, web3, connection, solanaNet, index, path, log, priceUsd, metadataDocument = null }) {
+export function configuredLaunchLabKeeper({ env, web3, connection, solanaNet, index, path, log, priceUsd, metadataDocument = null, canSign = null }) {
   if (!env.ELPIDA_LAUNCHLAB_KEEPER_KEY || !solanaNet?.launchlab) return null;
   // Spaces, quotes or a line ending around the value (easy to add in a .env file) are not part of the address.
   // The treasury defaults to the platform record's launch-fee treasury (the Squads vault on mainnet).
@@ -582,6 +608,6 @@ export function configuredLaunchLabKeeper({ env, web3, connection, solanaNet, in
   if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(treasury)) throw new Error('ELPIDA_LAUNCHLAB_TREASURY is not a Solana address (check the .env line for extra characters).');
   let payer;
   try { payer = web3.Keypair.fromSecretKey(Uint8Array.from(JSON.parse(env.ELPIDA_LAUNCHLAB_KEEPER_KEY))); } catch { throw new Error('ELPIDA_LAUNCHLAB_KEEPER_KEY must be a keypair JSON byte array'); }
-  return new LaunchLabKeeper({ web3, connection, launchlab: solanaNet.launchlab, network: solanaNet, payer, treasury, index, path, log, priceUsd, metadataDocument });
+  return new LaunchLabKeeper({ web3, connection, launchlab: solanaNet.launchlab, network: solanaNet, payer, treasury, index, path, log, priceUsd, metadataDocument, canSign });
 }
 export { SOL };

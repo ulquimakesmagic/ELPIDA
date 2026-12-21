@@ -5,6 +5,11 @@
 import { randomUUID } from 'node:crypto';
 
 export class KeeperLease {
+  /**
+   * The failover lock (apps/api/active-lease.mjs, 21 Dec 2026): set once by the server. While it says this server is on
+   * standby, no keeper takes or renews its local lease, so none signs. Null (tests, testnets): local lease only.
+   */
+  static external = null;
   /** `db`: a node:sqlite DatabaseSync; `table`: the lease table's name; `ttl`: seconds; `now`: unix seconds. */
   constructor(db, table, { ttl = 15 * 60, now = () => Math.floor(Date.now() / 1000), owner = randomUUID() } = {}) {
     if (!/^[a-z0-9_]+$/.test(table)) throw new Error('lease table name');
@@ -15,6 +20,7 @@ export class KeeperLease {
 
   /** Takes the lease when it is free, expired or already ours; false when another process holds it. */
   acquire() {
+    if (KeeperLease.external && !KeeperLease.external()) return false;
     const t = this.now();
     return this.db.prepare(`UPDATE ${this.table} SET owner=?, expires=? WHERE id=1 AND (expires<? OR owner=?)`).run(this.owner, t + this.ttl, t, this.owner).changes === 1;
   }
