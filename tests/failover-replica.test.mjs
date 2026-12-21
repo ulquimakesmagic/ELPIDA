@@ -17,6 +17,28 @@ function memoryStore() {
     client: { send: async cmd => { objects.delete(cmd.input.Key); } } };
 }
 
+test('a restarted active server keeps its own newer data instead of loading its own older copy', async () => {
+  const store = memoryStore(), key = randomBytes(32), altare = mkdtempSync(join(tmpdir(), 'a-'));
+  const keeper = new DatabaseSync(join(altare, 'launchlab-keeper-mainnet.sqlite'));
+  keeper.exec("CREATE TABLE claims (signature TEXT PRIMARY KEY); INSERT INTO claims VALUES ('OLD')");
+  const self = new FailoverReplica({ dataDir: altare, store, key, host: 'altare', canRun: () => true });
+  await self.push();
+  keeper.exec("INSERT INTO claims VALUES ('REPAIRED')"); // written after the push, before the restart
+  const logs = [];
+  const restarted = new FailoverReplica({ dataDir: altare, store, key, host: 'altare', log: e => logs.push(e) });
+  assert.equal((await restarted.pull()).host, 'altare');
+  assert.deepEqual(keeper.prepare('SELECT signature FROM claims ORDER BY signature').all().map(r => r.signature), ['OLD', 'REPAIRED'], 'the newer local rows stay');
+  assert.equal(logs.at(-1).event, 'failover_replica_own');
+  // Its own copy still restores a database the server no longer has.
+  const fresh = mkdtempSync(join(tmpdir(), 'a2-'));
+  await new FailoverReplica({ dataDir: fresh, store, key, host: 'altare' }).pull();
+  assert.deepEqual(new DatabaseSync(join(fresh, 'launchlab-keeper-mainnet.sqlite')).prepare('SELECT signature FROM claims').all().map(r => r.signature), ['OLD']);
+  // Another server's copy is still loaded over the live data.
+  const other = new FailoverReplica({ dataDir: altare, store, key, host: 'oracle' });
+  await other.pull();
+  assert.deepEqual(keeper.prepare('SELECT signature FROM claims').all().map(r => r.signature), ['OLD']);
+});
+
 test('the active server\'s data reaches the standby\'s live databases; only changed files upload; old copies go', async () => {
   const store = memoryStore(), key = randomBytes(32), oracle = mkdtempSync(join(tmpdir(), 'o-')), altare = mkdtempSync(join(tmpdir(), 'a-'));
   const profiles = new DatabaseSync(join(oracle, 'wallet-profiles.sqlite'));

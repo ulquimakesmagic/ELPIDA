@@ -110,8 +110,13 @@ export class FailoverReplica {
       try { manifest = await this.#getJson('manifest.json', dir); }
       catch (error) { if (/NoSuchKey|NotFound|404/.test(String(error.name ?? error.Code ?? error.message))) { this.log({ event: 'failover_replica_none' }); return null; } throw error; }
       if (manifest?.version !== 1 || typeof manifest.files !== 'object') throw new Error('Invalid replica manifest');
+      // This server's own last copy (a restart of the active server): its databases are at least as new, and loading the
+      // copy would undo whatever changed since that push (Altare, 21 Dec 2026: the keeper ledger repair, written just
+      // before the server started, was replaced by the copy pushed a minute earlier). Only a missing file is loaded.
+      const own = Boolean(this.host) && manifest.host === this.host;
       for (const [name, { sha, object }] of Object.entries(manifest.files)) {
         if (!NAME.test(name) || !this.files.includes(name) || !object?.startsWith(PREFIX)) continue;
+        if (own && existsSync(join(this.dataDir, name))) continue;
         const enc = join(dir, basename(object)), copy = join(dir, name);
         await this.store.download(object, enc);
         await decryptBackupFile(enc, copy, this.key, name);
@@ -119,7 +124,7 @@ export class FailoverReplica {
         merge(join(this.dataDir, name), copy);
       }
       this.state.lastPull = new Date(this.now()).toISOString();
-      this.log({ event: 'failover_replica_loaded', from: manifest.host, at: new Date(manifest.at).toISOString(), files: Object.keys(manifest.files).length });
+      this.log({ event: own ? 'failover_replica_own' : 'failover_replica_loaded', from: manifest.host, at: new Date(manifest.at).toISOString(), files: Object.keys(manifest.files).length });
       return manifest;
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }
