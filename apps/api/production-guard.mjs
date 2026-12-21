@@ -71,7 +71,7 @@ export function productionGuard({ env = {}, solana = null, evm = null } = {}) {
 
   // A private RPC so the browser never talks to a public, rate-limited endpoint or sees the provider key.
   const rpcs = solanaRpcList(env);
-  if (!rpcs.urls.length) error('solana_rpc_missing', 'Set SOLANA_RPC_URL (and optionally more in SOLANA_RPC_URLS) to hosted HTTPS mainnet RPCs (for example Helius).');
+  if (!rpcs.urls.length) error('solana_rpc_missing', 'Set HELIUS_API_KEYS, or SOLANA_RPC_URL (and optionally more in SOLANA_RPC_URLS) to hosted HTTPS mainnet RPCs.');
   else if (rpcs.urls.some(u => ['127.0.0.1', 'localhost'].includes(new URL(u).hostname))) error('solana_rpc_local', 'A Solana RPC points at a local validator; mainnet needs hosted HTTPS RPCs.');
   if (rpcs.invalid) error('solana_rpc_invalid', `${rpcs.invalid} SOLANA_RPC_URL(S) entr${rpcs.invalid === 1 ? 'y is' : 'ies are'} not a single HTTPS URL.`);
   }

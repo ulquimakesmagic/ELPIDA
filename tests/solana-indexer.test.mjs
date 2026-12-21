@@ -215,3 +215,15 @@ test('Solana RPC rotator list: SOLANA_RPC_URL first, then SOLANA_RPC_URLS; dupli
   assert.deepEqual(solanaRpcList({}), { urls: [], invalid: 0 });
   assert.equal(rpcHost('https://devnet.helius-rpc.com/?api-key=one'), 'devnet.helius-rpc.com', 'only the host is ever shown');
 });
+
+test('HELIUS_API_KEYS: one Helius URL per key for the cluster, first when the list has no Helius URL, else in its place', async () => {
+  const { solanaRpcList } = await import('../packages/solana/rpc-config.mjs');
+  const keys = { ELPIDA_SOLANA_CLUSTER: 'mainnet', HELIUS_API_KEYS: 'keyone-1111, keytwo-2222,bad key' };
+  assert.deepEqual(solanaRpcList(keys).urls, ['https://mainnet.helius-rpc.com/?api-key=keyone-1111', 'https://mainnet.helius-rpc.com/?api-key=keytwo-2222']);
+  assert.deepEqual(solanaRpcList({ ...keys, SOLANA_RPC_URL: 'https://solana-mainnet.g.alchemy.com/v2/abc12345' }).urls,
+    ['https://mainnet.helius-rpc.com/?api-key=keyone-1111', 'https://mainnet.helius-rpc.com/?api-key=keytwo-2222', 'https://solana-mainnet.g.alchemy.com/v2/abc12345']);
+  assert.deepEqual(solanaRpcList({ ...keys, SOLANA_RPC_URL: 'https://solana-mainnet.g.alchemy.com/v2/abc12345', SOLANA_RPC_URLS: 'https://mainnet.helius-rpc.com/?api-key=old-00000,https://x.example/' }).urls,
+    ['https://solana-mainnet.g.alchemy.com/v2/abc12345', 'https://mainnet.helius-rpc.com/?api-key=old-00000', 'https://mainnet.helius-rpc.com/?api-key=keyone-1111', 'https://mainnet.helius-rpc.com/?api-key=keytwo-2222', 'https://x.example/']);
+  assert.deepEqual(solanaRpcList({ HELIUS_API_KEYS: 'keyone-1111' }).urls, ['https://devnet.helius-rpc.com/?api-key=keyone-1111'], 'devnet by default');
+  assert.deepEqual(solanaRpcList({ ELPIDA_SOLANA_CLUSTER: 'localnet', HELIUS_API_KEYS: 'keyone-1111' }).urls, [], 'no Helius for a local validator');
+});

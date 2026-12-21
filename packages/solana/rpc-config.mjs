@@ -17,14 +17,26 @@ export function validateSolanaRpc(value) {
  * The server's Solana RPCs in order of preference: SOLANA_RPC_URL first, then SOLANA_RPC_URLS (several endpoints,
  * separated by commas, spaces or new lines), so the server can move to the next one when an endpoint fails or runs
  * out of credits. Duplicates are dropped. Invalid entries are counted, never echoed: they may hold API keys.
+ *
+ * HELIUS_API_KEYS (comma-separated; Malik, 21 Dec 2026) adds a Helius URL per key for the cluster in
+ * ELPIDA_SOLANA_CLUSTER (mainnet.helius-rpc.com or devnet.helius-rpc.com). A Helius URL already in the list is tried
+ * with every key in its place; with none there, the key URLs go first. The server moves to the next one when a key is
+ * rate limited or out of credits.
  */
 export function solanaRpcList(env = process.env) {
   const raw = [env.SOLANA_RPC_URL, env.SOLANA_RPC_URLS].flatMap(v => String(v ?? '').split(/[\s,]+/)).filter(Boolean);
+  const keys = [...new Set(String(env.HELIUS_API_KEYS ?? '').split(',').map(k => k.trim()).filter(k => /^[A-Za-z0-9_-]{8,128}$/.test(k)))];
+  const cluster = env.ELPIDA_SOLANA_CLUSTER || 'devnet';
+  const heliusHost = cluster.startsWith('mainnet') ? 'mainnet.helius-rpc.com' : cluster === 'devnet' ? 'devnet.helius-rpc.com' : null;
+  const withKey = (url, key) => { const u = new URL(url); u.searchParams.set('api-key', key); return u.href; };
   const urls = [];
   let invalid = 0;
-  for (const value of raw) {
-    try { const url = validateSolanaRpc(value); if (!urls.includes(url)) urls.push(url); } catch { invalid++; }
-  }
+  const add = url => { if (!urls.includes(url)) urls.push(url); };
+  const checked = [];
+  for (const value of raw) { try { checked.push(validateSolanaRpc(value)); } catch { invalid++; } }
+  const isHelius = url => /(^|\.)helius-rpc\.com$/.test(new URL(url).hostname);
+  if (keys.length && heliusHost && !checked.some(isHelius)) for (const k of keys) add(withKey(`https://${heliusHost}/`, k));
+  for (const url of checked) { add(url); if (isHelius(url)) for (const k of keys) add(withKey(url, k)); }
   return { urls, invalid };
 }
 
