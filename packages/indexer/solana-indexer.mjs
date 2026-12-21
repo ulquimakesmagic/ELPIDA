@@ -442,6 +442,13 @@ export class SolanaIndexer {
   tradesBetween(start, end) { return this.db.prepare('SELECT data FROM trades WHERE timestamp >= ? AND timestamp < ? ORDER BY timestamp, slot, idx').all(start, end).map(r => JSON.parse(r.data)); }
   /** The first time a wallet traded an Elpida token here (unix seconds), or null. */
   firstSeen(account) { return this.db.prepare("SELECT MIN(timestamp) AS t FROM trades WHERE json_extract(data, '$.account') = ?").get(account)?.t ?? null; }
+  /** Every stored trade, oldest first, read lazily (the fee report). */
+  *tradeRows() { for (const r of this.db.prepare('SELECT data FROM trades ORDER BY timestamp, slot, idx').iterate()) yield JSON.parse(r.data); }
+  /** LaunchLab launch fees: what the treasury gained in SOL in each launch transaction (lamports; fee-paid launches only). */
+  launchFeeRows() {
+    try { return this.db.prepare('SELECT fee_lamports, timestamp FROM ll_launches').all().filter(r => BigInt(r.fee_lamports ?? 0) > 0n).map(r => ({ amountRaw: String(r.fee_lamports), decimals: 9, timestamp: r.timestamp })); }
+    catch { return []; }
+  }
   lastTradeRow() { return this.db.prepare('SELECT MAX(rowid) AS id FROM trades').get()?.id ?? 0; }
 
   async sync() {

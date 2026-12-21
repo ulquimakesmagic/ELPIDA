@@ -164,7 +164,7 @@ export function renderAnalytics({api,mainnetSite=false}){
           flow.total>0?[h('div.pa-flow-heads',h('span','Paid on'),h('span','Went to')),sankey(flow),h('p.pa-sub',`Elpida kept ${usd(flow.kept)} of ${usd(flow.total)} in fees, ${pctText(flow.kept/flow.total)}. Point at a band to see it.`)]:h('p.pa-empty','No fees in this period.')),
         h('div.pa-col',months.length?h('div.pa-table-scroll',h('table.pa-table.pa-pickable',h('thead',h('tr',...['Month','Trading fees','Launch fees','Creators','Elpida','Paid out'].map((x,i)=>h(i?'th.pa-num':'th',x)))),
           h('tbody',[...months].reverse().map(m=>h('tr',{'aria-selected':String(m.month===flowPick),tabIndex:0,title:'Show this month in the chart',on:{click:()=>{flowPick=m.month;draw();},keydown:e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();flowPick=m.month;draw();}}}},h('td',monthName(m.month)),...['feesUsd','launchFeesUsd','creatorUsd','revenueUsd','withdrawnUsd'].map(k=>h('td.pa-num',usd(m[k])))))))):null,
-          h('p.pa-note',`Counted from confirmed on-chain events: the launch fee, and each trade's fee, split by the token's own contract: 50% to the trader airdrop, 30% to the creator and 20% to Elpida on V2 launchpads. Elpida's revenue is launch fees plus its share. Paid out by the contracts so far: ${usd(paid('traderAirdrop'))} into the trader airdrop pool, ${usd(paid('creator'))} to creators and ${usd(paid('treasury'))} to Elpida.${untracked.length?` Not counted here yet: ${untracked.join(', ')} fees.`:''}`))));
+          h('p.pa-note',`Counted from confirmed on-chain events: the launch fee, and each trade's fee, split 50% to the trader airdrop, 30% to the creator and 20% to Elpida: by the token's own contract on V2 launchpads, and by Elpida's keeper on Solana. Elpida's revenue is launch fees plus its share. Paid out so far: ${usd(paid('traderAirdrop'))} into the trader airdrop pool, ${usd(paid('creator'))} to creators and ${usd(paid('treasury'))} to Elpida.${untracked.length?` Not counted here yet: ${untracked.join(', ')} fees.`:''}`))));
   }
 
   function airdropCard(){
@@ -207,7 +207,7 @@ export function renderAnalytics({api,mainnetSite=false}){
         return h('div',h('p.pa-sub',n),h('strong.pa-huge',usd(s.g.shares[k]?.outstandingUsd??0)),
           h('ul.pa-owed',rows.length?rows.slice(0,5).map(x=>h('li',h('span',chainLabel(x.key,x.name)),h('span.pa-num',usd(x.usd)))):h('li.pa-dim','Nothing owed right now')));
       })),
-      h('p.pa-note','What each token\'s contract still holds for each share, at today\'s price. The contracts pay it out as trades settle. Solana LaunchLab balances are not included yet.'));
+      h('p.pa-note','What is still owed to each share, at today\'s price: what each token\'s contract holds, and on Solana the fees still in the pools plus what Elpida\'s keeper holds for the airdrop and creators. They are paid out as trades settle and the keeper claims.'));
   }
 
   function notes(){

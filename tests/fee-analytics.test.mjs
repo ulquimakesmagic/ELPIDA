@@ -112,3 +112,44 @@ test('the window before is counted for the headline changes, and each network sa
   assert.deepEqual(a.networks[0].outstandingUsd, { creator: 900, traderAirdrop: 900, flywheel: 300, holderRewards: 300, treasury: 600 });
   assert.equal(feeAnalytics({ sources: [source('base', true)], prices: prices(3000), period: 'all', now }).mainnet.previous, null);
 });
+
+// Solana LaunchLab (21 Dec 2026): Malik, "sol isn't showing in analytics properly". Solana was 94% of the week's volume and
+// none of its fees, launch fees, payouts or pipeline was counted.
+test('Solana LaunchLab: curve fees split 50/30/20, launch fees, LP fees, keeper payouts and what is still owed', () => {
+  const sol = n => String(Math.round(n * 1e9)), usdc = '4pzusdcmint';
+  const src = {
+    key: 'solana-mainnet', name: 'Solana', mainnet: true,
+    tokens: [
+      { address: 'MintSoL1', launchlab: true, model: 'launchlab', pair: 'native', quoteDecimals: 9, protocolFees: '0.5' },
+      { address: 'MintUsdc', launchlab: true, model: 'launchlab', pair: 'usdc', quoteAddress: usdc, quoteDecimals: 6, protocolFees: '10' },
+      { address: 'OldCurve', model: 'solana-curve' },
+    ],
+    trades: [
+      { token: 'MintSoL1', launchlab: true, feeRaw: sol(1), timestamp: now - 100 },
+      { token: 'MintUsdc', launchlab: true, feeRaw: '20000000', timestamp: now - 100 },
+      // A trade on the graduated pool carries the pool's LP fee, not Elpida's: left out.
+      { token: 'MintSoL1', feeRaw: sol(3), timestamp: now - 100 },
+    ],
+    launchFees: { complete: true, rows: [{ amountRaw: sol(0.05), decimals: 9, timestamp: now - 200 }] },
+    feePayouts: [],
+    payouts: [{ share: 'treasury', asset: 'native', decimals: 9, pair: 'native', amountRaw: sol(0.2), timestamp: now - 50 },
+      { share: 'traderAirdrop', asset: usdc, decimals: 6, pair: 'usdc', amountRaw: '3000000', timestamp: now - 40 }],
+    held: [{ share: 'traderAirdrop', asset: 'native', decimals: 9, pair: 'native', amountRaw: sol(0.5) }],
+    lpIncome: [{ token: 'MintSoL1', asset: 'native', decimals: 9, pair: 'native', amountRaw: sol(1), timestamp: now - 60 }],
+  };
+  const a = feeAnalytics({ sources: [src], prices: { 'solana-mainnet': { status: 'fresh', usd: 100, updatedAt: now } }, period: '7d', now }), g = a.mainnet;
+  assert.equal(g.trades, 2, 'the two curve trades; the LP fee is not a trade');
+  assert.equal(g.feesGeneratedUsd, 100 + 20 + 100, 'SOL fee at the SOL price, USDC fee at face value, LP fee too');
+  assert.equal(g.shares.traderAirdrop.earnedUsd, 110); assert.equal(g.shares.creator.earnedUsd, 66); assert.equal(g.shares.treasury.earnedUsd, 44);
+  assert.equal(g.launchFeesUsd, 5, 'the launch fee in lamports, at the SOL price'); assert.equal(g.launches, 1);
+  assert.equal(g.revenueUsd, 5 + 44);
+  assert.equal(g.shares.treasury.withdrawnUsd, 20); assert.equal(g.shares.traderAirdrop.withdrawnUsd, 3);
+  // Still owed: the pools' unclaimed fees by the split (0.5 SOL = $50, 10 USDC = $10) and the keeper's airdrop holding ($50).
+  assert.equal(g.shares.traderAirdrop.outstandingUsd, 30 + 50); assert.equal(g.shares.creator.outstandingUsd, 18); assert.equal(g.shares.treasury.outstandingUsd, 12);
+  assert.equal(a.networks[0].outstandingUsd.traderAirdrop, 80);
+  assert.equal(a.networks[0].launchlabTokens, 2);
+  assert.deepEqual(g.untracked.map(u => u.model), ['solana-curve'], 'only the older curve is left untracked');
+  // No keeper on the server: the index's figures alone, nothing made up.
+  const bare = feeAnalytics({ sources: [{ ...src, payouts: undefined, held: undefined, lpIncome: undefined }], prices: { 'solana-mainnet': { status: 'fresh', usd: 100, updatedAt: now } }, period: '7d', now }).mainnet;
+  assert.equal(bare.feesGeneratedUsd, 120); assert.equal(bare.shares.treasury.withdrawnUsd, 0); assert.equal(bare.shares.traderAirdrop.outstandingUsd, 30);
+});

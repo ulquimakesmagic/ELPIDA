@@ -10,7 +10,11 @@
 // Model 10 curves (15 Nov 2026): the curve emits no fee, so each curve trade's base fee (1.25%) is recomputed exactly as the
 // contract does (buy: of the quote spent; sell: of the gross, rebuilt from the amount paid out and the fee rate at that
 // second); creator 50%, Elpida the rest less any partner buyback burn. The anti-snipe surplus is locked liquidity, not a fee.
-// Fees of a graduated Model 10 pool, Model 11, Solana curves and older models are counted as tokens, not guessed.
+// Solana LaunchLab (21 Dec 2026): each curve trade's Elpida fee (the platform fee, 1%, what the trade added to the
+// platform fee vaults), split 50% trader airdrop / 30% creators / 20% treasury as the keeper splits each claim; LP fees
+// from graduated pools the same way; the $10 launch fee; payouts and what the keeper still holds from its own ledger
+// (`source.payouts`, `source.held`, `source.lpIncome`); and the fees still in the pools, unclaimed (`protocolFees`).
+// Fees of a graduated Model 10 pool, Model 11, Elpida's older Solana curve and older models are counted as tokens, not guessed.
 import { formatUnits, parseUnits } from 'ethers';
 import { V2_FEE_SPLIT, V2_MODEL } from '../../packages/core/v2-economics.mjs';
 // Each network's own V2 split (`source.split`): V2.3 launchpads pay 50% traders / 30% creator / 20% Elpida. Using the
@@ -20,6 +24,8 @@ import { DEX_MODEL } from '../../packages/core/curve-model.mjs';
 import { usdReferenceFor } from '../../packages/core/pairs.mjs';
 
 export const FEE_SHARES = Object.freeze(['creator', 'traderAirdrop', 'flywheel', 'holderRewards', 'treasury']);
+/** Solana LaunchLab's split of Elpida's 1% (apps/api/launchlab-keeper.mjs SPLIT), in basis points like a V2 split. */
+export const LAUNCHLAB_SPLIT = Object.freeze({ traderAirdrop: 5000, creator: 3000, treasury: 2000 });
 /** Shares a Model 10 curve fee can go to: the creator, a partner token's buyback burn, and Elpida. */
 const ALL_SHARES = [...FEE_SHARES, 'buybackBurn'];
 const WINDOWS = { '24h': 86400, '7d': 604800, '30d':2592000,'90d':7776000, all: Infinity }, BPS = 10_000n;
@@ -54,7 +60,7 @@ export function model10TradeFee(t, trade) {
   return { base, creator, burn, treasury: base - creator - burn };
 }
 const isModel10 = t => t.curveModel === 10 && (t.deploymentModel ?? DEX_MODEL) === DEX_MODEL && !!t.curve;
-const modelOf = t => t.model === V2_MODEL ? 'v2' : isModel10(t) ? 'model10' : t.model ?? t.deploymentModel ?? (t.curveModel ? `model-${t.curveModel}` : 'v1');
+const modelOf = t => t.model === V2_MODEL ? 'v2' : isModel10(t) ? 'model10' : t.launchlab ? 'launchlab' : t.model ?? t.deploymentModel ?? (t.curveModel ? `model-${t.curveModel}` : 'v1');
 
 const FIELDS = ['feesUsd', 'revenueUsd', 'creatorUsd', 'launchFeesUsd', 'withdrawnUsd'];
 /**
@@ -102,22 +108,39 @@ export function feeAnalytics({ sources, priceHistory = null, prices = {}, period
     const quiet = (asset, amount, ts, current) => { const past = priceHistory?.usdAt(source.key, asset, ts); return past > 0 ? amount * past : current > 0 ? amount * current : 0; };
     const inPrevious = ts => before !== null && ts >= before && ts < start;
     const model = name => group.byModel[name] ??= { feesGeneratedUsd: 0, trades: 0, tokens: 0 };
-    const v2Parts = partsOf(source.split ?? V2_FEE_SPLIT);
+    const v2Parts = partsOf(source.split ?? V2_FEE_SPLIT), llParts = partsOf(LAUNCHLAB_SPLIT);
+    // A row of the keeper's ledger: its asset's price today, as for a token paired with it.
+    const rowUsd = r => r.pair === 'usdc' ? 1 : r.pair === 'native' ? currentUsd({ pair: 'native' }) : null;
+    // One fee: counted toward this window (or the one before it) and split into its shares.
+    const countFee = (m, asset, d, current, fee, parts, ts) => {
+      if (inPrevious(ts)) {
+        const usd = quiet(asset, Number(formatUnits(fee, d)), ts, current);
+        group.previous.feesUsd += usd; group.previous.revenueUsd += usd * (parts.treasury ?? 0); group.previous.traderAirdropUsd += usd * (parts.traderAirdrop ?? 0);
+      }
+      if (ts < start || ts > now) return;
+      group.trades++; model(m).trades++;
+      const asUsd = value(asset, Number(formatUnits(fee, d)), ts, current);
+      group.feesGeneratedUsd += asUsd; model(m).feesGeneratedUsd += asUsd;
+      for (const [k, part] of Object.entries(parts)) group.shares[k].earnedUsd += asUsd * part;
+      group.events.push({ timestamp: ts, feesUsd: asUsd, revenueUsd: asUsd * (parts.treasury ?? 0), creatorUsd: asUsd * (parts.creator ?? 0) });
+    };
     for (const t of source.tokens ?? []) {
       const m = modelOf(t);
-      if (m !== 'v2' && m !== 'model10') { untracked.set(m, (untracked.get(m) ?? 0) + 1); continue; }
+      if (m !== 'v2' && m !== 'model10' && m !== 'launchlab') { untracked.set(m, (untracked.get(m) ?? 0) + 1); continue; }
       const native = t.pair === 'native' || !t.quoteAddress || String(t.quoteAddress).toLowerCase() === ZERO;
-      tokens.set(String(t.address).toLowerCase(), { t, m, d: Number(t.quoteDecimals ?? 18), asset: native ? 'native' : String(t.quoteAddress).toLowerCase(), current: currentUsd(t), feeRaw: 0n, withdrawnRaw: 0n });
+      tokens.set(String(t.address).toLowerCase(), { t, m, d: Number(t.quoteDecimals ?? (m === 'launchlab' ? 9 : 18)), asset: native ? 'native' : String(t.quoteAddress).toLowerCase(), current: currentUsd(t), feeRaw: 0n, withdrawnRaw: 0n });
       model(m).tokens++;
     }
     const net = { key: source.key, name: source.name, mainnet: !!source.mainnet, v2Tokens: [...tokens.values()].filter(x => x.m === 'v2').length,
-      model10Tokens: [...tokens.values()].filter(x => x.m === 'model10').length, launchFeesComplete: source.launchFees?.complete !== false, reconciliation: [],
+      model10Tokens: [...tokens.values()].filter(x => x.m === 'model10').length, launchlabTokens: [...tokens.values()].filter(x => x.m === 'launchlab').length, launchFeesComplete: source.launchFees?.complete !== false, reconciliation: [],
       // What this network's contracts still owe each share, at today's price: the payout pipeline by chain.
       outstandingUsd: {} };
     for (const trade of source.trades ?? []) {
       const x = tokens.get(String(trade.token).toLowerCase()); if (!x) continue;
       let fee, parts;
       if (x.m === 'v2') { if (!trade.feeRaw) continue; fee = BigInt(trade.feeRaw); parts = v2Parts; }
+      // LaunchLab: only curve trades carry Elpida's platform fee; a graduated pool's LP fees come from the keeper's ledger.
+      else if (x.m === 'launchlab') { if (!trade.launchlab || !trade.feeRaw) continue; fee = BigInt(trade.feeRaw); parts = llParts; }
       else {
         // Only trades on the curve itself carry the curve fee; a graduated pool's LP fees are not counted here.
         if (String(trade.market ?? '').toLowerCase() !== x.t.curve) continue;
@@ -127,16 +150,14 @@ export function feeAnalytics({ sources, priceHistory = null, prices = {}, period
       }
       if (fee <= 0n) continue;
       x.feeRaw += fee;
-      if (inPrevious(trade.timestamp)) {
-        const usd = quiet(x.asset, Number(formatUnits(fee, x.d)), trade.timestamp, x.current);
-        group.previous.feesUsd += usd; group.previous.revenueUsd += usd * (parts.treasury ?? 0); group.previous.traderAirdropUsd += usd * (parts.traderAirdrop ?? 0);
-      }
-      if (trade.timestamp < start || trade.timestamp > now) continue;
-      group.trades++; model(x.m).trades++;
-      const asUsd = value(x.asset, Number(formatUnits(fee, x.d)), trade.timestamp, x.current);
-      group.feesGeneratedUsd += asUsd; model(x.m).feesGeneratedUsd += asUsd;
-      for (const [k, part] of Object.entries(parts)) group.shares[k].earnedUsd += asUsd * part;
-      group.events.push({ timestamp: trade.timestamp, feesUsd: asUsd, revenueUsd: asUsd * (parts.treasury ?? 0), creatorUsd: asUsd * (parts.creator ?? 0) });
+      countFee(x.m, x.asset, x.d, x.current, fee, parts, trade.timestamp);
+    }
+    // LaunchLab LP fees (the keeper's ledger): split like a fee claim. They are not trades, so they leave the count alone.
+    for (const r of source.lpIncome ?? []) {
+      const fee = BigInt(r.amountRaw ?? 0); if (fee <= 0n) continue;
+      const trades = group.trades, mt = model('launchlab').trades;
+      countFee('launchlab', r.asset, Number(r.decimals ?? 9), rowUsd(r), fee, llParts, r.timestamp);
+      group.trades = trades; model('launchlab').trades = mt;
     }
     for (const p of source.feePayouts ?? []) {
       const x = tokens.get(String(p.token).toLowerCase()), k = FEE_SHARES[p.recipient]; if (!x || !k) continue;
@@ -146,9 +167,26 @@ export function feeAnalytics({ sources, priceHistory = null, prices = {}, period
       const paidUsd = value(x.asset, Number(formatUnits(BigInt(p.amountRaw), x.d)), p.timestamp, x.current);
       group.shares[k].withdrawnUsd += paidUsd; group.events.push({ timestamp: p.timestamp, withdrawnUsd: paidUsd });
     }
+    // The LaunchLab keeper's payouts and what it still holds for each share (none without the keeper on this server).
+    for (const p of source.payouts ?? []) {
+      if (!FEE_SHARES.includes(p.share) || p.timestamp < start || p.timestamp > now) continue;
+      const paidUsd = value(p.asset, Number(formatUnits(BigInt(p.amountRaw), Number(p.decimals ?? 9))), p.timestamp, rowUsd(p));
+      group.shares[p.share].withdrawnUsd += paidUsd; group.events.push({ timestamp: p.timestamp, withdrawnUsd: paidUsd });
+    }
+    for (const h of source.held ?? []) {
+      if (!FEE_SHARES.includes(h.share)) continue;
+      const usd = (rowUsd(h) ?? 0) * Number(formatUnits(BigInt(h.amountRaw), Number(h.decimals ?? 9)));
+      group.shares[h.share].outstandingUsd += usd; net.outstandingUsd[h.share] = (net.outstandingUsd[h.share] ?? 0) + usd;
+    }
     for (const x of tokens.values()) {
       const symbol = x.t.metadata?.symbol ?? x.t.symbol ?? null, row = (ledger, basis) => net.reconciliation.push({ token: x.t.address, symbol, model: x.m, basis,
         fromTradesRaw: x.feeRaw.toString(), ledgerRaw: ledger.toString(), differenceRaw: (ledger - x.feeRaw).toString(), indexedBlock: x.t.indexedBlock ?? null });
+      if (x.m === 'launchlab') {
+        // Elpida's fees still in the pool's platform fee vault, not claimed by the keeper yet, by the claim's split.
+        const unclaimed = Math.max(0, Number(x.t.protocolFees) || 0) * (x.current ?? 0);
+        for (const [k, part] of Object.entries(llParts)) { group.shares[k].outstandingUsd += unclaimed * part; net.outstandingUsd[k] = (net.outstandingUsd[k] ?? 0) + unclaimed * part; }
+        continue;
+      }
       if (x.m === 'v2') {
         const owed = x.t.feeLedgers?.owed; if (!owed) continue;
         for (const k of FEE_SHARES) { const usd = (x.current ?? 0) * Math.max(0, Number(owed[k]) || 0); group.shares[k].outstandingUsd += usd; net.outstandingUsd[k] = (net.outstandingUsd[k] ?? 0) + usd; }
@@ -167,7 +205,7 @@ export function feeAnalytics({ sources, priceHistory = null, prices = {}, period
       }
     }
     for (const f of source.launchFees?.rows ?? []) {
-      const native = !f.asset || String(f.asset).toLowerCase() === ZERO, amount = Number(formatUnits(BigInt(f.amountRaw), native ? 18 : 6));
+      const native = !f.asset || String(f.asset).toLowerCase() === ZERO, amount = Number(formatUnits(BigInt(f.amountRaw), Number(f.decimals ?? (native ? 18 : 6))));
       if (inPrevious(f.timestamp)) { const usd = native ? quiet('native', amount, f.timestamp, currentUsd({ pair: 'native' })) : amount; group.previous.launchFeesUsd += usd; group.previous.revenueUsd += usd; }
       if (f.timestamp < start || f.timestamp > now) continue;
       // A non-native launch fee is paid in the factory's USDC (ElpidaUsdPricing), so it is worth its face value.
@@ -188,5 +226,5 @@ export function feeAnalytics({ sources, priceHistory = null, prices = {}, period
   return { period, network, updatedAt: now, mainnet: groups.mainnet, testnet: groups.testnet, networks,
     split: partsOf(sources.find(x => x.mainnet && x.split)?.split ?? sources.find(x => x.split)?.split ?? V2_FEE_SPLIT), model10Split: { creator: 0.5, treasury: 0.5, note: 'a partner token\'s buyback burn comes out of Elpida\'s half' },
     pricesSince: priceHistory?.since?.() ?? null,
-    basis: 'Confirmed indexed events only. Fees generated are V2 hook fees, split by each launchpad\'s own shares (V2.3: 50% traders, 30% creator, 20% Elpida), and Model 10 curve fees (1.25% base, recomputed per trade as the curve charges it), half to the creator and half to Elpida. Anti-snipe surplus is locked liquidity, not a fee. Revenue is launch fees plus the treasury share. Withdrawn amounts are payouts from the hook to each recipient; outstanding is what the hook still owes, at today\'s price. Dollar values use the price at the hour of each event where recorded, otherwise today\'s price (revalued). Test-network amounts have no real value and are never added to mainnet. Graduated Model 10 pool fees, Model 11, Solana and older models are not tracked here yet.' };
+    basis: 'Confirmed indexed events only. Fees generated are V2 hook fees, split by each launchpad\'s own shares (V2.3: 50% traders, 30% creator, 20% Elpida), and Model 10 curve fees (1.25% base, recomputed per trade as the curve charges it), half to the creator and half to Elpida, and Solana LaunchLab fees (Elpida\'s 1% of each curve trade, and LP fees from graduated pools, split 50% traders, 30% creators, 20% Elpida as the keeper splits each claim). Anti-snipe surplus is locked liquidity, not a fee. Revenue is launch fees plus the treasury share. Withdrawn amounts are payouts from the hook to each recipient; outstanding is what the hook still owes, at today\'s price. Dollar values use the price at the hour of each event where recorded, otherwise today\'s price (revalued). Test-network amounts have no real value and are never added to mainnet. Graduated Model 10 pool fees, Model 11, Elpida\'s older Solana curve and older models are not tracked here yet.' };
 }

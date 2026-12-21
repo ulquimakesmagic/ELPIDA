@@ -531,6 +531,34 @@ export class LaunchLabKeeper {
     };
   }
 
+  /**
+   * The keeper's side of the fee report (analytics page, 21 Dec 2026), each row in its asset with the asset's pricing key
+   * ('native' for SOL, else the mint in lower case) and decimals:
+   *  - payouts: treasury transfers (sent), creator payouts (sent), holder rounds paid (the creator's 30% they used) and
+   *    trader airdrop sends (sent), each with when it happened;
+   *  - held: what the claim wallet still keeps for the trader airdrop and for creators;
+   *  - lpIncome: LP fees from graduated pools, split like a fee claim.
+   */
+  feeLedger() {
+    const asset = symbol => { const q = this.quote(symbol); return { asset: q.wsol ? 'native' : String(q.mint).toLowerCase(), decimals: q.decimals ?? 9, pair: q.wsol ? 'native' : q.stock ? 'xstock' : 'usdc' }; };
+    const payouts = [];
+    for (const r of this.db.prepare('SELECT at, treasury, asset FROM claims WHERE treasury_sig IS NOT NULL').all()) payouts.push({ share: 'treasury', ...asset(r.asset), amountRaw: r.treasury, timestamp: r.at });
+    for (const r of this.db.prepare('SELECT mint, at, lamports, asset FROM creator_payouts WHERE signature IS NOT NULL').all()) payouts.push({ share: 'creator', token: r.mint, ...asset(r.asset), amountRaw: r.lamports, timestamp: r.at });
+    for (const r of this.db.prepare("SELECT mint, at, amount_in, quote FROM holder_rounds WHERE status='paid'").all()) payouts.push({ share: 'creator', token: r.mint, ...asset(r.quote), amountRaw: r.amount_in, timestamp: r.at });
+    for (const q of this.quotes) {
+      const rounds = new Map(this.db.prepare('SELECT month, at FROM rounds WHERE asset=?').all(q.symbol).map(r => [r.month, r.at]));
+      for (const s of this.db.prepare('SELECT month, lamports FROM sends WHERE signature IS NOT NULL').all()) if (rounds.has(s.month)) payouts.push({ share: 'traderAirdrop', ...asset(q.symbol), amountRaw: s.lamports, timestamp: rounds.get(s.month) });
+    }
+    const held = [];
+    for (const q of this.quotes) {
+      const airdrop = this.sum('SELECT airdrop AS v FROM claims WHERE asset=?', q.symbol) - this.sentOf(q.symbol, true), creators = this.creatorReserve(q.symbol);
+      if (airdrop > 0n) held.push({ share: 'traderAirdrop', ...asset(q.symbol), amountRaw: String(airdrop) });
+      if (creators > 0n) held.push({ share: 'creator', ...asset(q.symbol), amountRaw: String(creators) });
+    }
+    const lpIncome = this.db.prepare('SELECT mint, asset, amount, at FROM lp_income').all().map(r => ({ token: r.mint, ...asset(r.asset), amountRaw: r.amount, timestamp: r.at }));
+    return { payouts, held, lpIncome };
+  }
+
   status() {
     const per = Object.fromEntries(this.quotes.map(q => [q.symbol, { claimed: String(this.sum('SELECT lamports AS v FROM claims WHERE asset=?', q.symbol)),
       toTreasury: String(this.sum('SELECT treasury AS v FROM claims WHERE treasury_sig IS NOT NULL AND asset=?', q.symbol)), airdropAvailable: String(this.airdropAvailable(q.symbol)),

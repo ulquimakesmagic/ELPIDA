@@ -556,7 +556,9 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   const feeSources=()=>{
     const rows=it=>(function*(){for(const row of it)yield JSON.parse(row.data);})();
     const sources=evmNetworks.map(net=>({key:net.key,name:net.name,mainnet:!!net.mainnet,split:feeSplitOf(net.v2?.shared?.model),tokens:publicIndex.listings(net.key),trades:rows(publicIndex.tradeRows(net.key)),launchFees:publicIndex.launchFees(net.key),feePayouts:publicIndex.feePayouts(net.key)}));
-    if(solanaIndex)sources.push({key:solanaIndex.network.key,name:solanaIndex.network.name,mainnet:!!solanaIndex.network.mainnet,tokens:solanaIndex.listings().map(t=>({...t,model:t.model??'solana-curve'})),trades:[],launchFees:{complete:true,rows:[]},feePayouts:[]});
+    // Solana LaunchLab (21 Dec 2026): curve trades and launch fees from the index; payouts, what the keeper holds and LP
+    // fees from the keeper's ledger (empty when the keeper does not run on this server).
+    if(solanaIndex){let ledger=null;try{ledger=launchlabKeeper?.feeLedger?.()??null;}catch{}sources.push({key:solanaIndex.network.key,name:solanaIndex.network.name,mainnet:!!solanaIndex.network.mainnet,tokens:solanaIndex.listings().map(t=>({...t,model:t.launchlab?'launchlab':(t.model??'solana-curve')})),trades:solanaIndex.tradeRows(),launchFees:{complete:true,rows:solanaIndex.launchFeeRows()},feePayouts:[],payouts:ledger?.payouts??[],held:ledger?.held??[],lpIncome:ledger?.lpIncome??[]});}
     return sources;
   };
   // The home page's first trending logos, ranked as the browser ranks them, named as preloads in the HTML (60 s cache).
