@@ -20,7 +20,7 @@ function solFresh(net,now){
 const posts = new Set(['/api/telemetry','/api/metadata/stage','/api/swap/build','/api/index-now','/api/identity/status',
   '/api/identity/names','/api/identity/native','/api/identity/activity','/api/identity/holdings']);
 // Analytics (all networks at once) and the token page's creator fees (21 Dec 2026): read-only.
-const reads = new Set(['/api/public/analytics','/api/public/fees','/api/public/v2-rewards/ewpr','/api/config','/api/prices','/api/prelaunch','/api/v4-artifacts','/api/metadata/challenge',
+const reads = new Set(['/api/public/analytics','/api/public/fees','/api/public/v2-rewards/ewpr','/api/public/stream','/api/config','/api/prices','/api/prelaunch','/api/v4-artifacts','/api/metadata/challenge',
   '/api/metadata/resolve','/api/public/recent-trades','/api/public/status','/api/public/pyth-update','/api/public/stock-status','/api/public/stock-catalog']);
 const scoped = /^\/api\/public\/(tokens(\/0x[0-9a-fA-F]{40}(\/(trades|holders|candles))?)?|swap\/(tokens|quote)|quotes|balances|wallet-pnl|v2-rewards|stock-list|tokenized-equity|dex-chart|scanner\/tokens)$/;
 const marker = {'Cache-Control':'no-store','X-Elpida-Origin':'standby-partial'};
@@ -97,7 +97,8 @@ async function proxy(request,url,keys){
         (query.has('network')&&query.get('network')!==sol))return paused();
     }else if(path.startsWith('/api/')&&!reads.has(path)&&!scoped.test(path)&&path!=='/api/creator-fees'&&!path.startsWith('/api/content/')&&!path.startsWith('/api/wallet-logo/'))return paused();
     // All-network reads (analytics) carry no network; a scoped read must name one that is served.
-    if(scoped.test(path)&&!(path==='/api/public/v2-rewards'&&!query.has('network'))||path==='/api/creator-fees'||query.has('network')){
+    const allNetworks=(path==='/api/public/analytics'||path==='/api/public/fees')&&query.get('network')==='all';
+    if(!allNetworks&&(scoped.test(path)&&!(path==='/api/public/v2-rewards'&&!query.has('network'))||path==='/api/creator-fees'||query.has('network'))){
       if(query.getAll('network').length!==1||!keys.includes(query.get('network')))return paused();
     }
   }

@@ -117,10 +117,11 @@ test('standby serves analytics and creator fees, keeps a chain through a transie
   const get=path=>worker.fetch(new Request(site+'/api/'+path));
   const keys=async()=>(await (await get('config')).json()).testnets.map(n=>n.key);
   assert.deepEqual(await keys(),['ethereum-mainnet'],'BNB stays hidden while it syncs');
-  for(const p of ['public/analytics?period=30d','public/fees?period=30d','public/v2-rewards','public/v2-rewards/ewpr','creator-fees?network=ethereum-mainnet&token=0x'+'1'.repeat(40)])
+  for(const p of ['public/analytics?period=7d&network=all','public/fees?period=all&network=all','public/analytics?period=7d&network=ethereum-mainnet','public/stream','public/analytics?period=30d','public/fees?period=30d','public/v2-rewards','public/v2-rewards/ewpr','creator-fees?network=ethereum-mainnet&token=0x'+'1'.repeat(40)])
     assert.equal((await get(p)).status,200,p);
   assert.equal((await get('creator-fees?network=bnb-mainnet&token=0x'+'1'.repeat(40))).status,503,'creator fees only for served chains');
   assert.equal((await get('creator-fees')).status,503,'creator fees must name a network');
+  assert.equal((await get('public/analytics?period=7d&network=bnb-mainnet')).status,503,'one network: only a served one');
   const body=JSON.stringify({event:'view'});
   assert.notEqual((await worker.fetch(new Request(site+'/api/telemetry',{method:'POST',body,headers:{origin:site,'content-type':'application/json','content-length':String(body.length),'x-elpida-token':'t'}}))).status,403);
   // One failed read right after a success: Ethereum stays. A lasting error (no success for 45 s) hides it.
