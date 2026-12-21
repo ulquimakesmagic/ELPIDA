@@ -51,3 +51,26 @@ export const creatorOnly = creator => ({ version: SPLIT_VERSION, rows: [{ kind: 
 
 /** True when a split is just one wallet (nothing to show beyond the creator card). */
 export const singleWallet = split => split.rows.length === 1 && split.rows[0].kind === 'wallet';
+
+// Share fees with holders on Solana (Malik, 17 and 21 December 2026): instead of a split, the creator's 30% goes to the
+// token's holders, paid in USDC (preselected) or SOL. The settings sit in the same metadata JSON (`holderRewards`), so
+// they are fixed at launch like a split; a token has one or the other.
+export const HOLDER_REWARDS_VERSION = 1;
+export const HOLDER_PAYOUT_ASSETS = Object.freeze(['USDC', 'SOL']);
+/**
+ * Holder rewards, checked: `{ version: 1, asset: 'USDC' | 'SOL', thresholdUsd, minimumHoldingUsd, minimumHolding }`.
+ * `thresholdUsd` (0.01–1,000,000): creator fees, in dollars at the time, that gather before a round. `minimumHoldingUsd`
+ * (0–100,000) and `minimumHolding` (whole tokens, 0–1e15): a wallet must hold both to be paid. Throws otherwise.
+ */
+export function checkedHolderRewards(input) {
+  if (!input || typeof input !== 'object' || input.version !== HOLDER_REWARDS_VERSION) throw new Error('Invalid holder rewards.');
+  const asset = String(input.asset ?? '');
+  if (!HOLDER_PAYOUT_ASSETS.includes(asset)) throw new Error('Holders are paid in USDC or SOL.');
+  const num = (v, min, max, what) => {
+    const n = Number(v);
+    if (!Number.isFinite(n) || n < min || n > max) throw new Error(`${what} must be between ${min} and ${max}.`);
+    return Math.round(n * 1e6) / 1e6;
+  };
+  return { version: HOLDER_REWARDS_VERSION, asset, thresholdUsd: num(input.thresholdUsd, 0.01, 1_000_000, 'The distribution threshold'),
+    minimumHoldingUsd: num(input.minimumHoldingUsd ?? 0, 0, 100_000, 'The minimum holding value'), minimumHolding: num(input.minimumHolding ?? 0, 0, 1e15, 'The minimum token holding') };
+}

@@ -101,6 +101,12 @@ export function renderLaunch(ctx) {
   // and checks the balance itself. Mainnet has no curve launchpad, so the curve checks below would always block it.
   // Raydium LaunchLab on Solana (Malik, 15 December 2026): Elpida's platform, the $3K or $20K curve, SOL pair, a $10 launch fee in SOL.
   const solanaLL = () => solana() && !!ctx.wallet?.launchlab;
+  // Share fees with holders on Solana (21 Dec 2026): SOL and USDC pairs, while the LaunchLab keeper runs. Paid in USDC
+  // (preselected) or SOL; paying in the other asset than the pair needs the keeper's Jupiter swap.
+  const llHolders = () => solanaLL() && !!ctx.config.launchlabHolders && ['native', 'usdc'].includes(draft.pair);
+  const llPairAsset = () => (draft.pair === 'usdc' ? 'USDC' : 'SOL');
+  const llCanPay = asset => asset === llPairAsset() || !!ctx.config.launchlabHolders?.swap;
+  const llPaidIn = () => { const want = draft.llPaidIn ?? 'USDC'; return llCanPay(want) ? want : llPairAsset(); };
   const ready = () => solanaLL() ? connected() && freshPrice(ctx.wallet.price) && !!ctx.wallet.llTiers?.some(t => t.curve && !t.problems?.length) : solana() ? connected() && !!ctx.wallet.deployment && solanaPriced() && freshPrice(ctx.wallet.price) : draft.chain !== 'local' && v2Chosen() ? connected() : (draft.chain==='local'||!!ctx.config.oracles?.[draft.chain]?.available) && connected() && (draft.chain === 'local' || (!!ctx.wallet.deployment&&freshPrice(ctx.wallet.price)));
   const nativeSymbol = () => draft.chain === 'local' ? 'ETH' : net()?.nativeCurrency.symbol ?? 'ETH';
   /** Same structure on every chain: { native, xstock, token } → { assets, unavailable }. Null until known. */
@@ -208,7 +214,7 @@ export function renderLaunch(ctx) {
   // On mainnet since 20 November 2026 (Malik reversed Option B): the same keeper-run vaults as on the test networks.
   const v2Strategies = () => v2Splits() && (solana() ? !!solanaV2()?.keeper : !!ctx.config.v2Keeper?.address && !!ctx.config.v2Keeper?.active);
   // Raydium LaunchLab (16 Dec 2026): wallet splits and X, website and GitHub allocations, kept in the token's metadata.
-  const strategyAllowed = key => draft.chain === 'local' || key === 'creator' || (solanaLL() && key === 'exclusive') || (v2Strategies() && ['holders', 'paired', 'exclusive'].includes(key) && !(solana() && key === 'paired' && !solanaRewardAssets().length));
+  const strategyAllowed = key => draft.chain === 'local' || key === 'creator' || (solanaLL() && key === 'exclusive') || (key === 'holders' && llHolders()) || (v2Strategies() && ['holders', 'paired', 'exclusive'].includes(key) && !(solana() && key === 'paired' && !solanaRewardAssets().length));
   // Reward assets on public networks: the native coin and the approved pair assets, except the token's own pair asset.
   // Solana reward assets: the swaps a creator vault can make (16 November 2026). A SOL pair can buy USDC (the recorded
   // Raydium pool) or a test stock (the devnet conversion pool); a USDC or stock pair can buy SOL.
@@ -502,7 +508,8 @@ export function renderLaunch(ctx) {
     const thresholdHint = h('span'), drawThresholdHint = () => {
       const usd = draft.pair === 'usdc' ? 1 : draft.pair === 'native' && freshPrice(launchPrice()) ? launchPrice().usd : Number(selectedAsset()?.usd) > 0 ? Number(selectedAsset().usd) : null;
       const n = Number(draft.thresholdUsd);
-      thresholdHint.textContent = `Creator fees, in USD, that gather before each distribution runs.${usd && n > 0 ? ` $${number(n, 2)} ≈ ${number(n / usd, 6)} ${pairSymbol()} at today's price;` : ''} It is converted to ${pairSymbol()} at the launch-time price and fixed for good.`;
+      thresholdHint.textContent = solanaLL() ? 'Creator fees, in USD at the time, that gather before each round. Holders count once they appear in two daily snapshots.'
+        : `Creator fees, in USD, that gather before each distribution runs.${usd && n > 0 ? ` $${number(n, 2)} ≈ ${number(n / usd, 6)} ${pairSymbol()} at today's price;` : ''} It is converted to ${pairSymbol()} at the launch-time price and fixed for good.`;
     };
     drawThresholdHint();
     if (automated) {
@@ -514,12 +521,18 @@ export function renderLaunch(ctx) {
       // EVM public networks: the same icon dropdown as the stock pair (stock-picker.mjs), coins and stocks together.
       // Paid in: the trading asset (no swap) or another asset (the keeper swaps first). Only assets the network's holder
       // vaults can swap into are offered; with none, holders are paid in the trading asset.
-      const others = local ? (rewardData?.assets ?? []).filter(x => !sameAsset(x.address, selectedAsset()?.address)) : strategyAllowed('paired') ? publicRewardAssets() : [];
+      if (solanaLL()) {
+        settings.append(field({ label: 'Paid in', control: h('select.select', { on: { change: e => { draft.llPaidIn = e.target.value; save(); draw(); } } },
+          ['USDC', 'SOL'].map(a => h('option', { value: a, selected: llPaidIn() === a, disabled: !llCanPay(a) }, `${a}${a === llPairAsset() ? ' (trading asset)' : ''}${llCanPay(a) ? '' : ' (not available yet)'}`))),
+          hint: `Fees gather in ${llPairAsset()}.${llPaidIn() !== llPairAsset() ? ` Each round swaps them into ${llPaidIn()} through Jupiter first.` : ''} A holder who needs a ${llPaidIn() === 'USDC' ? 'USDC account opened pays its rent (about $0.40) from their share' : 'SOL payout to an empty wallet needs at least 0.00089 SOL'}; smaller shares wait for the next round.` }));
+      }
+      const others = solanaLL() ? null : local ? (rewardData?.assets ?? []).filter(x => !sameAsset(x.address, selectedAsset()?.address)) : strategyAllowed('paired') ? publicRewardAssets() : [];
       const paidIn = [{ address: '', symbol: pairSymbol(), name: `${pairSymbol()}, the trading asset (no swap)`, kind: draft.pair }, ...others];
       const choose = address => { draft.rewardToken = address ? (solana() ? address : address.toLowerCase()) : ''; draft.rewardMode = address ? 'paired' : 'holders'; save(); draw(); };
       const chosen = draft.rewardMode === 'paired' ? String(draft.rewardToken ?? '') : '';
       const paidHint = 'Fees gather in the trading asset. Paid in anything else, they are swapped into it at each distribution.';
-      if (others.length && !local && !solana()) settings.append(field({ label: 'Paid in', control: stockPicker({ assets: paidIn.map(x => ({ ...x, id: x.address.toLowerCase() || 'trading-asset' })), selectedId: chosen.toLowerCase() || 'trading-asset', label: 'Paid in', noun: 'asset', emptyText: 'No asset matches.', onSelect: x => choose(x.address) }), hint: paidHint }));
+      if (!others) { /* Solana LaunchLab: above */ }
+      else if (others.length && !local && !solana()) settings.append(field({ label: 'Paid in', control: stockPicker({ assets: paidIn.map(x => ({ ...x, id: x.address.toLowerCase() || 'trading-asset' })), selectedId: chosen.toLowerCase() || 'trading-asset', label: 'Paid in', noun: 'asset', emptyText: 'No asset matches.', onSelect: x => choose(x.address) }), hint: paidHint }));
       else if (others.length) settings.append(field({ label: 'Paid in', control: h('select.select', { on: { change: e => choose(e.target.value) } }, paidIn.map(x => h('option', { value: x.address, selected: x.address ? sameAsset(x.address, chosen) : !chosen }, x.address ? x.symbol : `${x.symbol} (trading asset)`))), hint: paidHint }));
       else settings.append(field({ label: 'Paid in', control: h('p.muted', `${pairSymbol()}, the trading asset`), hint: 'Other payout assets are not available on this network yet.' }));
       settings.append(callout('', 'info', 'Holder payouts are weighted by each wallet’s eligible token balance at the recorded snapshot, not by total supply.'));
@@ -572,7 +585,11 @@ export function renderLaunch(ctx) {
     const split=v2Splits()&&policy.recipients.length<=8;
     if (split && policy.recipients.length > 1 && policy.recipients.slice(1).some(r => !r.target)) throw new Error('Enter a wallet address for every recipient after the first (the first can stay empty for your connected wallet).');
     if (solanaLL()) {
-      if (!['creator', 'exclusive'].includes(policy.mode)) throw new Error('On Solana the creator share goes to wallets, X accounts, websites or GitHub; holder strategies come later.');
+      if (policy.mode === 'holders' && llHolders()) {
+        if (!(Number(draft.thresholdUsd) > 0)) throw new Error('Set a distribution threshold in USD above zero.');
+        return policy;
+      }
+      if (!['creator', 'exclusive'].includes(policy.mode)) throw new Error('On Solana the creator share goes to wallets, X accounts, websites or GitHub, or to holders of SOL and USDC pairs while Elpida\'s fee keeper runs.');
       if (policy.recipients.length > 8) throw new Error('A creator split has up to 8 recipients.');
       if (policy.recipients.slice(1).some(r => r.kind === 'wallet' && !r.target)) throw new Error('Enter a wallet address for every recipient after the first (the first can stay empty for your connected wallet).');
       return policy;
@@ -672,7 +689,7 @@ export function renderLaunch(ctx) {
       h('div.review',
         block('Token', 0, row('Name', draft.name), row('Symbol', `$${draft.symbol.toUpperCase()}`), row('Description', draft.description), row('Token icon', 'Uploaded image'), row('Banner', draft.banner ? 'Uploaded image' : 'None'), row('Links', ['website', 'twitter', 'telegram', 'discord'].filter(k => draft[k]).map(k => ({ website: 'Website', twitter: 'X', telegram: 'Telegram', discord: 'Discord' })[k]).join(', ') || 'None')),
         block('Network and trading pair', 1, ...(modelsOffered() ? [row('Launch model', modelName())] : []), ...(tiers().length > 1 ? [row('Starting market cap', `${tier().label}, graduates at ${tier().graduationLabel}`)] : []), ...(solanaLL() ? [row('Trading fee', '1.25% on every curve trade: 1% for Elpida\'s split and 0.25% for Raydium'), row('Fee split', '50% traders (monthly airdrop) · 30% you · 20% Elpida')] : []), ...(v2Chosen() ? [row('Trading fee', `${feePercent()}% on every trade, fixed for good`), row('Fee split', threeWay() ? '50% traders · 30% you · 20% Elpida' : '30% you · 30% traders · 10% flywheel · 10% holders · 20% Elpida')] : []), row('Network', draft.chain === 'local' ? 'Local simulation' : net()?.name ?? '—'), row('Wallet', draft.chain === 'local' ? `Demo ${ctx.config.accounts[Number(ctx.account)].name.toLowerCase()}` : short(ctx.wallet.address)), row('Trading pair', `${PAIR_INFO[draft.pair]?.title ?? ''} · ${pairSymbol()}`), v4Chosen() || (v2Chosen() && !solana()) ? row('Liquidity', 'Locked from launch in the same Uniswap v4 pool') : row('Graduates into', `A locked ${dexName()} pool`)),
-        block('Creator rewards', 2, row('Strategy', STRATEGIES[draft.rewardMode].name), ...(['holders', 'paired'].includes(draft.rewardMode) ? [row('Distribution threshold', draft.chain === 'local' ? `${draft.threshold} ${pairSymbol()}` : `$${number(draft.thresholdUsd, 2)} (in ${pairSymbol()} at the launch price)`), row('Minimum token holding', `${number(draft.minimumHolding, 0)} ${draft.symbol.toUpperCase()}`), ...(Number(draft.minimumHoldingUsd) > 0 ? [row('Minimum holding value', `$${number(draft.minimumHoldingUsd, 2)}`)] : [])] : [row('Recipients', recipients)]), HOLDER_MODES.includes(draft.rewardMode) ? row('Paid in', draft.rewardMode === 'paired' ? ((draft.chain === 'local' ? rewardData?.assets ?? [] : publicRewardAssets()).find(a => sameAsset(a.address, draft.rewardToken))?.symbol ?? '—') : `${pairSymbol()} (trading asset)`) : null, draft.rewardMode === 'buyback' ? row('Vesting', `${draft.vestingDays} days`) : null),
+        block('Creator rewards', 2, row('Strategy', STRATEGIES[draft.rewardMode].name), ...(['holders', 'paired'].includes(draft.rewardMode) ? [row('Distribution threshold', draft.chain === 'local' ? `${draft.threshold} ${pairSymbol()}` : (solanaLL() ? `$${number(draft.thresholdUsd, 2)} per round` : `$${number(draft.thresholdUsd, 2)} (in ${pairSymbol()} at the launch price)`)), row('Minimum token holding', `${number(draft.minimumHolding, 0)} ${draft.symbol.toUpperCase()}`), ...(Number(draft.minimumHoldingUsd) > 0 ? [row('Minimum holding value', `$${number(draft.minimumHoldingUsd, 2)}`)] : [])] : [row('Recipients', recipients)]), HOLDER_MODES.includes(draft.rewardMode) ? row('Paid in', solanaLL() ? llPaidIn() : draft.rewardMode === 'paired' ? ((draft.chain === 'local' ? rewardData?.assets ?? [] : publicRewardAssets()).find(a => sameAsset(a.address, draft.rewardToken))?.symbol ?? '—') : `${pairSymbol()} (trading asset)`) : null, draft.rewardMode === 'buyback' ? row('Vesting', `${draft.vestingDays} days`) : null),
         block('Creator purchase and costs', 3, row(`Launch fee · ${tierFeeLabel()}`, tierFeeUsd() === 0 ? 'None' : feeAmount()===null?'Quote unavailable':`${number(feeAmount(), 6)} ${feeSymbol()}${connected()?'':' (estimate)'}`), row('First purchase', buyText()), payNative() ? row('Paid with', `${nativeSymbol()}, converted to ${pairSymbol()} in a separate confirmation first`) : null, row('Buy / sell token tax', `${draft.taxBuy||0}% / ${draft.taxSell||0}% · additional to trading fees`), row('Estimated tokens', estimate() ? compact(estimate().tokens) : 'Shown after launch'), row('Conversion',priceNote()),row('Network gas', 'Estimated before signing; paid separately'))),
       h('section.summary-card', h('h4', 'Fixed after launch'), h('ul.fixed-list', h('li', 'Name, symbol and the 1,000,000,000 fixed supply'), h('li', `Trading pair (${pairSymbol()})`), h('li', 'Creator reward strategy, recipients and percentages'), ...(v2Chosen() ? [h('li', `Trading fee ${feePercent()}% and its ${threeWay() ? 'three-way' : 'five-way'} split`)] : []), h('li', v4Chosen() || (v2Chosen() && !solana()) ? 'Uniswap v4 liquidity locked from launch; the milestone keeps the same pool' : `Graduation into a ${dexName()} pool with permanently locked liquidity`))),
       ctx.mode!=='local'&&!solana() ? h('p.hint',draft.pair==='native'&&draft.feeCurrency!=='usdc' ? 'One launch confirmation pays the native fee, records supported metadata, creates your token and makes the first purchase. No token spending approval is needed.' : ctx.wallet.atomicLaunch ? 'Your wallet supports one atomic confirmation for payment approval, creation, supported metadata and the first purchase.' : 'Metadata uses the launch confirmation. This wallet may require a separate token payment approval; one-confirmation approval and launch requires an atomic-capable wallet.') : null,
@@ -699,7 +716,9 @@ export function renderLaunch(ctx) {
     if (payNative() && Number(draft.nativeBuy) > 0) { body.firstBuyPayment = 'native'; body.nativeBuy = String(draft.nativeBuy); }
     if(!solana())body.tax=taxPolicy({buy:draft.taxBuy,sell:draft.taxSell,recipients:draft.recipients,owner:ctx.state?.wallet});
     if (v4Chosen()) { body.model = V4_MODEL; delete body.tax; delete body.firstBuyPayment; delete body.nativeBuy; }
-    if (solanaLL()) { body.model = 'launchlab'; body.tier = tierId(); body.pair = ['usdc', 'xstock'].includes(draft.pair) ? draft.pair : 'native'; if (body.pair === 'xstock') body.quoteAsset = selectedAsset()?.address ?? ''; body.feeCurrency = 'native'; delete body.tax; body.creatorSplit = policy.recipients; }
+    if (solanaLL()) { body.model = 'launchlab'; body.tier = tierId(); body.pair = ['usdc', 'xstock'].includes(draft.pair) ? draft.pair : 'native'; if (body.pair === 'xstock') body.quoteAsset = selectedAsset()?.address ?? ''; body.feeCurrency = 'native'; delete body.tax;
+      if (policy.mode === 'holders') body.holderRewards = { version: 1, asset: llPaidIn(), thresholdUsd: Number(draft.thresholdUsd ?? 20), minimumHoldingUsd: Number(draft.minimumHoldingUsd || 0), minimumHolding: Number(policy.minimumHolding || 0) };
+      else body.creatorSplit = policy.recipients; }
     if (v2Chosen()) { body.model = V2_MODEL; body.feeBps = draft.feeBps ?? V2.defaultFeeBps; delete body.tax; if (!solana()) { body.tier = tierId(); if (tierFeeUsd() === 0) body.feeCurrency = 'native'; } }
     if (draft.chain === 'local' && (draft.pair === 'token' || draft.pair === 'xstock')) body.quoteToken = body.quoteAsset;
     if (draft.chain === 'local') body.rewardPolicy = policy;
