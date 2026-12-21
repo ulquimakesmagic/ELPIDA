@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { LOWCAP_ENV, lowCapVirtualToken, lowCapSaleTicks } from '../packages/core/lowcap-economics.mjs';
 import { lowCapPlanFrom, planTerms, lowCapUsdcVirtualQuote, lowCapSafeBatch, rehearseLowCap, isLowCap } from '../scripts/lowcap-mainnet-deploy.mjs';
 import { readPlan, approvalFor, planHash, preflight } from '../scripts/v2-mainnet-deploy.mjs';
+import { APPROVAL_MAX_AGE_DAYS } from '../packages/core/v2-deploy-gate.mjs';
 
 const plansDir = new URL('../deployments/plans/', import.meta.url);
 const read = name => JSON.parse(readFileSync(new URL(name, plansDir), 'utf8'));
@@ -91,7 +92,11 @@ test('a deployment is refused without an approval for exactly this plan, and a c
   }
   for (const chain of ['base', 'bnb', 'robinhood', 'hyperevm', 'elysium', 'ethereum']) {
     const { plan, hash } = readPlan(new URL(`${chain}-mainnet-lowcap.json`, plansDir).pathname);
-    assert.equal(approvalFor(plan.key, hash).planSha256, hash, `the ${chain} approval names the committed plan`);
+    // Judged on the day it was given: the 14-day limit is for deploying, not for keeping CI green (it expired on
+    // 21 December 2026 and failed every PR). The limit itself is still checked, right after.
+    const given = JSON.parse(readFileSync(new URL(`../deployments/approvals/${plan.key}-${hash.slice(0, 16)}.json`, import.meta.url), 'utf8')).date;
+    assert.equal(approvalFor(plan.key, hash, undefined, Date.parse(`${given}T12:00:00Z`)).planSha256, hash, `the ${chain} approval names the committed plan`);
+    assert.throws(() => approvalFor(plan.key, hash, undefined, Date.parse(`${given}T00:00:00Z`) + (APPROVAL_MAX_AGE_DAYS + 1) * 86_400_000), /older than/, `the ${chain} approval expires for deploying`);
   }
 });
 
