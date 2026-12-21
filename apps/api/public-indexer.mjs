@@ -10,6 +10,7 @@ import { normalizeMetadata } from '../web/metadata.mjs';
 import { isDexModel, MODEL_VERSIONS } from '../../packages/core/curve-model.mjs';
 import { testnetDexes } from '../../packages/core/uniswap.mjs';
 import { configuredIndexRpcUrls, serverRpcUrls } from '../../packages/core/mainnets.mjs';
+import { IndexReadPool } from './index-read-pool.mjs';
 import { RotatingRpcProvider } from './rotating-provider.mjs';
 
 // A read-only worker per configured deployment. Never accepts user RPCs or private keys.
@@ -48,6 +49,7 @@ export class StandbyLogProvider extends ArchiveIndexProvider {
 }
 
 function indexProvider(rpc, net) {
+  if(net?.mainnet && process.env.ELPIDA_INDEX_POOL==='1')return new IndexReadPool(net,process.env);
   const options = { cacheTimeout: -1, batchMaxCount: 1 };
   if (net?.key === 'elysium-mainnet' && process.env.ELPIDA_RPC_99901) {
     return new ArchiveIndexProvider(rpc, 99901, new RotatingRpcProvider(net, process.env, 99901, options), options);
@@ -94,7 +96,7 @@ export class PublicIndexer {
       if(!net.shared?.factory){this.entries.set(net.key,openV2Entry({net,provider,dataDir}));
         // The low-cap launchpad (7 Dec 2026) is a second, current launchpad of the network: its own index and database, listed beside V2.3's, not legacy.
         this.legacy.set(net.key,[...(net.v2.lowcap?.factory?[openV2Entry({net,provider,dataDir,deployment:net.v2.lowcap})]:[]),...(net.v2.previous??[]).filter(d=>d?.factory).map(deployment=>openV2Entry({net,provider,dataDir,deployment,legacy:true}))]);
-        if(staging)for(const entry of this.all(net.key))entry.index.batchSize=standbyRange(net.chainId,entry.index.batchSize);
+        if(staging)for(const entry of this.all(net.key))entry.index.batchSize=net.chainId===56 && provider instanceof IndexReadPool ? 1000 : standbyRange(net.chainId,entry.index.batchSize);
         continue;
       }
       this.entries.set(net.key,openEntry({net,deployment:net.shared,provider,contracts,dataDir}));
@@ -141,7 +143,7 @@ export class PublicIndexer {
     if(!due.length)return;
     for(const e of due)e.busy=true;
     this.inFlight=(this.inFlight??0)+due.length;
-    try{await mapLimit(due,TICK_CONCURRENCY,async e=>{
+    const scan=async e=>{
       try{
         if(this.stopping)return;
         if(!e.validated&&e.v4){const d=deploymentOf(e);if(Number((await e.provider.getNetwork()).chainId)!==e.net.chainId)throw new Error('Deployment identity mismatch');await (e.v2?verifyV2Deployment:verifyV4Deployment)(e.provider,{...d,poolManager:e.net.v4.poolManager});e.validated=true;}
@@ -166,10 +168,15 @@ export class PublicIndexer {
          if(sig!==e.loggedSig||now-(e.loggedAt??0)>=600000){e.loggedSig=sig;e.loggedAt=now;e.loggedError=false;this.log(JSON.stringify({event:'public_indexer_synced',network:e.net.key,...(e.legacy?{factory:deploymentOf(e).factory}:{}),...st,error:null}));}}
       }catch(error){
         e.error='Indexing unavailable; retrying.';e.errorCode=errorCode(error);e.loggedError=true;e.loggedSig=null;
-        this.log(JSON.stringify({event:'public_indexer_error',network:e.net.key,...(e.legacy?{factory:deploymentOf(e).factory}:{}),code:e.errorCode,rpc:rpcHost(this.rpcs?.get(e.net.key)),message:e.error,reason:errorReason(error)}));
-        if(this.entries.get(e.net.key)===e)this.failover(e.net.key);
+        this.log(JSON.stringify({event:'public_indexer_error',network:e.net.key,...(e.legacy?{factory:deploymentOf(e).factory}:{}),code:e.errorCode,rpc:e.provider instanceof IndexReadPool?'read-pool':rpcHost(this.rpcs?.get(e.net.key)),message:e.error,reason:errorReason(error)}));
+        if(!(e.provider instanceof IndexReadPool)&&this.entries.get(e.net.key)===e)this.failover(e.net.key);
       }finally{e.busy=false;this.inFlight--;}
-    });}catch{/* each deployment reports its own error above */}
+    };
+    // Backfills must not queue live chains behind repeated attempts at historical RPCs.
+    const cold=e=>this.staging && e.net.chainId===56 && e.provider instanceof IndexReadPool;
+    await Promise.allSettled([mapLimit(due.filter(cold),2,scan),
+      mapLimit(due.filter(e=>!cold(e)),TICK_CONCURRENCY,scan)]);
+
   }
   get running(){return (this.inFlight??0)>0;}
   /**
@@ -206,7 +213,7 @@ export class PublicIndexer {
   providerFor(key){return this.entries.get(key)?.provider??null;}
   /** `factory`: one launchpad's index (the keeper runs one worker per launchpad); without it, the first validated V2. */
   v2Index(key,factory=null){const e=this.all(key).find(x=>x.v2&&x.validated&&(!factory||deploymentOf(x).factory.toLowerCase()===String(factory).toLowerCase()));return e?.index??null;}
-  status(key){const e=this.entries.get(key);return e?{...e.index.status(),error:e.error,errorCode:e.errorCode??null,rpc:rpcHost(this.rpcs?.get(key)),lastSuccess:e.lastSuccess,...indexFreshness(e),enabled:true,
+  status(key){const e=this.entries.get(key);return e?{...e.index.status(),error:e.error,errorCode:e.errorCode??null,rpc:e.provider instanceof IndexReadPool?'read-pool':rpcHost(this.rpcs?.get(key)),...(e.provider?.lastFailure?{lastRpcFailure:e.provider.lastFailure}:{}),lastSuccess:e.lastSuccess,...indexFreshness(e),enabled:true,
     // Earlier launchpads on the same network have their own index; a stuck one must be visible too.
     legacy:(this.legacy?.get(key)??[]).map(l=>{const s=l.index.status();return {factory:deploymentOf(l).factory,model:deploymentOf(l).model??null,indexedBlock:s.indexedBlock,lag:s.lag,error:l.error??null,errorCode:l.errorCode??null,lastSuccess:l.lastSuccess??null,...indexFreshness(l)};})}: {enabled:false,network:key,reason:'No public factory is configured for this network.'};}
   quotes(key){const e=this.entries.get(key);if(!e)return null;const status=e.index.status();if(!e.validated||status.indexedBlock==null)return null;const factory=deploymentOf(e).factory;return {factory,chainId:e.net.chainId,indexedBlock:status.indexedBlock,assets:e.index.db.prepare("SELECT data FROM events WHERE json_extract(data,'$.name')='QuoteApproved' ORDER BY height,idx").all().map(r=>JSON.parse(r.data)).filter(r=>r.kind==='factory'&&r.address.toLowerCase()===factory.toLowerCase()).map(r=>r.args[0])};}
