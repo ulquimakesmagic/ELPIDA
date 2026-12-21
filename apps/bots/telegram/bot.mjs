@@ -67,9 +67,9 @@ export class TelegramApi {
 }
 
 export const COMMANDS = [
-  ['launch', 'Launch a token'], ['wallets', 'Your wallets'], ['balance', 'Balances on every network'], ['split', 'Split funds across your wallets'],
+  ['launch', 'Launch a token'], ['buy', 'Buy a token'], ['sell', 'Sell a token'], ['tokens', 'Your tokens and profit'], ['wallets', 'Your wallets'], ['balance', 'Balances on every network'], ['split', 'Split funds across your wallets'],
   ['consolidate', 'Gather funds into one wallet'], ['withdraw', 'Send coins out'], ['import', 'Import a wallet'], ['export', 'Show a private key'],
-  ['2fa', 'Set up your authenticator code'], ['launches', 'Tokens you launched'], ['help', 'What I can do'], ['cancel', 'Stop what you are doing']];
+  ['send', 'Send a token'], ['burn', 'Burn a token'], ['lock', 'Lock a token'], ['2fa', 'Set up your authenticator code'], ['launches', 'Tokens you launched'], ['help', 'What I can do'], ['cancel', 'Stop what you are doing']];
 
 export class TelegramBot {
   /** canRun(): true while this server may act (holds the failover lock). */

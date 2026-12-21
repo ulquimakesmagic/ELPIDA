@@ -51,8 +51,8 @@ export function modalFor(input) {
 }
 
 export const COMMANDS = [
-  ['launch', 'Launch a token'], ['wallets', 'Your wallets'], ['balance', 'Balances on every network'], ['split', 'Split funds across your wallets'],
-  ['consolidate', 'Gather funds into one wallet'], ['withdraw', 'Send coins out'], ['export', 'Show a private key'], ['2fa', 'Set up your authenticator code'],
+  ['launch', 'Launch a token'], ['buy', 'Buy a token'], ['sell', 'Sell a token'], ['tokens', 'Your tokens and profit'], ['wallets', 'Your wallets'], ['balance', 'Balances on every network'], ['split', 'Split funds across your wallets'],
+  ['consolidate', 'Gather funds into one wallet'], ['withdraw', 'Send coins out'], ['export', 'Show a private key'], ['send', 'Send a token'], ['burn', 'Burn a token'], ['lock', 'Lock a token'], ['2fa', 'Set up your authenticator code'],
   ['launches', 'Tokens you launched'], ['menu', 'Main menu'], ['help', 'What I can do'], ['cancel', 'Stop what you are doing']];
 const KIND = { name: 'kind', description: 'EVM or Solana', type: 3, required: false, choices: [{ name: 'EVM', value: 'evm' }, { name: 'Solana', value: 'solana' }] };
 /** Global slash commands, usable in servers, in DMs with the bot and as a user-installed app. */
