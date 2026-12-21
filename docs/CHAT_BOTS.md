@@ -106,7 +106,7 @@ bot sends it again with plain emoji and keeps plain emoji for an hour before try
 
 1. Draw the icons as **100×100 PNG** files (under 64 KB each), named after the icons: `node scripts/bot-emoji-pack.mjs
    --list` prints the 41 names (home, launch, buy, sell, positions, trending, runners, …, base, bnb, solana), or run
-   `node scripts/bot-icons-draw.mjs <folder>` for the drafted set in Elpida's style. Any
+   `node scripts/bot-icons-draw.mjs <folder>` (add `--style glass` for the glossy set) for the drafted sets. Any
    icon without a file keeps its plain emoji.
 2. Send `/myid` to the bot to see your numeric Telegram id.
 3. On a machine with the bot token, in the repository folder:

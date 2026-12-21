@@ -3,7 +3,11 @@
 // icon in apps/bots/core/icons.mjs, in the site's style: a dark rounded tile (#08090b, as the favicon) with a lime
 // (#adff45) line glyph from the site's own icon set (Lucide, ISC licence: apps/web/assets/LUCIDE-LICENSE.txt). Sell,
 // cancel, falls and burns are red (#f77787), warnings amber (#f5c542); networks use their logos from
-// apps/web/assets/chains; home is Elpida's mark. Usage: node scripts/bot-icons-draw.mjs <output folder>
+// apps/web/assets/chains; home is Elpida's mark.
+// --style glass (Malik, 21 Dec 2026: "make another set for me to compare with … as professional or best looking as it
+// can get"): glossy gradient squircles coloured by meaning (green to act, red to sell or burn, blue for money and
+// wallets, violet for tools, orange for heat and alerts) with bold white glyphs, a top light and a soft glyph shadow.
+// Usage: node scripts/bot-icons-draw.mjs <output folder> [--style glass]
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
@@ -41,9 +45,50 @@ function glyph(name) {
   if (!m) throw new Error(`No glyph ${name}`);
   return { body: m[2], filled: /fill="currentColor"/.test(m[1]) };
 }
+const STYLE = process.argv.includes('--style') ? process.argv[process.argv.indexOf('--style') + 1] : 'line';
+// Glass style: [top, bottom] gradient per icon.
+const G = { green: ['#5cf2a0', '#0aa860'], red: ['#ff8a8a', '#e0304e'], blue: ['#6cc3ff', '#2b5cf6'], violet: ['#c4a5ff', '#6d3ae8'],
+  orange: ['#ffd36b', '#ff6a1f'], lime: ['#d9ff7a', '#62c90f'], teal: ['#6ff0e0', '#0e9e9a'], ink: ['#3a3f47', '#0b0d10'] };
+const TINT = { launch: 'lime', buy: 'green', sell: 'red', positions: 'blue', trending: 'orange', runners: 'orange', search: 'blue',
+  deposit: 'green', withdraw: 'blue', wallets: 'blue', split: 'violet', consolidate: 'violet', settings: 'violet', docs: 'violet',
+  x: 'ink', support: 'teal', balance: 'green', send: 'blue', burn: 'red', lock: 'violet', key: 'violet', shield: 'teal',
+  chart: 'blue', chains: 'teal', copy: 'ink', refresh: 'teal', check: 'green', cancel: 'red', warning: 'orange', clock: 'violet',
+  up: 'green', down: 'red', gift: 'orange' };
+const glass = (tint, inner, id = 'g') => `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100"><defs>
+<linearGradient id="${id}" x1="0" y1="0" x2="0.35" y2="1"><stop offset="0" stop-color="${G[tint][0]}"/><stop offset="1" stop-color="${G[tint][1]}"/></linearGradient>
+<linearGradient id="${id}h" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".42"/><stop offset=".55" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<filter id="${id}s" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur in="SourceAlpha" stdDeviation="2.2"/><feOffset dy="2.2"/><feComponentTransfer><feFuncA type="linear" slope=".35"/></feComponentTransfer><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<clipPath id="${id}c"><rect x="3" y="3" width="94" height="94" rx="30"/></clipPath></defs>
+<rect x="3" y="3" width="94" height="94" rx="30" fill="url(#${id})"/>
+<rect x="3" y="3" width="94" height="94" rx="30" fill="url(#${id}h)"/>
+<rect x="4" y="4" width="92" height="92" rx="29" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="2"/>${inner}</svg>`;
 const tile = inner => `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100"><rect x="2" y="2" width="96" height="96" rx="24" fill="${TILE}" stroke="${EDGE}" stroke-width="2"/>${inner}</svg>`;
 
+async function drawGlass(name) {
+  if (name === 'home') {
+    // Elpida's mark in white on the brand lime.
+    const mark = readFileSync(new URL('brand/favicon.svg', ROOT), 'utf8').match(/<g fill="#adff45"([^>]*)>([\s\S]*?)<\/g>/);
+    return sharp(Buffer.from(glass('lime', `<g filter="url(#gs)"><g transform="translate(-1 0) scale(2.12)"><g fill="#fff"${mark[1]}>${mark[2]}</g></g></g>`))).png().toBuffer();
+  }
+  if (CHAINS[name]) {
+    // The network's logo filling the squircle, with the same top light and rim as the other icons.
+    const squircle = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect x="3" y="3" width="94" height="94" rx="30"/></svg>');
+    const bg = name === 'ethereum' ? '#627eea' : name === 'solana' || name === 'bnb' ? '#14161c' : name === 'elysium' ? '#ffffff' : null;
+    const size = bg ? 66 : 100, at = bg ? 17 : 0;
+    let logo = await sharp(readFileSync(new URL(`chains/${CHAINS[name]}`, ROOT)), { density: 300 }).resize(size, size, { fit: bg ? 'contain' : 'cover', background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toBuffer();
+    if (name === 'ethereum') logo = await sharp(logo).modulate({ brightness: 2.2, saturation: 0 }).png().toBuffer();
+    const base = await sharp({ create: { width: 100, height: 100, channels: 4, background: bg ?? '#000000' } }).composite([{ input: logo, left: at, top: at }]).png().toBuffer();
+    const shine = Buffer.from(glass('ink', '').replace(/<rect x="3" y="3" width="94" height="94" rx="30" fill="url\(#g\)"\/>/, ''));
+    return sharp(base).composite([{ input: shine }, { input: squircle, blend: 'dest-in' }]).png().toBuffer();
+  }
+  const [g] = GLYPHS[name], { body, filled } = glyph(g);
+  const attrs = filled ? 'fill="#fff"' : 'fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"';
+  const inner = `<g filter="url(#gs)"><g transform="translate(23 23) scale(2.25)" ${attrs} color="#fff">${body.replace(/currentColor/g, '#fff')}</g></g>`;
+  return sharp(Buffer.from(glass(TINT[name], inner))).png().toBuffer();
+}
+
 async function draw(name) {
+  if (STYLE === 'glass') return drawGlass(name);
   if (name === 'home') return sharp(readFileSync(new URL('brand/favicon.svg', ROOT))).resize(100, 100).png().toBuffer();
   if (CHAINS[name]) {
     // Square logos (Base, Robinhood) are cut to a circle so every network looks alike.
@@ -59,7 +104,7 @@ async function draw(name) {
 }
 
 const out = process.argv[2];
-if (!out) { console.error('Usage: node scripts/bot-icons-draw.mjs <output folder>'); process.exit(2); }
+if (!out || out.startsWith('--')) { console.error('Usage: node scripts/bot-icons-draw.mjs <output folder>'); process.exit(2); }
 mkdirSync(out, { recursive: true });
 const drawn = [];
 for (const name of ICON_NAMES) { const png = await draw(name); writeFileSync(join(out, `${name}.png`), png); drawn.push({ name, png }); }
