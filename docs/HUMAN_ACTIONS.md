@@ -11,6 +11,12 @@
 > `contracts, unit and full suite` and `solana program` checks on `main`; (2) create a Safe on Base for the treasury
 > and pick a guardian wallet for the launch stop; (3) a fresh, separate Base keeper key.
 
+## Telegram bot (21 December 2026)
+
+To turn on the chat bot (docs/CHAT_BOTS.md): create a bot with @BotFather, make a master key with
+`openssl rand -hex 32`, and set `TELEGRAM_BOT_TOKEN` and `ELPIDA_BOT_WALLET_KEY` on **both** servers (same values), then
+restart. Keep a safe offline copy of the master key: losing it loses every bot wallet.
+
 ## Solana: share fees with holders (21 December 2026)
 
 Nothing to set up beyond what runs today, once Oracle (the keeper) is back:

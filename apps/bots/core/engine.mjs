@@ -1,0 +1,601 @@
+// The shared bot core (Malik, 21 December 2026): one conversation engine behind every chat front-end (Telegram now,
+// Discord next). A front-end turns its updates into events and renders what the engine sends back:
+//
+//   event = { userId: 'tg:123', platform: 'telegram', account: '@name', type: 'command'|'text'|'button'|'photo',
+//             command, args, text, data, photo: { dataUrl } }
+//   io    = { send({ text, buttons, secret, deleteAfterMs }) → Promise, deleteIncoming() → Promise }
+//
+// Text uses a small markup every front-end can render: **bold** and `code`. Buttons are rows of { label, data } with
+// data under 64 bytes. Nothing that moves money happens without a review card and a Confirm press; withdrawals and key
+// exports also need an authenticator code. Coordinated multi-wallet buying right after a launch is deliberately not
+// offered (Malik, 21 Dec 2026), nor anything meant to fake volume or hide one holder behind many wallets.
+import { randomBytes } from 'node:crypto';
+import { V2 } from '../../../packages/core/v2-economics.mjs';
+import { KINDS, shortAddress } from './wallets.mjs';
+import { launchNetworks, launchTiers, quoteLaunch, executeLaunch, fmt, parseNative, supplyPercent } from './evm-launch.mjs';
+import { EvmMover, SolanaMover, planSplit, planConsolidate, checkEvmAddress, checkSolanaAddress, SOL_RENT_FLOOR } from './transfers.mjs';
+
+export const SESSION_MS = 20 * 60_000, CONFIRM_MS = 2 * 60_000, SECRET_SHOW_MS = 60_000;
+export const LAUNCHES_PER_HOUR = 5, EVENTS_PER_MINUTE = 40, BALANCE_WALLETS = 10;
+const FEE_CHOICES = [100, 125, 150, 200, 300, 400];
+const SOLANA = 'solana';
+
+const esc = s => String(s ?? '').replace(/[*`]/g, '');
+const pct = bps => `${(bps / 100).toFixed(2)}%`;
+
+export class BotEngine {
+  /**
+   * networks: EVM networks (apps/api/evm-networks.mjs). providerFor(net): an ethers provider. solanaConnection(): a
+   * web3.js Connection or null. publishMetadata(net, body): an ipfs:// URI. siteUrl: e.g. https://elpida.fun.
+   */
+  constructor({ store, wallets, codes, networks = [], providerFor, solanaConnection = () => null, publishMetadata, siteUrl = 'https://elpida.fun', now = () => Date.now(), log = () => {}, launcher = { quote: quoteLaunch, execute: executeLaunch } }) {
+    Object.assign(this, { store, wallets, codes, networks, providerFor, solanaConnection, publishMetadata, siteUrl: siteUrl.replace(/\/$/, ''), now, log, launcher });
+    this.sessions = new Map();
+    this.busy = new Set();
+    this.rate = new Map();
+  }
+
+  /* ---------- plumbing ---------- */
+  session(userId) {
+    const s = this.sessions.get(userId);
+    if (s && s.expires > this.now()) return s;
+    const fresh = { flow: null, step: null, draft: {}, pending: null, expires: this.now() + SESSION_MS };
+    this.sessions.set(userId, fresh);
+    return fresh;
+  }
+  reset(userId) { this.sessions.delete(userId); }
+  limited(userId) {
+    const minute = Math.floor(this.now() / 60_000), r = this.rate.get(userId);
+    if (!r || r.minute !== minute) { this.rate.set(userId, { minute, n: 1 }); if (this.rate.size > 10_000) this.rate.clear(); return false; }
+    return ++r.n > EVENTS_PER_MINUTE;
+  }
+  launchNets() { return launchNetworks(this.networks); }
+  netByKey(key) { return this.networks.find(n => n.key === key) ?? null; }
+  mover(chain) {
+    if (chain === SOLANA) { const c = this.solanaConnection(); if (!c) throw new Error('Solana is not connected on this server right now.'); return new SolanaMover(c); }
+    const net = this.netByKey(chain); if (!net) throw new Error('Unknown network.');
+    return new EvmMover(net, this.providerFor(net));
+  }
+  chainName(chain) { return chain === SOLANA ? 'Solana' : this.netByKey(chain)?.name ?? chain; }
+  kindOf(chain) { return chain === SOLANA ? 'solana' : 'evm'; }
+  tokenUrl(net, token) { return `${this.siteUrl}/#/token/${token}?network=${encodeURIComponent(net.key)}`; }
+  txUrl(chain, hash) {
+    if (chain === SOLANA) return `https://solscan.io/tx/${hash}`;
+    const ex = this.netByKey(chain)?.explorer; return ex ? `${ex.replace(/\/$/, '')}/tx/${hash}` : hash;
+  }
+  chainButtons(prefix, { solana = true, launchOnly = false } = {}) {
+    const nets = launchOnly ? this.launchNets() : this.networks.filter(n => n.kind !== 'solana');
+    const items = nets.map(n => ({ label: n.name, data: `${prefix}:${n.key}` }));
+    if (solana && !launchOnly && this.solanaConnection()) items.push({ label: 'Solana', data: `${prefix}:${SOLANA}` });
+    const rows = []; for (let i = 0; i < items.length; i += 2) rows.push(items.slice(i, i + 2));
+    rows.push([{ label: 'Cancel', data: 'cancel' }]);
+    return rows;
+  }
+  walletButtons(userId, kind, prefix, { except = null } = {}) {
+    const rows = this.store.wallets(userId, kind).filter(w => w.id !== except).map(w => [{ label: `${w.label} · ${shortAddress(w.address)}`, data: `${prefix}:${w.id}` }]);
+    rows.push([{ label: 'Cancel', data: 'cancel' }]);
+    return rows;
+  }
+  /** A review card waiting for Confirm: one per user, single use, two minutes. */
+  async ask(io, userId, { action, payload, text, needsCode = false }) {
+    const s = this.session(userId), id = randomBytes(4).toString('hex');
+    s.pending = { id, action, payload, needsCode, expires: this.now() + CONFIRM_MS };
+    s.flow = null; s.step = null;
+    await io.send({ text: `${text}\n\nThis review is valid for 2 minutes.`, buttons: [[{ label: 'Confirm', data: `ok:${id}` }, { label: 'Cancel', data: `no:${id}` }]] });
+  }
+
+  /* ---------- entry ---------- */
+  async handle(event, io) {
+    const { userId } = event;
+    if (this.limited(userId)) return;
+    try {
+      this.wallets.ensureDefaults(userId, event.platform);
+      if (event.type === 'command') return await this.command(event, io);
+      if (event.type === 'button') return await this.button(event, io);
+      if (event.type === 'photo' || event.type === 'text') return await this.input(event, io);
+    } catch (error) {
+      this.log({ event: 'bot_error', platform: event.platform, code: String(error.code ?? error.name ?? 'Error').slice(0, 40) });
+      await io.send({ text: friendly(error) });
+    }
+  }
+
+  async command(event, io) {
+    const { userId } = event, name = String(event.command ?? '').toLowerCase();
+    const s = this.session(userId);
+    if (!['cancel'].includes(name)) { s.flow = null; s.step = null; s.draft = {}; }
+    switch (name) {
+      case 'start': case 'menu': return this.welcome(event, io);
+      case 'help': return io.send({ text: HELP });
+      case 'cancel': this.reset(userId); return io.send({ text: 'Cancelled. Nothing was sent.', buttons: MENU });
+      case 'wallets': case 'wallet': return this.showWallets(userId, io);
+      case 'balance': case 'balances': return this.showBalances(userId, io);
+      case 'generate': case 'new': return this.startGenerate(userId, io, event.args?.[0]);
+      case 'import': return this.startImport(userId, io, event.args?.[0]);
+      case 'export': return this.startExport(userId, io);
+      case '2fa': case 'code': return this.startCodeSetup(event, io);
+      case 'withdraw': return this.startTransfer(userId, io, 'withdraw');
+      case 'split': return this.startTransfer(userId, io, 'split');
+      case 'consolidate': return this.startTransfer(userId, io, 'consolidate');
+      case 'launch': return this.startLaunch(userId, io);
+      case 'launches': return this.showLaunches(userId, io);
+      default: return io.send({ text: 'I do not know that command. Send /help to see what I can do.' });
+    }
+  }
+
+  async welcome(event, io) {
+    const { userId } = event, evm = this.wallets.defaultWallet(userId, 'evm'), sol = this.wallets.defaultWallet(userId, 'solana');
+    const code = this.codes.enabled(userId) ? 'Authenticator code: on.' : 'Set up an authenticator code with /2fa before withdrawing or exporting a key.';
+    await io.send({ text: [`**Welcome to Elpida.** Launch and manage tokens on ${this.launchNets().map(n => n.name).join(', ')}.`, '',
+      `Your EVM wallet: \`${evm.address}\``, `Your Solana wallet: \`${sol.address}\``, '',
+      'Fund a wallet, then tap Launch. Keep only what you need here: these wallets are held by Elpida for you.', code].join('\n'), buttons: MENU });
+  }
+
+  /* ---------- wallets ---------- */
+  async showWallets(userId, io) {
+    const lines = [];
+    for (const kind of ['evm', 'solana']) {
+      const def = this.wallets.defaultWallet(userId, kind);
+      lines.push(`**${KINDS[kind]} wallets**`);
+      for (const w of this.store.wallets(userId, kind)) lines.push(`${w.id === def?.id ? '⭐ ' : ''}${esc(w.label)}${w.origin === 'imported' ? ' (imported)' : ''}: \`${w.address}\``);
+      lines.push('');
+    }
+    await io.send({ text: lines.join('\n').trim(), buttons: [
+      [{ label: 'New EVM wallet', data: 'gen:evm' }, { label: 'New Solana wallet', data: 'gen:solana' }],
+      [{ label: 'Import a wallet', data: 'imp' }, { label: 'Balances', data: 'bal' }],
+      [{ label: 'Set default', data: 'def' }, { label: 'Remove', data: 'rm' }],
+      [{ label: 'Export a key', data: 'exp' }]] });
+  }
+  async showBalances(userId, io) {
+    await io.send({ text: 'Checking balances on every network…' });
+    const rows = [];
+    const jobs = [];
+    for (const w of this.store.wallets(userId, 'evm').slice(0, BALANCE_WALLETS)) for (const net of this.networks.filter(n => n.kind !== 'solana')) jobs.push((async () => {
+      try { const b = await withTimeout(this.providerFor(net).getBalance(w.address), 8000); if (b > 0n) rows.push(`${esc(w.label)} on ${net.name}: ${fmt(b, net.nativeCurrency.decimals ?? 18)} ${net.nativeCurrency.symbol}`); }
+      catch { rows.push(`${esc(w.label)} on ${net.name}: could not read right now`); }
+    })());
+    const conn = this.solanaConnection();
+    if (conn) for (const w of this.store.wallets(userId, 'solana').slice(0, BALANCE_WALLETS)) jobs.push((async () => {
+      try { const b = await withTimeout(new SolanaMover(conn).balance(w.address), 8000); if (b > 0n) rows.push(`${esc(w.label)} on Solana: ${fmt(b, 9)} SOL`); }
+      catch { rows.push(`${esc(w.label)} on Solana: could not read right now`); }
+    })());
+    await Promise.all(jobs);
+    await io.send({ text: rows.length ? rows.sort().join('\n') : 'All your wallets are empty. Send coins to an address from /wallets to get started.', buttons: MENU });
+  }
+  /** Whether a picture from this user is wanted now (the launch's logo step), so front-ends download only then. */
+  wantsPhoto(userId) { const s = this.sessions.get(userId); return !!s && s.expires > this.now() && s.flow === 'launch' && s.step === 'image'; }
+  async startGenerate(userId, io, kindArg) {
+    const kind = kindArg === 'sol' || kindArg === 'solana' ? 'solana' : kindArg === 'evm' ? 'evm' : null;
+    if (!kind) return io.send({ text: 'Which kind of wallet?', buttons: [[{ label: 'EVM', data: 'gen:evm' }, { label: 'Solana', data: 'gen:solana' }]] });
+    const w = this.wallets.generate(userId, kind);
+    this.store.audit(userId, 'wallet_generated', { kind, address: w.address });
+    await io.send({ text: `New ${KINDS[kind]} wallet **${esc(w.label)}**:\n\`${w.address}\``, buttons: [[{ label: 'Make it default', data: `setdef:${w.id}` }, { label: 'Wallets', data: 'wal' }]] });
+  }
+  async startImport(userId, io, kindArg) {
+    const kind = kindArg === 'sol' || kindArg === 'solana' ? 'solana' : kindArg === 'evm' ? 'evm' : null;
+    if (!kind) return io.send({ text: 'Which kind of wallet are you importing?', buttons: [[{ label: 'EVM', data: 'imp:evm' }, { label: 'Solana', data: 'imp:solana' }]] });
+    const s = this.session(userId); s.flow = 'import'; s.step = 'key'; s.draft = { kind };
+    await io.send({ text: [`Paste the ${KINDS[kind]} private key${kind === 'evm' ? ' or recovery phrase' : ''} as your next message.`, '',
+      'I delete your message as soon as I read it, and the key is stored encrypted. Only import a wallet you are happy for Elpida to hold, and never share this key with anyone else. Send /cancel to stop.'].join('\n') });
+  }
+  async startExport(userId, io) {
+    if (!this.codes.enabled(userId)) return io.send({ text: 'Set up an authenticator code with /2fa first. Exporting a key always needs one.' });
+    const rows = [...this.store.wallets(userId, 'evm'), ...this.store.wallets(userId, 'solana')].map(w => [{ label: `${KINDS[w.kind]} · ${w.label} · ${shortAddress(w.address)}`, data: `exp:${w.id}` }]);
+    rows.push([{ label: 'Cancel', data: 'cancel' }]);
+    await io.send({ text: 'Which wallet\'s key do you want to see?', buttons: rows });
+  }
+  async startCodeSetup(event, io) {
+    const { userId } = event;
+    if (this.codes.enabled(userId)) return io.send({ text: 'Your authenticator code is already on. To move it to a new phone, contact Elpida support.' });
+    const { secret, uri } = this.codes.begin(userId, event.account || userId);
+    const s = this.session(userId); s.flow = 'totp'; s.step = 'confirm';
+    await io.send({ secret: true, deleteAfterMs: 5 * 60_000, text: ['**Set up your authenticator code**', '',
+      'In Google Authenticator, Authy or 1Password, add an account with this setup key:', `\`${secret}\``, '', `Or open: ${uri}`, '',
+      'Then send me the 6-digit code it shows. This message deletes itself in 5 minutes.'].join('\n') });
+  }
+
+  /* ---------- launch ---------- */
+  async startLaunch(userId, io) {
+    if (!this.launchNets().length) return io.send({ text: 'Launching from chat is not available on this server right now.' });
+    const since = this.now() - 3_600_000;
+    if (this.store.launchesSince(userId, since) >= LAUNCHES_PER_HOUR) return io.send({ text: `You can launch up to ${LAUNCHES_PER_HOUR} tokens an hour from chat. Try again later.` });
+    const s = this.session(userId); s.flow = 'launch'; s.step = 'chain'; s.draft = {};
+    await io.send({ text: '**Launch a token.** Which network?', buttons: this.chainButtons('lc', { launchOnly: true }) });
+  }
+  async launchStep(userId, io) {
+    const s = this.session(userId), d = s.draft, net = this.netByKey(d.chain);
+    switch (s.step) {
+      case 'tier': {
+        const tiers = launchTiers(net);
+        if (tiers.length === 1) { d.tier = tiers[0].id; s.step = 'name'; return this.launchStep(userId, io); }
+        return io.send({ text: 'Which starting market cap?', buttons: [tiers.map(t => ({ label: `${t.label} start, graduates at $${t.graduationUsd.toLocaleString('en-US')}`, data: `lt:${t.id}` })), [{ label: 'Cancel', data: 'cancel' }]] });
+      }
+      case 'name': return io.send({ text: 'What is the token\'s **name**? (up to 40 characters)' });
+      case 'symbol': return io.send({ text: 'And its **ticker**? (1 to 10 letters or digits)' });
+      case 'image': return io.send({ text: 'Send the token\'s **logo** as a photo (square works best, PNG or JPG up to 5 MB).' });
+      case 'description': return io.send({ text: 'A short **description**? Send it, or tap Skip.', buttons: [[{ label: 'Skip', data: 'lskip:description' }]] });
+      case 'links': return io.send({ text: 'Any **links**? Send your X, Telegram, Discord and website links in one message (one per line), or tap Skip.', buttons: [[{ label: 'Skip', data: 'lskip:links' }]] });
+      case 'fee': {
+        const q = await this.launcher.quote({ net, tier: d.tier, provider: this.providerFor(net) });
+        d.minFeeBps = q.minFeeBps;
+        const choices = FEE_CHOICES.filter(b => b >= q.minFeeBps && b <= V2.maxFeeBps);
+        const rows = []; for (let i = 0; i < choices.length; i += 3) rows.push(choices.slice(i, i + 3).map(b => ({ label: `${pct(b)}${b === V2.defaultFeeBps ? ' (default)' : ''}`, data: `lf:${b}` })));
+        return io.send({ text: 'Choose the **trading fee**, fixed for good. It is split 50% to traders (monthly airdrop), 30% to you and 20% to Elpida.', buttons: rows });
+      }
+      case 'wallet': {
+        const list = this.store.wallets(userId, 'evm');
+        if (list.length === 1) { d.wallet = list[0].id; s.step = 'buy'; return this.launchStep(userId, io); }
+        return io.send({ text: 'Launch from which wallet? It pays, makes the first buy and receives your 30% creator share.', buttons: this.walletButtons(userId, 'evm', 'lw') });
+      }
+      case 'buy': {
+        const w = this.store.wallet(userId, d.wallet), provider = this.providerFor(net);
+        const q = await this.launcher.quote({ net, tier: d.tier, provider, feeBps: d.feeBps, from: w.address });
+        d.cap = q.cap.toString();
+        const sym = q.symbol, dec = q.decimals;
+        const steps = [q.cap / 20n, q.cap / 4n, q.cap / 2n, q.cap].filter(v => v > 0n);
+        return io.send({ text: [`How much ${sym} for your **first buy**? It is required, and can take at most 3% of the supply (up to ${fmt(q.cap, dec)} ${sym}).`,
+          `Launch fee: about ${fmt(q.launchValue, dec)} ${sym} ($${q.feeUsd}). Wallet balance: ${fmt(q.balance, dec)} ${sym}.`, '', 'Tap an amount or type one.'].join('\n'),
+          buttons: [steps.map(v => ({ label: `${fmt(v, dec, 4)} ${sym}${v === q.cap ? ' (max)' : ''}`, data: `lb:${v.toString()}` })), [{ label: 'Cancel', data: 'cancel' }]] });
+      }
+      case 'review': return this.launchReview(userId, io);
+      default: return undefined;
+    }
+  }
+  async launchReview(userId, io) {
+    const d = this.session(userId).draft, net = this.netByKey(d.chain), w = this.store.wallet(userId, d.wallet);
+    const q = await this.launcher.quote({ net, tier: d.tier, provider: this.providerFor(net), feeBps: d.feeBps, firstBuy: BigInt(d.firstBuy), from: w.address });
+    const tier = launchTiers(net).find(t => t.id === d.tier), dec = q.decimals, sym = q.symbol;
+    const short = q.balance < q.total + q.gasCost;
+    const text = ['**Review your launch**', '',
+      `**${esc(d.name)}** (${esc(d.symbol)}) on ${net.name}`,
+      `Starting market cap: ${tier.label}, graduates at $${tier.graduationUsd.toLocaleString('en-US')}`,
+      `Trading fee: ${pct(d.feeBps)}, fixed for good (50% traders, 30% you, 20% Elpida)`,
+      `Liquidity: locked from launch in a Uniswap v4 pool`,
+      `First buy: ${fmt(q.firstBuy, dec)} ${sym}, about ${supplyPercent(q.tokens)}% of the supply`,
+      `Launch fee: ${fmt(q.launchValue, dec)} ${sym} ($${q.feeUsd}, any unused part is refunded by the contract)`,
+      `Total: ${fmt(q.total, dec)} ${sym} plus about ${fmt(q.gasCost, dec)} ${sym} gas`,
+      `From: ${esc(w.label)} \`${w.address}\``,
+      d.description ? `Description: ${esc(d.description).slice(0, 140)}${d.description.length > 140 ? '…' : ''}` : null,
+      ...['twitter', 'telegram', 'discord', 'website'].filter(k => d[k]).map(k => `${k[0].toUpperCase()}${k.slice(1)}: ${d[k]}`),
+      '', 'Token details are fixed at launch and cannot be changed afterwards.'].filter(v => v !== null).join('\n');
+    if (short) return io.send({ text: `${text}\n\nThis wallet holds ${fmt(q.balance, dec)} ${sym}, which is not enough. Send more ${sym} on ${net.name} to \`${w.address}\`, then tap Check again.`, buttons: [[{ label: 'Check again', data: 'lreview' }, { label: 'Cancel', data: 'cancel' }]] });
+    await this.ask(io, userId, { action: 'launch', payload: { ...d }, text });
+  }
+  async runLaunch(userId, io, d) {
+    const net = this.netByKey(d.chain), w = this.store.wallet(userId, d.wallet);
+    if (!net || !w) throw new Error('That wallet or network is no longer available.');
+    const signer = this.wallets.evmSigner(userId, w.id, this.providerFor(net));
+    const body = { network: net.key, name: d.name, symbol: d.symbol, description: d.description ?? '', image: d.image, website: d.website ?? '', twitter: d.twitter ?? '', telegram: d.telegram ?? '', discord: d.discord ?? '', brandingCrop: { image: { x: 0.5, y: 0.5, zoom: 1, rotation: 0 } } };
+    const result = await this.launcher.execute({ signer, net, tier: d.tier, name: d.name, symbol: d.symbol, feeBps: d.feeBps, firstBuy: BigInt(d.firstBuy), publish: () => this.publishMetadata(net, body), progress: text => { io.send({ text }).catch(() => {}); } });
+    this.store.recordLaunch({ userId, network: net.key, tier: d.tier, token: result.token, tx: result.hash, name: d.name, symbol: d.symbol });
+    this.store.audit(userId, 'launch', { network: net.key, tier: d.tier, token: result.token, tx: result.hash, wallet: w.address });
+    await io.send({ text: [`**${esc(d.symbol)} is live on ${net.name}.**`, '', result.token ? `Token: \`${result.token}\`` : null, result.token ? `Page: ${this.tokenUrl(net, result.token)}` : null, `Transaction: ${this.txUrl(net.key, result.hash)}`, '', 'Share it with your community. Your 30% creator share can be claimed on the token page.'].filter(v => v !== null).join('\n'), buttons: MENU });
+  }
+  async showLaunches(userId, io) {
+    const rows = this.store.launches(userId);
+    if (!rows.length) return io.send({ text: 'You have not launched a token from chat yet. Tap Launch to start.', buttons: MENU });
+    await io.send({ text: ['**Your launches**', ...rows.map(r => { const net = this.netByKey(r.network); return `${esc(r.symbol)} on ${net?.name ?? r.network}: ${r.token && net ? this.tokenUrl(net, r.token) : this.txUrl(r.network, r.tx)}`; })].join('\n') });
+  }
+
+  /* ---------- withdraw, split, consolidate ---------- */
+  async startTransfer(userId, io, kind) {
+    if (kind === 'withdraw' && !this.codes.enabled(userId)) return io.send({ text: 'Set up an authenticator code with /2fa first. Withdrawals always need one.' });
+    const s = this.session(userId); s.flow = kind; s.step = 'chain'; s.draft = {};
+    const title = { withdraw: 'Withdraw', split: 'Split funds across your wallets', consolidate: 'Consolidate funds into one wallet' }[kind];
+    await io.send({ text: `**${title}.** Which network?`, buttons: this.chainButtons('tc') });
+  }
+  async transferStep(userId, io) {
+    const s = this.session(userId), d = s.draft, kind = this.kindOf(d.chain), mover = this.mover(d.chain);
+    if (s.flow === 'withdraw') {
+      if (s.step === 'wallet') {
+        const list = this.store.wallets(userId, kind);
+        if (list.length === 1) { d.wallet = list[0].id; s.step = 'amount'; return this.transferStep(userId, io); }
+        return io.send({ text: 'Withdraw from which wallet?', buttons: this.walletButtons(userId, kind, 'tw') });
+      }
+      if (s.step === 'amount') {
+        const w = this.store.wallet(userId, d.wallet), b = await mover.balance(w.address);
+        return io.send({ text: `**${esc(w.label)}** holds ${fmt(b, mover.decimals)} ${mover.symbol}. How much do you want to withdraw? Type an amount or tap Max.`, buttons: [[{ label: 'Max', data: 'tmax' }, { label: 'Cancel', data: 'cancel' }]] });
+      }
+      if (s.step === 'to') return io.send({ text: `Send it to which ${KINDS[kind]} address? Paste it as your next message.` });
+      if (s.step === 'review') {
+        const w = this.store.wallet(userId, d.wallet);
+        const value = d.max ? await mover.sweepable(w.address) : BigInt(d.amount);
+        if (value <= 0n) throw new Error('There is nothing to withdraw after fees.');
+        const fee = await mover.feePerTransfer(), balance = await mover.balance(w.address);
+        if (balance < value + fee) throw new Error(`This wallet holds ${fmt(balance, mover.decimals)} ${mover.symbol}, not enough for that amount plus the network fee.`);
+        return this.ask(io, userId, { action: 'withdraw', needsCode: true, payload: { chain: d.chain, wallet: w.id, to: d.to, value: value.toString() },
+          text: ['**Review your withdrawal**', '', `${fmt(value, mover.decimals)} ${mover.symbol} on ${this.chainName(d.chain)}`, `From: ${esc(w.label)} \`${w.address}\``, `To: \`${d.to}\``, `Network fee: about ${fmt(fee, mover.decimals)} ${mover.symbol}`, '', 'Check the address carefully: a transfer cannot be reversed. After you confirm, I will ask for your authenticator code.'].join('\n') });
+      }
+    }
+    if (s.flow === 'split') {
+      if (s.step === 'source') {
+        const list = this.store.wallets(userId, kind);
+        if (list.length === 1) { d.source = list[0].id; s.step = 'targets'; return this.transferStep(userId, io); }
+        return io.send({ text: 'Split from which wallet?', buttons: this.walletButtons(userId, kind, 'ss') });
+      }
+      if (s.step === 'targets') {
+        const others = this.store.wallets(userId, kind).filter(w => w.id !== d.source).length;
+        const rows = [[2, 3, 5].map(n => ({ label: `${n} new wallets`, data: `st:new:${n}` })), [10, 20].map(n => ({ label: `${n} new wallets`, data: `st:new:${n}` }))];
+        if (others) rows.unshift([{ label: `My other ${others} ${KINDS[kind]} wallet${others === 1 ? '' : 's'}`, data: 'st:existing' }]);
+        rows.push([{ label: 'Cancel', data: 'cancel' }]);
+        return io.send({ text: 'Split into which wallets? New ones are created for you and added to /wallets.', buttons: rows });
+      }
+      if (s.step === 'amount') return io.send({ text: `How much ${mover.symbol} should **each** wallet receive? Type an amount like 0.01.` });
+      if (s.step === 'review') {
+        const src = this.store.wallet(userId, d.source);
+        const targets = d.targets === 'existing' ? this.store.wallets(userId, kind).filter(w => w.id !== src.id).map(w => w.address) : Array.from({ length: d.newCount }, (_, i) => `new wallet ${i + 1}`);
+        const count = targets.length, each = BigInt(d.amount);
+        const fee = await mover.feePerTransfer(), balance = await mover.balance(src.address), total = each * BigInt(count), fees = fee * BigInt(count);
+        if (balance < total + fees) throw new Error(`That needs ${fmt(total + fees, mover.decimals)} ${mover.symbol} with fees, and ${esc(src.label)} holds ${fmt(balance, mover.decimals)}.`);
+        return this.ask(io, userId, { action: 'split', payload: { chain: d.chain, source: src.id, targets: d.targets, newCount: d.newCount ?? 0, each: each.toString() },
+          text: ['**Review your split**', '', `${fmt(each, mover.decimals)} ${mover.symbol} to each of ${count} ${d.targets === 'existing' ? 'of your other wallets' : 'new wallets'} on ${this.chainName(d.chain)}`, `From: ${esc(src.label)} \`${src.address}\``, `Total: ${fmt(total, mover.decimals)} ${mover.symbol} plus about ${fmt(fees, mover.decimals)} ${mover.symbol} in fees`].join('\n') });
+      }
+    }
+    if (s.flow === 'consolidate') {
+      if (s.step === 'dest') return io.send({ text: 'Gather everything into which wallet?', buttons: this.walletButtons(userId, kind, 'cd') });
+      if (s.step === 'review') {
+        const dest = this.store.wallet(userId, d.dest), sources = this.store.wallets(userId, kind).filter(w => w.id !== dest.id);
+        if (!sources.length) throw new Error(`You have only one ${KINDS[kind]} wallet, so there is nothing to consolidate.`);
+        const plan = await planConsolidate(mover, sources.map(w => w.address), dest.address);
+        const label = a => esc(sources.find(w => w.address === a)?.label ?? shortAddress(a));
+        return this.ask(io, userId, { action: 'consolidate', payload: { chain: d.chain, dest: dest.id },
+          text: ['**Review your consolidation**', '', `Into: ${esc(dest.label)} \`${dest.address}\` on ${this.chainName(d.chain)}`, ...plan.rows.map(r => `${label(r.from)}: ${fmt(r.value, mover.decimals)} ${mover.symbol}`), `Total: ${fmt(plan.total, mover.decimals)} ${mover.symbol}`, '', 'Each wallet keeps just enough for its own network fee. Amounts are read again when you confirm.'].join('\n') });
+      }
+    }
+    return undefined;
+  }
+  signerFor(userId, chain, walletId) {
+    if (chain === SOLANA) return this.wallets.solanaKeypair(userId, walletId);
+    return this.wallets.evmSigner(userId, walletId, this.providerFor(this.netByKey(chain)));
+  }
+  async runWithdraw(userId, io, p) {
+    const mover = this.mover(p.chain), w = this.store.wallet(userId, p.wallet);
+    await io.send({ text: 'Sending…' });
+    const hash = await mover.send(this.signerFor(userId, p.chain, w.id), p.to, BigInt(p.value));
+    this.store.audit(userId, 'withdraw', { chain: p.chain, from: w.address, to: p.to, value: p.value, tx: hash });
+    await io.send({ text: `Sent ${fmt(BigInt(p.value), mover.decimals)} ${mover.symbol} to \`${p.to}\`.\n${this.txUrl(p.chain, hash)}`, buttons: MENU });
+  }
+  async runSplit(userId, io, p) {
+    const kind = this.kindOf(p.chain), mover = this.mover(p.chain), src = this.store.wallet(userId, p.source);
+    let targets = p.targets === 'existing' ? this.store.wallets(userId, kind).filter(w => w.id !== src.id) : [];
+    if (p.targets !== 'existing') {
+      // Check before creating anything, so a split that cannot go through leaves no empty wallets behind.
+      const each = BigInt(p.each), fee = await mover.feePerTransfer(), balance = await mover.balance(src.address);
+      if (balance < (each + fee) * BigInt(p.newCount)) throw new Error(`${esc(src.label)} no longer holds enough. Nothing was sent.`);
+      if (kind === 'solana' && each < SOL_RENT_FLOOR) throw new Error('Each new Solana wallet must receive at least 0.00089 SOL. Nothing was sent.');
+      for (let i = 0; i < p.newCount; i++) targets.push(this.wallets.generate(userId, kind));
+    }
+    const plan = await planSplit(mover, src.address, targets.map(w => w.address), BigInt(p.each)).catch(e => { if (e.short) throw new Error(`${esc(src.label)} no longer holds enough. Nothing was sent.`); throw e; });
+    const signer = this.signerFor(userId, p.chain, src.id), done = [];
+    await io.send({ text: `Sending to ${plan.rows.length} wallets…` });
+    for (const row of plan.rows) {
+      try { done.push({ to: row.to, hash: await mover.send(signer, row.to, row.value) }); }
+      catch (error) { this.store.audit(userId, 'split_partial', { chain: p.chain, sent: done.length, of: plan.rows.length }); throw new Error(`Stopped after ${done.length} of ${plan.rows.length} transfers: ${friendly(error)}`); }
+    }
+    this.store.audit(userId, 'split', { chain: p.chain, from: src.address, each: p.each, to: done.map(d => d.to), txs: done.map(d => d.hash) });
+    await io.send({ text: `Done: ${fmt(BigInt(p.each), mover.decimals)} ${mover.symbol} sent to each of ${done.length} wallets on ${this.chainName(p.chain)}.`, buttons: MENU });
+  }
+  async runConsolidate(userId, io, p) {
+    const kind = this.kindOf(p.chain), mover = this.mover(p.chain), dest = this.store.wallet(userId, p.dest);
+    const sources = this.store.wallets(userId, kind).filter(w => w.id !== dest.id);
+    const plan = await planConsolidate(mover, sources.map(w => w.address), dest.address);
+    await io.send({ text: `Gathering from ${plan.rows.length} wallets…` });
+    let moved = 0n, count = 0;
+    for (const row of plan.rows) {
+      const w = sources.find(x => x.address === row.from);
+      try { await mover.send(this.signerFor(userId, p.chain, w.id), dest.address, row.value); moved += row.value; count++; }
+      catch (error) { this.log({ event: 'bot_consolidate_skip', chain: p.chain, code: String(error.code ?? 'Error').slice(0, 40) }); }
+    }
+    this.store.audit(userId, 'consolidate', { chain: p.chain, to: dest.address, moved: moved.toString(), count });
+    await io.send({ text: `Done: ${fmt(moved, mover.decimals)} ${mover.symbol} from ${count} wallet${count === 1 ? '' : 's'} is now in ${esc(dest.label)}.${count < plan.rows.length ? ` ${plan.rows.length - count} transfer${plan.rows.length - count === 1 ? '' : 's'} did not go through; their coins stayed where they were.` : ''}`, buttons: MENU });
+  }
+
+  /* ---------- buttons ---------- */
+  async button(event, io) {
+    const { userId } = event, [key, ...rest] = String(event.data ?? '').split(':'), arg = rest.join(':');
+    const s = this.session(userId), d = s.draft;
+    switch (key) {
+      case 'cancel': this.reset(userId); return io.send({ text: 'Cancelled. Nothing was sent.', buttons: MENU });
+      case 'menu': return this.welcome(event, io);
+      case 'wal': return this.showWallets(userId, io);
+      case 'bal': return this.showBalances(userId, io);
+      case 'gen': return this.startGenerate(userId, io, arg);
+      case 'imp': return this.startImport(userId, io, arg);
+      case 'exp': {
+        if (!arg) return this.startExport(userId, io);
+        if (!this.codes.enabled(userId)) return io.send({ text: 'Set up an authenticator code with /2fa first. Exporting a key always needs one.' });
+        const w = this.store.wallet(userId, arg); if (!w) throw new Error('Wallet not found.');
+        return this.ask(io, userId, { action: 'export', needsCode: true, payload: { wallet: w.id }, text: `**Show the private key of ${esc(w.label)}?**\n\`${w.address}\`\n\nAnyone who sees it can take everything in this wallet. Make sure nobody is looking at your screen. The key is shown once and deleted after a minute.` });
+      }
+      case 'def': {
+        const rows = [...this.store.wallets(userId, 'evm'), ...this.store.wallets(userId, 'solana')].map(w => [{ label: `${KINDS[w.kind]} · ${w.label} · ${shortAddress(w.address)}`, data: `setdef:${w.id}` }]);
+        return io.send({ text: 'Which wallet should be the default for its kind?', buttons: rows });
+      }
+      case 'setdef': { const w = this.wallets.setDefault(userId, arg); return io.send({ text: `${esc(w.label)} is now your default ${KINDS[w.kind]} wallet.` }); }
+      case 'rm': {
+        if (!arg) { const rows = [...this.store.wallets(userId, 'evm'), ...this.store.wallets(userId, 'solana')].map(w => [{ label: `${KINDS[w.kind]} · ${w.label} · ${shortAddress(w.address)}`, data: `rm:${w.id}` }]); rows.push([{ label: 'Cancel', data: 'cancel' }]); return io.send({ text: 'Remove which wallet from your list? Export its key first if it holds anything.', buttons: rows }); }
+        const w = this.store.wallet(userId, arg); if (!w) throw new Error('Wallet not found.');
+        return this.ask(io, userId, { action: 'remove', payload: { wallet: w.id }, text: `**Remove ${esc(w.label)}** \`${w.address}\` from your list?\n\nIf it holds anything, export its key first with /export. Importing the same key later brings it back.` });
+      }
+      case 'ok': case 'no': {
+        const p = s.pending;
+        if (!p || p.id !== arg || p.expires < this.now()) { s.pending = null; return io.send({ text: 'That review has expired. Start again from the menu.', buttons: MENU }); }
+        if (key === 'no') { s.pending = null; return io.send({ text: 'Cancelled. Nothing was sent.', buttons: MENU }); }
+        if (p.needsCode) { s.flow = 'code'; s.step = 'code'; return io.send({ text: 'Send your 6-digit authenticator code.' }); }
+        s.pending = null;
+        return this.execute(userId, io, p);
+      }
+      case 'lc': { if (s.flow !== 'launch') return undefined; if (!this.launchNets().some(n => n.key === arg)) throw new Error('Choose a network from the list.'); d.chain = arg; s.step = 'tier'; return this.launchStep(userId, io); }
+      case 'lt': { if (s.flow !== 'launch') return undefined; if (!launchTiers(this.netByKey(d.chain)).some(t => t.id === arg)) throw new Error('Choose a starting market cap from the list.'); d.tier = arg; s.step = 'name'; return this.launchStep(userId, io); }
+      case 'lskip': { if (s.flow !== 'launch' || s.step !== arg) return undefined; s.step = arg === 'description' ? 'links' : 'fee'; return this.launchStep(userId, io); }
+      case 'lf': { if (s.flow !== 'launch') return undefined; const bps = Number(arg); if (!FEE_CHOICES.includes(bps) || bps < (d.minFeeBps ?? 100)) throw new Error('Choose a fee from the list.'); d.feeBps = bps; s.step = 'wallet'; return this.launchStep(userId, io); }
+      case 'lw': { if (s.flow !== 'launch') return undefined; const w = this.store.wallet(userId, arg); if (w?.kind !== 'evm') throw new Error('Choose an EVM wallet.'); d.wallet = w.id; s.step = 'buy'; return this.launchStep(userId, io); }
+      case 'lb': { if (s.flow !== 'launch') return undefined; return this.setFirstBuy(userId, io, BigInt(arg)); }
+      case 'lreview': { if (!d.firstBuy) return undefined; s.flow = 'launch'; s.step = 'review'; return this.launchReview(userId, io); }
+      case 'tc': {
+        if (!['withdraw', 'split', 'consolidate'].includes(s.flow)) return undefined;
+        if (arg !== SOLANA && !this.netByKey(arg)) throw new Error('Choose a network from the list.');
+        d.chain = arg; s.step = s.flow === 'withdraw' ? 'wallet' : s.flow === 'split' ? 'source' : 'dest';
+        return this.transferStep(userId, io);
+      }
+      case 'tw': { if (s.flow !== 'withdraw') return undefined; const w = this.store.wallet(userId, arg); if (!w) throw new Error('Wallet not found.'); d.wallet = w.id; s.step = 'amount'; return this.transferStep(userId, io); }
+      case 'tmax': { if (s.flow !== 'withdraw' || s.step !== 'amount') return undefined; d.max = true; s.step = 'to'; return this.transferStep(userId, io); }
+      case 'ss': { if (s.flow !== 'split') return undefined; const w = this.store.wallet(userId, arg); if (!w) throw new Error('Wallet not found.'); d.source = w.id; s.step = 'targets'; return this.transferStep(userId, io); }
+      case 'st': { if (s.flow !== 'split') return undefined; const [mode, n] = arg.split(':'); d.targets = mode === 'existing' ? 'existing' : 'new'; d.newCount = mode === 'new' ? Math.min(20, Math.max(1, Number(n) || 0)) : 0; s.step = 'amount'; return this.transferStep(userId, io); }
+      case 'cd': { if (s.flow !== 'consolidate') return undefined; const w = this.store.wallet(userId, arg); if (!w) throw new Error('Wallet not found.'); d.dest = w.id; s.step = 'review'; return this.transferStep(userId, io); }
+      case 'go': return this.command({ ...event, command: arg }, io);
+      default: return undefined;
+    }
+  }
+
+  async setFirstBuy(userId, io, value) {
+    const s = this.session(userId), d = s.draft;
+    if (value <= 0n) throw new Error('The first buy is required: enter an amount above zero.');
+    if (d.cap && value > BigInt(d.cap)) throw new Error('That is more than 3% of the supply. Choose a smaller amount.');
+    d.firstBuy = value.toString(); s.step = 'review';
+    return this.launchReview(userId, io);
+  }
+
+  /* ---------- typed input ---------- */
+  async input(event, io) {
+    const { userId } = event, s = this.session(userId), d = s.draft, text = String(event.text ?? '').trim();
+    if (s.flow === 'import' && s.step === 'key') {
+      await io.deleteIncoming();
+      let w;
+      try { w = this.wallets.import(userId, d.kind, text); }
+      catch (error) { return io.send({ text: `${friendly(error)} Your message was deleted. Try again or send /cancel.` }); }
+      this.reset(userId);
+      this.store.audit(userId, 'wallet_imported', { kind: w.kind, address: w.address });
+      return io.send({ text: `Imported **${esc(w.label)}**:\n\`${w.address}\`\n\nYour message with the key has been deleted.`, buttons: [[{ label: 'Make it default', data: `setdef:${w.id}` }, { label: 'Wallets', data: 'wal' }]] });
+    }
+    if (s.flow === 'totp') {
+      await io.deleteIncoming();
+      this.codes.check(userId, text);
+      this.reset(userId);
+      this.store.audit(userId, 'code_enabled', {});
+      return io.send({ text: 'Your authenticator code is on. I will ask for it before every withdrawal and key export.', buttons: MENU });
+    }
+    if (s.flow === 'code' && s.pending) {
+      await io.deleteIncoming();
+      const p = s.pending;
+      if (p.expires < this.now()) { s.pending = null; return io.send({ text: 'That review has expired. Start again from the menu.', buttons: MENU }); }
+      this.codes.check(userId, text);
+      s.pending = null; s.flow = null; s.step = null;
+      return this.execute(userId, io, p);
+    }
+    if (s.flow === 'launch') return this.launchInput(event, io);
+    if (['withdraw', 'split'].includes(s.flow)) {
+      const mover = this.mover(d.chain);
+      if (s.step === 'amount') {
+        const value = parseNative(text, mover.decimals);
+        if (value <= 0n) throw new Error('Enter an amount above zero.');
+        d.amount = value.toString(); d.max = false;
+        s.step = s.flow === 'withdraw' ? 'to' : 'review';
+        return this.transferStep(userId, io);
+      }
+      if (s.flow === 'withdraw' && s.step === 'to') {
+        d.to = this.kindOf(d.chain) === 'solana' ? checkSolanaAddress(text) : checkEvmAddress(text);
+        s.step = 'review';
+        return this.transferStep(userId, io);
+      }
+    }
+    if (event.type === 'text' && /^(0x)?[0-9a-fA-F]{64}$|^[1-9A-HJ-NP-Za-km-z]{80,90}$/.test(text)) {
+      await io.deleteIncoming();
+      return io.send({ text: 'That looked like a private key, so I deleted it. To import a wallet, use /import first.' });
+    }
+    return io.send({ text: 'Tap a button or send /menu to see what I can do.', buttons: MENU });
+  }
+  async launchInput(event, io) {
+    const { userId } = event, s = this.session(userId), d = s.draft, text = String(event.text ?? '').trim();
+    switch (s.step) {
+      case 'name':
+        if (!text || text.length > 40 || new TextEncoder().encode(text).length > 64) throw new Error('Use a name of 1 to 40 characters.');
+        d.name = text; s.step = 'symbol'; return this.launchStep(userId, io);
+      case 'symbol': {
+        const sym = text.replace(/^\$/, '').toUpperCase();
+        if (!V2.tickerPattern.test(sym)) throw new Error('The ticker must be 1 to 10 letters or digits.');
+        d.symbol = sym; s.step = 'image'; return this.launchStep(userId, io);
+      }
+      case 'image':
+        if (event.type !== 'photo' || !event.photo?.dataUrl) return io.send({ text: 'Send the logo as a photo, not a file or link.' });
+        d.image = event.photo.dataUrl; s.step = 'description'; return this.launchStep(userId, io);
+      case 'description':
+        if (text.length > 1000) throw new Error('Keep the description to 1,000 characters.');
+        d.description = text; s.step = 'links'; return this.launchStep(userId, io);
+      case 'links': {
+        Object.assign(d, sortLinks(text));
+        s.step = 'fee'; return this.launchStep(userId, io);
+      }
+      case 'buy': {
+        const net = this.netByKey(d.chain);
+        return this.setFirstBuy(userId, io, parseNative(text, net.nativeCurrency.decimals ?? 18));
+      }
+      default: return io.send({ text: 'Tap one of the buttons above, or send /cancel.' });
+    }
+  }
+
+  /* ---------- confirmed actions ---------- */
+  async execute(userId, io, p) {
+    if (this.busy.has(userId)) return io.send({ text: 'Your previous action is still running. Wait for it to finish.' });
+    this.busy.add(userId);
+    try {
+      if (p.action === 'launch') return await this.runLaunch(userId, io, p.payload);
+      if (p.action === 'withdraw') return await this.runWithdraw(userId, io, p.payload);
+      if (p.action === 'split') return await this.runSplit(userId, io, p.payload);
+      if (p.action === 'consolidate') return await this.runConsolidate(userId, io, p.payload);
+      if (p.action === 'remove') { const w = this.store.wallet(userId, p.payload.wallet); this.wallets.remove(userId, p.payload.wallet); this.store.audit(userId, 'wallet_removed', { address: w?.address }); return io.send({ text: 'Removed from your list.', buttons: MENU }); }
+      if (p.action === 'export') {
+        const w = this.store.wallet(userId, p.payload.wallet), secret = this.wallets.secret(userId, w.id);
+        this.store.audit(userId, 'key_exported', { kind: w.kind, address: w.address });
+        return io.send({ secret: true, deleteAfterMs: SECRET_SHOW_MS, text: `**Private key of ${esc(w.label)}**\n\`${secret}\`\n\nThis message deletes itself in 1 minute. Never share it.` });
+      }
+      return undefined;
+    } finally { this.busy.delete(userId); }
+  }
+}
+
+/** Splits a links message into the fields the token details take. */
+export function sortLinks(text) {
+  const out = {};
+  for (const raw of String(text ?? '').split(/[\s,]+/).filter(Boolean)) {
+    let url; try { url = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`); } catch { continue; }
+    if (url.protocol !== 'https:') url.protocol = 'https:';
+    const host = url.hostname.toLowerCase().replace(/^www\./, '');
+    if (['x.com', 'twitter.com'].includes(host)) out.twitter = url.href;
+    else if (['t.me', 'telegram.me'].includes(host)) out.telegram = url.href;
+    else if (['discord.gg', 'discord.com'].includes(host)) out.discord = url.href;
+    else if (host.includes('.')) out.website = url.href;
+  }
+  return out;
+}
+
+/** A message safe to show: plain-language errors pass through; RPC and contract noise becomes a short reason. */
+export function friendly(error) {
+  const text = String(error?.shortMessage ?? error?.reason ?? error?.message ?? '');
+  if (/insufficient funds/i.test(text)) return 'Not enough funds for this transaction and its network fee. Nothing was sent.';
+  if (/nonce|replacement/i.test(text)) return 'Another transaction from this wallet is still pending. Wait a minute and try again.';
+  if (/timeout|ETIMEDOUT|ECONNRESET|fetch failed|could not detect network|429/i.test(text)) return 'The network did not answer in time. Try again in a moment.';
+  if (/execution reverted|CALL_EXCEPTION/i.test(text)) return 'The network rejected this transaction, so nothing changed. Check the amounts and try again.';
+  if (text && text.length < 300 && !/0x[0-9a-fA-F]{60,}/.test(text) && !/[1-9A-HJ-NP-Za-km-z]{80,}/.test(text)) return text;
+  return 'Something went wrong. Nothing was sent. Try again in a moment.';
+}
+
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), ms).unref?.())]);
+
+export const MENU = [
+  [{ label: 'Launch', data: 'go:launch' }, { label: 'Wallets', data: 'wal' }],
+  [{ label: 'Balances', data: 'bal' }, { label: 'Withdraw', data: 'go:withdraw' }],
+  [{ label: 'Split', data: 'go:split' }, { label: 'Consolidate', data: 'go:consolidate' }],
+];
+
+export const HELP = ['**What I can do**', '',
+  '/launch: launch a token (network, name, ticker, logo, links, fee, first buy, then review)',
+  '/wallets: your wallets, new ones, imports, default, remove',
+  '/balance: balances across every network',
+  '/split: send the same amount from one wallet to several of yours (new or existing)',
+  '/consolidate: gather coins from your other wallets into one',
+  '/withdraw: send coins to an outside address (authenticator code needed)',
+  '/export: show a wallet\'s private key (authenticator code needed)',
+  '/2fa: set up your authenticator code',
+  '/launches: tokens you launched here',
+  '/cancel: stop what you are doing', '',
+  'Every launch and transfer shows a review first and needs your Confirm. Wallets here are held by Elpida for you: keep only what you need.'].join('\n');

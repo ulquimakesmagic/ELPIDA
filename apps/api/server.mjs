@@ -42,6 +42,8 @@ import { SolanaIndexer } from '../../packages/indexer/solana-indexer.mjs';
 import { configuredLaunchLabKeeper } from './launchlab-keeper.mjs';
 import { configuredLease } from './active-lease.mjs';
 import { configuredReplica } from './failover-replica.mjs';
+import { startBots, BOT_DB } from '../bots/index.mjs';
+import { RotatingRpcProvider as BotRpcProvider } from './rotating-provider.mjs';
 import { KeeperLease } from '../../packages/core/keeper-lease.mjs';
 // Reads the site makes with POST: served on a standby server too (nothing is saved).
 const STANDBY_POSTS = new Set(['/api/swap/build', '/api/telemetry', '/api/identity/status', '/api/identity/names', '/api/identity/native', '/api/identity/activity', '/api/identity/holdings', '/api/solana-swap/order', '/api/metadata/challenge']);
@@ -608,6 +610,18 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   // Backups come only from the active server: a standby's data is older and would replace newer copies.
   backupRunner.canRun=canSign;
   if(port!==0){activeLease.start();failoverReplica?.start();backupRunner.start();monitor.tick();}
+  // Chat bots (Telegram; Malik, 21 December 2026): launch and manage tokens from chat with Elpida-held wallets. Off unless
+  // TELEGRAM_BOT_TOKEN and ELPIDA_BOT_WALLET_KEY are set; polls only while this server holds the failover lock.
+  const botProviders=new Map();
+  const chatBots=port===0?null:await startBots({env:process.env,dbPath:dataFile(BOT_DB),networks:evmNetworks,siteUrl:publicUrl??'https://elpida.fun',canRun:()=>activeLease.isActive(),log:e=>console.log(JSON.stringify(e)),
+    providerFor:net=>{if(!botProviders.has(net.key))botProviders.set(net.key,new BotRpcProvider(net,process.env,undefined,{cacheTimeout:-1,batchMaxCount:1}));return botProviders.get(net.key);},
+    solanaConnection,
+    publishMetadata:async(net,body)=>{
+      const pinned=metadataStore.status().publicEnabled;
+      if(net.mainnet&&!pinned)throw new Error('Launching needs public IPFS pinning, which is not set up on this server yet. Nothing was submitted.');
+      if(!pinned&&!durableStorage())throw new Error('Token details cannot be stored on this server right now. Nothing was submitted.');
+      return (await metadataStore.publish(body,pinned,{provisional:true})).uri;
+    }}).catch(error=>{console.log(JSON.stringify({event:'chat_bots_unavailable',code:String(error.code??error.name??'Error').slice(0,40)}));return null;});
   // The public read API for builders (/api/v1; docs/PUBLIC_API.md): stable, documented, rate limited per client.
   const apiV1=publicApiV1({networks:()=>evmNetworks,index:publicIndex,origin:()=>canonicalOrigin(),ewpr:w=>v2Keeper.ewprStatus?.(w)??null,clientIp:req=>clientAddress(req)});
   const server = createServer(async (req, res) => {
@@ -1123,7 +1137,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   const rewardTimer=port===0?null:setInterval(()=>runtime.transact('reward-process',{}).catch(()=>{}),30000);rewardTimer?.unref();
   await new Promise((done, reject) => { server.once('error', reject); server.listen(port, host, done); });
   bootPhase('listening');
-  return { url: `http://localhost:${server.address().port}`, runtime, publicIndex, tradeFeed, vanity, async close() {await activeLease.stop();solanaTick=null;clearInterval(solanaTimer);clearInterval(launchlabTimer);launchlabKeeper?.db?.close?.();v2Rewards.stop();coinbaseStocks.stop?.();ondoStatus.stop?.();await elysiumRelay.close();await v2Keeper.close();solanaRewards?.stop();await solanaV2Keeper.close();await buybackKeeper.close();await flywheelKeeper.close();stockCatalog.close?.();tradeFeed.close();vanity.stop();clearInterval(priceTimer);clearInterval(rewardTimer);clearInterval(operationsTimer);clearInterval(memoryTimer);clearTimeout(priceHistoryStart);clearInterval(priceHistoryTimer);clearTimeout(homeCardsStart);clearInterval(homeCardsTimer);try{priceHistory.close();}catch{};try{solanaIndex?.close();}catch{} await new Promise(done => server.close(done));await backupRunner.close();await creatorFeeTotals.close(); await graduationKeeper.close(); await feedRelay.close(); await publicIndex.close();uploadAdmission.close();theses.close();chat.close();profiles.close();siteAnalytics.close();await runtime.close(); } };
+  return { url: `http://localhost:${server.address().port}`, runtime, publicIndex, tradeFeed, vanity, async close() {await chatBots?.close();await activeLease.stop();solanaTick=null;clearInterval(solanaTimer);clearInterval(launchlabTimer);launchlabKeeper?.db?.close?.();v2Rewards.stop();coinbaseStocks.stop?.();ondoStatus.stop?.();await elysiumRelay.close();await v2Keeper.close();solanaRewards?.stop();await solanaV2Keeper.close();await buybackKeeper.close();await flywheelKeeper.close();stockCatalog.close?.();tradeFeed.close();vanity.stop();clearInterval(priceTimer);clearInterval(rewardTimer);clearInterval(operationsTimer);clearInterval(memoryTimer);clearTimeout(priceHistoryStart);clearInterval(priceHistoryTimer);clearTimeout(homeCardsStart);clearInterval(homeCardsTimer);try{priceHistory.close();}catch{};try{solanaIndex?.close();}catch{} await new Promise(done => server.close(done));await backupRunner.close();await creatorFeeTotals.close(); await graduationKeeper.close(); await feedRelay.close(); await publicIndex.close();uploadAdmission.close();theses.close();chat.close();profiles.close();siteAnalytics.close();await runtime.close(); } };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
