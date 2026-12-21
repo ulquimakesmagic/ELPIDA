@@ -62,7 +62,7 @@ export const splitClaim = lamports => {
 /** A creator's share of a token's fees (30% of Elpida's 1%). */
 export const creatorShare = feeLamports => BigInt(feeLamports) * SPLIT.creators / SPLIT.of;
 // Trades this close before a claim may not have reached the vault the claim swept; they count after the next claim.
-const CLAIM_MARGIN_SECONDS = 60;
+export const CLAIM_MARGIN_SECONDS = 60;
 /** Per-asset minimums (smallest units): a vault sweep, and a creator payout. SOL's come from the constructor. */
 const USDC_MINIMUMS = Object.freeze({ claim: 1_000_000n, creator: 100_000n });
 /** Stocks (Ondo's 9 decimals, xStocks' own; a few hundred dollars a share): 0.005 of a share per sweep, 0.001 per creator payout. */
@@ -124,6 +124,9 @@ export class LaunchLabKeeper {
         pool TEXT, rent TEXT NOT NULL DEFAULT '0', recipients INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, swap_sig TEXT, snapshot_day INTEGER);
       CREATE TABLE IF NOT EXISTS holder_sends (round TEXT NOT NULL, wallet TEXT NOT NULL, amount TEXT NOT NULL, batch INTEGER NOT NULL, signature TEXT, PRIMARY KEY(round, wallet));
       CREATE TABLE IF NOT EXISTS holder_carry (mint TEXT NOT NULL, asset TEXT NOT NULL, amount TEXT NOT NULL, PRIMARY KEY(mint, asset));`);
+    // Wallet transactions recorded for the wallet check only (21 Dec 2026): LP unwraps, and what a recovery found on chain
+    // that is neither a claim nor a payout. reconcile() knows every table's `signature` column, so these count as known.
+    this.db.exec('CREATE TABLE IF NOT EXISTS reconciled (signature TEXT PRIMARY KEY, kind TEXT NOT NULL, at INTEGER NOT NULL, note TEXT)');
     this.holderAccounts = holderAccounts ?? (mint => this.#holderAccounts(mint));
   }
   sum(sql, ...args) { return this.db.prepare(sql).all(...args).reduce((a, r) => a + BigInt(r.v), 0n); }
@@ -270,7 +273,10 @@ export class LaunchLabKeeper {
             if (added && f.amount > 0n) { this.recordClaim(`lp:${signature}:${f.mint}`, f.amount, null, q.symbol); credited++; this.log({ event: 'launchlab_lp_fees', network: this.network?.key, mint: f.mint, asset: q.symbol, amount: String(f.amount), signature }); }
           }
           // Unwrap (a claim may already have closed the account, unwrapping these with it).
-          if (fees.length && q.wsol && await this.connection.getAccountInfo(new this.web3.PublicKey(account), 'confirmed')) await this.sendOnce(`lp-unwrap:${signature}`, [this.ll.unwrapSol(this.payer.publicKey)]);
+          if (fees.length && q.wsol && await this.connection.getAccountInfo(new this.web3.PublicKey(account), 'confirmed')) {
+            const unwrap = await this.sendOnce(`lp-unwrap:${signature}`, [this.ll.unwrapSol(this.payer.publicKey)]);
+            this.db.prepare('INSERT OR IGNORE INTO reconciled(signature, kind, at, note) VALUES(?,?,?,?)').run(unwrap, 'lp-unwrap', Math.floor(this.now()), signature);
+          }
         }
         this.db.prepare('INSERT INTO lp_cursor(account, signature) VALUES(?,?) ON CONFLICT(account) DO UPDATE SET signature=excluded.signature').run(account, signature);
       }
