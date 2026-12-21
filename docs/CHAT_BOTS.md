@@ -110,13 +110,20 @@ bot sends it again with plain emoji and keeps plain emoji for an hour before try
    2026: "Set a as glass but more icons needed", then "icons for our tokenized stocks, usdc and other pairs"): 189
    icons, lime on dark glass: actions, states (on/off, yes/no, pending, failed), ranks 1 to 25 (gold, silver, bronze
    for the top three), scores 0/10 to 10/10, 99% and 100%, bar pieces for a bonding curve, Elpida's wordmark across
-   three tiles, each network's and USDC/USDG's logo, and a ticker badge for every tokenized stock in config/stocks.
+   three tiles, each network's and USDC/USDG's logo, and every tokenized stock in config/stocks.
+   Tokenized stocks (Malik, 21 Dec 2026: "use the actual token icons in the case of tokenized stocks") use the token
+   icon Elpida's site shows for that company, read from the running Elpida server
+   (`apps/bots/telegram/stock-icons.mjs`): Ondo's icon for the company first, then Coinbase's or Robinhood's own for
+   their tokens, the same order as the site. AAPLon, AAPLc and AAPL share one emoji. A stock with no icon keeps
+   Elpida's ticker badge; the script names those, and `stock-icons.json` and `preview-stocks.png` in the folder show
+   where each icon came from. Run it with Elpida running (`--site <address>` if it is not on port 3000).
    Telegram allows 200 emoji in one pack. `--list` on the pack script prints the names; your own 100×100 PNGs
    (under 64 KB) with those names work too, and any icon without a file keeps its plain emoji.
 2. Send `/myid` to the bot to see your numeric Telegram id.
 3. On a machine with the bot token, in the repository folder:
-   `TELEGRAM_BOT_TOKEN=… node scripts/bot-emoji-pack.mjs --owner <your id> --dir <folder>` (add `--replace` to remake
-   the pack later). The bot makes the pack `elpida_icons_by_<bot username>` and writes the emoji ids to
+   `TELEGRAM_BOT_TOKEN=… node scripts/bot-emoji-pack.mjs --owner <your id> --dir <folder> --preview` first: the bot
+   sends you the preview pages (stocks first) and makes no pack. Then the same command without `--preview` (add
+   `--replace` to remake the pack later). The bot makes the pack `elpida_icons_by_<bot username>` and writes the emoji ids to
    `config/bot-emoji.json`.
 4. Commit `config/bot-emoji.json` on a branch (the ids are public), or paste its contents into `ELPIDA_BOT_EMOJI` on
    both servers, then restart.

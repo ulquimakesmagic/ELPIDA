@@ -41,7 +41,8 @@ const BASE_ICONS = {
   filter: '🗂️', telegram: '✈️', website: '🌐', refer: '🤝', usdc: '💵', lowcap: '💠', standard: '💎',
   segfull: '🟩', seghalf: '🟨', segempty: '⬛', brand1: '', brand2: '', brand3: '', usdg: '💵',
   // Pairs (Malik, 21 Dec 2026: "icons for our tokenized stocks, usdc and other pairs"): one ticker badge per stock in
-  // config/stocks, whichever issuer (AAPLon, AAPLc and AAPL share the AAPL badge).
+  // config/stocks, whichever issuer (AAPLon, AAPLc and AAPL share the AAPL emoji). In the pack each is the token's own
+  // icon as Elpida's site shows it ("use the actual token icons", apps/bots/telegram/stock-icons.mjs).
 };
 // A ticker whose badge name matches an icon above (RASH would be trash) keeps the icon and gets no badge.
 export const ICONS = Object.freeze({ ...BASE_ICONS, ...Object.fromEntries(stockTickers().map(t => [stockIconName(t), '📈']).filter(([n]) => !Object.hasOwn(BASE_ICONS, n))) });

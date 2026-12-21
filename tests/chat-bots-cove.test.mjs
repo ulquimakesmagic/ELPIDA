@@ -13,7 +13,8 @@ import { ICONS, ICON_NAMES, drawIcons, chainIcon, loadCustomEmoji } from '../app
 import { rank, search, marketLine, compact, MarketFeed } from '../apps/bots/core/market.mjs';
 import { toHtml, keyboard, TelegramBot, COMMANDS as TG_COMMANDS } from '../apps/bots/telegram/bot.mjs';
 import { components, toDiscord, commandDefinitions, DiscordBot } from '../apps/bots/discord/bot.mjs';
-import { packFiles, pngSize, createEmojiPack } from '../apps/bots/telegram/emoji-pack.mjs';
+import { packFiles, pngSize, createEmojiPack, sendPreview } from '../apps/bots/telegram/emoji-pack.mjs';
+import { stockIssuers, stockIconPaths, fetchStockIcons } from '../apps/bots/telegram/stock-icons.mjs';
 
 const KEY = Buffer.alloc(32, 9);
 const NET = { key: 'base-mainnet', name: 'Base', kind: 'evm', mainnet: true, explorer: 'https://basescan.org', nativeCurrency: { symbol: 'ETH', decimals: 18 },
@@ -357,3 +358,41 @@ test('every button label fits its row on a phone, on every screen (and Telegram 
   assert.ok(rows.every(r => r.every(b => buttonWidth(b) <= BUTTON_CHARS[r.length])));
   assert.match(rows.at(-1)[0].label, /…$/);
 });
+
+test('stock emoji are the tokens\' own icons from Elpida\'s server: Ondo\'s for the company first, then the issuer\'s', async () => {
+  const issuers = stockIssuers();
+  assert.deepEqual(issuers.get('AAPL').map(x => x.issuer).sort(), ['coinbase', 'ondo', 'robinhood']);
+  const paths = stockIconPaths('AAPL', issuers.get('AAPL')).map(p => p.path);
+  assert.equal(paths[0], '/api/public/stock-icon/AAPLon.png');
+  assert.ok(paths.includes('/api/public/coinbase-stock-icon/AAPLc.png'));
+  assert.ok(paths.includes('/api/public/robinhood-stock-icon/0xaf3d76f1834a1d425780943c99ea8a608f8a93f9.png'));
+  assert.deepEqual(stockIconPaths('../x', []), []);
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(200)]);
+  const seen = [];
+  const fetchImpl = async (url, opts) => {
+    seen.push(url); assert.equal(opts.redirect, 'error');
+    if (url.endsWith('/coinbase-stock-icon/ANTc.png')) return new Response(png);
+    if (url.endsWith('/stock-icon/NVDAon.png')) return new Response('<html>not an image</html>'.repeat(5));
+    return new Response('{}', { status: 404 });
+  };
+  const got = await fetchStockIcons({ site: 'http://127.0.0.1:3000/', tickers: ['ANT', 'NVDA'], issuers, fetchImpl });
+  assert.equal(got.icons.get('ANT').source, 'Coinbase');
+  assert.deepEqual(got.missing, ['NVDA']);
+  assert.ok(seen.every(u => u.startsWith('http://127.0.0.1:3000/api/public/')));
+  const down = await fetchStockIcons({ site: 'http://127.0.0.1:3000', tickers: ['ANT'], issuers, fetchImpl: async () => { throw new Error('ECONNREFUSED'); } });
+  assert.equal(down.unreachable, true);
+  await assert.rejects(fetchStockIcons({ site: 'file:///etc', tickers: ['ANT'], issuers, fetchImpl }), /plain address/);
+});
+
+test('the preview pages go to the owner in Telegram before any pack is made', async () => {
+  const calls = [];
+  const api = { callForm: async (method, fields, files) => { calls.push({ method, chat: fields.chat_id, caption: fields.caption, file: files.photo.filename }); return true; } };
+  const n = await sendPreview({ api, ownerId: '123456', pages: [{ filename: 'preview-stocks.png', bytes: Buffer.from('x') }, { filename: 'preview-1.png', bytes: Buffer.from('y') }] });
+  assert.equal(n, 2);
+  assert.deepEqual(calls.map(c => c.method), ['sendPhoto', 'sendPhoto']);
+  assert.match(calls[0].caption, /tokenized stocks/);
+  assert.ok(calls.every(c => c.chat === '123456'));
+  await assert.rejects(sendPreview({ api, ownerId: '123456', pages: [] }), /No preview pages/);
+  await assert.rejects(sendPreview({ api, ownerId: 'me', pages: [{ filename: 'preview-1.png', bytes: Buffer.from('y') }] }), /numeric/);
+});
+
