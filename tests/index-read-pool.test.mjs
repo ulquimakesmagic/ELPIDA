@@ -79,3 +79,33 @@ test('Alchemy retries a short live gap in inclusive windows, and fails closed on
   await assert.rejects(p.read({...query,params:[{fromBlock:'0x1',toBlock:'0x3e8'}]}),/healthy/);
   assert.equal(ranges.length,attempts);
 });
+
+// 21 Dec 2026: BNB's index stopped at block 137,406,025. A launch paired with a token makes calls that revert by design
+// (pairKind() on a plain token); the pool counted the revert as an outage and cooled every state RPC down, so the next
+// call (the token's name) had none left.
+test('a revert is the contract\'s answer: no cooldown, the caller sees it, the next call still works',async t=>{
+  const seen=[];
+  const p=mock(t,(host,method,params)=>{
+    if(method==='eth_chainId')return '0x1';
+    if(method==='eth_blockNumber')return '0x100';
+    seen.push(host+':'+params[0].data);
+    if(params[0].data==='0xdead')return Response.json({jsonrpc:'2.0',id:1,error:{code:3,message:'execution reverted',data:'0x'}});
+    return '0x'+'00'.repeat(31)+'2a';
+  });
+  await assert.rejects(p.read({method:'eth_call',id:1,params:[{to:'0x1',data:'0xdead'},'0x80']}),/reverted/);
+  assert.deepEqual(seen,['first.example:0xdead'],'asked once, not on every endpoint');
+  assert.equal(await p.read({method:'eth_call',id:2,params:[{to:'0x1',data:'0xbeef'},'0x80']}),'0x'+'00'.repeat(31)+'2a','the next call is served');
+  const [reply]=await p._send({id:1,method:'eth_call',params:[{to:'0x1',data:'0xdead'},'0x80']});
+  assert.equal(reply.error.code,3,'ethers gets the revert as a JSON-RPC error (CALL_EXCEPTION), so try/catch around it works');
+});
+test('an endpoint behind the block asked about is skipped, not trusted with a revert',async t=>{
+  const seen=[];
+  const p=mock(t,(host,method,params)=>{
+    if(method==='eth_chainId')return '0x1';
+    if(method==='eth_blockNumber')return host==='first.example'?'0x10':'0x100';
+    seen.push(host);
+    return host==='first.example'?Response.json({jsonrpc:'2.0',id:1,error:{code:3,message:'execution reverted'}}):'0x01';
+  });
+  assert.equal(await p.read({method:'eth_call',id:1,params:[{to:'0x1',data:'0x01'},'0x80']}),'0x01');
+  assert.deepEqual(seen,['second.example'],'the lagging endpoint was never asked');
+});

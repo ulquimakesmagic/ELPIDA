@@ -9,6 +9,11 @@ const methods = new Set(['eth_chainId','eth_blockNumber','eth_getBlockByNumber',
 const hex = n => '0x'+n.toString(16);
 const quantity = s => /^0x[0-9a-f]+$/i.test(s) ? Number(s) : NaN;
 const exhausted = () => Object.assign(new Error('No healthy indexing RPC for this read.'),{code:'SERVER_ERROR'});
+// A call the contract itself refused (21 Dec 2026). The indexer expects some (pairKind() on a plain token, feeUsdc() on
+// an older factory) and catches them. Counting one as an RPC failure put every state RPC on cooldown, so the next call
+// in the same block found none: BNB's index stopped at block 137,406,025, a launch paired with a token.
+class Reverted extends Error { constructor(error){ super('execution reverted'); this.rpcError=error; } }
+const isRevert = e => e && (e.code===3 || /revert/i.test(String(e.message??'')));
 
 export function indexPools(net, env) {
   const id = net.chainId;
@@ -45,6 +50,7 @@ export class IndexReadPool extends JsonRpcProvider {
       signal:AbortSignal.any([this.abortPool.signal,AbortSignal.timeout(6500)])});
     if(!res.ok) throw exhausted();
     const data=await res.json();
+    if(data.id===payload.id && payload.method==='eth_call' && isRevert(data.error)) throw new Reverted(data.error);
     if(data.id!==payload.id || data.error || data.result==null) throw exhausted();
     return data.result;
   }
@@ -65,6 +71,12 @@ export class IndexReadPool extends JsonRpcProvider {
         height=await current();
       }
       if(!(height>=quantity(params[0].toBlock)))throw exhausted();
+      this.heads.set(url,height);
+    }
+    // A call at a block: the endpoint must have reached it, so that a revert there is the contract's answer.
+    if(method==='eth_call' && Number.isFinite(quantity(params[1])) && quantity(params[1])>(this.heads.get(url)??-1)){
+      const height=quantity(await this.rpc(url,{jsonrpc:'2.0',id:0,method:'eth_blockNumber',params:[]}));
+      if(!(height>=quantity(params[1])))throw exhausted();
       this.heads.set(url,height);
     }
     const result=await this.rpc(url,payload);
@@ -115,15 +127,25 @@ export class IndexReadPool extends JsonRpcProvider {
         // Retry the wider log endpoints first once their cooldown expires.
         if(!(size>step))this.preferred.set(group,url);
         return result;
-      }catch{
+      }catch(error){
         if(this.destroyed)throw exhausted();
+        // A revert is the contract's answer, unless this endpoint is behind the block asked about.
+        if(error instanceof Reverted && this.reachedTag(url,params[1]))throw error;
         this.cooldown.set(key,Date.now()+6000);
       }
     }
     this.lastFailure={method,at:new Date().toISOString()};
     throw exhausted();
   }
+  /** Whether `url` has served a head at or past `tag` (a block number); 'latest' and other names always count. */
+  reachedTag(url,tag){
+    const n=typeof tag==='string'?quantity(tag):NaN;
+    return !Number.isFinite(n) || (this.heads.get(url)??-1)>=n;
+  }
   async _send(payload){
-    return Promise.all([payload].flat().map(async p=>({id:p.id,jsonrpc:'2.0',result:await this.read(p)})));
+    return Promise.all([payload].flat().map(async p=>{
+      try { return {id:p.id,jsonrpc:'2.0',result:await this.read(p)}; }
+      catch(error){ if(error instanceof Reverted)return {id:p.id,jsonrpc:'2.0',error:error.rpcError}; throw error; }
+    }));
   }
 }
