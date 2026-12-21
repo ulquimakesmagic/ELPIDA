@@ -2,7 +2,8 @@
 // No request is retried against a different origin after submission.
 const site = 'https://elpida.fun';
 const standby = 'https://elpida-staging.go.altare.global';
-const chains = new Map([['base-mainnet',8453],['robinhood-mainnet',4663],['ethereum-mainnet',1],
+// BNB (21 Dec 2026): listed, but served only once its primary and older indexes pass the same freshness gate as the rest.
+const chains = new Map([['base-mainnet',8453],['bnb-mainnet',56],['robinhood-mainnet',4663],['ethereum-mainnet',1],
   ['hyperevm-mainnet',999],['elysium-mainnet',99901]]);
 const sol='solana-mainnet';
 const platform='FZ6ZiEtBfCjK6i4rXyaqJUCEnkuBsYdW3xz6p55PM5QB';
@@ -16,9 +17,10 @@ function solFresh(net,now){
     typeof net.phaseErrors==='object' && !Object.keys(net.phaseErrors).length &&
     Number.isSafeInteger(net.tokens) && net.tokens>0 && age>=-30000 && age<90000;
 }
-const posts = new Set(['/api/metadata/stage','/api/swap/build','/api/index-now','/api/identity/status',
+const posts = new Set(['/api/telemetry','/api/metadata/stage','/api/swap/build','/api/index-now','/api/identity/status',
   '/api/identity/names','/api/identity/native','/api/identity/activity','/api/identity/holdings']);
-const reads = new Set(['/api/config','/api/prices','/api/prelaunch','/api/v4-artifacts','/api/metadata/challenge',
+// Analytics (all networks at once) and the token page's creator fees (21 Dec 2026): read-only.
+const reads = new Set(['/api/public/analytics','/api/public/fees','/api/public/v2-rewards/ewpr','/api/public/stream','/api/config','/api/prices','/api/prelaunch','/api/v4-artifacts','/api/metadata/challenge',
   '/api/metadata/resolve','/api/public/recent-trades','/api/public/status','/api/public/pyth-update','/api/public/stock-status','/api/public/stock-catalog']);
 const scoped = /^\/api\/public\/(tokens(\/0x[0-9a-fA-F]{40}(\/(trades|holders|candles))?)?|swap\/(tokens|quote)|quotes|balances|wallet-pnl|v2-rewards|stock-list|tokenized-equity|dex-chart|scanner\/tokens)$/;
 const marker = {'Cache-Control':'no-store','X-Elpida-Origin':'standby-partial'};
@@ -32,7 +34,11 @@ async function read(url, busy=false) {
   return null;
 }
 function eligible(ready,status,now=Date.now()){
-  const healthy = entry => entry?.stale===false && !entry.error && !entry.errorCode &&
+  // A read that failed on every endpoint once (the indexer then reports an error until its next success, seconds later)
+  // made Ethereum flicker in and out (21 Dec 2026). An entry that succeeded within the last 45 seconds, is caught up and
+  // only carries that transient error is still healthy; a lasting error, or stale data, is not.
+  const recent = entry => { const age=now-Date.parse(entry?.lastSuccess); return age>=-30000 && age<45000; };
+  const healthy = entry => (entry?.stale===false && !entry.error && !entry.errorCode || entry?.errorCode && recent(entry) && entry.lag<=5) &&
     Number.isSafeInteger(entry.lag) && entry.lag>=0 && ['lastSuccess','indexedThrough'].every(key=>{
       const age=now-Date.parse(entry[key]);
       return age>=-30000 && age<180000;
@@ -89,8 +95,10 @@ async function proxy(request,url,keys){
     if(solReads.test(path)||solToken.test(path)){
       if(!keys.includes(sol)||(solToken.test(path)&&!query.has('network'))||
         (query.has('network')&&query.get('network')!==sol))return paused();
-    }else if(path.startsWith('/api/')&&!reads.has(path)&&!scoped.test(path)&&!path.startsWith('/api/content/')&&!path.startsWith('/api/wallet-logo/'))return paused();
-    if(scoped.test(path)||query.has('network')){
+    }else if(path.startsWith('/api/')&&!reads.has(path)&&!scoped.test(path)&&path!=='/api/creator-fees'&&!path.startsWith('/api/content/')&&!path.startsWith('/api/wallet-logo/'))return paused();
+    // All-network reads (analytics) carry no network; a scoped read must name one that is served.
+    const allNetworks=(path==='/api/public/analytics'||path==='/api/public/fees')&&query.get('network')==='all';
+    if(!allNetworks&&(scoped.test(path)&&!(path==='/api/public/v2-rewards'&&!query.has('network'))||path==='/api/creator-fees'||query.has('network'))){
       if(query.getAll('network').length!==1||!keys.includes(query.get('network')))return paused();
     }
   }
@@ -133,7 +141,7 @@ async function proxy(request,url,keys){
     return Response.json(profile,{headers:marker});
   }
   if(out.headers.get('Content-Type')?.includes('text/html') && typeof HTMLRewriter!=='undefined'){
-    const notice='Partial service · Only synced chains are shown. BNB is syncing. '+(keys.includes(sol)?'Solana LaunchLab is available. Jupiter swaps are paused.':'Solana is paused.')+' Previously accepted wallets can launch and trade. Profile changes and reward payouts are paused.';
+    const notice='Partial service · Only synced chains are shown. '+(keys.includes('bnb-mainnet')?'':'BNB is syncing. ')+(keys.includes(sol)?'Solana LaunchLab is available. Jupiter swaps are paused.':'Solana is paused.')+' Previously accepted wallets can launch and trade. Profile changes and reward payouts are paused.';
     return new HTMLRewriter().on('main#main',{element(el){el.prepend('<p class="callout" role="status">'+notice+'</p>',{html:true});}}).transform(out);
   }
   return out;
