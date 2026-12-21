@@ -3,7 +3,18 @@
 // the icons in apps/bots/core/icons.mjs (launch.png, buy.png, …), then reads each emoji's id. Telegram shows these
 // emoji in the bot's messages and buttons only while the bot's owner has Telegram Premium (or the bot has a Fragment
 // username); without it the bot falls back to plain emoji by itself. Run through scripts/bot-emoji-pack.mjs.
-import { ICONS, ICON_NAMES } from '../core/icons.mjs';
+import { ICONS, ICON_NAMES, STOCK_ICON_NAMES } from '../core/icons.mjs';
+
+/**
+ * Two packs (Malik, 21 Dec 2026: "two different packs instead that'll be much more proper"): Elpida's interface icons,
+ * and the tokenized stocks' icons. The set names end in _by_<bot username>, as Telegram requires.
+ */
+export const PACKS = Object.freeze([
+  Object.freeze({ pack: 'icons', title: 'Elpida icons', has: name => !STOCK_ICON_NAMES.includes(name) }),
+  Object.freeze({ pack: 'stocks', title: 'Elpida stocks', has: name => STOCK_ICON_NAMES.includes(name) }),
+]);
+/** The icons found, split into the packs above (a pack with no icon is left out): [{ pack, title, icons }]. */
+export const splitPacks = icons => PACKS.map(p => ({ pack: p.pack, title: p.title, icons: icons.filter(i => p.has(i.name)) })).filter(p => p.icons.length);
 
 export const PACK_SIZE = 100, FIRST_BATCH = 50, MAX_FILE_BYTES = 64 * 1024;
 
@@ -55,18 +66,19 @@ export async function withRateLimit(fn, { tries = 8, sleep = ms => new Promise(r
 }
 
 /**
- * Makes the pack and returns { set, title, ids: { name: custom_emoji_id } }. A pack left half made (a rate limit, a
+ * Makes one pack (elpida_<pack>_by_<bot>) and returns { set, title, link, ids: { name: custom_emoji_id } }. A pack left half made (a rate limit, a
  * restart) is finished where it stopped: its emoji must match the icons in order, else run with replace, which
  * deletes and makes it again. ownerId: the numeric Telegram id of the bot's owner (the account with Premium).
  * api: a TelegramApi.
  */
-export async function createEmojiPack({ api, ownerId, icons, title = 'Elpida icons', replace = false, log = () => {}, sleep, pauseMs = 300 }) {
+export async function createEmojiPack({ api, ownerId, icons, pack = 'icons', title = 'Elpida icons', replace = false, log = () => {}, sleep, pauseMs = 300 }) {
   if (!/^\d{3,20}$/.test(String(ownerId ?? ''))) throw new Error('Give the owner\'s numeric Telegram user id (send /myid to the bot to see it).');
   if (!icons.length) throw new Error('No icon pictures found. Name them after the icons, like launch.png or buy.png.');
   const wait = sleep ?? (ms => new Promise(r => setTimeout(r, ms)));
   const retry = fn => withRateLimit(fn, { sleep: wait, log });
   const me = await api.call('getMe');
-  const set = `elpida_icons_by_${me.username}`;
+  if (!/^[a-z]{1,20}$/.test(pack)) throw new Error('A pack name is a short lower-case word.');
+  const set = `elpida_${pack}_by_${me.username}`;
   let existing = await api.call('getStickerSet', { name: set }).catch(() => null);
   if (existing && replace) { await retry(() => api.call('deleteStickerSet', { name: set })); log(`Deleted the old pack ${set}.`); existing = null; }
   let done = 0;

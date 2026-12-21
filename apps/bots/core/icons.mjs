@@ -59,6 +59,8 @@ export const rankIcon = i => (i >= 0 && i < 25 ? `n${i + 1}` : null);
 /** A bar of `n` segments filled to `share` (0 to 1), as icon marks: for a bonding curve's progress. */
 export const barIcons = (share, n = 5) => Array.from({ length: n }, (_, i) => { const f = Math.max(0, Math.min(1, share * n - i)); return `{e:${f >= 0.75 ? 'segfull' : f >= 0.25 ? 'seghalf' : 'segempty'}}`; }).join('');
 export const ICON_NAMES = Object.freeze(Object.keys(ICONS));
+/** The tokenized stocks' icons (t + ticker), which go in their own emoji pack. */
+export const STOCK_ICON_NAMES = Object.freeze(ICON_NAMES.filter(n => !Object.hasOwn(BASE_ICONS, n)));
 
 /** The chain icon for a network key such as base-mainnet, bnb-testnet or solana. */
 export function chainIcon(key) {

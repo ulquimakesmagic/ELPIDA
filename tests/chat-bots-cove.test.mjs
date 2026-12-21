@@ -314,6 +314,25 @@ test('a pack of more than 50 icons is made in one call, then the rest one by one
   assert.ok(ICON_NAMES.length >= 90 && ICON_NAMES.length <= 200, 'room in one Telegram pack (200 at most)');
 });
 
+test('two packs: the interface icons and the tokenized stocks, each its own Telegram set', async () => {
+  const { splitPacks, PACKS } = await import('../apps/bots/telegram/emoji-pack.mjs');
+  const { STOCK_ICON_NAMES } = await import('../apps/bots/core/icons.mjs');
+  assert.deepEqual(PACKS.map(p => p.pack), ['icons', 'stocks']);
+  assert.ok(STOCK_ICON_NAMES.length >= 40 && STOCK_ICON_NAMES.every(n => /^t[a-z0-9]+$/.test(n)));
+  const all = packFiles(new Map(ICON_NAMES.map(n => [`${n}.png`, png(100, 100)])));
+  const [ui, stocks] = splitPacks(all);
+  assert.equal(ui.icons.length + stocks.icons.length, ICON_NAMES.length);
+  assert.ok(ui.icons.every(i => !STOCK_ICON_NAMES.includes(i.name)) && stocks.icons.every(i => STOCK_ICON_NAMES.includes(i.name)));
+  assert.ok(ui.icons.length <= 200 && stocks.icons.length <= 200, 'each fits one Telegram pack');
+  assert.deepEqual(splitPacks(all.filter(i => i.name === 'launch')).map(p => p.pack), ['icons'], 'an empty pack is left out');
+  const sets = [];
+  const api = { call: async (m, p) => { if (m === 'getMe') return { username: 'ElpidaBot' }; if (m === 'getStickerSet') { if (!sets.includes(p.name)) throw new Error('STICKERSET_INVALID'); return { stickers: [{ custom_emoji_id: '5000000000000000009' }] }; } return true; },
+    callForm: async (m, f) => { if (m === 'createNewStickerSet') sets.push(f.name); return true; } };
+  const made = await createEmojiPack({ api, ownerId: '123456', icons: stocks.icons.slice(0, 1), pack: 'stocks', title: 'Elpida stocks' });
+  assert.equal(made.set, 'elpida_stocks_by_ElpidaBot');
+  await assert.rejects(createEmojiPack({ api, ownerId: '123456', icons: stocks.icons, pack: 'Bad Name' }), /short lower-case word/);
+});
+
 test('a half-made pack is finished where it stopped, waiting out Telegram rate limits', async () => {
   const names = ICON_NAMES.slice(0, 60), icons = packFiles(new Map(names.map(n => [`${n}.png`, png(100, 100)])));
   const { ICONS } = await import('../apps/bots/core/icons.mjs');
