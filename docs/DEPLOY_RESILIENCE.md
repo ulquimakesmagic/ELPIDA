@@ -102,3 +102,18 @@ ELPIDA_STANDBY_TRANSPORT_HOST to the exact Altare public hostname without a sche
 Keep ELPIDA_STAGING_PROXY_HOST set to the assigned node hostname and port.
 Only the canonical browser origin is accepted through that proxy. Check /ready
 and a read-only quote with the canonical Origin header before enabling traffic.
+
+### Opt-in mainnet indexing pool
+
+Set ELPIDA_INDEX_POOL=1 on the standby to enable per-request read rotation.
+ELPIDA_INDEX_ARCHIVE_<chainId> accepts comma-separated HTTPS endpoints. Archive
+and server Alchemy paths use existing ALCHEMY_API_KEYS expansion. Historical
+logs prefer separate ELPIDA_INDEX_RPC_<chainId> endpoints. BNB first tries
+Thirdweb and Pocket with 1000 and 500 block windows respectively. Each endpoint
+must report the expected chain. A failed subrange fails the whole read unless
+a fallback supplies the full range. The BNB standby scans run outside the live
+chain queue. No keeper or transaction submission uses this transport.
+
+Check /api/public/status for read-pool, falling primary AND legacy lag, recent
+indexedThrough and lastSuccess, and clear errors before enabling any chain.
+Disable by removing ELPIDA_INDEX_POOL and restarting. Preserve all databases.

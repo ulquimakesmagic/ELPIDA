@@ -1,0 +1,56 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { IndexReadPool,indexPools } from '../apps/api/index-read-pool.mjs';
+
+const net={chainId:1,rpcUrl:'https://second.example'};
+const env={ELPIDA_INDEX_ARCHIVE_1:'https://first.example,https://second.example',ELPIDA_INDEX_RPC_1:'https://logs.example'};
+function mock(t,fn,network=net,config=env){
+  const pool=new IndexReadPool(network,config,async(url,init)=>{
+    const {id,method,params}=JSON.parse(init.body);
+    const result=fn(new URL(url).hostname,method,params);
+    return result instanceof Response ? result : Response.json({jsonrpc:'2.0',id,result});
+  });
+  t.after(()=>pool.destroy());
+  return pool;
+}
+test('archives expand only trusted Alchemy paths, never log credentials',()=>{
+  const pools=indexPools(net,{ELPIDA_INDEX_ARCHIVE_1:'https://eth-mainnet.g.alchemy.com/v2/firstkey',ALCHEMY_API_KEYS:'firstkey,secondkey'});
+  assert.equal(pools.state.length,3);
+  assert.throws(()=>indexPools(net,{ELPIDA_INDEX_ARCHIVE_1:'http://example.org'}),/Unsafe/);
+});
+test('refused state reads rotate immediately and do not change log selection',async t=>{
+  const seen=[];
+  const p=mock(t,(host,method)=>{
+    if(method==='eth_chainId')return '0x1';
+    if(method==='eth_blockNumber')return '0x80';
+    seen.push(host);
+    if(method==='eth_getLogs')return [];
+    return host==='first.example'?new Response(null,{status:429}):'0x1234';
+  });
+  assert.equal(await p.read({method:'eth_call',id:1,params:[]}),'0x1234');
+  await p.read({method:'eth_getLogs',id:2,params:[{fromBlock:'0x1',toBlock:'0x10'}]});
+  assert.deepEqual(seen,['first.example','second.example','logs.example']);
+});
+test('rejects wrong chains, stale empty results, and any write method',async t=>{
+  const seen=[];
+  const p=mock(t,(host,method)=>{
+    if(method==='eth_chainId')return host==='logs.example'?'0x38':'0x1';
+    if(method==='eth_blockNumber')return '0x1';
+    seen.push(method);return [];
+  });
+  await assert.rejects(p.read({method:'eth_getLogs',params:[{fromBlock:'0x1',toBlock:'0x2'}]}),/healthy/);
+  await assert.rejects(p.read({method:'eth_sendRawTransaction'}),/reads/);
+  assert.deepEqual(seen,[]);
+});
+test('BNB retries the entire log range in contiguous pieces preserving filters',async t=>{
+  const pieces=[];
+  const p=mock(t,(host,method,params)=>{
+    if(method==='eth_chainId')return '0x38';
+    if(method==='eth_blockNumber')return '0xffff';
+    if(host==='56.rpc.thirdweb.com')return Response.json({id:1,error:{code:-32005}});
+    pieces.push(params[0]);return [];
+  },{...net,chainId:56},{});
+  const filter={address:['test'],fromBlock:'0x1',toBlock:'0x3e8'};
+  await p.read({method:'eth_getLogs',params:[filter],id:1});
+  assert.deepEqual(pieces,[{...filter,toBlock:'0x1f4'},{...filter,fromBlock:'0x1f5'}]);
+});
