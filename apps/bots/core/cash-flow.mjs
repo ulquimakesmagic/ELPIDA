@@ -17,12 +17,15 @@ const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeo
 export const MOVE_MIN_UNITS = 2_000_000n;
 /** Extra native coin asked for when cash funds a launch, over what the launch review says it needs (prices move). */
 export const FUEL_MARGIN_BPS = 500n;
+/** Dollars Relay carries that cash takes in: USDC, and USDG on Robinhood Chain (the only dollar Relay lists there). */
+export const MOVABLE_DOLLARS = new Set(['USDC', 'USDG']);
 /** Share of the delivered coin a cash buy of an Elpida EVM token spends; the rest stays for the trade's gas. */
 export const FUEL_SPEND_BPS = 9700n;
 const big = v => { try { return v == null ? null : BigInt(v); } catch { return null; } };
 
 export const defaultCashTools = {
-  client: engine => (engine.relayClient ??= new RelayClient({ fetchImpl: engine.fetchImpl, apiKey: engine.relayKey })),
+  client: engine => (engine.relayClient ??= new RelayClient({ fetchImpl: engine.fetchImpl, apiKey: engine.relayKey, backupKey: engine.relayBackupKey,
+    onFailover: status => engine.relayKeyFailed(status) })),
   sendSolana: sendSolanaItems,
   sendEvm: sendRelayTransactions,
   wait: waitForRelay,
@@ -32,6 +35,12 @@ export const defaultCashTools = {
 export function installCash(Engine) {
   const P = Engine.prototype;
   P.cashOn = function () { return !!this.solanaConnection(); };
+  /** The main Relay key was refused: the client now uses the backup key. Logged, and every admin is told once. */
+  P.relayKeyFailed = function (status) {
+    this.log({ event: 'bot_relay_key_failover', status });
+    const text = `{e:warning} Relay refused Elpida's main API key (HTTP ${status}). The bot switched to the backup key (RELAY_API_KEY_BACKUP). Check the main key in Relay's dashboard, then restart the bot to use it again.`;
+    for (const id of this.admins ?? []) if (String(id).startsWith('tg:')) this.deliver?.(id, { text })?.catch?.(() => {});
+  };
   P.cash = function () { return { ...defaultCashTools, ...(this.cashTools ?? {}) }; };
   P.relay = function () { return this.cash().client(this); };
   /** The default Solana wallet's cash (USDC) and SOL. Either is null when Solana did not answer. */
@@ -49,10 +58,10 @@ export function installCash(Engine) {
     if (sol != null && sol < SOL_LOW) lines.push(`{e:warning} Keep about ${fmt(SOL_SUGGESTED, 9)} SOL in your Solana wallet for network fees.`);
     return lines;
   };
-  /** Each EVM network's USDC in the default EVM wallet, where Relay can move it into cash. */
+  /** Each EVM network's dollar (USDC, or USDG on Robinhood Chain) in the default EVM wallet, which Relay can move into cash. */
   P.usdcElsewhere = async function (userId) {
     const evm = this.wallets.defaultWallet(userId, 'evm'), rows = [];
-    await Promise.all(this.networks.filter(n => n.kind !== 'solana' && !MOVE_EXCLUDED.has(n.key) && n.payoutStable?.symbol === 'USDC' && /^0x[0-9a-fA-F]{40}$/.test(String(n.payoutStable.address))).map(async net => {
+    await Promise.all(this.networks.filter(n => n.kind !== 'solana' && !MOVE_EXCLUDED.has(n.key) && MOVABLE_DOLLARS.has(n.payoutStable?.symbol) && /^0x[0-9a-fA-F]{40}$/.test(String(n.payoutStable.address))).map(async net => {
       try { const b = BigInt(await withTimeout(this.tools().tokenBalance(this.providerFor(net), net.payoutStable.address, evm.address), 6000)); if (b > 0n) rows.push({ net, units: b }); } catch { /* skipped */ }
     }));
     return rows.sort((a, b) => a.net.name.localeCompare(b.net.name));
@@ -66,9 +75,9 @@ export function installCash(Engine) {
     const buttons = [[{ label: 'Copy address', copy: w.address, icon: 'copy' }]];
     const movable = elsewhere.filter(r => r.units * 1_000_000n / 10n ** BigInt(r.net.payoutStable.decimals ?? 6) >= MOVE_MIN_UNITS);
     if (movable.length) {
-      lines.push('', '{e:bridge} **USDC on other networks** (move it into cash; Relay takes a small fee):');
+      lines.push('', '{e:bridge} **Dollars on other networks** (move them into cash; Relay takes a small fee):');
       for (const r of movable) {
-        lines.push(`{e:${chainIcon(r.net.key)}} ${r.net.name}: ${fmt(r.units, r.net.payoutStable.decimals ?? 6, 2)} USDC`);
+        lines.push(`{e:${chainIcon(r.net.key)}} ${r.net.name}: ${fmt(r.units, r.net.payoutStable.decimals ?? 6, 2)} ${r.net.payoutStable.symbol}`);
         buttons.push([{ label: `Move from ${r.net.name.replace(/ Chain$/, '')}`, data: `cm:${r.net.key}`, icon: 'bridge' }]);
       }
     }
@@ -222,13 +231,13 @@ export function installCash(Engine) {
       if (card.chain !== SOLANA && !coin) throw new Error(`Selling on ${this.chainName(card.chain)} needs a little ${nat.symbol} there for the network fee.`);
       units = held * BigInt(pct) / 100n;
     }
-    let netName = null, decimals = USDC_DECIMALS;
+    let netName = null, decimals = USDC_DECIMALS, dollarSym = 'USDC';
     if (kind === 'move') {
       const net = this.netByKey(chain); if (!net?.payoutStable) throw new Error('Unknown network.');
       const row = (await this.usdcElsewhere(userId)).find(r => r.net.key === chain);
-      if (!row) throw new Error(`Your default EVM wallet holds no USDC on ${net.name}.`);
+      if (!row) throw new Error(`Your default EVM wallet holds no ${net.payoutStable.symbol} on ${net.name}.`);
       if (!(await withTimeout(this.providerFor(net).getBalance(this.wallets.defaultWallet(userId, 'evm').address), 6000).catch(() => 0n))) throw new Error(`Moving USDC from ${net.name} needs a little ${net.nativeCurrency.symbol} there for the network fee.`);
-      units = row.units; netName = net.name; decimals = net.payoutStable.decimals ?? 6;
+      units = row.units; netName = net.name; decimals = net.payoutStable.decimals ?? 6; dollarSym = net.payoutStable.symbol;
     }
     const plan = await this.cashPlan(userId, { kind, card, units, chain, address, need });
     const lines = [], route = plan.route === 'jupiter' ? 'Jupiter' : 'Relay';
@@ -250,7 +259,7 @@ export function installCash(Engine) {
         purpose?.launch ? 'Then your launch review comes back, ready to confirm.' : `Then you review the buy of $${esc(purpose.card.symbol)} with it.`,
         'No Elpida fee on this step.');
     } else {
-      lines.push('{e:bridge} **Review: move USDC into cash**', '', `Move ${fmt(units, decimals, 2)} USDC from ${netName} into your Solana cash`, `You get about ${dollars(BigInt(plan.out))}${plan.minOut ? `, at least ${dollars(BigInt(plan.minOut))}` : ''}`);
+      lines.push(`{e:bridge} **Review: move ${dollarSym} into cash**`, '', `Move ${fmt(units, decimals, 2)} ${dollarSym} from ${netName} into your Solana cash`, `You get about ${dollars(BigInt(plan.out))}${plan.minOut ? `, at least ${dollars(BigInt(plan.minOut))}` : ''}`);
     }
     if (plan.route !== 'jupiter') {
       if (plan.inUsd != null && plan.outUsd != null) lines.push(`Relay's estimate: about $${plan.inUsd.toFixed(2)} in, $${plan.outUsd.toFixed(2)} out`);

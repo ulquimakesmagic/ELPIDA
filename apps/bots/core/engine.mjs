@@ -44,9 +44,9 @@ export class BotEngine {
    * networks: EVM networks (apps/api/evm-networks.mjs). providerFor(net): an ethers provider. solanaConnection(): a
    * web3.js Connection or null. publishMetadata(net, body): an ipfs:// URI. siteUrl: e.g. https://elpida.fun.
    */
-  constructor({ store, wallets, codes, networks = [], providerFor, solanaConnection = () => null, publishMetadata, siteUrl = 'https://elpida.fun', now = () => Date.now(), log = () => {}, launcher = { quote: quoteLaunch, execute: executeLaunch }, eventsPerMinute = EVENTS_PER_MINUTE, solanaLauncher = null, market = null, links = {}, jupiterKey = null, fetchImpl = fetch, admins = [], deliver = null, relayKey = null, relayFeeAddress = null, cashTools = null }) {
+  constructor({ store, wallets, codes, networks = [], providerFor, solanaConnection = () => null, publishMetadata, siteUrl = 'https://elpida.fun', now = () => Date.now(), log = () => {}, launcher = { quote: quoteLaunch, execute: executeLaunch }, eventsPerMinute = EVENTS_PER_MINUTE, solanaLauncher = null, market = null, links = {}, jupiterKey = null, fetchImpl = fetch, admins = [], deliver = null, relayKey = null, relayBackupKey = null, relayFeeAddress = null, cashTools = null }) {
     // Cash (cash-flow.mjs): Relay's API key and the EVM address Relay pays Elpida's 1% app fee to.
-    Object.assign(this, { relayKey, relayFeeAddress: feeAddress(relayFeeAddress), cashTools });
+    Object.assign(this, { relayKey, relayBackupKey, relayFeeAddress: feeAddress(relayFeeAddress), cashTools });
     Object.assign(this, { jupiterKey, fetchImpl, deliver, admins: new Set(admins), solanaLauncher, store, wallets, codes, networks, providerFor, solanaConnection, publishMetadata, siteUrl: siteUrl.replace(/\/$/, ''), now, log, launcher, eventsPerMinute });
     // market(): every indexed Elpida token with its activity (apps/bots/core/market.mjs). links: Docs, X and support pages.
     this.market = typeof market === 'function' ? new MarketFeed(market, { now }) : null;

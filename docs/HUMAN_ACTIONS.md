@@ -43,7 +43,10 @@ Details: docs/CHAT_BOTS.md, "Elpida's custom emoji pack".
 
 Cash is USDC in each user's own default Solana wallet. Users keep a little SOL there for fees (your choice, 21 Dec);
 the bot shows it and warns under 0.005 SOL. Cash buys any token on any network and takes sales back in.
-1. Get a Relay API key at relay.link and add `RELAY_API_KEY=` to `.env`. Never paste it into chat.
+1. Get a Relay API key at relay.link and add `RELAY_API_KEY=` to `.env`. Never paste it into chat. Optionally add a
+   second key as `RELAY_API_KEY_BACKUP=`: the bot uses it only if Relay refuses the main key, and messages both admin
+   accounts when that happens. It never switches keys to get past Relay's rate limits; if volume grows, ask Relay to
+   raise your key's limit.
 2. Add `ELPIDA_RELAY_FEE_ADDRESS=` with an EVM address you control. Relay only pays app fees to an EVM address, even
    for Solana trades; Elpida's 1% builds up there as USDC and you claim it from Relay with that wallet. Without it, the
    bot refuses outside EVM tokens with cash rather than trade without the fee. Solana tokens bought with cash send the

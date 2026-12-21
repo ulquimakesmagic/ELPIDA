@@ -311,3 +311,43 @@ test('an Elpida token on an EVM network: cash buys the coin first, then the curv
   assert.equal(buys.length, 1); assert.equal(buys[0].side, 'buy'); assert.equal(buys[0].card.symbol, 'ELP');
   assert.equal(buys[0].amount, 99n * 10n ** 18n * 98n / 100n * 9700n / 10000n, 'the guaranteed amount, less 3% kept for gas');
 });
+
+test('tokenized stocks trade with cash like any token, with no region question (Malik, 21 Dec: "let it without a gate")', async () => {
+  const h = harness();
+  const stock = (await import('../config/stocks/base-mainnet.json', { with: { type: 'json' } })).default.stocks[0];
+  const id = h.engine.keepCard('tg:1', { chain: 'base-mainnet', address: stock.address, symbol: stock.symbol, decimals: stock.decimals, elpida: null });
+  const m = await h.say('tg:1', 'button', { data: `cb:${id}:50` });
+  assert.match(m.text, /Review your buy with cash/);
+  assert.doesNotMatch(m.text, /region|country/i);
+  const body = h.calls.find(c => c[0] === 'quote')[1];
+  assert.equal(body.destinationChainId, 8453); assert.equal(body.destinationCurrency.toLowerCase(), stock.address.toLowerCase());
+  assert.deepEqual(body.appFees, [{ recipient: getAddress(FEE_TO), fee: '100' }]);
+});
+
+test('Relay keys: a refused main key switches to the backup once and tells the admins; a 429 retries on the same key', async () => {
+  const { RelayClient } = await import('../apps/bots/core/relay.mjs');
+  const seen = [], failovers = [];
+  const answers = [{ status: 401 }, { status: 429 }, { status: 200, body: { chains: [{ id: 1 }] } }];
+  const fetchImpl = async (url, init) => { seen.push(init.headers['x-api-key']); const a = answers.shift(); return { ok: a.status === 200, status: a.status, headers: { get: () => null }, json: async () => a.body ?? {} }; };
+  const c = new RelayClient({ fetchImpl, apiKey: 'main', backupKey: 'spare', onFailover: s => failovers.push(s), sleep: async () => {} });
+  await c.chains();
+  assert.deepEqual(seen, ['main', 'spare', 'spare'], 'the 429 asked again with the same (backup) key');
+  assert.deepEqual(failovers, [401]);
+  // Without a backup, a refused key is just an error; rate limits never switch keys.
+  const only = new RelayClient({ fetchImpl: async () => ({ ok: false, status: 429, headers: { get: () => null }, json: async () => ({}) }), apiKey: 'main', sleep: async () => {} });
+  await assert.rejects(only.chains(), /busy/);
+  // The engine tells each Telegram admin.
+  const h = harness(), told = [];
+  h.engine.admins = new Set(['tg:6744346194', 'tg:7487712982']); h.engine.deliver = async (id, m) => { told.push([id, m.text]); };
+  h.engine.relayKeyFailed(401);
+  assert.equal(told.length, 2); assert.match(told[0][1], /switched to the backup key/);
+});
+
+test('Robinhood Chain\'s USDG can be moved into cash', async () => {
+  const h = harness();
+  h.engine.networks = [...h.engine.networks, { key: 'robinhood-mainnet', name: 'Robinhood Chain', chainId: 4663, kind: 'evm', nativeCurrency: { symbol: 'ETH', decimals: 18 }, explorer: 'https://x.example', payoutStable: { address: '0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168', symbol: 'USDG', decimals: 6 } }];
+  h.engine.tokenTools.tokenBalance = async (p, token) => (token === '0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168' ? 7_000_000n : 0n);
+  const m = await h.say('tg:1', 'button', { data: 'cash' });
+  assert.match(m.text, /Robinhood Chain: 7 USDG/);
+  assert.ok((m.buttons ?? []).flat().some(b => b.data === 'cm:robinhood-mainnet'));
+});

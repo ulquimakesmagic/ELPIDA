@@ -167,6 +167,12 @@ networks, with a button to move each into cash. Token cards get $10/$25/$50/$100
   cash than quoted plus slippage) or Jupiter on Solana (cash wallet only), and the launch review comes back to confirm.
 - Elpida's own EVM tokens: the dollar buttons buy the network's coin with cash first, then the usual curve buy is
   reviewed with 97% of the guaranteed amount (the rest stays for gas). Selling them into cash is not offered yet.
+- Networks: all seven are on Relay. Robinhood Chain's dollar is USDG, which cash also takes in. Relay carries only HYPE
+  on Elysium, so cash can fund launches and Elpida token buys there but cannot take Elysium's USDC in.
+- Tokenized stocks: bought and sold with cash like any token. Malik turned on tokenized stocks for his Relay key and
+  chose no region question in the bot (21 Dec 2026: "let it without a gate"), which keeps that responsibility with him.
+- Relay keys: `RELAY_API_KEY`, and `RELAY_API_KEY_BACKUP` used only when Relay refuses the main key (401 or 403); the
+  admins are messaged. A 429 waits and retries on the same key.
 - Checks (`apps/bots/core/cash.mjs`): EVM transactions only to addresses in Relay's own chain config, approvals
   rewritten to the exact amount; Solana transactions signed only by the user, only known or Relay-listed programs, no
   more USDC than chosen or 0.02 SOL, then a simulation that checks the same before sending. Every Relay quote is taken

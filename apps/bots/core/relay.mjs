@@ -48,15 +48,38 @@ export function relayTargets(chain) {
   return out;
 }
 
+/** How long to wait after a 429 before asking again on the same key, and how many times. */
+export const RATE_LIMIT_RETRIES = 2, RATE_LIMIT_WAIT_MS = 1_500;
+
+/**
+ * Relay's API. `backupKey` (Malik, 21 Dec 2026: "Add backup key") is used only when Relay refuses the main key (HTTP
+ * 401 or 403): the client switches once, calls `onFailover(status)`, and stays on the backup until the bot restarts.
+ * It is never used to spread load or get past Relay's rate limits: a 429 waits and asks again on the same key.
+ */
 export class RelayClient {
-  constructor({ fetchImpl = fetch, apiKey = null, now = () => Date.now() } = {}) { Object.assign(this, { fetchImpl, apiKey, now }); this.cache = null; }
-  async json(path, init = {}) {
+  constructor({ fetchImpl = fetch, apiKey = null, backupKey = null, now = () => Date.now(), onFailover = () => {}, sleep = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
+    Object.assign(this, { fetchImpl, now, onFailover, sleep });
+    this.keys = [apiKey, backupKey].filter(Boolean); this.active = 0; this.cache = null;
+  }
+  get apiKey() { return this.keys[this.active] ?? null; }
+  async json(path, init = {}, attempt = 0) {
     let res;
     const headers = { accept: 'application/json', ...(init.body ? { 'content-type': 'application/json' } : {}), ...(this.apiKey ? { 'x-api-key': this.apiKey } : {}) };
     try { res = await this.fetchImpl(`${RELAY_API}${path}`, { ...init, headers, redirect: 'error', signal: AbortSignal.timeout(20_000) }); }
     catch { throw new RelayError('Relay is unreachable right now. Try again shortly.'); }
+    if (res.status === 429 && attempt < RATE_LIMIT_RETRIES) {
+      const after = Number(res.headers?.get?.('retry-after'));
+      await this.sleep(Number.isFinite(after) && after > 0 ? Math.min(after * 1000, 5_000) : RATE_LIMIT_WAIT_MS * (attempt + 1));
+      return this.json(path, init, attempt + 1);
+    }
+    if ((res.status === 401 || res.status === 403) && this.active === 0 && this.keys.length > 1) {
+      this.active = 1;
+      try { this.onFailover(res.status); } catch { /* alerting never blocks a trade */ }
+      return this.json(path, init, attempt);
+    }
     let body = null;
     try { body = await res.json(); } catch { /* below */ }
+    if (res.status === 429) throw new RelayError('Relay is busy right now. Try again in a minute.');
     if (!res.ok) {
       const m = typeof body?.message === 'string' && body.message.length < 160 ? body.message.replace(/[*`{}]/g, '') : null;
       throw new RelayError(m ? `Relay: ${m}` : 'Relay could not quote this right now.');
