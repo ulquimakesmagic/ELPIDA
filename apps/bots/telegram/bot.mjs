@@ -103,7 +103,7 @@ export class TelegramApi {
     try { response = await this.fetch(`${API}/bot${this.token}/${method}`, { method: 'POST', body: form, signal: AbortSignal.timeout(timeoutMs) }); }
     catch (error) { throw Object.assign(new Error(`Telegram ${method} unreachable`), { code: error.name === 'TimeoutError' ? 'timeout' : 'network' }); }
     const body = await response.json().catch(() => ({}));
-    if (!body.ok) throw Object.assign(new Error(`Telegram ${method} failed: ${String(body.description ?? response.status).slice(0, 160)}`), { code: body.error_code ?? response.status });
+    if (!body.ok) throw Object.assign(new Error(`Telegram ${method} failed: ${String(body.description ?? response.status).slice(0, 160)}`), { code: body.error_code ?? response.status, retryAfter: body.parameters?.retry_after });
     return body.result;
   }
   /** A photo the user sent, as a data URL, or throws when it is too large or not an image. */

@@ -294,7 +294,9 @@ test('the bot makes the custom emoji pack and maps each icon to its emoji id', a
   assert.equal(create.fields.user_id, '123456');
   assert.deepEqual(create.fields.stickers.map(s => s.sticker), ['attach://f0', 'attach://f1']);
   assert.deepEqual(create.files, ['f0', 'f1']);
-  await assert.rejects(createEmojiPack({ api, ownerId: '123456', icons }), /already exists/);
+  const before = calls.length;
+  assert.deepEqual((await createEmojiPack({ api, ownerId: '123456', icons })).ids, pack.ids, 'a finished pack is read again, not made again');
+  assert.ok(!calls.slice(before).some(c => ['createNewStickerSet', 'addStickerToSet', 'deleteStickerSet'].includes(c.method)));
   await assert.rejects(createEmojiPack({ api, ownerId: 'me', icons }), /numeric Telegram user id/);
 });
 
@@ -306,10 +308,33 @@ test('a pack of more than 50 icons is made in one call, then the rest one by one
     callForm: async (method, fields) => { calls.push(method); if (method === 'createNewStickerSet') assert.equal(fields.stickers.length, 50); return true; },
   };
   const names = ICON_NAMES.slice(0, 60), icons = packFiles(new Map(names.map(n => [`${n}.png`, png(100, 100)])));
-  const pack = await createEmojiPack({ api, ownerId: '123456', icons });
+  const pack = await createEmojiPack({ api, ownerId: '123456', icons, pauseMs: 0 });
   assert.equal(calls.filter(c => c === 'addStickerToSet').length, 10);
   assert.equal(Object.keys(pack.ids).length, 60);
   assert.ok(ICON_NAMES.length >= 90 && ICON_NAMES.length <= 200, 'room in one Telegram pack (200 at most)');
+});
+
+test('a half-made pack is finished where it stopped, waiting out Telegram rate limits', async () => {
+  const names = ICON_NAMES.slice(0, 60), icons = packFiles(new Map(names.map(n => [`${n}.png`, png(100, 100)])));
+  const { ICONS } = await import('../apps/bots/core/icons.mjs');
+  const added = [], waits = [];
+  let limited = 2, have = 52;
+  const sticker = i => ({ emoji: ICONS[names[i]], custom_emoji_id: String(5000000000000000000n + BigInt(i)) });
+  const api = {
+    call: async method => { if (method === 'getMe') return { username: 'ElpidaBot' }; if (method === 'getStickerSet') return { stickers: Array.from({ length: have }, (_, i) => sticker(i)) }; return true; },
+    callForm: async (method, fields) => {
+      assert.notEqual(method, 'createNewStickerSet', 'the existing pack is not made again');
+      if (limited-- > 0) throw Object.assign(new Error('Telegram addStickerToSet failed: Too Many Requests: retry after 3'), { code: 429, retryAfter: 3 });
+      added.push(fields.sticker.keywords[0]); have++; return true;
+    },
+  };
+  const pack = await createEmojiPack({ api, ownerId: '123456', icons, sleep: async ms => { waits.push(ms); }, pauseMs: 0 });
+  assert.deepEqual(added, names.slice(52));
+  assert.deepEqual(waits, [4000, 4000]);
+  assert.equal(Object.keys(pack.ids).length, 60);
+  have = 3;
+  const other = { ...api, call: async m => m === 'getMe' ? { username: 'ElpidaBot' } : { stickers: [{ emoji: 'x', custom_emoji_id: '5000000000000000001' }] } };
+  await assert.rejects(createEmojiPack({ api: other, ownerId: '123456', icons }), /already exists with other emoji/);
 });
 
 test('pairs: USDC, USDG, native coins and every tokenized stock in config/stocks have an icon', async () => {

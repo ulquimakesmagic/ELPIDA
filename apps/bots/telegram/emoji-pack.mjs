@@ -39,28 +39,59 @@ export function packFiles(files) {
 const input = (icon, i) => ({ sticker: `attach://f${i}`, format: 'static', emoji_list: [ICONS[icon.name]], keywords: [icon.name] });
 
 /**
- * Makes the pack (or, with replace, deletes and makes it again) and returns { set, title, ids: { name: custom_emoji_id } }.
- * ownerId: the numeric Telegram id of the bot's owner (the account with Premium). api: a TelegramApi.
+ * Calls Telegram, waiting out a rate limit ("Too Many Requests: retry after N") up to `tries` times. Making 189 emoji
+ * one by one runs into it (Altare, 21 Dec 2026: stopped after 102).
  */
-export async function createEmojiPack({ api, ownerId, icons, title = 'Elpida icons', replace = false, log = () => {} }) {
+export async function withRateLimit(fn, { tries = 8, sleep = ms => new Promise(r => setTimeout(r, ms)), log = () => {} } = {}) {
+  for (let i = 1; ; i++) {
+    try { return await fn(); }
+    catch (error) {
+      if (error?.code !== 429 || i >= tries) throw error;
+      const wait = (Number(error.retryAfter) || 3) + 1;
+      log(`Telegram asked to wait ${wait} s.`);
+      await sleep(wait * 1000);
+    }
+  }
+}
+
+/**
+ * Makes the pack and returns { set, title, ids: { name: custom_emoji_id } }. A pack left half made (a rate limit, a
+ * restart) is finished where it stopped: its emoji must match the icons in order, else run with replace, which
+ * deletes and makes it again. ownerId: the numeric Telegram id of the bot's owner (the account with Premium).
+ * api: a TelegramApi.
+ */
+export async function createEmojiPack({ api, ownerId, icons, title = 'Elpida icons', replace = false, log = () => {}, sleep, pauseMs = 300 }) {
   if (!/^\d{3,20}$/.test(String(ownerId ?? ''))) throw new Error('Give the owner\'s numeric Telegram user id (send /myid to the bot to see it).');
   if (!icons.length) throw new Error('No icon pictures found. Name them after the icons, like launch.png or buy.png.');
+  const wait = sleep ?? (ms => new Promise(r => setTimeout(r, ms)));
+  const retry = fn => withRateLimit(fn, { sleep: wait, log });
   const me = await api.call('getMe');
   const set = `elpida_icons_by_${me.username}`;
-  const existing = await api.call('getStickerSet', { name: set }).catch(() => null);
-  if (existing && !replace) throw new Error(`The pack ${set} already exists. Run again with --replace to make it again.`);
-  if (existing) { await api.call('deleteStickerSet', { name: set }); log(`Deleted the old pack ${set}.`); }
-  const first = icons.slice(0, FIRST_BATCH);
-  await api.callForm('createNewStickerSet', { user_id: String(ownerId), name: set, title, sticker_type: 'custom_emoji', stickers: first.map(input) },
-    Object.fromEntries(first.map((icon, i) => [`f${i}`, icon])));
-  log(`Created ${set} with ${first.length} icons.`);
-  for (const icon of icons.slice(FIRST_BATCH)) {
-    await api.callForm('addStickerToSet', { user_id: String(ownerId), name: set, sticker: input(icon, 0) }, { f0: icon });
-    log(`Added ${icon.name}.`);
+  let existing = await api.call('getStickerSet', { name: set }).catch(() => null);
+  if (existing && replace) { await retry(() => api.call('deleteStickerSet', { name: set })); log(`Deleted the old pack ${set}.`); existing = null; }
+  let done = 0;
+  if (existing) {
+    const have = existing.stickers ?? [];
+    const bare = e => String(e ?? '').replace(/[\uFE0E\uFE0F]/g, '');
+    const mismatch = have.length > icons.length || have.some((s, i) => s?.emoji !== undefined && bare(s.emoji) !== bare(ICONS[icons[i].name]));
+    if (mismatch) throw new Error(`The pack ${set} already exists with other emoji. Run again with --replace to make it again.`);
+    done = have.length;
+    log(`The pack ${set} already has ${done} of ${icons.length} icons; adding the rest.`);
+  } else {
+    const first = icons.slice(0, FIRST_BATCH);
+    await retry(() => api.callForm('createNewStickerSet', { user_id: String(ownerId), name: set, title, sticker_type: 'custom_emoji', stickers: first.map(input) },
+      Object.fromEntries(first.map((icon, i) => [`f${i}`, icon]))));
+    log(`Created ${set} with ${first.length} icons.`);
+    done = first.length;
   }
-  const made = await api.call('getStickerSet', { name: set });
+  for (const icon of icons.slice(done)) {
+    await retry(() => api.callForm('addStickerToSet', { user_id: String(ownerId), name: set, sticker: input(icon, 0) }, { f0: icon }));
+    log(`Added ${icon.name}.`);
+    if (pauseMs) await wait(pauseMs);
+  }
+  const made = await retry(() => api.call('getStickerSet', { name: set }));
   const stickers = made?.stickers ?? [];
-  if (stickers.length !== icons.length) throw new Error(`Telegram lists ${stickers.length} emoji in ${set}, not ${icons.length}. Run again with --replace.`);
+  if (stickers.length !== icons.length) throw new Error(`Telegram lists ${stickers.length} emoji in ${set}, not ${icons.length}. Run again to finish it, or with --replace.`);
   const ids = {};
   icons.forEach((icon, i) => { const id = stickers[i]?.custom_emoji_id; if (!/^\d{5,25}$/.test(String(id ?? ''))) throw new Error(`Telegram gave no emoji id for ${icon.name}.`); ids[icon.name] = String(id); });
   return { set, title, link: `https://t.me/addemoji/${set}`, ids };
