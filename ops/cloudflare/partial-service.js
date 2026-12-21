@@ -2,11 +2,25 @@
 // No request is retried against a different origin after submission.
 const site = 'https://elpida.fun';
 const standby = 'https://elpida-staging.go.altare.global';
-const chains = new Map([['base-mainnet',8453],['robinhood-mainnet',4663],['ethereum-mainnet',1],
+// BNB (21 Dec 2026): listed, but served only once its primary and older indexes pass the same freshness gate as the rest.
+const chains = new Map([['base-mainnet',8453],['bnb-mainnet',56],['robinhood-mainnet',4663],['ethereum-mainnet',1],
   ['hyperevm-mainnet',999],['elysium-mainnet',99901]]);
-const posts = new Set(['/api/metadata/stage','/api/swap/build','/api/index-now','/api/identity/status',
+const sol='solana-mainnet';
+const platform='FZ6ZiEtBfCjK6i4rXyaqJUCEnkuBsYdW3xz6p55PM5QB';
+const program='LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj';
+const solReads=/^\/api\/(solana-stock-prices|public\/(solana-swap\/(tokens|order)|launchlab\/(unlisted|creator-fees\/[1-9A-HJ-NP-Za-km-z]{32,44})))$/;
+const solToken=/^\/api\/public\/tokens\/[1-9A-HJ-NP-Za-km-z]{32,44}(\/(trades|holders|candles))?$/;
+function solFresh(net,now){
+  const age=now-Date.parse(net?.lastSuccess);
+  return net?.enabled===true && net.network===sol && net.launchlabPlatform===platform &&
+    !net.error && !net.errorPhase && net.phaseErrors && !Array.isArray(net.phaseErrors) &&
+    typeof net.phaseErrors==='object' && !Object.keys(net.phaseErrors).length &&
+    Number.isSafeInteger(net.tokens) && net.tokens>0 && age>=-30000 && age<90000;
+}
+const posts = new Set(['/api/telemetry','/api/metadata/stage','/api/swap/build','/api/index-now','/api/identity/status',
   '/api/identity/names','/api/identity/native','/api/identity/activity','/api/identity/holdings']);
-const reads = new Set(['/api/config','/api/prices','/api/prelaunch','/api/v4-artifacts','/api/metadata/challenge',
+// Analytics (all networks at once) and the token page's creator fees (21 Dec 2026): read-only.
+const reads = new Set(['/api/public/analytics','/api/public/fees','/api/public/v2-rewards/ewpr','/api/public/stream','/api/config','/api/prices','/api/prelaunch','/api/v4-artifacts','/api/metadata/challenge',
   '/api/metadata/resolve','/api/public/recent-trades','/api/public/status','/api/public/pyth-update','/api/public/stock-status','/api/public/stock-catalog']);
 const scoped = /^\/api\/public\/(tokens(\/0x[0-9a-fA-F]{40}(\/(trades|holders|candles))?)?|swap\/(tokens|quote)|quotes|balances|wallet-pnl|v2-rewards|stock-list|tokenized-equity|dex-chart|scanner\/tokens)$/;
 const marker = {'Cache-Control':'no-store','X-Elpida-Origin':'standby-partial'};
@@ -20,17 +34,23 @@ async function read(url, busy=false) {
   return null;
 }
 function eligible(ready,status,now=Date.now()){
-  const healthy = entry => entry?.stale===false && !entry.error && !entry.errorCode &&
+  // A read that failed on every endpoint once (the indexer then reports an error until its next success, seconds later)
+  // made Ethereum flicker in and out (21 Dec 2026). An entry that succeeded within the last 45 seconds, is caught up and
+  // only carries that transient error is still healthy; a lasting error, or stale data, is not.
+  const recent = entry => { const age=now-Date.parse(entry?.lastSuccess); return age>=-30000 && age<45000; };
+  const healthy = entry => (entry?.stale===false && !entry.error && !entry.errorCode || entry?.errorCode && recent(entry) && entry.lag<=5) &&
     Number.isSafeInteger(entry.lag) && entry.lag>=0 && ['lastSuccess','indexedThrough'].every(key=>{
       const age=now-Date.parse(entry[key]);
       return age>=-30000 && age<180000;
     });
-  return [...chains.keys()].filter(key=>{
+  const keys=[...chains.keys()].filter(key=>{
     const net=status?.networks?.[key];
     const check=ready?.networks?.find(n=>n.network===key);
     return check?.enabled && check.fresh===true && !check.errorCode && healthy(net) &&
       Array.isArray(net.legacy) && net.legacy.length>0 && net.legacy.every(healthy);
   });
+  if(solFresh(status?.networks?.[sol],now))keys.push(sol);
+  return keys;
 }
 // Cache only health decisions briefly for the many JS, CSS and image requests.
 let recent;
@@ -52,23 +72,33 @@ async function proxy(request,url,keys){
   if(request.cf?.country)headers.set('CF-IPCountry',request.cf.country);
   let body;
   if(post){
-    if(!posts.has(path))return paused('New wallet agreements, profile changes and other saved updates are paused during recovery.');
+    const rpc=path==='/api/solana-rpc', execute=path==='/api/solana-swap/execute';
+    if((rpc||execute)&&!keys.includes(sol))return paused();
+    if(!rpc&&!execute&&!posts.has(path))return paused('New wallet agreements, profile changes and other saved updates are paused during recovery.');
     if(request.headers.get('Origin')!==site || request.headers.get('Content-Type')!=='application/json'||
-      !request.headers.get('X-Elpida-Token'))return new Response('Forbidden',{status:403});
-    const limit=path==='/api/metadata/stage'?14046552:8192;
+      (!rpc&&!request.headers.get('X-Elpida-Token')))return new Response('Forbidden',{status:403});
+    const limit=path==='/api/metadata/stage'?14046552:rpc?65536:8192;
     const length=Number(request.headers.get('Content-Length'));
     if(!length || length>limit)return new Response('Invalid body length',{status:413});
     body=await request.arrayBuffer();
     if(body.byteLength>limit)return new Response('Payload too large',{status:413});
     let data;
     try{data=JSON.parse(new TextDecoder('utf-8',{fatal:true,ignoreBOM:false}).decode(body));}catch{return new Response('Invalid JSON',{status:400});}
-    if(!keys.includes(data?.network))return paused();
+    // Wallet RPC uses the server's method allowlist. Jupiter execute is inherently Solana.
+    if(rpc||execute){
+      if(!data||Array.isArray(data)||typeof data!=='object'||('network' in data&&data.network!==sol))return paused();
+    }else if(!keys.includes(data?.network)||(data.network===sol&&path==='/api/swap/build'))return paused();
     for(const name of ['Content-Type','Origin','X-Elpida-Token','X-Elpida-Upload-Id','X-Elpida-Upload-Nonce'])
       if(request.headers.has(name))headers.set(name,request.headers.get(name));
   }else{
     if(!['GET','HEAD'].includes(request.method))return paused();
-    if(path.startsWith('/api/')&&!reads.has(path)&&!scoped.test(path)&&!path.startsWith('/api/content/')&&!path.startsWith('/api/wallet-logo/'))return paused();
-    if(scoped.test(path)||query.has('network')){
+    if(solReads.test(path)||solToken.test(path)){
+      if(!keys.includes(sol)||(solToken.test(path)&&!query.has('network'))||
+        (query.has('network')&&query.get('network')!==sol))return paused();
+    }else if(path.startsWith('/api/')&&!reads.has(path)&&!scoped.test(path)&&path!=='/api/creator-fees'&&!path.startsWith('/api/content/')&&!path.startsWith('/api/wallet-logo/'))return paused();
+    // All-network reads (analytics) carry no network; a scoped read must name one that is served.
+    const allNetworks=(path==='/api/public/analytics'||path==='/api/public/fees')&&query.get('network')==='all';
+    if(!allNetworks&&(scoped.test(path)&&!(path==='/api/public/v2-rewards'&&!query.has('network'))||path==='/api/creator-fees'||query.has('network'))){
       if(query.getAll('network').length!==1||!keys.includes(query.get('network')))return paused();
     }
   }
@@ -90,8 +120,12 @@ async function proxy(request,url,keys){
     const config=await out.json();
     if(config.siteMode!=='mainnet'||!Array.isArray(config.testnets))return paused();
     config.testnets=config.testnets.filter(n=>keys.includes(n.key)&&n.mainnet&&n.enabled&&n.chainId===chains.get(n.key)&&n.v2?.shared?.factory);
-    if(!config.testnets.length)return paused();
-    config.solana={...config.solana,disabled:true,enabled:false,deployment:null,launchlab:null};
+    const n=config.solana;
+    const showSol=keys.includes(sol)&&n?.key===sol&&n.enabled===true&&n.mainnet===true&&
+      n.cluster==='mainnet'&&n.rpcUrl==='/api/solana-rpc'&&n.launchlab?.programId===program&&
+      n.launchlab?.platformId===platform;
+    if(!config.testnets.length&&!showSol)return paused();
+    if(!showSol)config.solana={...config.solana,disabled:true,enabled:false,deployment:null,launchlab:null};
     if(!/^[A-Z]{2}$/.test(request.cf?.country)||'US PR GU VI AS MP UM CA CU IR KP SY RU BY AF LY MM SO SS SD VE XX'.split(' ').includes(request.cf.country))
       config.stockRegion={allowed:false,reason:'Tokenized stock pairs are unavailable in your region.'};
     config.v2Identities={x:false};
@@ -107,7 +141,7 @@ async function proxy(request,url,keys){
     return Response.json(profile,{headers:marker});
   }
   if(out.headers.get('Content-Type')?.includes('text/html') && typeof HTMLRewriter!=='undefined'){
-    const notice='Partial service · Only synced chains are shown. BNB and Solana are paused. Previously accepted wallets can launch and trade. Profile changes and reward payouts are paused.';
+    const notice='Partial service · Only synced chains are shown. '+(keys.includes('bnb-mainnet')?'':'BNB is syncing. ')+(keys.includes(sol)?'Solana LaunchLab is available. Jupiter swaps are paused.':'Solana is paused.')+' Previously accepted wallets can launch and trade. Profile changes and reward payouts are paused.';
     return new HTMLRewriter().on('main#main',{element(el){el.prepend('<p class="callout" role="status">'+notice+'</p>',{html:true});}}).transform(out);
   }
   return out;
@@ -168,7 +202,7 @@ export default {
     if(url.origin==='http://elpida.fun'){url.protocol='https:';return Response.redirect(url.href,308);}
     if(url.origin!==site)return paused();
     try{
-      const decision=await route(request.method==='POST'||url.pathname==='/api/config'||url.pathname==='/api/public/swap/quote'||url.pathname==='/');
+      const decision=await route(request.method==='POST'||url.pathname==='/api/config'||url.pathname==='/api/public/swap/quote'||url.pathname==='/api/public/solana-swap/order'||url.pathname==='/');
       if(decision?.primary)return await fetch(request);
       if(!decision||request.headers.has('Authorization'))return paused();
       if(!decision.keys.length && url.pathname==='/' && request.method==='GET')return await directory(request);
