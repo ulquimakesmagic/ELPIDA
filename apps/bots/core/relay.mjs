@@ -1,15 +1,17 @@
 // Relay for the bot's cash balance (Malik, 21 Dec 2026: "a unified usdc balance that can trade and launch on any
-// chain"; then "Build it" for the plan with Base as home). Cash is USDC in the user's own default EVM wallet on Base.
-// Relay moves it across chains in one transaction the user signs on the origin chain; its solvers pay out on the other
-// side. Nothing here holds user money: every quote pays the user's own wallet.
+// chain"; then "I thought sol was the base chain?" and "Users keep SOL"). Cash is USDC in the user's own default Solana
+// wallet (apps/bots/core/cash.mjs). Relay moves it to other chains, and other chains' tokens back into it, in one
+// transaction the user signs on the origin chain; Relay's solvers pay out on the other side. Nothing here holds user
+// money: every quote pays the user's own wallet.
 //
-// Same checks as the site's Relay bridge (apps/web/relay-bridge.mjs), widened to any origin chain and to an ERC-20
-// origin (USDC or a token being sold):
+// For an EVM origin (selling a token on Base, BNB… into cash, or moving USDC there into cash) the checks are the site's
+// Relay bridge's (apps/web/relay-bridge.mjs), widened to any EVM chain and to an ERC-20 origin:
 // - every transaction is on the origin chain, from the user's wallet, with no native value;
 // - it goes to an address Relay's own chain config lists for that chain (contracts, protocol, solverAddresses), or it is
 //   an approve() on the origin token to such an address, which is rewritten to approve exactly the amount;
 // - the deposit step carries a request id, which the status API is then polled with.
-// The 1% Elpida fee on tokens Elpida did not launch is a Relay app fee, paid to ELPIDA_RELAY_FEE_ADDRESS; with no fee
+// Solana-origin quotes are checked in cash.mjs. The 1% Elpida fee on tokens Elpida did not launch is a Relay app fee,
+// paid to ELPIDA_RELAY_FEE_ADDRESS (Relay only pays app fees to an EVM address, as USDC claimed later); with no fee
 // address set the bot refuses those trades rather than trade without the fee.
 import { Interface, getAddress, isAddress } from 'ethers';
 
@@ -18,31 +20,30 @@ export const RELAY_API = 'https://api.relay.link';
 export const RELAY_SOLANA_ID = 792703809;
 export const RELAY_NATIVE = '0x0000000000000000000000000000000000000000';
 export const RELAY_SOL_NATIVE = '11111111111111111111111111111111';
-/** Where cash lives. */
-export const CASH_CHAIN = 'base-mainnet';
-/** Networks whose dollar can be moved into cash. Elysium is left out: Relay carries only HYPE there. */
-export const CASH_EXCLUDED = new Set(['elysium-mainnet']);
-export const CASH_FEE_BPS = 100;
 /** Quotes that give back less than this share of the dollars put in are refused; under WARN_BPS the review warns. */
 export const RELAY_REFUSE_BPS = 7000, RELAY_WARN_BPS = 9500;
 export const STATUS_EVERY_MS = 5_000, STATUS_TIMEOUT_MS = 10 * 60_000;
-const ADDRESS = /^0x[0-9a-fA-F]{40}$/, HEX = /^0x[0-9a-fA-F]*$/, REQUEST = /^0x[0-9a-fA-F]{64}$/;
+const ADDRESS = /^0x[0-9a-fA-F]{40}$/, BASE58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/, HEX = /^0x[0-9a-fA-F]*$/, REQUEST = /^0x[0-9a-fA-F]{64}$/;
 const APPROVE = new Interface(['function approve(address,uint256) returns (bool)']);
 const same = (a, b) => typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase();
 const big = v => { try { return v == null ? null : BigInt(v); } catch { return null; } };
 
 export class RelayError extends Error {}
 
-/** Every address Relay's chain config lists for one chain (its own contract sections only, never token lists). */
+/**
+ * Every address Relay's chain config lists for one chain (its own contract sections only, never token lists): EVM
+ * addresses lower-cased, Solana (base58) addresses as they are, since those are case sensitive.
+ */
 export function relayTargets(chain) {
   const out = new Set();
   if (!chain || chain.disabled) return out;
   const walk = (v, depth) => {
     if (depth > 6 || v == null) return;
-    if (typeof v === 'string') { if (ADDRESS.test(v) && v !== RELAY_NATIVE) out.add(v.toLowerCase()); return; }
+    if (typeof v === 'string') { if (ADDRESS.test(v) && v !== RELAY_NATIVE) out.add(v.toLowerCase()); else if (svm && BASE58.test(v) && v !== RELAY_SOL_NATIVE) out.add(v); return; }
     if (Array.isArray(v)) { for (const x of v) walk(x, depth + 1); return; }
     if (typeof v === 'object') for (const x of Object.values(v)) walk(x, depth + 1);
   };
+  const svm = chain.vmType === 'svm' || Number(chain.id) === RELAY_SOLANA_ID;
   for (const section of ['contracts', 'protocol', 'solverAddresses']) walk(chain[section], 0);
   return out;
 }

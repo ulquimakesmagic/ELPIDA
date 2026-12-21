@@ -39,6 +39,21 @@ Details: docs/CHAT_BOTS.md, "Elpida's custom emoji pack".
 3. The 1% fee on outside tokens goes to the treasury each network already uses for launch fees. A network with no
    treasury set refuses outside trades rather than trading without the fee.
 
+## Bot cash: one USDC balance on Solana (21 December 2026)
+
+Cash is USDC in each user's own default Solana wallet. Users keep a little SOL there for fees (your choice, 21 Dec);
+the bot shows it and warns under 0.005 SOL. Cash buys any token on any network and takes sales back in.
+1. Get a Relay API key at relay.link and add `RELAY_API_KEY=` to `.env`. Never paste it into chat.
+2. Add `ELPIDA_RELAY_FEE_ADDRESS=` with an EVM address you control. Relay only pays app fees to an EVM address, even
+   for Solana trades; Elpida's 1% builds up there as USDC and you claim it from Relay with that wallet. Without it, the
+   bot refuses outside EVM tokens with cash rather than trade without the fee. Solana tokens bought with cash send the
+   1% in USDC to the Solana launch-fee treasury instead (the first such trade creates its USDC account).
+3. `JUPITER_API_KEY` must be set for Solana tokens bought or sold with cash.
+4. Relay does not document how it builds Solana transactions; the bot checks each one (only your wallet signs, known
+   or Relay-listed programs only, no more USDC or SOL than shown) and simulates it before sending. After deploying,
+   test once with $5 of cash: buy an outside token on BNB or Base from a token card, then sell it back with
+   "All to cash". If either is refused, send me the bot's message.
+
 ## Bot balances: "networks did not answer" (21 December 2026)
 
 The bot's home card names any network whose RPC did not answer. To see why, on the server in the Elpida folder run

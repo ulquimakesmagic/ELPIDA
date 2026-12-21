@@ -110,10 +110,11 @@ export function installAnyToken(Engine) {
       `{e:mcap} MC: ${usd(d?.mcap)} · {e:liquidity} Liq: ${usd(liq)}${d?.priceUsd ? ` · Price: ${usd(d.priceUsd)}` : ''}`,
       `{e:wallets} ${esc(w.label)}: ${coin == null ? '?' : fmt(coin, nat.decimals, 4)} ${nat.symbol} · ${held == null ? '?' : fmt(held, card.decimals, 2)} ${esc(card.symbol)}`, '',
       card.elpida ? '{e:verified} Launched on Elpida: its own trading fee applies.' : `{e:fee} Elpida fee on this token: ${OUTSIDE_FEE_BPS / 100}% of each trade.`,
-      `Slippage ${this.slippageOf(userId) / 100}% (/settings).`].join('\n');
+      `Slippage ${this.slippageOf(userId) / 100}% (/settings).`, ...(this.cashCardRows(card, id).length ? ['{e:usdc} Blue buttons buy with your cash (/cash); the last row sells into it.'] : [])].join('\n');
     const amounts = BUY_AMOUNTS[nat.symbol] ?? ['1', '5', '10', '50'];
     const buttons = [amounts.slice(0, 3).map(a => ({ label: `${a} ${nat.symbol}`, data: `xb:${id}:${a}`, style: 'success' })), [{ label: `${amounts[3]} ${nat.symbol}`, data: `xb:${id}:${amounts[3]}`, style: 'success' }, { label: `X ${nat.symbol}`, data: `xx:${id}:buy`, style: 'success' }],
       [25, 50, 100].map(p => ({ label: `Sell ${p}%`, data: `xs:${id}:${p}`, style: 'danger' })),
+      ...this.cashCardRows(card, id),
       [{ label: 'Refresh', data: `xr:${id}`, icon: 'refresh' }, ...(d?.url ? [{ label: 'Chart', url: d.url, icon: 'chart' }] : []), { label: 'Home', data: 'menu', icon: 'home' }]];
     return io.send({ text, buttons });
   };
