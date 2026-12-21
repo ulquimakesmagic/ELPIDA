@@ -26,10 +26,12 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { createLaunchLab, launchlabQuotes, WSOL_MINT, TOKEN_PROGRAM } from '../../packages/solana/launchlab.mjs';
-import { checkedSplit, creatorOnly } from '../../packages/core/creator-split-doc.mjs';
+import { createLaunchLab, launchlabQuotes, WSOL_MINT, TOKEN_PROGRAM, TOKEN_DECIMALS } from '../../packages/solana/launchlab.mjs';
+import { checkedSplit, creatorOnly, checkedHolderRewards } from '../../packages/core/creator-split-doc.mjs';
+import { holderPayouts, eligibleHolders, minimumFromUsd, HOLDER_ROUND_RULES } from '../../packages/core/launchlab-holders.mjs';
 import { createCpmm, decodeCpmmPool } from '../../packages/solana/cpmm.mjs';
 import { lpFeesIn } from '../../packages/solana/launchlab-lp-fees.mjs';
+import { jupiterSwapper } from './launchlab-holder-swap.mjs';
 import { airdropRound } from '../../packages/core/v2-keeper-plan.mjs';
 import { schedule, countdown, roundStats } from '../../packages/core/v2-rounds.mjs';
 
@@ -71,13 +73,14 @@ export const roundId = (month, symbol) => (symbol === 'SOL' ? month : `${month}:
 
 export class LaunchLabKeeper {
   constructor({ web3, connection, launchlab, network, payer, treasury, index, path = ':memory:', log = () => {}, now = () => Date.now() / 1000, priceUsd, metadataDocument = null, canSign = null,
+  constructor({ web3, connection, launchlab, network, payer, treasury, index, path = ':memory:', log = () => {}, now = () => Date.now() / 1000, priceUsd, metadataDocument = null, swapper = null, holderAccounts = null,
     minClaimLamports = 10_000_000n, minCreatorPayLamports = 1_000_000n, gasReserveLamports = 50_000_000n, batchSize = 10, settleSeconds = 3_600 }) {
     if (!launchlab || !payer || !treasury || !index) throw new Error('LaunchLab keeper needs the platform record, its claim wallet, a treasury and the index.');
     if (payer.publicKey.toBase58() !== launchlab.claimFeeWallet) throw new Error('ELPIDA_LAUNCHLAB_KEEPER_KEY is not the platform\'s fee-claim wallet.');
     if (String(launchlab.feeRate) !== EXPECTED_FEES.feeRate || String(launchlab.creatorFeeRate) !== EXPECTED_FEES.creatorFeeRate)
       throw new Error('The LaunchLab platform must charge a 1% platform fee and a 0% creator fee: run scripts/launchlab-platform.mjs set-fees --fee-bps 100 --creator-fee-bps 0 first.');
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
-    Object.assign(this, { web3, connection, launchlab, network, payer, index, log, now, priceUsd, metadataDocument, canSign, minClaimLamports: BigInt(minClaimLamports), minCreatorPayLamports: BigInt(minCreatorPayLamports), gasReserveLamports: BigInt(gasReserveLamports), batchSize, settleSeconds });
+    Object.assign(this, { web3, connection, launchlab, network, payer, index, log, now, priceUsd, metadataDocument, swapper, minClaimLamports: BigInt(minClaimLamports), minCreatorPayLamports: BigInt(minCreatorPayLamports), gasReserveLamports: BigInt(gasReserveLamports), batchSize, settleSeconds });
     // Creators earn from trades made once the platform charged 1% / 0% (before that LaunchLab paid them its creator fee).
     this.creatorsSince = launchlab.feesChangedAt ? Math.floor(Date.parse(launchlab.feesChangedAt) / 1000) : 0;
     this.queue = Promise.resolve();
@@ -114,6 +117,15 @@ export class LaunchLabKeeper {
     this.db.exec('CREATE TABLE IF NOT EXISTS carried_assets (asset TEXT NOT NULL, wallet TEXT NOT NULL, amount TEXT NOT NULL, PRIMARY KEY(asset, wallet))');
     const old = this.db.prepare('SELECT wallet, lamports FROM carried').all();
     if (old.length) { const put = this.db.prepare("INSERT OR IGNORE INTO carried_assets(asset, wallet, amount) VALUES('SOL',?,?)"); for (const r of old) put.run(r.wallet, r.lamports); this.db.exec('DELETE FROM carried'); }
+    // Share fees with holders (21 Dec 2026): daily balance snapshots of each such token, its rounds (the creator share
+    // they used, in the pool's asset, and what was paid in the payout asset), each round's payouts, and what a round
+    // could not pay yet (shares below an account's rent) carried to the token's next round.
+    this.db.exec(`CREATE TABLE IF NOT EXISTS holder_snapshots (mint TEXT NOT NULL, day INTEGER NOT NULL, owner TEXT NOT NULL, amount TEXT NOT NULL, PRIMARY KEY(mint, day, owner));
+      CREATE TABLE IF NOT EXISTS holder_rounds (id TEXT PRIMARY KEY, mint TEXT NOT NULL, n INTEGER NOT NULL, at INTEGER NOT NULL, quote TEXT NOT NULL, amount_in TEXT NOT NULL, asset TEXT NOT NULL,
+        pool TEXT, rent TEXT NOT NULL DEFAULT '0', recipients INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, swap_sig TEXT, snapshot_day INTEGER);
+      CREATE TABLE IF NOT EXISTS holder_sends (round TEXT NOT NULL, wallet TEXT NOT NULL, amount TEXT NOT NULL, batch INTEGER NOT NULL, signature TEXT, PRIMARY KEY(round, wallet));
+      CREATE TABLE IF NOT EXISTS holder_carry (mint TEXT NOT NULL, asset TEXT NOT NULL, amount TEXT NOT NULL, PRIMARY KEY(mint, asset));`);
+    this.holderAccounts = holderAccounts ?? (mint => this.#holderAccounts(mint));
   }
   sum(sql, ...args) { return this.db.prepare(sql).all(...args).reduce((a, r) => a + BigInt(r.v), 0n); }
   /** The quote asset by symbol (SOL by default). */
@@ -133,7 +145,10 @@ export class LaunchLabKeeper {
     return this.sum('SELECT airdrop AS v FROM claims WHERE asset=?', symbol) - this.sentOf(symbol) - this.carriedOf(symbol);
   }
   /** An asset's creator share not paid or committed to a payout yet. */
-  creatorReserve(symbol = 'SOL') { return this.sum('SELECT creators AS v FROM claims WHERE asset=?', symbol) - this.sum('SELECT lamports AS v FROM creator_payouts WHERE asset=?', symbol); }
+  creatorReserve(symbol = 'SOL') {
+    return this.sum('SELECT creators AS v FROM claims WHERE asset=?', symbol) - this.sum('SELECT lamports AS v FROM creator_payouts WHERE asset=?', symbol)
+      - this.sum('SELECT amount_in AS v FROM holder_rounds WHERE quote=?', symbol);
+  }
   /** The claim wallet's holding of an asset (SOL: its lamports). */
   async held(q) {
     if (q.wsol) return this.balance();
@@ -193,7 +208,7 @@ export class LaunchLabKeeper {
     const claimable = rows.reduce((a, r) => a + BigInt(r.claimable), 0n);
     return { mint, earned: String(earned), pending: String(pending), paid: String(paid), claimable: String(claimable),
       minimum: String(q.minCreator), unfinished: Boolean(this.db.prepare('SELECT 1 FROM creator_payouts WHERE mint=? AND signature IS NULL').get(mint)),
-      asset: q.symbol, decimals: q.decimals, rows, split: cached ? cached.source : 'loading' };
+      asset: q.symbol, decimals: q.decimals, rows, split: cached ? cached.source : 'loading', ...(split.holders ? { holders: this.holderState(mint, earned) } : {}) };
   }
 
   /** The token's creator as indexed (the pool's creator). */
@@ -221,7 +236,11 @@ export class LaunchLabKeeper {
     if (/^ipfs:\/\/bafkre[a-z2-7]+$/.test(String(uri ?? '')) && this.metadataDocument) {
       let doc;
       try { doc = await this.metadataDocument(uri); } catch (error) { throw Object.assign(new Error(`The token's metadata cannot be read right now: ${error.message}`), { code: 'LAUNCHLAB_SPLIT_UNAVAILABLE' }); }
-      if (doc?.creatorSplit != null) {
+      if (doc?.holderRewards != null && doc?.creatorSplit == null) {
+        // Share fees with holders: no recipient rows, so nobody can claim the creator share; holder rounds pay it.
+        try { split = { version: 1, rows: [], holders: checkedHolderRewards(doc.holderRewards) }; source = 'metadata'; }
+        catch (error) { this.log({ event: 'launchlab_holders_invalid', network: this.network?.key, mint, error: error.message }); }
+      } else if (doc?.creatorSplit != null) {
         try { split = checkedSplit(doc.creatorSplit); source = 'metadata'; }
         catch (error) { this.log({ event: 'launchlab_split_invalid', network: this.network?.key, mint, error: error.message }); }
       }
@@ -337,6 +356,138 @@ export class LaunchLabKeeper {
     this.db.prepare('UPDATE creator_payouts SET signature=? WHERE id=?').run(signature, row.id);
     this.log({ event: 'launchlab_creator_paid', network: this.network?.key, mint, row: idx, asset: row.asset, amount: row.lamports, signature });
     return { mint, row: idx, wallet: row.wallet, lamports: row.lamports, amount: row.lamports, asset: row.asset, decimals: this.quote(row.asset).decimals, signature };
+  }
+
+  // ——— Share fees with holders (21 December 2026) ———
+
+  /** A holder token's settings, what it has gathered for holders and its latest rounds (for the token page). */
+  holderState(mint, earned = null) {
+    const split = this.cachedSplit(mint)?.split, cfg = split?.holders;
+    if (!cfg) return null;
+    const q = this.tokenQuote(mint), used = this.sum('SELECT amount_in AS v FROM holder_rounds WHERE mint=?', mint);
+    const gathered = (earned === null ? BigInt(this.creatorFees(mint).earned) : BigInt(earned)) - used;
+    const days = this.db.prepare('SELECT COUNT(DISTINCT day) AS n FROM holder_snapshots WHERE mint=?').get(mint).n;
+    const rounds = this.db.prepare('SELECT n, at, asset, pool, rent, recipients, status, swap_sig FROM holder_rounds WHERE mint=? ORDER BY n DESC LIMIT 5').all(mint)
+      .map(r => ({ round: r.n, at: r.at, asset: r.asset, decimals: this.quote(r.asset).decimals, paid: r.pool ?? '0', rent: r.rent, recipients: r.recipients, status: r.status, swap: r.swap_sig ?? null,
+        signatures: this.db.prepare('SELECT DISTINCT signature FROM holder_sends WHERE round=? AND signature IS NOT NULL').all(`${mint}:${r.n}`).map(x => x.signature) }));
+    return { asset: cfg.asset, thresholdUsd: cfg.thresholdUsd, minimumHoldingUsd: cfg.minimumHoldingUsd, minimumHolding: cfg.minimumHolding, quote: q.symbol, quoteDecimals: q.decimals,
+      gathered: String(gathered > 0n ? gathered : 0n), carried: String(this.db.prepare('SELECT amount FROM holder_carry WHERE mint=? AND asset=?').get(mint, cfg.asset)?.amount ?? '0'),
+      snapshots: days, roundsPaid: this.db.prepare("SELECT COUNT(*) AS n FROM holder_rounds WHERE mint=? AND status='paid'").get(mint).n, rounds };
+  }
+
+  /** Each holder token: today's snapshot, then a round once its creator share reaches the threshold. Hourly, in the tick. */
+  async holders() {
+    const day = Math.floor(this.now()) - Math.floor(this.now()) % 86_400;
+    for (const { mint, json } of this.db.prepare('SELECT mint, json FROM splits').all()) {
+      const cfg = JSON.parse(json).holders;
+      if (!cfg) continue;
+      try { await this.#holderToken(mint, cfg, day); }
+      catch (error) {
+        this.log({ event: 'launchlab_holders_error', network: this.network?.key, mint, code: String(error.code ?? 'ERROR'), error: String(error.message).slice(0, 160) });
+        // The wallet or a transaction in flight affects every token: stop here and resume next tick.
+        if (['LAUNCHLAB_KEEPER_LOW_BALANCE', 'LAUNCHLAB_TX_PENDING'].includes(error.code)) throw error;
+      }
+    }
+  }
+
+  /** The token's balances by owner: its token accounts (owner at byte 32, amount at 64). */
+  async #holderAccounts(mint) {
+    const accounts = await this.connection.getProgramAccounts(new this.web3.PublicKey(TOKEN_PROGRAM), { commitment: 'confirmed', dataSlice: { offset: 32, length: 40 },
+      filters: [{ dataSize: 165 }, { memcmp: { offset: 0, bytes: mint } }] });
+    return accounts.map(a => ({ owner: new this.web3.PublicKey(a.account.data.subarray(0, 32)).toBase58(), amount: a.account.data.readBigUInt64LE(32) }));
+  }
+
+  async #holderToken(mint, cfg, day) {
+    // A round already started (planned, swapping or sending) is finished first.
+    const open = this.db.prepare("SELECT * FROM holder_rounds WHERE mint=? AND status != 'paid' ORDER BY n LIMIT 1").get(mint);
+    if (open) return this.#holderRound(open, cfg);
+    if (!this.db.prepare('SELECT 1 FROM holder_snapshots WHERE mint=? AND day=?').get(mint, day)) {
+      const byOwner = new Map();
+      for (const { owner, amount } of await this.holderAccounts(mint)) if (BigInt(amount) > 0n) byOwner.set(owner, (byOwner.get(owner) ?? 0n) + BigInt(amount));
+      const put = this.db.prepare('INSERT OR IGNORE INTO holder_snapshots(mint, day, owner, amount) VALUES(?,?,?,?)');
+      this.db.exec('BEGIN');
+      try { for (const [owner, amount] of byOwner) put.run(mint, day, owner, String(amount)); this.db.prepare('DELETE FROM holder_snapshots WHERE mint=? AND day < ?').run(mint, day - HOLDER_ROUND_RULES.keepDays * 86_400); this.db.exec('COMMIT'); }
+      catch (error) { this.db.exec('ROLLBACK'); throw error; }
+    }
+    const q = this.tokenQuote(mint), pay = this.quotes.find(x => x.symbol === cfg.asset);
+    if (q.stock || !pay) return; // part 1: SOL and USDC pairs, paid in SOL or USDC
+    const available = BigInt(this.creatorFees(mint).earned) - this.sum('SELECT amount_in AS v FROM holder_rounds WHERE mint=?', mint);
+    const reserve = this.creatorReserve(q.symbol), amount = available < reserve ? available : reserve;
+    const solUsd = await this.priceUsd?.(), quoteUsd = q.wsol ? solUsd : 1;
+    if (!(quoteUsd > 0) || amount <= 0n || Number(amount) / 10 ** q.decimals * quoteUsd < cfg.thresholdUsd) return;
+    const days = this.db.prepare('SELECT DISTINCT day FROM holder_snapshots WHERE mint=? ORDER BY day DESC LIMIT 2').all(mint).map(r => r.day);
+    if (days.length < HOLDER_ROUND_RULES.snapshotsNeeded) return;
+    const n = (this.db.prepare('SELECT MAX(n) AS n FROM holder_rounds WHERE mint=?').get(mint)?.n ?? -1) + 1;
+    this.db.prepare('INSERT INTO holder_rounds(id, mint, n, at, quote, amount_in, asset, status, snapshot_day) VALUES(?,?,?,?,?,?,?,?,?)')
+      .run(`${mint}:${n}`, mint, n, Math.floor(this.now()), q.symbol, String(amount), cfg.asset, pay.symbol === q.symbol ? 'planning' : 'swapping', days[0]);
+    this.log({ event: 'launchlab_holders_round', network: this.network?.key, mint, round: n, asset: cfg.asset, from: q.symbol, amount: String(amount) });
+    return this.#holderRound(this.db.prepare('SELECT * FROM holder_rounds WHERE id=?').get(`${mint}:${n}`), cfg);
+  }
+
+  /** Moves a round on: swap into the payout asset if needed, plan the payouts, send them. Each step resumes after a restart. */
+  async #holderRound(round, cfg) {
+    const mint = round.mint, q = this.quote(round.quote), pay = this.quote(round.asset);
+    if (round.status === 'swapping') {
+      if (!this.swapper) throw Object.assign(new Error('No swap route is set up for holder payouts.'), { code: 'LAUNCHLAB_NO_SWAPPER' });
+      const { signature, outAmount } = await this.swapper({ inputMint: q.mint, outputMint: pay.mint, amount: BigInt(round.amount_in), key: `holders-swap:${round.id}` });
+      this.db.prepare("UPDATE holder_rounds SET status='planning', swap_sig=?, pool=? WHERE id=?").run(signature, String(outAmount), round.id);
+      round = this.db.prepare('SELECT * FROM holder_rounds WHERE id=?').get(round.id);
+    }
+    if (round.status === 'planning') {
+      const received = round.swap_sig ? BigInt(round.pool) : BigInt(round.amount_in);
+      const carry = BigInt(this.db.prepare('SELECT amount FROM holder_carry WHERE mint=? AND asset=?').get(mint, pay.symbol)?.amount ?? 0);
+      const pool = received + carry;
+      const snap = day => new Map(this.db.prepare('SELECT owner, amount FROM holder_snapshots WHERE mint=? AND day=?').all(mint, day).map(r => [r.owner, BigInt(r.amount)]));
+      const previousDay = this.db.prepare('SELECT MAX(day) AS d FROM holder_snapshots WHERE mint=? AND day < ?').get(mint, round.snapshot_day)?.d;
+      // The minimum holding: whole tokens, and the USD value at the token's price now (the larger applies).
+      const solUsd = await this.priceUsd?.();
+      let spot = null; try { spot = Number(this.index.db.prepare("SELECT json_extract(data,'$.spotPrice') AS p FROM tokens WHERE mint=?").get(mint)?.p); } catch { spot = null; }
+      const tokenUsd = spot > 0 ? spot * (q.wsol ? solUsd : 1) : null;
+      const usdMinimum = minimumFromUsd(cfg.minimumHoldingUsd, tokenUsd, TOKEN_DECIMALS);
+      if (usdMinimum === null) return; // no fresh price: the round waits
+      const whole = BigInt(Math.ceil(Number(cfg.minimumHolding ?? 0) * 10 ** TOKEN_DECIMALS)), minimum = usdMinimum > whole ? usdMinimum : whole;
+      const excluded = new Set([this.tokenCreator(mint), this.payer.publicKey.toBase58(), this.treasury.toBase58()].filter(Boolean));
+      const isWallet = owner => { try { return this.web3.PublicKey.isOnCurve(new this.web3.PublicKey(owner).toBytes()); } catch { return false; } };
+      const holders = eligibleHolders({ latest: snap(round.snapshot_day), previous: previousDay == null ? new Map() : snap(previousDay), minimum, excluded, isWallet });
+      // Opening a USDC account (rent in SOL) comes out of that holder's share, at the SOL price now. SOL to an empty
+      // wallet must reach the rent-exempt minimum.
+      const owners = [...holders.keys()], exists = new Map();
+      const addresses = pay.wsol ? owners.map(o => new this.web3.PublicKey(o)) : owners.map(o => this.ll.ata(new this.web3.PublicKey(o), pay.mint, this.program(pay)));
+      for (let i = 0; i < addresses.length; i += 100) {
+        const infos = await this.connection.getMultipleAccountsInfo(addresses.slice(i, i + 100), 'confirmed');
+        infos.forEach((info, j) => exists.set(owners[i + j], !!info && (!pay.wsol || BigInt(info.lamports ?? 0) > 0n)));
+      }
+      let rentInPay = 0n;
+      if (!pay.wsol) { if (!(solUsd > 0)) return; rentInPay = BigInt(Math.ceil(Number(HOLDER_ROUND_RULES.tokenAccountRent) / 1e9 * solUsd * 10 ** pay.decimals)); }
+      const { payouts, charged, carried } = holderPayouts({ holders, pool,
+        costOf: o => (!pay.wsol && !exists.get(o) ? rentInPay : 0n), floorOf: o => (pay.wsol && !exists.get(o) ? HOLDER_ROUND_RULES.rentExemptMinimum : 1n) });
+      const size = pay.wsol ? this.batchSize : Math.max(1, Math.floor(this.batchSize / 2));
+      const insert = this.db.prepare('INSERT INTO holder_sends(round, wallet, amount, batch) VALUES(?,?,?,?)');
+      this.db.exec('BEGIN');
+      try {
+        [...payouts].forEach(([wallet, amount], i) => insert.run(round.id, wallet, String(amount), Math.floor(i / size)));
+        this.db.prepare('INSERT INTO holder_carry(mint, asset, amount) VALUES(?,?,?) ON CONFLICT(mint, asset) DO UPDATE SET amount=excluded.amount').run(mint, pay.symbol, String(carried));
+        this.db.prepare("UPDATE holder_rounds SET status='sending', pool=?, rent=?, recipients=? WHERE id=?").run(String(pool - carried - charged), String(charged), payouts.size, round.id);
+        this.db.exec('COMMIT');
+      } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+      round = this.db.prepare('SELECT * FROM holder_rounds WHERE id=?').get(round.id);
+      this.log({ event: 'launchlab_holders_planned', network: this.network?.key, mint, round: round.n, asset: pay.symbol, recipients: payouts.size, paid: round.pool, rent: String(charged), carried: String(carried) });
+    }
+    if (round.status === 'sending') {
+      const batches = this.db.prepare('SELECT DISTINCT batch FROM holder_sends WHERE round=? AND signature IS NULL ORDER BY batch').all(round.id).map(r => r.batch);
+      for (const b of batches) {
+        const batch = this.db.prepare('SELECT wallet, amount FROM holder_sends WHERE round=? AND batch=? ORDER BY wallet').all(round.id, b), total = batch.reduce((a, r) => a + BigInt(r.amount), 0n);
+        const key = `holders:${round.id}:${b}`;
+        if (!this.db.prepare('SELECT 1 FROM pending WHERE key=?').get(key)) {
+          const short = pay.wsol ? await this.balance() < total + this.gasReserveLamports : await this.held(pay) < total || await this.balance() < this.gasReserveLamports;
+          if (short) throw Object.assign(new Error('Claim wallet balance is below the holder batch plus the gas reserve.'), { code: 'LAUNCHLAB_KEEPER_LOW_BALANCE' });
+        }
+        const sig = await this.sendOnce(key, batch.flatMap(r => this.pay(pay, r.wallet, r.amount)));
+        this.db.prepare('UPDATE holder_sends SET signature=? WHERE round=? AND batch=?').run(sig, round.id, b);
+      }
+      this.db.prepare("UPDATE holder_rounds SET status='paid' WHERE id=?").run(round.id);
+      this.log({ event: 'launchlab_holders_paid', network: this.network?.key, mint, round: round.n, asset: pay.symbol, recipients: round.recipients });
+    }
   }
 
   /**
@@ -593,13 +744,13 @@ export class LaunchLabKeeper {
   async #tick() {
     if (this.canSign && !this.canSign()) return;
     await this.loadSplits();
-    try { await this.claim(); await this.syncLpFees(); await this.airdrop(); this.lastError = null; }
+    try { await this.claim(); await this.syncLpFees(); await this.airdrop(); await this.holders(); this.lastError = null; }
     catch (error) { this.lastError = String(error.code ?? error.name ?? 'KEEPER_ERROR').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 64); this.log({ event: 'launchlab_keeper_error', network: this.network?.key, code: this.lastError }); }
   }
 }
 
 /** The keeper from the environment, or null when it is not configured. */
-export function configuredLaunchLabKeeper({ env, web3, connection, solanaNet, index, path, log, priceUsd, metadataDocument = null, canSign = null }) {
+export function configuredLaunchLabKeeper({ env, web3, connection, solanaNet, index, path, log, priceUsd, metadataDocument = null, swap = null }) {
   if (!env.ELPIDA_LAUNCHLAB_KEEPER_KEY || !solanaNet?.launchlab) return null;
   // Spaces, quotes or a line ending around the value (easy to add in a .env file) are not part of the address.
   // The treasury defaults to the platform record's launch-fee treasury (the Squads vault on mainnet).
@@ -608,6 +759,10 @@ export function configuredLaunchLabKeeper({ env, web3, connection, solanaNet, in
   if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(treasury)) throw new Error('ELPIDA_LAUNCHLAB_TREASURY is not a Solana address (check the .env line for extra characters).');
   let payer;
   try { payer = web3.Keypair.fromSecretKey(Uint8Array.from(JSON.parse(env.ELPIDA_LAUNCHLAB_KEEPER_KEY))); } catch { throw new Error('ELPIDA_LAUNCHLAB_KEEPER_KEY must be a keypair JSON byte array'); }
-  return new LaunchLabKeeper({ web3, connection, launchlab: solanaNet.launchlab, network: solanaNet, payer, treasury, index, path, log, priceUsd, metadataDocument, canSign });
+  const keeper = new LaunchLabKeeper({ web3, connection, launchlab: solanaNet.launchlab, network: solanaNet, payer, treasury, index, path, log, priceUsd, metadataDocument });
+  // Holder rounds paid in the other asset swap through Jupiter (JUPITER_API_KEY), checked on the wallet's balances.
+  const usdc = keeper.quotes.find(q => q.symbol === 'USDC')?.mint;
+  if (swap?.available) keeper.swapper = jupiterSwapper(keeper, swap, { usdOf: async mint => (mint === WSOL_MINT ? await priceUsd?.() : mint === usdc ? 1 : null) });
+  return keeper;
 }
 export { SOL };

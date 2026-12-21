@@ -103,42 +103,22 @@ Keep ELPIDA_STAGING_PROXY_HOST set to the assigned node hostname and port.
 Only the canonical browser origin is accepted through that proxy. Check /ready
 and a read-only quote with the canonical Origin header before enabling traffic.
 
-## Automatic failover between Oracle and Altare (21 December 2026)
+### Opt-in mainnet indexing pool
 
-Malik: "constantly check if the Oracle instance is down to automatically switch to Altare, and when Altare's down switch
-to Oracle, without having both instances at the same time."
+Set ELPIDA_INDEX_POOL=1 on the standby to enable per-request read rotation.
+ELPIDA_INDEX_ARCHIVE_<chainId> accepts comma-separated HTTPS endpoints. Archive
+and server Alchemy paths use existing ALCHEMY_API_KEYS expansion. Historical
+logs prefer separate ELPIDA_INDEX_RPC_<chainId> endpoints. BNB first tries
+Thirdweb and Pocket with 1000 and 500 block windows respectively. Each endpoint
+must report the expected chain. A failed subrange fails the whole read unless
+a fallback supplies the full range. The BNB standby scans run outside the live
+chain queue. No keeper or transaction submission uses this transport.
 
-- **The lock.** One row in Cloudflare D1 (`LEASE_DB`, bound to the `elpida-fallback` Worker) names the active server,
-  `oracle` or `altare`. Servers call `POST https://elpida.fun/__elpida/lease`, signed with `LEASE_SECRET` (the Worker)
-  = `ELPIDA_FAILOVER_SECRET` (each server). The holder renews every 30 s; the lock lasts 180 s.
-- **Only the holder acts.** Keepers sign only while it holds the lock (`KeeperLease.external`, the LaunchLab keeper's
-  `canSign`, the Elysium relay), saving POSTs are refused on the standby, backups and data copies run only on it. A
-  holder that cannot reach Cloudflare counts itself on standby 60 s before its lock could be taken.
-- **The Worker sends everyone to the holder** (Oracle by its own route, Altare in full: every path, method and cookie).
-  With no holder, it falls back to the earlier health-based routing (Oracle when ready, else Altare's partial service).
-- **Takeover.** When the lock has expired (the active server silent for 3 minutes), the standby loads the latest data
-  copy (`apps/api/failover-replica.mjs`: state databases, every minute, encrypted under `elpida-replica/` in the backup
-  bucket), checks the Solana claim wallet's recent transactions against its ledger (any it does not know halt that
-  keeper with `LAUNCHLAB_RECONCILE` until checked), then takes the lock.
-- **Coming back.** A returning server finds the lock held and stays on standby. It takes over again only if the other
-  goes silent. There is no automatic switch back while both are up.
-- **Fail-closed.** On the mainnet site the lock is required: a server without `ELPIDA_FAILOVER_SECRET` is always on
-  standby (it serves pages, signs nothing, saves nothing).
+Check /api/public/status for read-pool, falling primary AND legacy lag, recent
+indexedThrough and lastSuccess, and clear errors before enabling any chain.
+Disable by removing ELPIDA_INDEX_POOL and restarting. Preserve all databases.
 
-### Settings
-| Where | Name | Value |
-|---|---|---|
-| Cloudflare Worker `elpida-fallback` | D1 binding `LEASE_DB` | database `elpida-lease` |
-| Cloudflare Worker `elpida-fallback` | secret `LEASE_SECRET` | 32+ random characters |
-| Each server | `ELPIDA_FAILOVER_SECRET` | the same value |
-| Each server (optional) | `ELPIDA_FAILOVER_HOST` | `oracle` or `altare` (default: `altare` on a staging copy, else `oracle`) |
-| Each server | `ELPIDA_BACKUP_S3_*`, `ELPIDA_BACKUP_ENCRYPTION_KEY` | the backup bucket: where data copies go |
-| Each server that may become active | the keeper keys | as on Oracle |
-
-### Checks
-`GET /ready` → `failover: { host, active, holder, token, error, replica }`. `GET /health` → `active`. Responses served
-from Altare in full carry `X-Elpida-Origin: standby-active`.
-
-### Rollback
-Remove the `LEASE_DB` binding (or deploy the previous Worker version): routing returns to the health-based rules. Remove
-`ELPIDA_FAILOVER_SECRET` from a server to keep it on standby for good.
+For short gaps up to 200 blocks, Alchemy log fallback uses at most twenty
+10-block requests per endpoint. Configure ELPIDA_STAGING_LOG_RANGE_4663=200
+to bound Robinhood catch-up. The last BNB log fallback uses 100-block Tatum
+windows. lastRpcFailure is historical and reports only method and timestamp.

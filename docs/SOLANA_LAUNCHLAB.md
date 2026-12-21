@@ -245,6 +245,31 @@ choice, 17 December; the alternative was to move the NFTs to the hot keeper wall
 Built from Raydium's published interface (raydium-io/raydium-cpi, locking-cpi). No Elpida token has graduated yet, so
 it has not run on mainnet; Squads' simulation checks every transaction before anyone signs.
 
+## Share fees with holders (21 December 2026)
+
+Malik chose the rules on 17 and 21 December: the creator's whole 30% goes to holders, paid in **USDC (preselected) or
+SOL**, pushed by the keeper; a holder who needs a USDC account opened pays its rent from their share; a share too small
+to send waits for the token's next round. SOL and USDC pairs only for now (stock pairs and reward tokens come later).
+
+- **Fixed at launch.** The launch form writes `holderRewards` `{ version: 1, asset, thresholdUsd, minimumHoldingUsd,
+  minimumHolding }` into the token's metadata JSON instead of a `creatorSplit` (one or the other;
+  `packages/core/creator-split-doc.mjs checkedHolderRewards`). Its IPFS address is in the token's on-chain metadata.
+  Such a token has no claim rows, so nobody can claim its creator share.
+- **Snapshots.** Every hourly tick the keeper takes the day's snapshot of the token's balances (its token accounts, one
+  `getProgramAccounts` call), keeps four days, and counts a wallet only if it is in the last two daily snapshots, by the
+  smaller balance. Program-owned accounts (the curve, pools, vaults: any off-curve owner), the creator, the claim wallet
+  and the treasury never qualify; nor do wallets under the minimum holding (whole tokens, and the USD value at the
+  token's price now: the larger applies; no price, the round waits). Up to 500 largest holders per round.
+- **Rounds.** When the token's unspent creator share is worth the threshold (SOL at the reference price, USDC at $1),
+  a round reserves it, swaps it into the payout asset if that is the other one (`apps/api/launchlab-holder-swap.mjs`,
+  Jupiter, `JUPITER_API_KEY`), and pays holders by balance in journaled batches. Each step resumes after a restart; the
+  swap is journaled by its signature.
+- **The swap is checked on balances.** Before signing, Jupiter's transaction is simulated: the claim wallet may lose at
+  most the round's amount of the input asset (plus 0.01 SOL for fees), must lose nothing else, must receive at least
+  Jupiter's minimum, and the price must be within 3% of the reference. Only the programs a swap uses are allowed.
+- **Where it shows.** The token page's Allocations card shows the payout asset, what has gathered toward the next
+  round, the minimum holding and the latest rounds with their transactions.
+
 ## Not built yet
 
 - Indexing trades on graduated tokens' CPMM pools (volume, charts after graduation).

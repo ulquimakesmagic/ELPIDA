@@ -11,6 +11,14 @@
 > `contracts, unit and full suite` and `solana program` checks on `main`; (2) create a Safe on Base for the treasury
 > and pick a guardian wallet for the launch stop; (3) a fresh, separate Base keeper key.
 
+## Solana: share fees with holders (21 December 2026)
+
+Nothing to set up beyond what runs today, once Oracle (the keeper) is back:
+- **USDC payouts from a SOL pair (and SOL payouts from a USDC pair)** swap through Jupiter, so `JUPITER_API_KEY` must be
+  set on the server running the keeper. Without it the form offers only the pair's own asset.
+- **Keep SOL in the claim wallet** (`9Axyn…6FSu`): opening holders' USDC accounts costs about 0.002 SOL each (holders
+  repay it from their share in USDC), on top of the usual 0.05 SOL gas reserve.
+
 ## Solana LP fees after graduation, through Squads (17 December 2026)
 
 Only once an Elpida token has graduated (none yet). Every few weeks, or whenever you like:
