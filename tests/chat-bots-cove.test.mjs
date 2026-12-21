@@ -19,7 +19,7 @@ import { stockIssuers, stockIconPaths, fetchStockIcons } from '../apps/bots/tele
 
 const KEY = Buffer.alloc(32, 9);
 const NET = { key: 'base-mainnet', name: 'Base', kind: 'evm', mainnet: true, explorer: 'https://basescan.org', nativeCurrency: { symbol: 'ETH', decimals: 18 },
-  v2: { shared: { factory: '0x' + '1'.repeat(40), hook: '0x' + '2'.repeat(40), model: 'v2.3-hook' }, lowcap: { factory: '0x' + '3'.repeat(40), hook: '0x' + '4'.repeat(40), model: 'lowcap-hook', terms: { startMcapUsd: 3000, graduationMcapUsd: 30000, launchFeeUsd: 10, virtualToken: '1000000000000000000000000000' } } },
+  v2: { shared: { factory: '0x' + '1'.repeat(40), hook: '0x' + '2'.repeat(40), model: 'v2.3-hook', treasury: '0x' + '9'.repeat(40) }, lowcap: { factory: '0x' + '3'.repeat(40), hook: '0x' + '4'.repeat(40), model: 'lowcap-hook', terms: { startMcapUsd: 3000, graduationMcapUsd: 30000, launchFeeUsd: 10, virtualToken: '1000000000000000000000000000' } } },
   v4: { poolManager: '0x' + '5'.repeat(40) } };
 const TOKEN = '0x' + 'c'.repeat(40);
 const act = (change, buys, sells, traders, vol = 1) => ({ change, buys, sells, buyVolume: vol, sellVolume: vol, traders });

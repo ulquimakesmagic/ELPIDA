@@ -351,3 +351,13 @@ test('Robinhood Chain\'s USDG can be moved into cash', async () => {
   assert.match(m.text, /Robinhood Chain: 7 USDG/);
   assert.ok((m.buttons ?? []).flat().some(b => b.data === 'cm:robinhood-mainnet'));
 });
+
+test('Elpida\'s own Solana tokens carry the 0.45% bot fee with cash, outside tokens 1%', async () => {
+  const h = harness();
+  const id = h.engine.keepCard('tg:1', { chain: 'solana', address: MINT, symbol: 'ELP', decimals: 6, program: TOKEN_PROGRAM, elpida: { solana: true } });
+  const m = await h.say('tg:1', 'button', { data: `cb:${id}:10` });
+  assert.match(m.text, /Elpida bot fee: 0\.45% \(about \$0\.04\)/);
+  await confirm(h, m);
+  assert.equal(h.calls.find(c => c[0] === 'fee')[1].units, 45_000n);
+  assert.equal(h.calls.filter(c => c[0] === 'solOrder').at(-1)[1].amount, 10_000_000n - 45_000n);
+});
