@@ -155,20 +155,38 @@ export function mainnetNetwork(template, record, plan, next = null, lowcap = nul
 }
 
 /**
+ * Alchemy's host name for each chain (https://<host>.g.alchemy.com/v2/<key>). With ALCHEMY_API_KEYS set, the server
+ * builds every chain's Alchemy URL from each key by itself (Malik, 21 Dec 2026: "i add the keys and the url's get
+ * computed for all chains for each keys").
+ */
+export const ALCHEMY_HOSTS = Object.freeze({ 1: 'eth-mainnet', 56: 'bnb-mainnet', 999: 'hyperliquid-mainnet', 4663: 'robinhood-mainnet', 8453: 'base-mainnet', 42161: 'arb-mainnet', 99901: 'elysium-mainnet' });
+const ALCHEMY_URL = /^(https:\/\/[a-z0-9-]+\.g\.alchemy\.com\/v2\/)[^/?#]+$/;
+/** The keys in ALCHEMY_API_KEYS (comma-separated), in order, malformed ones dropped. */
+export const alchemyKeys = (env = {}) => [...new Set(String(env.ALCHEMY_API_KEYS ?? '').split(',').map(k => k.trim()).filter(k => /^[A-Za-z0-9_-]{8,128}$/.test(k)))];
+/** True when the server has a private RPC for the network: ELPIDA_RPC_<chainId>, or Alchemy keys for a chain Alchemy serves. */
+export const hasPrivateRpc = (net, env = {}) => String(env[`ELPIDA_RPC_${net.chainId}`] ?? '').trim() !== '' || (Boolean(ALCHEMY_HOSTS[net.chainId]) && alchemyKeys(env).length > 0);
+
+/**
  * Every server-side RPC for a network, in the order they are tried (Malik, 25 Nov 2026: rotate Alchemy keys when one
- * runs out of its monthly compute). ELPIDA_RPC_<chainId> may list several URLs separated by commas; each Alchemy URL
- * among them is also tried with every key in ALCHEMY_API_KEYS (comma-separated, for example 6 keys from 6 accounts),
- * so one setting covers all four chains. Without either, the network's public RPC. Never sent to browsers.
+ * runs out of its monthly compute). In order:
+ *  1. ELPIDA_RPC_<chainId>, which may list several URLs separated by commas; each Alchemy URL among them is also tried
+ *     with every key in ALCHEMY_API_KEYS.
+ *  2. Without an Alchemy URL there, the chain's Alchemy URL built from each key in ALCHEMY_API_KEYS (tried first), so
+ *     the keys alone cover every chain Alchemy serves.
+ *  3. The network's public RPC, last, so the site keeps reading when every key has run out.
+ * With nothing configured, only the public RPC. Never sent to browsers.
  */
 export function serverRpcUrls(net, env = {}) {
   const own = String(env[`ELPIDA_RPC_${net.chainId}`] ?? '').split(',').map(u => u.trim()).filter(Boolean);
-  const keys = String(env.ALCHEMY_API_KEYS ?? '').split(',').map(k => k.trim()).filter(k => /^[A-Za-z0-9_-]{8,128}$/.test(k));
+  const keys = alchemyKeys(env), host = ALCHEMY_HOSTS[net.chainId];
   const out = [];
+  if (host && !own.some(u => ALCHEMY_URL.test(u))) for (const k of keys) out.push(`https://${host}.g.alchemy.com/v2/${k}`);
   for (const u of own) {
     out.push(u);
-    const m = /^(https:\/\/[a-z0-9-]+\.g\.alchemy\.com\/v2\/)[^/?#]+$/.exec(u);
+    const m = ALCHEMY_URL.exec(u);
     if (m) for (const k of keys) out.push(m[1] + k);
   }
+  if (net.rpcUrl) out.push(net.rpcUrl);
   const list = [...new Set(out)];
   return list.length ? list : [net.rpcUrl];
 }
