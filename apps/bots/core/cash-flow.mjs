@@ -66,7 +66,7 @@ export function installCash(Engine) {
     }));
     return rows.sort((a, b) => a.net.name.localeCompare(b.net.name));
   };
-  P.showCash = async function (userId, io) {
+  P.showCash = async function (userId, io, { replace = false } = {}) {
     if (!this.cashOn()) throw new Error('Cash needs Solana, which is not connected on this server right now.');
     const { w, usdc, sol } = await this.cashBalances(userId), elsewhere = await this.usdcElsewhere(userId);
     const lines = ['{e:usdc} **Cash**', '', `${usdc == null ? 'Your balance could not be read right now.' : `**${dollars(usdc)}** USDC`} in your default Solana wallet. Buy any token on any network with it: paste a token's address and tap a dollar amount.`, '',
@@ -81,8 +81,8 @@ export function installCash(Engine) {
         buttons.push([{ label: `Move from ${r.net.name.replace(/ Chain$/, '')}`, data: `cm:${r.net.key}`, icon: 'bridge' }]);
       }
     }
-    buttons.push([{ label: 'Refresh', data: 'cash', icon: 'refresh' }, { label: 'Home', data: 'menu', icon: 'home' }]);
-    return io.send({ text: lines.join('\n'), buttons });
+    buttons.push([{ label: 'Refresh', data: 'cash:r', icon: 'refresh' }, { label: 'Home', data: 'menu', icon: 'home' }]);
+    return this.show(io, { text: lines.join('\n'), buttons }, replace);
   };
 
   /** Cash buttons for a token card, or none when cash cannot trade it (Elpida's own EVM tokens). */
@@ -360,7 +360,7 @@ export function installCash(Engine) {
   /** Buttons: cash (screen), cb (buy $), cx (type $), cs (sell % to cash), cm (move USDC from a network). */
   P.cashButton = async function (key, arg, event, io) {
     const { userId } = event, [id, value] = arg.split(':');
-    if (key === 'cash') return this.showCash(userId, io);
+    if (key === 'cash') return this.showCash(userId, io, { replace: arg === 'r' });
     if (key === 'cb') { if (!CASH_BUYS.includes(value)) return undefined; return this.cashReview(userId, io, { kind: 'buy', id, units: parseDollars(value) }); }
     if (key === 'cs') { const pct = Number(value); if (![50, 100].includes(pct)) return undefined; return this.cashReview(userId, io, { kind: 'sell', id, pct }); }
     if (key === 'cm') return this.cashReview(userId, io, { kind: 'move', chain: arg });

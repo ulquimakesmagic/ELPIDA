@@ -103,7 +103,7 @@ export function installAnyToken(Engine) {
     return { w, coin, held, nat };
   };
 
-  P.showCard = async function (userId, io, id) {
+  P.showCard = async function (userId, io, id, { replace = false } = {}) {
     const card = this.cardOf(userId, id), d = card.dex, { w, coin, held, nat } = await this.cardBalances(userId, card);
     const liq = d?.liquidityUsd ?? null;
     const warn = liq == null ? null : liq < VERY_LOW_LIQUIDITY_USD ? '{e:warning} **VERY LOW LIQUIDITY**' : liq < LOW_LIQUIDITY_USD ? '{e:warning} **Low liquidity**' : null;
@@ -117,8 +117,8 @@ export function installAnyToken(Engine) {
     const buttons = [amounts.slice(0, 3).map(a => ({ label: `${a} ${nat.symbol}`, data: `xb:${id}:${a}`, style: 'success' })), [{ label: `${amounts[3]} ${nat.symbol}`, data: `xb:${id}:${amounts[3]}`, style: 'success' }, { label: `X ${nat.symbol}`, data: `xx:${id}:buy`, style: 'success' }],
       [25, 50, 100].map(p => ({ label: `Sell ${p}%`, data: `xs:${id}:${p}`, style: 'danger' })),
       ...this.cashCardRows(card, id),
-      [{ label: 'Refresh', data: `xr:${id}`, icon: 'refresh' }, ...(d?.url ? [{ label: 'Chart', url: d.url, icon: 'chart' }] : []), { label: 'Home', data: 'menu', icon: 'home' }]];
-    return io.send({ text, buttons });
+      [{ label: 'Refresh', data: `xr:${id}:r`, icon: 'refresh' }, ...(d?.url ? [{ label: 'Chart', url: d.url, icon: 'chart' }] : []), { label: 'Home', data: 'menu', icon: 'home' }]];
+    return this.show(io, { text, buttons }, replace);
   };
 
   /** The review: amounts, the expected result, Elpida's fee (outside tokens) and slippage. Confirm runs it. */
@@ -190,7 +190,7 @@ export function installAnyToken(Engine) {
   P.cardButton = async function (key, arg, event, io) {
     const { userId } = event, [id, value] = arg.split(':');
     if (key === 'xc') { const c = this.cardOf(userId, id); if (!c.pending) return undefined; return this.openCard(userId, io, { chain: value, address: c.address }); }
-    if (key === 'xr') return this.showCard(userId, io, id);
+    if (key === 'xr') return this.showCard(userId, io, id, { replace: value === 'r' });
     if (key === 'xb') return this.cardReview(userId, io, id, 'buy', parseNative(value, this.nativeOf(this.cardOf(userId, id).chain).decimals));
     if (key === 'xs') {
       const card = this.cardOf(userId, id), { held } = await this.cardBalances(userId, card), pct = Number(value);

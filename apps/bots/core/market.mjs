@@ -70,7 +70,7 @@ export function installMarketTools(Engine) {
   const P = Engine.prototype;
   P.marketOn = function () { return !!this.market; };
   /** Trending or runners for one window and chain; each EVM row gets a Buy button. */
-  P.showMarket = async function (userId, io, { kind = 'trending', window = '1h', chain = 'all' } = {}) {
+  P.showMarket = async function (userId, io, { kind = 'trending', window = '1h', chain = 'all', replace = false } = {}) {
     if (!this.marketOn()) return io.send({ text: 'Market lists are not available on this server right now.' });
     if (!WINDOWS.includes(window)) window = '1h';
     const all = await this.market.rows(), list = rank(all, { kind, window, chain });
@@ -80,14 +80,14 @@ export function installMarketTools(Engine) {
     const body = list.length ? list.map((r, i) => marketLine(r, i, window)) : [kind === 'runners' ? `No Elpida token is up over the last ${window} on ${where === 'All chains' ? 'any chain' : where}.` : `No Elpida trades in the last ${window} on ${where === 'All chains' ? 'any chain' : where}.`];
     const short = kind === 'runners' ? 'r' : 't';
     const chains = [...new Set(all.map(r => r.chain))];
-    const buttons = [WINDOWS.map(w => ({ label: w, data: `mk:${short}:${w}:${chain}`, ...(w === window ? { style: 'primary' } : {}) }))];
+    const buttons = [WINDOWS.map(w => ({ label: w, data: `mk:${short}:${w}:${chain}:r`, ...(w === window ? { style: 'primary' } : {}) }))];
     // The chosen window and chain are blue rather than marked in the label, so every label fits three to a row.
-    const filter = [{ label: 'All', data: `mk:${short}:${window}:all`, icon: 'chains', ...(chain === 'all' ? { style: 'primary' } : {}) }, ...chains.slice(0, 8).map(c => ({ label: String(this.chainName(c)).replace(/ Chain$/, ''), data: `mk:${short}:${window}:${c}`, icon: chainIcon(c), ...(c === chain ? { style: 'primary' } : {}) }))];
+    const filter = [{ label: 'All', data: `mk:${short}:${window}:all:r`, icon: 'chains', ...(chain === 'all' ? { style: 'primary' } : {}) }, ...chains.slice(0, 8).map(c => ({ label: String(this.chainName(c)).replace(/ Chain$/, ''), data: `mk:${short}:${window}:${c}:r`, icon: chainIcon(c), ...(c === chain ? { style: 'primary' } : {}) }))];
     for (let i = 0; i < filter.length; i += 3) buttons.push(filter.slice(i, i + 3));
     const buys = list.map((r, i) => ({ r, i })).filter(({ r }) => this.canTrade(r.chain)).slice(0, 6).map(({ r, i }) => ({ label: `$${esc(r.symbol).slice(0, 7)}`, data: `qb:${i}`, icon: 'buy', style: 'success' }));
     if (buys.length) buttons.push(buys.slice(0, 3), ...(buys.length > 3 ? [buys.slice(3)] : []));
-    buttons.push([{ label: kind === 'runners' ? 'Trending' : 'Runners', data: `mk:${kind === 'runners' ? 't' : 'r'}:${window}:${chain}`, icon: kind === 'runners' ? 'trending' : 'runners' }, { label: 'Refresh', data: `mk:${short}:${window}:${chain}`, icon: 'refresh' }, { label: 'Home', data: 'menu', icon: 'home' }]);
-    return io.send({ text: [title, `${where} · ranked from Elpida's own trades`, '', ...body, ...(list.some(r => this.canTrade(r.chain)) ? ['', '{e:buy} Tap a green ticker to buy it.'] : [])].join('\n'), buttons });
+    buttons.push([{ label: kind === 'runners' ? 'Trending' : 'Runners', data: `mk:${kind === 'runners' ? 't' : 'r'}:${window}:${chain}:r`, icon: kind === 'runners' ? 'trending' : 'runners' }, { label: 'Refresh', data: `mk:${short}:${window}:${chain}:r`, icon: 'refresh' }, { label: 'Home', data: 'menu', icon: 'home' }]);
+    return this.show(io, { text: [title, `${where} · ranked from Elpida's own trades`, '', ...body, ...(list.some(r => this.canTrade(r.chain)) ? ['', '{e:buy} Tap a green ticker to buy it.'] : [])].join('\n'), buttons }, replace);
   };
   P.searchTokens = async function (userId, io, query) {
     if (!this.marketOn()) return io.send({ text: 'Search is not available on this server right now.' });

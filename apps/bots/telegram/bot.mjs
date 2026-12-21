@@ -151,12 +151,26 @@ export class TelegramBot {
       return sent;
     }
   }
+  /** editMessageText, and once more with plain emoji if Telegram refuses the custom ones. */
+  async editMessage(chatId, messageId, { text, buttons }) {
+    const body = emoji => ({ chat_id: chatId, message_id: messageId, text: toHtml(String(text ?? '').slice(0, 3900), emoji), parse_mode: 'HTML', disable_web_page_preview: true, reply_markup: keyboard(buttons, emoji) ?? { inline_keyboard: [] } });
+    const emoji = this.customEmoji();
+    try { return await this.api.call('editMessageText', body(emoji)); }
+    catch (error) { if (error.code !== 400 || /not modified/i.test(String(error.message ?? '')) || !usesCustom(text, buttons, emoji)) throw error; return this.api.call('editMessageText', body({})); }
+  }
   io(event) {
     return {
       send: async ({ text, buttons, secret = false, deleteAfterMs = 0 }) => {
         const sent = await this.sendMessage(event.chatId, { text, buttons, secret });
         if (deleteAfterMs > 0) setTimeout(() => this.api.call('deleteMessage', { chat_id: event.chatId, message_id: sent.message_id }).catch(() => {}), deleteAfterMs).unref?.();
         return sent;
+      },
+      // A refresh edits the message it was pressed on instead of sending the card again (Malik, 21 Dec 2026: "refreshing
+      // a token's page resends it in chat"). Unchanged text is not an error; anything else falls back to a new message.
+      replace: async ({ text, buttons }) => {
+        if (event.type !== 'button' || !event.messageId) return this.sendMessage(event.chatId, { text, buttons });
+        try { return await this.editMessage(event.chatId, event.messageId, { text, buttons }); }
+        catch (error) { if (/not modified/i.test(String(error.message ?? error.description ?? ''))) return null; return this.sendMessage(event.chatId, { text, buttons }); }
       },
       deleteIncoming: async () => { if (event.messageId && event.type !== 'button') await this.api.call('deleteMessage', { chat_id: event.chatId, message_id: event.messageId }).catch(() => {}); },
     };

@@ -117,6 +117,8 @@ export class BotEngine {
     rows.push([CANCEL]);
     return rows;
   }
+  /** Shows `m`: in place of the pressed message when `replace` and the front-end can edit, otherwise as a new message. */
+  show(io, m, replace = false) { return replace && io.replace ? io.replace(m) : io.send(m); }
   /** A review card waiting for Confirm: one per user, single use, two minutes. */
   async ask(io, userId, { action, payload, text, needsCode = false }) {
     const s = this.session(userId), id = randomBytes(4).toString('hex');
@@ -711,7 +713,7 @@ export class BotEngine {
         this.store.setSetting(userId, 'slippageBps', b); this.store.audit(userId, 'settings', { slippageBps: b });
         return this.showSettings(userId, io);
       }
-      case 'mk': { const [k, w, c] = arg.split(':'); return this.showMarket(userId, io, { kind: k === 'r' ? 'runners' : 'trending', window: w, chain: c || 'all' }); }
+      case 'mk': { const [k, w, c, r] = arg.split(':'); return this.showMarket(userId, io, { kind: k === 'r' ? 'runners' : 'trending', window: w, chain: c || 'all', replace: r === 'r' }); }
       case 'qb': return this.quickBuy(userId, io, arg);
       case 'ss': { if (s.flow !== 'split' || s.step !== 'source') return undefined; const w = this.store.wallet(userId, arg); if (!w) throw new Error('Wallet not found.'); d.source = w.id; s.step = 'asset'; return this.transferStep(userId, io); }
       case 'st': { if (s.flow !== 'split' || s.step !== 'targets') return undefined; const [mode, n] = arg.split(':'); d.targets = mode === 'existing' ? 'existing' : 'new'; d.newCount = mode === 'new' ? Math.min(20, Math.max(1, Number(n) || 0)) : 0; s.step = 'amount'; return this.transferStep(userId, io); }

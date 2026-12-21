@@ -133,7 +133,7 @@ test('trending ranks by traders in the window, runners by price rise, with windo
   let m = await h.say('command', { command: 'trending' });
   assert.match(m.text, /Trending on Elpida\*\* · 1h/);
   assert.match(m.text.split('\n').find(l => l.startsWith('{e:n1}')), /MOON/, 'MOON has the most traders over 1 hour');
-  assert.ok(['mk:t:5m:all', 'mk:t:1h:all', 'mk:t:6h:all', 'mk:t:24h:all', 'mk:t:1h:base-mainnet', 'mk:t:1h:solana'].every(d => data(m).includes(d)));
+  assert.ok(['mk:t:5m:all:r', 'mk:t:1h:all:r', 'mk:t:6h:all:r', 'mk:t:24h:all:r', 'mk:t:1h:base-mainnet:r', 'mk:t:1h:solana:r'].every(d => data(m).includes(d)));
   m = await h.say('button', { data: 'mk:r:1h:all' });
   const lines = m.text.split('\n').filter(l => /^\{e:n\d+\}/.test(l));
   assert.deepEqual(lines.map(l => l.match(/\$([A-Z]+)/)[1]), ['SHIBPEPE', 'HOPE'], 'runners: biggest rise first, and only rises');
