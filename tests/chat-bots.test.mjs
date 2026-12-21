@@ -291,6 +291,8 @@ test('split sends the same amount to new wallets after Confirm, and consolidate 
   const h = harness();
   await h.say('command', { command: 'split' });
   let m = await h.say('button', { data: 'tc:base-mainnet' });
+  assert.ok(buttonData(m).includes('ta:native'), 'asks what to split');
+  m = await h.say('button', { data: 'ta:native' });
   assert.ok(buttonData(m).includes('st:new:3'));
   await h.say('button', { data: 'st:new:3' });
   m = await h.say('text', { text: '0.02' });
@@ -307,6 +309,7 @@ test('split sends the same amount to new wallets after Confirm, and consolidate 
   for (const w of h.store.wallets(h.user, 'evm')) if (w.id !== main.id) h.balances.set(w.address, 2n * 10n ** 16n);
   await h.say('command', { command: 'consolidate' });
   await h.say('button', { data: 'tc:base-mainnet' });
+  await h.say('button', { data: 'ta:native' });
   m = await h.say('button', { data: `cd:${main.id}` });
   assert.match(m.text, /Review your consolidation/);
   await h.say('button', { data: buttonData(m).find(d => d.startsWith('ok:')) });

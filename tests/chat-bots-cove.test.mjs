@@ -472,3 +472,67 @@ test('all keys of one kind at once, only with the authenticator code, deleted af
   assert.equal(log[0].action, 'keys_exported');
   assert.ok(!JSON.stringify(log).includes(h.engine.wallets.secret(h.user, h.store.wallets(h.user, 'solana')[0].id)), 'the audit log never holds a key');
 });
+
+test('Solana token split and consolidate: SPL and Token-2022 holdings, the transfer instructions, fees and skipped wallets', async () => {
+  const { solanaHoldings, SolanaTokenMover, planTokenSplit, planTokenConsolidate, TOKEN_PROGRAM, TOKEN_2022_PROGRAM, ATA_PROGRAM } = await import('../apps/bots/core/token-movers.mjs');
+  const [a, b, c] = [Keypair.generate(), Keypair.generate(), Keypair.generate()].map(k => k.publicKey.toBase58());
+  const stock = Keypair.generate().publicKey.toBase58(), usdc = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+  const acct = (mint, amount, decimals) => ({ account: { data: { parsed: { info: { mint, tokenAmount: { amount: String(amount), decimals } } } } } });
+  const held = { [`${a}:${TOKEN_PROGRAM}`]: [acct(usdc, 5_000_000, 6), acct(Keypair.generate().publicKey.toBase58(), 0, 6)], [`${a}:${TOKEN_2022_PROGRAM}`]: [acct(stock, 3_000_000_000, 8)], [`${b}:${TOKEN_2022_PROGRAM}`]: [acct(stock, 1_000_000_000, 8)] };
+  const conn = { getParsedTokenAccountsByOwner: async (owner, { programId }) => ({ value: held[`${owner.toBase58()}:${programId.toBase58()}`] ?? [] }) };
+  const list = await solanaHoldings(conn, [a, b], { [stock]: 'TSLAx' });
+  assert.deepEqual(list.map(t => [t.symbol, t.amount, t.program]), [['TSLAx', 4_000_000_000n, TOKEN_2022_PROGRAM], ['USDC', 5_000_000n, TOKEN_PROGRAM]]);
+
+  const token = { address: stock, program: TOKEN_2022_PROGRAM, decimals: 8, symbol: 'TSLAx' };
+  const tokens = new Map([[a, 3_000_000_000n], [b, 1_000_000_000n], [c, 0n]]), lamports = new Map([[a, 50_000_000n], [b, 0n], [c, 0n]]);
+  const m = new SolanaTokenMover({
+    getTokenAccountBalance: async ata => { const o = [a, b, c].find(x => m.ata(x).equals(ata)); return { value: { amount: String(tokens.get(o) ?? 0n) } }; },
+    getBalance: async k => Number(lamports.get(k.toBase58()) ?? 0n),
+    getAccountInfo: async ata => ([a, b].some(x => m.ata(x).equals(ata)) ? { data: Buffer.alloc(182) } : null),
+    getMinimumBalanceForRentExemption: async size => 890_880 + size * 6_960,
+  }, token);
+  // The receiver's token account is created (Token-2022, idempotent), then TransferChecked with the amount and decimals.
+  const [create, transfer] = m.instructions(Keypair.generate().publicKey, c, 123n);
+  assert.equal(create.programId.toBase58(), ATA_PROGRAM); assert.deepEqual([...create.data], [1]);
+  assert.equal(create.keys[5].pubkey.toBase58(), TOKEN_2022_PROGRAM);
+  assert.equal(transfer.programId.toBase58(), TOKEN_2022_PROGRAM);
+  assert.equal(transfer.data[0], 12); assert.equal(transfer.data.readBigUInt64LE(1), 123n); assert.equal(transfer.data[9], 8);
+  // c has no token account yet: its fee includes the rent, sized like the sender's account.
+  assert.equal(await m.feeTo(b), 5_000n);
+  assert.equal(await m.feeTo(c, a), 5_000n + BigInt(890_880 + 182 * 6_960));
+  const plan = await planTokenSplit(m, a, [b, c], 1_000_000_000n);
+  assert.equal(plan.total, 2_000_000_000n); assert.equal(plan.fees, 10_000n + BigInt(890_880 + 182 * 6_960));
+  await assert.rejects(planTokenSplit(m, a, [b, c], 2_000_000_000n), e => e.short === 'token');
+  lamports.set(a, 1_000n);
+  await assert.rejects(planTokenSplit(m, a, [b, c], 1_000_000_000n), e => e.short === 'gas');
+  // Consolidate into c: a can pay its fee, b holds no SOL and is skipped, with what it keeps.
+  lamports.set(a, 50_000_000n);
+  const gather = await planTokenConsolidate(m, [a, b], c);
+  assert.deepEqual(gather.rows.map(r => r.from), [a]);
+  assert.deepEqual(gather.skipped.map(r => [r.from, r.value]), [[b, 1_000_000_000n]]);
+  lamports.set(a, 0n);
+  await assert.rejects(planTokenConsolidate(m, [a, b], c), /no SOL for the network fee/);
+});
+
+test('split and consolidate ask what to move: the native coin, tokens the wallets hold, or any token address', async () => {
+  const h = harness({ solana: true });
+  await h.say('command', { command: 'start' });
+  h.engine.holdings = async () => [{ address: TOKEN, symbol: 'HOPE', decimals: 18, amount: 5n * 10n ** 21n }];
+  h.engine.tokenInfo = async (chain, address) => { if (address.toLowerCase() !== TOKEN) throw new Error('That address is not a token on this network.'); return { address: TOKEN, symbol: 'HOPE', decimals: 18 }; };
+  await h.say('command', { command: 'consolidate' });
+  let m = await h.say('button', { data: 'tc:base-mainnet' });
+  assert.match(m.text, /What do you want to gather\?/);
+  assert.match(m.text, /HOPE: 5000/);
+  assert.deepEqual(data(m), ['ta:native', `ta:${TOKEN}`, 'ta:other', 'cancel']);
+  m = await h.say('button', { data: 'ta:other' });
+  assert.match(m.text, /Paste the token's address on Base/);
+  m = await h.say('text', { text: '0x' + '9'.repeat(40) });
+  assert.match(m.text, /not a token/);
+  m = await h.say('text', { text: TOKEN });
+  assert.match(m.text, /Gather everything into which wallet\?/);
+  // A stale press of the asset buttons does nothing once past that step.
+  const n = h.sent.length;
+  await h.say('button', { data: 'ta:native' });
+  assert.equal(h.sent.length, n);
+  assert.match('ta:native', ONE_TAP);
+});

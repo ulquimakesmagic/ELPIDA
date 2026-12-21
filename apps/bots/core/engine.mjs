@@ -21,6 +21,8 @@ import { installSolanaLaunch, SOLANA_CHAIN, GAS_RESERVE as SOL_LAUNCH_RESERVE } 
 import { installMarketTools, MarketFeed, WINDOWS } from './market.mjs';
 import { chainIcon } from './icons.mjs';
 import { EvmMover, SolanaMover, planSplit, planConsolidate, checkEvmAddress, checkSolanaAddress, SOL_RENT_FLOOR } from './transfers.mjs';
+import { EvmTokenMover, SolanaTokenMover, evmTokenInfo, solanaTokenInfo, evmHoldings, solanaHoldings, planTokenSplit, planTokenConsolidate, MAX_ASSETS_SHOWN } from './token-movers.mjs';
+import { readFileSync } from 'node:fs';
 
 export const SESSION_MS = 20 * 60_000, CONFIRM_MS = 2 * 60_000, SECRET_SHOW_MS = 60_000;
 /** The most wallets made in one tap. */
@@ -67,6 +69,28 @@ export class BotEngine {
     if (chain === SOLANA) { const c = this.solanaConnection(); if (!c) throw new Error('Solana is not connected on this server right now.'); return new SolanaMover(c); }
     const net = this.netByKey(chain); if (!net) throw new Error('Unknown network.');
     return new EvmMover(net, this.providerFor(net));
+  }
+  /** The mover for what a split or consolidation moves: the native coin, or `asset` (a token from the asset step). */
+  assetMover(chain, asset) {
+    if (!asset) return this.mover(chain);
+    if (chain === SOLANA) { const c = this.solanaConnection(); if (!c) throw new Error('Solana is not connected on this server right now.'); return new SolanaTokenMover(c, asset); }
+    const net = this.netByKey(chain); return new EvmTokenMover(net, this.providerFor(net), asset);
+  }
+  /** Token names Elpida knows (its own tokens from the market list), by address, for Solana mints with no symbol here. */
+  async tokenNames(chain) { const out = {}; for (const r of await this.market?.rows().catch(() => []) ?? []) if (r.chain === chain && r.symbol) out[r.address] = r.symbol; return out; }
+  /** Tokens an EVM wallet may hold: those the user launched or traded here, and the chain's tokenized stocks. */
+  evmCandidates(userId, chain) {
+    let stocks = []; try { stocks = JSON.parse(readFileSync(new URL(`../../../config/stocks/${chain}.json`, import.meta.url), 'utf8')).stocks ?? []; } catch {}
+    return [...this.store.knownTokens(userId).filter(k => k.network === chain).map(k => k.token), ...stocks.map(x => x.address)];
+  }
+  /** What the asset step offers: tokens the wallets hold, summed. */
+  async holdings(userId, chain, owners) {
+    if (chain === SOLANA) { const c = this.solanaConnection(); return c ? solanaHoldings(c, owners, await this.tokenNames(chain)) : []; }
+    return evmHoldings(this.providerFor(this.netByKey(chain)), owners, this.evmCandidates(userId, chain));
+  }
+  async tokenInfo(chain, address) {
+    if (chain === SOLANA) return solanaTokenInfo(this.solanaConnection(), address, await this.tokenNames(chain));
+    return evmTokenInfo(this.providerFor(this.netByKey(chain)), checkEvmAddress(address));
   }
   chainName(chain) { return chain === SOLANA ? 'Solana' : this.netByKey(chain)?.name ?? chain; }
   kindOf(chain) { return chain === SOLANA ? 'solana' : 'evm'; }
@@ -446,10 +470,20 @@ export class BotEngine {
           text: ['{e:withdraw} **Review your withdrawal**', '', `${fmt(value, mover.decimals)} ${mover.symbol} on ${this.chainName(d.chain)}`, `From: ${esc(w.label)} \`${w.address}\``, `To: \`${d.to}\``, `Network fee: about ${fmt(fee, mover.decimals)} ${mover.symbol}`, '', 'Check the address carefully: a transfer cannot be reversed. After you confirm, I will ask for your authenticator code.'].join('\n') });
       }
     }
+    if (['split', 'consolidate'].includes(s.flow) && s.step === 'asset') {
+      // Any asset the wallets hold, not only the native coin (Malik, 21 Dec 2026).
+      const owners = s.flow === 'split' ? [this.store.wallet(userId, d.source).address] : this.store.wallets(userId, kind).map(w => w.address);
+      const found = (await this.holdings(userId, d.chain, owners).catch(() => [])).slice(0, MAX_ASSETS_SHOWN);
+      const rows = [[{ label: mover.symbol, data: 'ta:native', icon: chainIcon(d.chain) ?? 'balance' }]];
+      for (let i = 0; i < found.length; i += 2) rows.push(found.slice(i, i + 2).map(t => ({ label: `${t.symbol}`.slice(0, 12), data: `ta:${t.address}` })));
+      rows.push([{ label: 'Other token', data: 'ta:other', icon: 'search' }, CANCEL]);
+      const lines = found.map(t => `${esc(t.symbol)}: ${fmt(t.amount, t.decimals, 4)}`);
+      return io.send({ text: [`What do you want to ${s.flow === 'split' ? 'split' : 'gather'}? ${s.flow === 'split' ? `${esc(this.store.wallet(userId, d.source).label)} holds` : 'Your wallets hold'} these tokens on ${this.chainName(d.chain)}:`, ...(lines.length ? lines : ['None found among the tokens I check. Tap Other token to paste any address.']), '', `Fees are paid in ${mover.symbol}.`].join('\n'), buttons: rows });
+    }
     if (s.flow === 'split') {
       if (s.step === 'source') {
         const list = this.store.wallets(userId, kind);
-        if (list.length === 1) { d.source = list[0].id; s.step = 'targets'; return this.transferStep(userId, io); }
+        if (list.length === 1) { d.source = list[0].id; s.step = 'asset'; return this.transferStep(userId, io); }
         return io.send({ text: 'Split from which wallet?', buttons: this.walletButtons(userId, kind, 'ss') });
       }
       if (s.step === 'targets') {
@@ -459,7 +493,22 @@ export class BotEngine {
         rows.push([CANCEL]);
         return io.send({ text: 'Split into which wallets? New ones are created for you and added to /wallets.', buttons: rows });
       }
-      if (s.step === 'amount') return io.send({ text: `How much ${mover.symbol} should **each** wallet receive? Type an amount like 0.01.`, input: { label: `${mover.symbol} for each wallet`, max: 30 } });
+      if (s.step === 'amount') {
+        const m = this.assetMover(d.chain, d.asset), held = await m.balance(this.store.wallet(userId, d.source).address).catch(() => null);
+        return io.send({ text: `How much ${esc(m.symbol)} should **each** wallet receive?${held === null ? '' : ` The wallet holds ${fmt(held, m.decimals, 4)}.`} Type an amount like ${d.asset ? '100' : '0.01'}.`, input: { label: `${m.symbol} for each wallet`, max: 30 } });
+      }
+      if (s.step === 'review' && d.asset) {
+        const src = this.store.wallet(userId, d.source), m = this.assetMover(d.chain, d.asset), each = BigInt(d.amount);
+        // New wallets do not exist yet; any fresh address stands in for them when pricing their token accounts.
+        const targets = d.targets === 'existing' ? this.store.wallets(userId, kind).filter(w => w.id !== src.id).map(w => w.address) : Array.from({ length: d.newCount }, () => kind === 'solana' ? SolanaMover.freshAddress() : EvmMover.freshAddress());
+        const plan = await planTokenSplit(m, src.address, targets, each).catch(e => {
+          if (e.short === 'token') throw new Error(`That needs ${fmt(e.total, m.decimals)} ${esc(m.symbol)}, and ${esc(src.label)} holds ${fmt(e.balance, m.decimals)}.`);
+          if (e.short === 'gas') throw new Error(`${esc(src.label)} needs about ${fmt(e.fees, m.native.decimals)} ${m.native.symbol} for the network fees and holds ${fmt(e.gas, m.native.decimals)}. Send it a little ${m.native.symbol} first.`);
+          throw e;
+        });
+        return this.ask(io, userId, { action: 'split', payload: { chain: d.chain, source: src.id, targets: d.targets, newCount: d.newCount ?? 0, each: each.toString(), asset: d.asset },
+          text: ['{e:split} **Review your split**', '', `${fmt(each, m.decimals)} ${esc(m.symbol)} to each of ${targets.length} ${d.targets === 'existing' ? 'of your other wallets' : 'new wallets'} on ${this.chainName(d.chain)}`, `From: ${esc(src.label)} \`${src.address}\``, `Token: \`${d.asset.address}\``, `Total: ${fmt(plan.total, m.decimals)} ${esc(m.symbol)}`, `Network fees: about ${fmt(plan.fees, m.native.decimals)} ${m.native.symbol}${kind === 'solana' ? ', including a token account for each wallet that has none' : ''}`].join('\n') });
+      }
       if (s.step === 'review') {
         const src = this.store.wallet(userId, d.source);
         const targets = d.targets === 'existing' ? this.store.wallets(userId, kind).filter(w => w.id !== src.id).map(w => w.address) : Array.from({ length: d.newCount }, (_, i) => `new wallet ${i + 1}`);
@@ -472,6 +521,16 @@ export class BotEngine {
     }
     if (s.flow === 'consolidate') {
       if (s.step === 'dest') return io.send({ text: 'Gather everything into which wallet?', buttons: this.walletButtons(userId, kind, 'cd') });
+      if (s.step === 'review' && d.asset) {
+        const dest = this.store.wallet(userId, d.dest), sources = this.store.wallets(userId, kind).filter(w => w.id !== dest.id), m = this.assetMover(d.chain, d.asset);
+        if (!sources.length) throw new Error(`You have only one ${KINDS[kind]} wallet, so there is nothing to consolidate.`);
+        const plan = await planTokenConsolidate(m, sources.map(w => w.address), dest.address);
+        const label = a => esc(sources.find(w => w.address === a)?.label ?? shortAddress(a));
+        return this.ask(io, userId, { action: 'consolidate', payload: { chain: d.chain, dest: dest.id, asset: d.asset },
+          text: ['{e:consolidate} **Review your consolidation**', '', `${esc(m.symbol)} into ${esc(dest.label)} \`${dest.address}\` on ${this.chainName(d.chain)}`, ...plan.rows.map(r => `${label(r.from)}: ${fmt(r.value, m.decimals)} ${esc(m.symbol)}`),
+            `Total: ${fmt(plan.total, m.decimals)} ${esc(m.symbol)}`, `Network fees: about ${fmt(plan.fees, m.native.decimals)} ${m.native.symbol}, paid by each sending wallet`,
+            ...(plan.skipped.length ? ['', `{e:warning} Skipped, with no ${m.native.symbol} for the fee: ${plan.skipped.map(r => `${label(r.from)} (${fmt(r.value, m.decimals)} ${esc(m.symbol)})`).join(', ')}`] : [])].join('\n') });
+      }
       if (s.step === 'review') {
         const dest = this.store.wallet(userId, d.dest), sources = this.store.wallets(userId, kind).filter(w => w.id !== dest.id);
         if (!sources.length) throw new Error(`You have only one ${KINDS[kind]} wallet, so there is nothing to consolidate.`);
@@ -495,6 +554,7 @@ export class BotEngine {
     await io.send({ text: `{e:check} Sent ${fmt(BigInt(p.value), mover.decimals)} ${mover.symbol} to \`${p.to}\`.\n${this.txUrl(p.chain, hash)}`, buttons: MENU });
   }
   async runSplit(userId, io, p) {
+    if (p.asset) return this.runTokenSplit(userId, io, p);
     const kind = this.kindOf(p.chain), mover = this.mover(p.chain), src = this.store.wallet(userId, p.source);
     let targets = p.targets === 'existing' ? this.store.wallets(userId, kind).filter(w => w.id !== src.id) : [];
     if (p.targets !== 'existing') {
@@ -514,7 +574,42 @@ export class BotEngine {
     this.store.audit(userId, 'split', { chain: p.chain, from: src.address, each: p.each, to: done.map(d => d.to), txs: done.map(d => d.hash) });
     await io.send({ text: `{e:check} Done: ${fmt(BigInt(p.each), mover.decimals)} ${mover.symbol} sent to each of ${done.length} wallets on ${this.chainName(p.chain)}.`, buttons: MENU });
   }
+  async runTokenSplit(userId, io, p) {
+    const kind = this.kindOf(p.chain), m = this.assetMover(p.chain, p.asset), src = this.store.wallet(userId, p.source), each = BigInt(p.each);
+    // Check with stand-in addresses before creating anything, so a split that cannot go through leaves no empty wallets.
+    const fresh = () => kind === 'solana' ? SolanaMover.freshAddress() : EvmMover.freshAddress();
+    let targets = p.targets === 'existing' ? this.store.wallets(userId, kind).filter(w => w.id !== src.id) : [];
+    if (p.targets !== 'existing') {
+      await planTokenSplit(m, src.address, Array.from({ length: p.newCount }, fresh), each).catch(() => { throw new Error(`${esc(src.label)} no longer holds enough ${esc(m.symbol)} or ${m.native.symbol} for the fees. Nothing was sent.`); });
+      for (let i = 0; i < p.newCount; i++) targets.push(this.wallets.generate(userId, kind));
+    }
+    const plan = await planTokenSplit(m, src.address, targets.map(w => w.address), each).catch(e => { if (e.short) throw new Error(`${esc(src.label)} no longer holds enough ${e.short === 'gas' ? `${m.native.symbol} for the fees` : esc(m.symbol)}. Nothing was sent.`); throw e; });
+    const signer = this.signerFor(userId, p.chain, src.id), done = [];
+    await io.send({ text: `Sending ${esc(m.symbol)} to ${plan.rows.length} wallets…` });
+    for (const row of plan.rows) {
+      try { done.push({ to: row.to, hash: await m.send(signer, row.to, row.value) }); }
+      catch (error) { this.store.audit(userId, 'split_partial', { chain: p.chain, token: p.asset.address, sent: done.length, of: plan.rows.length }); throw new Error(`Stopped after ${done.length} of ${plan.rows.length} transfers: ${friendly(error)}`); }
+    }
+    this.store.audit(userId, 'split', { chain: p.chain, token: p.asset.address, from: src.address, each: p.each, to: done.map(d => d.to), txs: done.map(d => d.hash) });
+    await io.send({ text: `{e:check} Done: ${fmt(each, m.decimals)} ${esc(m.symbol)} sent to each of ${done.length} wallets on ${this.chainName(p.chain)}.`, buttons: MENU });
+  }
+  async runTokenConsolidate(userId, io, p) {
+    const kind = this.kindOf(p.chain), m = this.assetMover(p.chain, p.asset), dest = this.store.wallet(userId, p.dest);
+    const sources = this.store.wallets(userId, kind).filter(w => w.id !== dest.id);
+    const plan = await planTokenConsolidate(m, sources.map(w => w.address), dest.address);
+    await io.send({ text: `Gathering ${esc(m.symbol)} from ${plan.rows.length} wallets…` });
+    let moved = 0n, count = 0;
+    for (const row of plan.rows) {
+      const w = sources.find(x => x.address === row.from);
+      try { await m.send(this.signerFor(userId, p.chain, w.id), dest.address, row.value); moved += row.value; count++; }
+      catch (error) { this.log({ event: 'bot_consolidate_skip', chain: p.chain, code: String(error.code ?? 'Error').slice(0, 40) }); }
+    }
+    this.store.audit(userId, 'consolidate', { chain: p.chain, token: p.asset.address, to: dest.address, moved: moved.toString(), count });
+    const missed = plan.rows.length - count + plan.skipped.length;
+    await io.send({ text: `{e:check} Done: ${fmt(moved, m.decimals)} ${esc(m.symbol)} from ${count} wallet${count === 1 ? '' : 's'} is now in ${esc(dest.label)}.${missed ? ` ${missed} wallet${missed === 1 ? '' : 's'} kept ${missed === 1 ? 'its' : 'their'} ${esc(m.symbol)}.` : ''}`, buttons: MENU });
+  }
   async runConsolidate(userId, io, p) {
+    if (p.asset) return this.runTokenConsolidate(userId, io, p);
     const kind = this.kindOf(p.chain), mover = this.mover(p.chain), dest = this.store.wallet(userId, p.dest);
     const sources = this.store.wallets(userId, kind).filter(w => w.id !== dest.id);
     const plan = await planConsolidate(mover, sources.map(w => w.address), dest.address);
@@ -587,7 +682,7 @@ export class BotEngine {
       case 'tc': {
         if (!['withdraw', 'split', 'consolidate'].includes(s.flow) || s.step !== 'chain') return undefined;
         if (arg !== SOLANA && !this.netByKey(arg)) throw new Error('Choose a network from the list.');
-        d.chain = arg; s.step = s.flow === 'withdraw' ? 'wallet' : s.flow === 'split' ? 'source' : 'dest';
+        d.chain = arg; s.step = s.flow === 'withdraw' ? 'wallet' : s.flow === 'split' ? 'source' : 'asset';
         return this.transferStep(userId, io);
       }
       case 'tw': { if (s.flow !== 'withdraw' || s.step !== 'wallet') return undefined; const w = this.store.wallet(userId, arg); if (!w) throw new Error('Wallet not found.'); d.wallet = w.id; s.step = 'amount'; return this.transferStep(userId, io); }
@@ -606,8 +701,15 @@ export class BotEngine {
       }
       case 'mk': { const [k, w, c] = arg.split(':'); return this.showMarket(userId, io, { kind: k === 'r' ? 'runners' : 'trending', window: w, chain: c || 'all' }); }
       case 'qb': return this.quickBuy(userId, io, arg);
-      case 'ss': { if (s.flow !== 'split' || s.step !== 'source') return undefined; const w = this.store.wallet(userId, arg); if (!w) throw new Error('Wallet not found.'); d.source = w.id; s.step = 'targets'; return this.transferStep(userId, io); }
+      case 'ss': { if (s.flow !== 'split' || s.step !== 'source') return undefined; const w = this.store.wallet(userId, arg); if (!w) throw new Error('Wallet not found.'); d.source = w.id; s.step = 'asset'; return this.transferStep(userId, io); }
       case 'st': { if (s.flow !== 'split' || s.step !== 'targets') return undefined; const [mode, n] = arg.split(':'); d.targets = mode === 'existing' ? 'existing' : 'new'; d.newCount = mode === 'new' ? Math.min(20, Math.max(1, Number(n) || 0)) : 0; s.step = 'amount'; return this.transferStep(userId, io); }
+      case 'ta': {
+        if (!['split', 'consolidate'].includes(s.flow) || s.step !== 'asset') return undefined;
+        if (arg === 'other') { s.step = 'assetAddress'; return io.send({ text: `Paste the token's address on ${this.chainName(d.chain)}.`, input: { label: 'Token address', max: 64 } }); }
+        d.asset = arg === 'native' ? null : await this.tokenInfo(d.chain, arg);
+        s.step = s.flow === 'split' ? 'targets' : 'dest';
+        return this.transferStep(userId, io);
+      }
       case 'cd': { if (s.flow !== 'consolidate' || s.step !== 'dest') return undefined; const w = this.store.wallet(userId, arg); if (!w) throw new Error('Wallet not found.'); d.dest = w.id; s.step = 'review'; return this.transferStep(userId, io); }
       case 'kc': case 'kt': case 'kw': case 'ka': case 'kto': case 'kd': return this.tokenButton(key, arg, event, io);
       case 'go': return this.command({ ...event, command: arg }, io);
@@ -653,8 +755,13 @@ export class BotEngine {
     if (s.flow === 'search' && s.step === 'query') return this.searchTokens(userId, io, text);
     if (s.flow === 'launch') return this.launchInput(event, io);
     if (TOKEN_FLOWS.has(s.flow)) return this.tokenInput(event, io);
+    if (['split', 'consolidate'].includes(s.flow) && s.step === 'assetAddress') {
+      d.asset = await this.tokenInfo(d.chain, text);
+      s.step = s.flow === 'split' ? 'targets' : 'dest';
+      return this.transferStep(userId, io);
+    }
     if (['withdraw', 'split'].includes(s.flow)) {
-      const mover = this.mover(d.chain);
+      const mover = s.flow === 'split' && d.asset ? d.asset : this.mover(d.chain);
       if (s.step === 'amount') {
         const value = parseNative(text, mover.decimals);
         if (value <= 0n) throw new Error('Enter an amount above zero.');
@@ -781,7 +888,7 @@ const withTimeout = (p, ms) => Promise.race([p, new Promise((_, reject) => setTi
 export const shortName = name => String(name ?? '').replace(/ Chain$/, '');
 /** $3K, $20K, $1.5M. */
 export const usdShort = n => { const v = Number(n); return v >= 1e6 ? `$${+(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `$${+(v / 1e3).toFixed(1)}K` : `$${v}`; };
-export const ONE_TAP = /^(ok|no|lc|lt|lf|lw|lb|lskip|tc|tw|tmax|tp|ss|st|cd|kc|kt|kw|ka|kto|kd|setdef|gen|imp):/;
+export const ONE_TAP = /^(ok|no|lc|lt|lf|lw|lb|lskip|tc|tw|tmax|tp|ss|st|cd|ta|kc|kt|kw|ka|kto|kd|setdef|gen|imp):/;
 const CANCEL = Object.freeze({ label: 'Cancel', data: 'cancel', icon: 'cancel' });
 /** The main buttons (the home card adds Docs, X and Support links below them). */
 export const MENU = [
@@ -805,8 +912,8 @@ export const HELP = ['{e:docs} **What I can do**', '',
   '/wallets: your wallets, new ones, imports, default, remove',
   '/generate evm 5 or /generate sol 5: make up to 10 new wallets at once (25 of each kind at most)',
   '/balance: balances across every network',
-  '/split: send the same amount from one wallet to several of yours (new or existing)',
-  '/consolidate: gather coins from your other wallets into one',
+  '/split: send the same amount of a coin or any token (launched tokens, stocks, stablecoins) from one wallet to several of yours',
+  '/consolidate: gather a coin or any token from your other wallets into one',
   '/send, /burn, /lock: send a token, burn it for good, or lock it until a date',
   '/launches: tokens you launched here',
   '/chains: the networks and what each one supports',
