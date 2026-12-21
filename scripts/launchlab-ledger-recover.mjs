@@ -16,6 +16,7 @@ import * as web3 from '@solana/web3.js';
 import { LaunchLabKeeper } from '../apps/api/launchlab-keeper.mjs';
 import { planRecovery, applyRecovery } from '../apps/api/launchlab-ledger-recover.mjs';
 import { launchlabConfig } from '../apps/api/server.mjs';
+import { rpcHost, solanaRpcList } from '../packages/solana/rpc-config.mjs';
 
 const { values: args } = parseArgs({ options: { cluster: { type: 'string', default: 'mainnet' }, write: { type: 'boolean', default: false }, 'data-dir': { type: 'string' },
   'index-db': { type: 'string' }, 'keeper-db': { type: 'string' }, limit: { type: 'string', default: '1000' } } });
@@ -28,10 +29,17 @@ const files = readdirSync(dataDir);
 const keeperDb = args['keeper-db'] ?? join(dataDir, files.find(f => f.endsWith(`launchlab-keeper-${cluster}.sqlite`)) ?? `launchlab-keeper-${cluster}.sqlite`);
 const indexDb = args['index-db'] ?? join(dataDir, files.find(f => new RegExp(`(^|-)public-solana-${cluster}-.*\\.sqlite$`).test(f)) ?? '');
 if (!indexDb.endsWith('.sqlite')) throw new Error(`No Solana index database in ${dataDir}; pass --index-db.`);
-const rpc = process.env.SOLANA_RPC_URL;
-if (!rpc) throw new Error('SOLANA_RPC_URL is not set.');
-
-const connection = new web3.Connection(rpc, 'confirmed');
+// SOLANA_RPC_URL may list several RPCs (comma-separated); use the first that answers, so a key that has run out of
+// credits (Alchemy: "Monthly capacity limit exceeded") does not stop the recovery. Only hosts are printed.
+const { urls } = solanaRpcList(process.env);
+if (!urls.length) throw new Error('SOLANA_RPC_URL is not set.');
+let connection = null;
+for (const url of urls) {
+  const c = new web3.Connection(url, { commitment: 'confirmed', disableRetryOnRateLimit: true });
+  try { await c.getSlot(); connection = c; say({ step: 'rpc', host: rpcHost(url) }); break; }
+  catch (error) { say({ step: 'rpc_skipped', host: rpcHost(url), reason: String(error?.message ?? error).slice(0, 80).replace(/https?:\/\/\S+/g, '<url>') }); }
+}
+if (!connection) throw new Error(`None of the ${urls.length} Solana RPC(s) answered.`);
 const index = { db: new DatabaseSync(indexDb, { readOnly: true }) };
 const treasury = rec.launchFee?.treasury;
 if (!treasury) throw new Error('The LaunchLab record has no treasury.');

@@ -11,7 +11,7 @@ import { Network } from 'ethers';
 import { Connection } from '@solana/web3.js';
 import { evm, evmNetworks } from '../apps/api/evm-networks.mjs';
 import { RotatingRpcProvider } from '../apps/api/rotating-provider.mjs';
-import { serverRpcUrl, serverRpcUrls } from '../packages/core/mainnets.mjs';
+import { hasPrivateRpc, serverRpcUrl, serverRpcUrls } from '../packages/core/mainnets.mjs';
 import { solanaRpcList, rpcHost } from '../packages/solana/rpc-config.mjs';
 import { rpcErrorKind } from '../apps/bots/core/engine.mjs';
 
@@ -25,12 +25,12 @@ const timed = async read => {
 console.log(`Mode: ${evm.mode} (ELPIDA_MODE=${process.env.ELPIDA_MODE ?? 'not set'}), ${evmNetworks.length} EVM networks.`);
 let bad = 0;
 const lines = await Promise.all(evmNetworks.map(async net => {
-  const own = String(process.env[`ELPIDA_RPC_${net.chainId}`] ?? '').trim() !== '';
+  const own = hasPrivateRpc(net, process.env);
   const provider = new RotatingRpcProvider(net, process.env, Network.from(net.chainId), { staticNetwork: Network.from(net.chainId), batchMaxCount: 1 });
   const r = await timed(() => provider.getBlockNumber());
   provider.destroy();
   if (!r.ok) bad++;
-  const where = `${rpcHost(serverRpcUrl(net, process.env)) ?? 'no RPC'}${own ? `, private (ELPIDA_RPC_${net.chainId}, ${serverRpcUrls(net, process.env).length} URL(s))` : `, public fallback (set ELPIDA_RPC_${net.chainId} for a private one)`}`;
+  const where = `${rpcHost(serverRpcUrl(net, process.env)) ?? 'no RPC'}${own ? `, private (${serverRpcUrls(net, process.env).length} URL(s) from ELPIDA_RPC_${net.chainId} and ALCHEMY_API_KEYS, public last)` : `, public fallback (set ALCHEMY_API_KEYS or ELPIDA_RPC_${net.chainId} for a private one)`}`;
   return `${r.ok ? 'OK    ' : 'FAILED'} ${net.name} (${net.chainId}): ${r.ok ? `${r.ms} ms` : r.kind} via ${where}`;
 }));
 for (const l of lines) console.log(l);

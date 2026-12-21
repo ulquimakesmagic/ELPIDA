@@ -4,6 +4,7 @@
 import { solanaRpcList } from '../../packages/solana/rpc-config.mjs';
 import { publicOrigin } from './network-policy.mjs';
 import { Wallet } from 'ethers';
+import { hasPrivateRpc } from '../../packages/core/mainnets.mjs';
 
 /** Data survives restarts: a Railway volume, or an explicit data directory on a host's own disk (Oracle hosting). */
 export const durableStorage = (env = process.env) => Boolean(env.RAILWAY_VOLUME_MOUNT_PATH || env.ELPIDA_DATA_DIR);
@@ -37,7 +38,7 @@ export function productionGuard({ env = {}, solana = null, evm = null } = {}) {
       // ELPIDA_RPC_<chainId> may list several URLs (comma-separated) to rotate through; every one must be hosted HTTPS.
       const rpc = env[`ELPIDA_RPC_${n.chainId}`], hosts = String(rpc ?? '').split(',').map(x => x.trim()).filter(Boolean).map(x => { try { const u = new URL(x); return u.protocol === 'https:' ? u.hostname : null; } catch { return null; } });
       const host = hosts.length && hosts.every(h => h && !['127.0.0.1', 'localhost'].includes(h)) ? hosts[0] : null;
-      if (!rpc) error('evm_rpc_missing', `Set ELPIDA_RPC_${n.chainId} to a private HTTPS ${n.name} RPC (for example Alchemy): the server's indexer, prices and keeper use it; browsers never see it.`);
+      if (!rpc) { if (!hasPrivateRpc(n, env)) error('evm_rpc_missing', `Set ALCHEMY_API_KEYS, or ELPIDA_RPC_${n.chainId} to a private HTTPS ${n.name} RPC: the server's indexer, prices and keeper use it; browsers never see it.`); }
       else if (!host || ['127.0.0.1', 'localhost'].includes(host)) error('evm_rpc_invalid', `ELPIDA_RPC_${n.chainId} must be a hosted HTTPS ${n.name} RPC.`);
     }
     const key = env.ELPIDA_V2_KEEPER_KEY;
