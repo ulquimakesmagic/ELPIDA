@@ -36,7 +36,9 @@ export function parseSellPresets(text) {
 }
 /** A typed share of a holding: "37", "37%" or "12.5" percent, more than 0 and at most 100. */
 export function parsePercent(text) {
-  const v = Number(String(text ?? '').trim().replace(/%$/, ''));
+  // 12,5 is 12.5 (a decimal comma); anything else that is not a plain number is refused.
+  const raw = String(text ?? '').trim().replace(/%$/, '').replace(/^(\d+),(\d+)$/, '$1.$2');
+  const v = /^\d+(\.\d+)?$/.test(raw) ? Number(raw) : NaN;
   if (!Number.isFinite(v) || v <= 0 || v > 100) throw new Error('Send a percent above 0 and up to 100, for example 37.');
   return Math.round(v * 100) / 100;
 }

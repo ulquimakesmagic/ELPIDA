@@ -50,7 +50,16 @@ export async function quoteLaunch({ net, tier, provider, feeBps = V2.defaultFeeB
 
 export const supplyPercent = tokens => Number(tokens * 10000n / V2.tokenSupply) / 100;
 export const fmt = (wei, decimals = 18, places = 6) => { const s = formatUnits(wei, decimals); const [i, f = ''] = s.split('.'); const t = f.slice(0, places).replace(/0+$/, ''); return t ? `${i}.${t}` : i; };
-export const parseNative = (text, decimals = 18) => { const v = String(text ?? '').trim().replace(/,/g, ''); if (!/^\d+(\.\d+)?$/.test(v)) throw new Error('Enter an amount like 0.05.'); return parseUnits(v, decimals); };
+/**
+ * A typed amount. Commas that group thousands go (1,000 or 2,500.5); a lone comma is a decimal point (0,5 is 0.5, not 5).
+ */
+export const parseNative = (text, decimals = 18) => {
+  let v = String(text ?? '').trim();
+  if (/^[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(v)) v = v.replace(/,/g, '');
+  else if (/^\d+,\d+$/.test(v)) v = v.replace(',', '.');
+  if (!/^\d+(\.\d+)?$/.test(v)) throw new Error('Enter an amount like 0.05.');
+  return parseUnits(v, decimals);
+};
 
 /**
  * Sends the launch. `publish` stages the token details and returns an ipfs:// URI. `progress(text)` reports each step.

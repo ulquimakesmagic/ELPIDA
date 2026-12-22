@@ -129,12 +129,31 @@ export class BotEngine {
     await io.send({ text: `${text}\n\n{e:clock} This review is valid for 2 minutes.`, buttons: [[{ label: 'Confirm', data: `ok:${id}`, icon: 'check', style: 'success' }, { label: 'Cancel', data: `no:${id}`, icon: 'cancel', style: 'danger' }]] });
   }
 
+  /**
+   * Every screen has a way on (Malik, 22 Dec 2026: screens "relative and navigational with each other"): one without a
+   * Home, Back, Cancel or Confirm button gets Cancel while a flow is open, otherwise Home. Secrets, notices and messages
+   * that delete themselves are left as they are.
+   */
+  withNav(userId, m, event = null) {
+    if (!m || m.secret || m.notice || m.deleteAfterMs > 0 || m.noNav) return m;
+    const datas = (m.buttons ?? []).flat().map(b => String(b.data ?? ''));
+    const s = this.sessions.get(userId), inFlow = !!(s && s.expires > this.now() && s.flow);
+    const hasNav = datas.some(d => /^(menu|cancel|back|no:|ok:|go:home)/.test(d));
+    // A screen opened from inside another one gets a way back to it (a wallet screen goes back to Wallets).
+    const parent = !inFlow && event?.type === 'button' ? NAV_PARENTS.find(([re]) => re.test(String(event.data ?? '')))?.[1] : null;
+    const row = [];
+    if (parent && !datas.includes(parent.data)) row.push({ ...parent, label: `Back to ${parent.label}`, icon: 'back' });
+    if (!hasNav) row.push(inFlow ? CANCEL : { label: 'Home', data: 'menu', icon: 'home' });
+    return row.length ? { ...m, buttons: [...(m.buttons ?? []), row] } : m;
+  }
+
   /* ---------- entry ---------- */
   async handle(event, raw) {
     const { userId } = event;
     if (this.limited(userId)) return;
     // Remember what typed input the engine last asked for, so an error can ask for it again (Discord's form button).
-    const io = { ...raw, send: m => { if (m.input) this.session(userId).lastInput = m.input; return raw.send(m); } };
+    const io = { ...raw, send: m => { if (m.input) this.session(userId).lastInput = m.input; return raw.send(this.withNav(userId, m, event)); },
+      ...(raw.replace ? { replace: m => raw.replace(this.withNav(userId, m, event)) } : {}) };
     try {
       // A banned user gets one line and nothing else (admins cannot be banned).
       if (this.store.banned(userId) && !this.isAdmin(userId)) { if (event.type !== 'button') await io.send({ text: 'Your access to this bot is paused. Contact Elpida support if you think this is a mistake.' }); return; }
@@ -146,7 +165,8 @@ export class BotEngine {
     } catch (error) {
       this.log({ event: 'bot_error', platform: event.platform, code: String(error.code ?? error.name ?? 'Error').slice(0, 40) });
       const s = this.sessions.get(userId);
-      await io.send({ text: `{e:failed} ${friendly(error)}`, ...(s?.flow && s.lastInput ? { input: s.lastInput } : {}) });
+      // notice: shown apart from the screen under a pressed button, so the card the user was on stays.
+      await io.send({ text: `{e:failed} ${friendly(error)}`, notice: true, ...(s?.flow && s.lastInput ? { input: s.lastInput } : {}) });
     }
   }
 
@@ -943,6 +963,11 @@ export const shortName = name => String(name ?? '').replace(/ Chain$/, '');
 export const usdShort = n => { const v = Number(n); return v >= 1e6 ? `$${+(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `$${+(v / 1e3).toFixed(1)}K` : `$${v}`; };
 export const ONE_TAP = /^(ok|no|xc|lc|lt|lf|lw|lb|lskip|tc|tw|tmax|tp|ss|st|cd|ta|kc|kt|kw|ka|kto|kd|setdef|gen|imp):/;
 const CANCEL = Object.freeze({ label: 'Cancel', data: 'cancel', icon: 'cancel' });
+// Screens opened from inside another screen, and the screen their Back button returns to (22 Dec 2026).
+const NAV_PARENTS = [
+  [/^(imp|bal|def|setdef:\d+)$/, { label: 'Wallets', data: 'wal' }],
+  [/^(sellset:reset)$/, { label: 'Settings', data: 'go:settings' }],
+];
 /** The main buttons (the home card adds Docs, X and Support links below them). */
 export const MENU = [
   [{ label: 'Launch', data: 'go:launch', icon: 'launch', style: 'success' }],
