@@ -265,14 +265,22 @@ balance should be visible and available to claim". Code: `apps/bots/core/rewards
   transaction; on Elpida's EVM tokens the reward part is a second small transfer after the treasury's.
 - The rewards wallet is made by the bot the first time it is needed (one EVM address for every EVM network, one Solana
   address), sealed like users' wallets. `/admin` → Rewards shows its addresses, what is owed and the partners.
-- The Solana rewards wallet needs about 0.002 SOL sent to it once (Solana's rent minimum). Until then Solana rewards
-  go to the treasury and nothing is booked.
+- Send the Solana rewards wallet about 0.01 SOL and 1 USDC once: the SOL opens it (Solana's rent minimum) and pays the
+  network fee on cash claims; the USDC opens its USDC account. Until then Solana rewards go to the treasury and nothing
+  is booked, so no user ever pays to open them.
 - `/rewards` shows the user's rates, referral link (`t.me/<bot>?start=ref_<code>`), people joined and balance per
   network. A link counts only for a user who has not traded yet, never for yourself or someone you referred.
 - Claims: from 0.01 SOL, 0.005 BNB, 0.002 ETH or 0.1 HYPE. The rewards wallet sends the balance to the user's default
   wallet; the transfer's network fee comes out of the claim. Claims from one rewards wallet go one at a time, and a
   claim the wallet cannot cover is refused with the balance left as it was.
-- Trades paid in cash (USDC) earn no rewards yet.
+- Cash trades (Malik: "Yes, add it") earn rewards in USDC, kept as two balances:
+  - **Cash on Solana** (Jupiter cash trades): the USDC fee is split between the treasury and the rewards wallet in one
+    transaction. Claimed as USDC to the user's cash wallet; Elpida pays the network fee.
+  - **Cash via Relay** (cross-chain cash trades): the rewards wallet is a second Relay app fee. Relay holds app fees as
+    USDC and pays them out on a claim the owner signs (EIP-712 `AppFeeClaim`), so a claim has Relay pay the user's EVM
+    wallet from the rewards wallet's balance, less Relay's network fee. The bot checks the staged claim (wallet,
+    recipient, currency, chain, at most the amount) before signing. Booked only once Relay reports the trade done.
+  - USDC claims start at $1.
 
 ## Risks to keep in mind
 

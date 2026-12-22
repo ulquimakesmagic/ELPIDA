@@ -3,7 +3,7 @@
 // Token card → $10/$25/$50/$100/$X buys from cash, 50%/100% sells into cash → review → Confirm → trade.
 import { getAddress } from 'ethers';
 import { RelayClient, RelayError, RELAY_SOLANA_ID, RELAY_NATIVE, RELAY_REFUSE_BPS, RELAY_WARN_BPS, checkRelayQuote, keptBps, waitForRelay, sendRelayTransactions, relayEta } from './relay.mjs';
-import { USDC_MINT, USDC_DECIMALS, SOL_LOW, SOL_SUGGESTED, MOVE_EXCLUDED, CASH_BUYS, TOPUP_MIN_USD, usdcMover, dollars, parseDollars, checkSolanaRelayQuote, sendSolanaItems, sendCashFee } from './cash.mjs';
+import { USDC_MINT, USDC_DECIMALS, SOL_LOW, SOL_SUGGESTED, MOVE_EXCLUDED, CASH_BUYS, TOPUP_MIN_USD, usdcMover, dollars, parseDollars, checkSolanaRelayQuote, sendSolanaItems, sendCashFee, sendCashFees } from './cash.mjs';
 import { OUTSIDE_FEE_BPS, SOL_MINT } from './any-token.mjs';
 import { GAS_RESERVE as SOL_LAUNCH_RESERVE } from './solana-flow.mjs';
 import { SolanaMover } from './transfers.mjs';
@@ -30,6 +30,7 @@ export const defaultCashTools = {
   sendEvm: sendRelayTransactions,
   wait: waitForRelay,
   fee: sendCashFee,
+  feeSplit: sendCashFees,
 };
 
 export function installCash(Engine) {
@@ -133,7 +134,9 @@ export function installCash(Engine) {
     if (!solChain || solChain.disabled) throw new RelayError('Relay is not carrying Solana right now. Try again later.');
     const net = this.netByKey(kind === 'move' ? chain : card.chain), other = net && chains.get(Number(net.chainId));
     if (!net || !other || other.disabled) throw new RelayError(`Relay does not carry ${net?.name ?? 'that network'} right now.`);
-    const fee = kind === 'move' ? null : this.relayFeeFor(card), appFees = fee ? [{ recipient: fee.recipient, fee: String(fee.bps) }] : [];
+    // The reward share of Elpida's fee is a second app fee, to the rewards wallet (22 Dec 2026).
+    const fee = kind === 'move' ? null : this.relayFeeFor(card), split = fee && this.relayRewardFees ? this.relayRewardFees(userId, fee) : null;
+    const appFees = split ? split.appFees : fee ? [{ recipient: fee.recipient, fee: String(fee.bps) }] : [];
     const common = { tradeType: 'EXACT_INPUT', amount: units.toString(), slippageTolerance: String(slippageBps), ...(appFees.length ? { appFees } : {}) };
     if (kind === 'buy') {
       let topup = false;
@@ -141,13 +144,13 @@ export function installCash(Engine) {
       const body = { ...common, user: sol.address, recipient: evm.address, refundTo: sol.address, originChainId: RELAY_SOLANA_ID, destinationChainId: Number(net.chainId),
         originCurrency: USDC_MINT, destinationCurrency: getAddress(card.address), ...(topup ? { topupGas: true } : {}) };
       const q = checkSolanaRelayQuote(await relay.quote(body), { user: sol.address, amount: units, targets: solChain.targets });
-      return { route: 'relay-sol', kind, card, units: units.toString(), fee, body, topup, wallet: sol.id, ...summary(q), ...(keep ? { checked: q } : {}) };
+      return { route: 'relay-sol', kind, card, units: units.toString(), fee, body, topup, wallet: sol.id, reward: this.relayReward?.(split, units), ...summary(q), ...(keep ? { checked: q } : {}) };
     }
     const token = kind === 'move' ? getAddress(net.payoutStable.address) : getAddress(card.address);
     const body = { ...common, user: evm.address, recipient: sol.address, refundTo: evm.address, originChainId: Number(net.chainId), destinationChainId: RELAY_SOLANA_ID,
       originCurrency: token, destinationCurrency: USDC_MINT };
     const q = checkRelayQuote(await relay.quote(body), { originChainId: Number(net.chainId), user: evm.address, currency: token, amount: units, targets: other.targets });
-    return { route: 'relay-evm', kind, card, chain: net.key, units: units.toString(), fee, body, wallet: evm.id, ...summary(q), ...(keep ? { checked: q } : {}) };
+    return { route: 'relay-evm', kind, card, chain: net.key, units: units.toString(), fee, body, wallet: evm.id, reward: this.relayReward?.(split, null, q.inUsd), ...summary(q), ...(keep ? { checked: q } : {}) };
   };
   const summary = q => {
     const kept = keptBps(q);
@@ -295,7 +298,7 @@ export function installCash(Engine) {
       if (p.fee) {
         const owed = kind === 'buy' ? BigInt(p.feeUnits) : r.out * BigInt(p.fee.bps) / 10000n;
         if (owed > 0n) {
-          try { await c.fee({ connection: conn, keypair, to: p.fee.receiver, units: owed }); if (kind === 'sell') got -= owed; }
+          try { await this.payCashFee({ userId, connection: conn, keypair, owed, fee: p.fee, tx: r.signature, c }); if (kind === 'sell') got -= owed; }
           catch (e) { this.log({ event: 'bot_trade_fee_failed', chain: SOLANA, code: String(e.code ?? e.name ?? 'Error').slice(0, 40) }); this.store.audit(userId, 'trade_fee_unpaid', { chain: SOLANA, token: card.address, owed: owed.toString(), currency: 'USDC', tx: r.signature }); }
         }
       }
@@ -319,15 +322,17 @@ export function installCash(Engine) {
     if (card && kind === 'sell') this.store.recordTrade({ userId, network: card.chain, token: card.address, wallet: w.address, side: 'sell', native: 0n, tokens: units, tx: hash, usd: Number(BigInt(p.out)) / 1e6 });
     this.store.audit(userId, `cash_${kind}`, { network: kind === 'fuel' ? p.chain : origin, token: card?.address ?? null, units: p.units, fee: p.fee ? p.fee.bps : 0, tx: hash });
     await io.send({ text: `{e:pending} Sent. Relay is delivering it now, usually in ${relayEta(p.seconds)}. I will message you when it lands.\n${this.txUrl(origin, hash)}` });
-    this.watchRelay(userId, io, q.requestId, { kind, card, units, origin, plan: p });
+    this.watchRelay(userId, io, q.requestId, { kind, card, units, origin, plan: p, reward: fresh.reward });
     return undefined;
   };
   /** Waits for Relay in the background and reports the outcome (this.relayWatch is the last one, for tests). */
-  P.watchRelay = function (userId, io, requestId, { kind, card, units, origin, plan = null }) {
+  P.watchRelay = function (userId, io, requestId, { kind, card, units, origin, plan = null, reward = null }) {
     const what = kind === 'buy' ? `Your $${esc(card.symbol)} from ${dollars(units)} of cash` : kind === 'sell' ? `Your cash from selling $${esc(card.symbol)}`
       : kind === 'fuel' ? `Your ${this.nativeOf(plan.chain).symbol} on ${this.chainName(plan.chain)}` : 'Your USDC';
     this.relayWatch = this.cash().wait(this.relay(), requestId, { now: this.now }).then(async r => {
       this.store.audit(userId, 'cash_relay', { requestId, phase: r.phase });
+      // Relay charged the app fees only on a trade that went through: the rewards are booked then.
+      if (r.phase === 'done' && reward) this.creditRewards(userId, { chain: 'cash-relay', amount: BigInt(reward.units), plan: reward.plan, tx: requestId });
       if (r.phase === 'done' && kind === 'fuel') { await io.send({ text: `{e:check} ${what} arrived.` }); return this.afterFuel(userId, io, plan); }
       const text = r.phase === 'done' ? `{e:check} ${what} arrived.${(card && kind === 'buy') ? '' : ' It is in your cash now.'}`
         : r.phase === 'refunded' ? `{e:warning} Relay could not complete this and refunded it to your wallet on ${this.chainName(origin)}.`

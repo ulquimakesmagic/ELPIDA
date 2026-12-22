@@ -124,14 +124,14 @@ test('a balance above the minimum is claimed from the rewards wallet to the defa
   const claim = data(m).find(d => d === 'rw:c:bnb-mainnet');
   assert.ok(claim, m.text);
   m = await h.say('tg:1', 'button', { data: claim });
-  assert.match(m.text, /Claim your rewards on BNB Chain/);
+  assert.match(m.text, /Claim your rewards: BNB Chain/);
   assert.match(m.text, /Balance: 0\.006 BNB/);
   m = await h.say('tg:1', 'button', { data: data(m).find(d => d.startsWith('ok:')) });
   const sent = h.calls.find(c => c[0] === 'claim')[1];
   assert.equal(sent.from, h.store.wallets(VAULT_USER, 'evm')[0].address);
   assert.equal(sent.to, h.engine.wallets.defaultWallet('tg:1', 'evm').address);
   assert.equal(sent.value, 6n * 10n ** 15n - 21_000n * 10n ** 9n * 12n / 10n);
-  assert.match(m.text, /Claimed .* BNB to Main EVM on BNB Chain/);
+  assert.match(m.text, /Claimed .* BNB to Main EVM \(BNB Chain\)/);
   assert.equal(h.store.rewardBalances('tg:1')[0].available, 0n);
 });
 
