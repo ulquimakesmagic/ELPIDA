@@ -58,7 +58,7 @@ test('sell presets: three whole percents from 1 to 100, typed in any common way'
 test('each user sets their own sell buttons in /settings; the token card shows them and Sell X% sells any share', async () => {
   const h = harness();
   let m = await h.say('text', { text: OUTSIDE });
-  assert.deepEqual(labels(m).filter(l => /^Sell/.test(l)), ['Sell 25%', 'Sell 50%', 'Sell 100%', 'Sell X%']);
+  assert.deepEqual(m.buttons.find(r => r.some(b => /^xs:/.test(b.data))).map(b => b.label), ['Sell 25%', '50%', '100%', 'X%'], 'one row');
   m = await h.say('command', { command: 'settings' });
   assert.match(m.text, /Sell buttons on token cards: \*\*25%, 50%, 100%\*\*/);
   await h.say('button', { data: 'sellset' });
@@ -68,7 +68,7 @@ test('each user sets their own sell buttons in /settings; the token card shows t
   // Another user keeps the defaults.
   assert.deepEqual(h.engine.sellPresetsOf('tg:2'), [25, 50, 100]);
   m = await h.say('text', { text: OUTSIDE });
-  assert.deepEqual(labels(m).filter(l => /^Sell/.test(l)), ['Sell 10%', 'Sell 33%', 'Sell 75%', 'Sell X%']);
+  assert.deepEqual(m.buttons.find(r => r.some(b => /^xs:/.test(b.data))).map(b => b.label), ['Sell 10%', '33%', '75%', 'X%']);
   const card = data(m).find(d => d.startsWith('xs:')).split(':')[1];
   m = await h.say('button', { data: `xs:${card}:33` });
   assert.match(m.text, /Review/);

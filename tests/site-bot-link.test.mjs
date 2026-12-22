@@ -16,7 +16,7 @@ class FakeNode {
 globalThis.Node = FakeNode;
 globalThis.document = { createElement: t => new FakeNode(t), createElementNS: (_, t) => new FakeNode(t), createTextNode: t => new FakeNode('#text', t), addEventListener: () => {}, removeEventListener: () => {} };
 const read = p => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
-const { telegramBot, resetBotLink, botCallout, wireFooterBot, BOT_PITCH } = await import('../apps/web/bot-link.mjs');
+const { telegramBot, resetBotLink, wireFooterBot, BOT_PITCH } = await import('../apps/web/bot-link.mjs');
 const answer = body => async () => ({ ok: true, json: async () => body });
 const tick = () => new Promise(r => setTimeout(r, 0));
 
@@ -29,30 +29,25 @@ test('the bot link is taken only from the server and only as a t.me bot address'
   resetBotLink(); assert.equal(await telegramBot(async () => { throw new Error('offline'); }), null);
 });
 
-test('the Explore and Launch note and the footer link stay hidden until the bot is known, then open it', async () => {
-  resetBotLink();
-  globalThis.fetch = answer({ telegram: null });
-  let box = botCallout(); await tick();
-  assert.equal(box.hidden, true, 'no bot, no note');
-  resetBotLink();
-  globalThis.fetch = answer({ telegram: { username: 'ElpidaFunBot', url: 'https://t.me/ElpidaFunBot' } });
-  box = botCallout(); await tick();
-  assert.equal(box.hidden, false);
-  assert.match(box.textContent, /Elpida is on Telegram too\./);
-  assert.ok(box.textContent.includes(BOT_PITCH));
-  assert.equal(BOT_PITCH, 'Launch and trade tokens on 7 chains from one USDC balance.');
-  const open = box.find(n => n.tag === 'a');
-  assert.equal(open.href, 'https://t.me/ElpidaFunBot'); assert.equal(open.target ?? open.attrs.target, '_blank'); assert.equal(open.rel ?? open.attrs.rel, 'noopener noreferrer');
-  const footer = new FakeNode('a'); footer.hidden = true;
-  wireFooterBot({ getElementById: id => (id === 'footer-bot' ? footer : null) }); await tick();
-  assert.equal(footer.href, 'https://t.me/ElpidaFunBot'); assert.equal(footer.hidden, false);
+test('the Telegram icon by Connect wallet and the footer link stay hidden until the bot is known, then open it', async () => {
+  const top = new FakeNode('a'), footer = new FakeNode('a'); top.hidden = true; footer.hidden = true;
+  const doc = { getElementById: id => ({ 'top-bot': top, 'footer-bot': footer })[id] ?? null };
+  resetBotLink(); globalThis.fetch = answer({ telegram: null });
+  wireFooterBot(doc); await tick();
+  assert.equal(top.hidden, true, 'no bot, no icon');
+  resetBotLink(); globalThis.fetch = answer({ telegram: { username: 'ElpidaFunBot', url: 'https://t.me/ElpidaFunBot' } });
+  wireFooterBot(doc); await tick();
+  for (const a of [top, footer]) { assert.equal(a.href, 'https://t.me/ElpidaFunBot'); assert.equal(a.hidden, false); }
+  assert.ok(top.title.includes(BOT_PITCH));
 });
 
 test('the site wires the bot in: footer placeholder, Explore, Launch, the module served, and the server endpoint', () => {
   const html = read('apps/web/index.html');
   assert.match(html, /<a id="footer-bot" hidden target="_blank" rel="noopener noreferrer">[^]*?Telegram bot<\/a>/);
-  assert.match(read('apps/web/explore-view.mjs'), /botCallout\(\)/);
-  assert.match(read('apps/web/launch-flow.mjs'), /botCallout\(\)/);
+  // Subtle (Malik, 22 Dec 2026): an icon beside Connect wallet, no notes on Explore or Launch.
+  assert.match(html, /<a class="top-icon top-bot" id="top-bot" hidden target="_blank" rel="noopener noreferrer"[^>]*>[^]*?i-send[^]*?<\/a>\s*<button type="button" class="btn-accent btn-wallet account-button"/);
+  assert.doesNotMatch(read('apps/web/explore-view.mjs'), /botCallout/);
+  assert.doesNotMatch(read('apps/web/launch-flow.mjs'), /botCallout/);
   assert.match(read('apps/web/app.mjs'), /wireFooterBot\(\)/);
   const server = read('apps/api/server.mjs');
   assert.match(server, /resources\.set\('\/bot-link\.mjs'/);

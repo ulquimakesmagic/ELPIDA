@@ -222,6 +222,18 @@ networks, with a button to move each into cash. Token cards get $10/$25/$50/$100
 - **Token cards are saved** in the bot's database (the last 2,000 per user), so their buttons keep working after the
   chat session ends or the server restarts, and Refresh reads the market again.
 
+## Night fixes (22 December 2026)
+
+- **Refresh** reads the market and the balances at the same time, waits at most 2.5 seconds for the market (a later
+  answer is kept for the next refresh, shared for 10 seconds), gives up on a balance after 4 seconds (shown as ?), and
+  stamps the card with the time so every refresh visibly changes it.
+- **Sell buttons** sit on one row: Sell 25%, 50%, 100% (or the user's own three) and X%.
+- **Any wallet with the balance:** a card trade runs from the default wallet when it holds enough, otherwise from the
+  first of the user's other wallets that does (a buy needs the amount plus a little of the coin for network fees). A
+  sale by share uses the default wallet if it holds the token, otherwise the wallet that holds the most. The review
+  always names the wallet.
+- **Site:** the bot is a Telegram icon beside Connect wallet (and the footer link); the notes on Explore and Launch are gone.
+
 ## Risks to keep in mind
 
 - The bot holds users' keys. Anyone with both the database and `ELPIDA_BOT_WALLET_KEY` can take every bot wallet's
