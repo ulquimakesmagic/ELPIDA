@@ -1,6 +1,7 @@
 // The Altare server updates itself on restart (Malik, 22 Dec 2026, PC down: "how do I get it updated"): it runs the
-// newest main commit whose CI passed, never a red or unfinished one, never goes backwards, honours a pin file, and
-// still starts when GitHub cannot be reached.
+// newest main commit right away, without waiting for main's checks ("Can't it be without checks since it also goes
+// through GitHub's CI"), skips one whose checks failed, never goes backwards, honours a pin file, and still starts when
+// GitHub cannot be reached.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readlinkSync, statSync, utimesSync } from 'node:fs';
@@ -8,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { execFileSync } from 'node:child_process';
-import { extractTar, latestGreen, run, exportLines, prune, fallback } from '../scripts/altare-update.mjs';
+import { extractTar, latestDeployable, run, exportLines, prune, fallback } from '../scripts/altare-update.mjs';
 
 const sha = c => c.repeat(40);
 const A = sha('a'), B = sha('b'), C = sha('c'), D = sha('d');
@@ -43,14 +44,16 @@ const release = (s, extra = []) => tar([
 ]);
 
 /** A fake GitHub: commits on main (newest first), each sha's check runs, and tarballs. */
-function github({ commits, checks, tarballs = {}, down = false }) {
+function github({ commits, checks, tarballs = {}, down = false, listed = null }) {
+  // By default `commits` is main's own line, newest first, each the first parent of the one before it.
+  const list = listed ?? (commits ?? []).map((s, i) => ({ sha: s, parents: commits[i + 1] ? [{ sha: commits[i + 1] }] : [] }));
   const calls = [];
   const fetchImpl = async url => {
     calls.push(url);
     if (down) throw new Error('getaddrinfo ENOTFOUND api.github.com');
     const json = body => ({ ok: true, status: 200, json: async () => body });
     let m;
-    if (/\/commits\?sha=main/.test(url)) return json(commits.map(s => ({ sha: s })));
+    if (/\/commits\?sha=main/.test(url)) return json(list);
     if ((m = /\/commits\/([0-9a-f]{40})\/check-runs/.exec(url))) return json({ check_runs: checks[m[1]] ?? [] });
     if ((m = /tar\.gz\/([0-9a-f]{40})$/.exec(url))) {
       const t = tarballs[m[1]] ?? release(m[1]);
@@ -67,25 +70,43 @@ const home = () => mkdtempSync(join(tmpdir(), 'elpida-home-'));
 const onDisk = (h, s, { ours = false } = {}) => { mkdirSync(join(h, `ELPIDA-${s}`), { recursive: true }); writeFileSync(join(h, `ELPIDA-${s}`, 'package.json'), '{}'); if (ours) writeFileSync(join(h, `ELPIDA-${s}`, '.elpida-release'), '{}'); };
 const state = h => JSON.parse(readFileSync(join(h, 'elpida-release.json'), 'utf8'));
 
-test('takes the newest main commit whose checks all passed, skipping running and failed ones', async () => {
-  const { fetchImpl } = github({ commits: [A, B, C, D], checks: { [A]: pending, [B]: red, [C]: ok, [D]: ok } });
-  assert.equal(await latestGreen(fetchImpl), C);
-  const none = github({ commits: [A], checks: { [A]: [] } });
-  assert.equal(await latestGreen(none.fetchImpl), null, 'a commit with no check runs at all is not green');
-  const cancelled = github({ commits: [A, B], checks: { [A]: [{ status: 'completed', conclusion: 'cancelled' }], [B]: ok } });
-  assert.equal(await latestGreen(cancelled.fetchImpl), B);
+test('takes the newest main commit at once, without waiting for its checks, and skips only failed ones', async () => {
+  assert.equal(await latestDeployable(github({ commits: [A, B], checks: { [A]: pending, [B]: ok } }).fetchImpl), A, 'checks still running');
+  assert.equal(await latestDeployable(github({ commits: [A, B], checks: { [A]: [] } }).fetchImpl), A, 'no checks yet');
+  const cancelled = [{ status: 'completed', conclusion: 'cancelled' }];
+  assert.equal(await latestDeployable(github({ commits: [A, B], checks: { [A]: cancelled } }).fetchImpl), A, 'cancelled is not failed');
+  for (const conclusion of ['failure', 'timed_out', 'startup_failure', 'action_required']) {
+    const failed = [{ status: 'completed', conclusion }, { status: 'completed', conclusion: 'success' }];
+    assert.equal(await latestDeployable(github({ commits: [A, B, C], checks: { [A]: failed, [B]: failed, [C]: pending } }).fetchImpl), C, conclusion);
+  }
+  assert.equal(await latestDeployable(github({ commits: [A], checks: { [A]: red } }).fetchImpl), null);
+});
+
+test('only main\'s own line is walked, never a green commit from inside a pull request', async () => {
+  // Seen on 22 Dec: GitHub listed the PR's own commit right after the merge. A PR based on an older main is green but
+  // lacks work merged since, so it must not be picked while the merges are still being checked.
+  const M2 = sha('e'), M1 = sha('f'), M0 = sha('0'), P = sha('9');
+  const listed = [
+    { sha: M2, parents: [{ sha: M1 }, { sha: P }] },
+    { sha: P, parents: [{ sha: M0 }] },
+    { sha: M1, parents: [{ sha: M0 }, { sha: sha('8') }] },
+    { sha: M0, parents: [] },
+  ];
+  const { fetchImpl, calls } = github({ listed, checks: { [M2]: red, [P]: ok, [M1]: red, [M0]: pending } });
+  assert.equal(await latestDeployable(fetchImpl), M0);
+  assert.ok(!calls.some(u => u.includes(`${P}/check-runs`)), 'the pull request\'s own commit is not even looked at');
 });
 
 test('never goes backwards: the walk stops at the release already running', async () => {
-  const { fetchImpl, calls } = github({ commits: [A, B, C], checks: { [A]: pending, [B]: red, [C]: ok } });
-  assert.equal(await latestGreen(fetchImpl, { current: B }), B);
+  const { fetchImpl, calls } = github({ commits: [A, B, C], checks: { [A]: red, [B]: red, [C]: ok } });
+  assert.equal(await latestDeployable(fetchImpl, { current: B }), B, 'even a running release whose checks later failed');
   assert.ok(!calls.some(u => u.includes(`${C}/check-runs`)), 'nothing older than the running release is looked at');
 });
 
-test('a restart installs the newest green commit, records it and prints the startup lines', async () => {
+test('a restart installs the newest deployable commit, records it and prints the startup lines', async () => {
   const h = home();
   onDisk(h, D);
-  const { fetchImpl } = github({ commits: [A, C, D], checks: { [A]: pending, [C]: ok, [D]: ok } });
+  const { fetchImpl } = github({ commits: [A, C, D], checks: { [A]: red, [C]: pending, [D]: ok } });
   const logs = [];
   assert.equal(await run({ home: h, fetchImpl, log: m => logs.push(m) }), C);
   assert.ok(existsSync(join(h, `ELPIDA-${C}`, 'package.json')));

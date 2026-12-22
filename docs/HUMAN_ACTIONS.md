@@ -1169,5 +1169,6 @@ After the Chainlink adapters (the 13) are deployed:
 ## Altare deploys itself on restart (22 December 2026)
 
 One-time setup, from any device: see "Altare updates itself on restart" in `docs/DEPLOY_RESILIENCE.md` (upload one file,
-change two parts of the startup command, restart). After that, a deploy is: merge, wait for the green checks on `main`
-(about 20 minutes), press Restart. Roll back by putting a commit sha, or `hold`, in `elpida-pin.txt`.
+change two parts of the startup command, restart; done on 22 Dec). A deploy is: merge, press Restart. Merge only PRs
+whose checks passed: the server no longer waits for `main`'s checks, it only skips a commit whose checks failed. Roll
+back by putting a commit sha, or `hold`, in `elpida-pin.txt`.

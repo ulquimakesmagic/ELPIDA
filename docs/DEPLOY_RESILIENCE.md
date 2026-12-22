@@ -170,10 +170,11 @@ upload of the GitHub zip, a decompress, two edits in the startup command and a r
 `scripts/altare-update.mjs` now runs first in the startup command and picks the release itself, so a restart from any
 device (the Altare console works on a phone) is the whole deploy.
 
-- **What it runs.** The newest commit on `main` whose CI check runs all passed (`verify`: contracts, unit and full suite,
-  and the Solana program). A commit still being checked, or failed, or cancelled, is skipped. The walk stops at the
-  release already running, so it never goes back to an older one. CI takes about 20 minutes after a merge: a restart
-  sooner than that keeps the current release, and the log says which commit it skipped.
+- **What it runs.** The newest commit on `main`'s own line (merge commits and direct pushes, never a commit from inside
+  a pull request), straight away. It does not wait for `main`'s checks (Malik, 22 Dec: "Can't it be without checks
+  since it also goes through GitHub's CI": each PR's CI already tests the merged result), but a commit whose checks
+  have failed is skipped for the one before it. The walk stops at the release already running, so it never goes back
+  to an older one. The log says which commit it skipped and why.
 - **Pin and rollback.** In the file manager, create `elpida-pin.txt` in the home folder holding a full commit sha (runs
   that commit) or the word `hold` (keeps the last release), then restart. Delete the file to go back to automatic
   updates.
