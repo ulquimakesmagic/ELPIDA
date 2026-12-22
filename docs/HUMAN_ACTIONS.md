@@ -1165,3 +1165,9 @@ After the Chainlink adapters (the 13) are deployed:
    push everything on a branch.
 6. Operator panel → Launchpads → V2 card → Approve N more stocks → Safe batches. Each approval reads the stored price,
    so execute them within 4 days of step 4 (or push again first).
+
+## Altare deploys itself on restart (22 December 2026)
+
+One-time setup, from any device: see "Altare updates itself on restart" in `docs/DEPLOY_RESILIENCE.md` (upload one file,
+change two parts of the startup command, restart). After that, a deploy is: merge, wait for the green checks on `main`
+(about 20 minutes), press Restart. Roll back by putting a commit sha, or `hold`, in `elpida-pin.txt`.

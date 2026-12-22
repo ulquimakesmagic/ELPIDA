@@ -162,3 +162,34 @@ from Altare in full carry `X-Elpida-Origin: standby-active`.
 ### Rollback
 Remove the `LEASE_DB` binding (or deploy the previous Worker version): routing returns to the health-based rules. Remove
 `ELPIDA_FAILOVER_SECRET` from a server to keep it on standby for good.
+
+## Altare updates itself on restart (22 December 2026)
+
+Malik, with his PC down: "Just merged more again how do I get it updated". Altare has no shell, so each deploy was an
+upload of the GitHub zip, a decompress, two edits in the startup command and a restart, all through Chrome on his PC.
+`scripts/altare-update.mjs` now runs first in the startup command and picks the release itself, so a restart from any
+device (the Altare console works on a phone) is the whole deploy.
+
+- **What it runs.** The newest commit on `main` whose CI check runs all passed (`verify`: contracts, unit and full suite,
+  and the Solana program). A commit still being checked, or failed, or cancelled, is skipped. The walk stops at the
+  release already running, so it never goes back to an older one. CI takes about 20 minutes after a merge: a restart
+  sooner than that keeps the current release, and the log says which commit it skipped.
+- **Pin and rollback.** In the file manager, create `elpida-pin.txt` in the home folder holding a full commit sha (runs
+  that commit) or the word `hold` (keeps the last release), then restart. Delete the file to go back to automatic
+  updates.
+- **If GitHub is down** it starts the release that ran last (`elpida-release.json`), else the newest `ELPIDA-<sha>`
+  folder. The server always starts.
+- **Downloads** are GitHub's public tarball for that commit, unpacked into a scratch folder and moved into place only
+  when complete (`ELPIDA-<sha>`, the same name a manual deploy uses). The first start of a new release still runs
+  `npm ci`. No keys, no GitHub token: only public data is read.
+- **Housekeeping.** It keeps `elpida-update.mjs` in the home folder equal to the running release's copy, and removes
+  releases it unpacked itself beyond the newest three (never the running or the previous one). Folders unpacked by hand
+  are never removed.
+
+### One-time setup in the Altare console
+1. Files → Upload from URL: `https://raw.githubusercontent.com/ulquimakesmagic/ELPIDA/main/scripts/altare-update.mjs`,
+   file name `elpida-update.mjs` (saved in the home folder, `/home/container`).
+2. Startup: replace the opening `cd /home/container/ELPIDA-<sha>` with
+   `eval "$(node /home/container/elpida-update.mjs)" && cd "${ELPIDA_REL:?elpida-update failed}"`, and replace
+   `ELPIDA_BUILD=<12 characters>` with `ELPIDA_BUILD=$ELPIDA_BUILD`. Leave the rest of the command as it is. Save.
+3. Restart. The console shows `elpida-update: starting <sha>`; `/health` reports that build.
