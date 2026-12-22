@@ -62,7 +62,7 @@ export function modalFor(input) {
 
 export const COMMANDS = [
   ['home', 'Addresses, balances and positions'], ['launch', 'Launch a token'], ['buy', 'Buy a token'], ['sell', 'Sell a token'], ['positions', 'Your tokens and profit'],
-  ['deposit', 'Where to send coins'], ['withdraw', 'Send coins out'], ['wallets', 'Your wallets'], ['balance', 'Balances on every network'], ['split', 'Split funds across your wallets'],
+  ['cash', 'Your USDC cash: buy and launch on any chain'], ['deposit', 'Where to send coins'], ['withdraw', 'Send coins out'], ['wallets', 'Your wallets'], ['balance', 'Balances on every network'], ['split', 'Split funds across your wallets'],
   ['consolidate', 'Gather funds into one wallet'], ['export', 'Show a private key'], ['send', 'Send a token'], ['burn', 'Burn a token'], ['lock', 'Lock a token'], ['2fa', 'Set up your authenticator code'],
   ['launches', 'Tokens you launched'], ['chains', 'Networks and what each supports'], ['settings', 'Slippage and authenticator code'], ['docs', 'How Elpida works'], ['support', 'Get help'],
   ['menu', 'Main menu'], ['help', 'What I can do'], ['cancel', 'Stop what you are doing']];

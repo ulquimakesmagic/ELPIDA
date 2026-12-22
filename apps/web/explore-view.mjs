@@ -4,6 +4,7 @@
 // Every figure comes from the indexers; a module with nothing to show is hidden, never filled in.
 import { h, icon, short, number, avatar, tokenBanner, pricing, fmtMarketCap, fmtValue, progressOf, toast } from './ui.mjs';
 import { odometer, setOdometer, changeDirection } from './odometer.mjs';
+import { botCallout } from './bot-link.mjs';
 import { assetIcon, chainIcon, pairAssetIcon } from './chain-ui.mjs';
 import { nowSeconds } from './clock.mjs';
 import { isOfficial, OFFICIAL_LABEL } from './discovery.mjs';
@@ -314,7 +315,7 @@ export function createExplore(source) {
     h('div.explore-body', { 'data-feed': 'false' }, h('div.explore-layout',
       h('div.explore-list', meta, grid, empty, pager))),
     prices);
-  const root = h('div.explore', h('h1.visually-hidden', 'Explore tokens'), kothSection, trending, listSection);
+  const root = h('div.explore', h('h1.visually-hidden', 'Explore tokens'), kothSection, trending, botCallout(), listSection);
 
   function jumpToList() { listSection.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'start' }); }
   function writeUrl() { const next = exploreHash(state); if (location.hash !== next && (location.hash || '#/') !== next) history.replaceState(history.state, '', next); }
