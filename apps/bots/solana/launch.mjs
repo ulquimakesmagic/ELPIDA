@@ -57,7 +57,9 @@ export async function solanaLaunchTiers({ net, connection }) {
   if (!s) throw new Error(`Solana launches are not set up on ${net.name} yet.`);
   const price = await code.launchlabPrice(w, web3);
   if (price.status !== 'fresh') throw new Error('There is no fresh SOL price right now. Try again in a minute. Nothing was sent.');
-  return code.launchlabTiers(s, price.usd).filter(t => !t.problems?.length).map(t => ({ id: t.id, label: t.label, startUsd: t.startUsd, graduationUsd: t.graduationUsd, feeLamports: t.launchFeeLamports ?? 0n, feeUsd: t.launchFeeUsd }));
+  // The trading fee as the platform and Raydium's config set it (not a fixed number), for the review.
+  const tradeFeeBps = code.feeBpsOf(s.rates), raydiumBps = code.feeBpsOf({ protocolFeeRate: s.rates.protocolFeeRate, platformFeeRate: 0n, creatorFeeRate: 0n });
+  return code.launchlabTiers(s, price.usd).filter(t => !t.problems?.length).map(t => ({ id: t.id, label: t.label, startUsd: t.startUsd, graduationUsd: t.graduationUsd, feeLamports: t.launchFeeLamports ?? 0n, feeUsd: t.launchFeeUsd, tradeFeeBps, raydiumBps }));
 }
 
 /**

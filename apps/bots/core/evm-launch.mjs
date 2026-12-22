@@ -2,11 +2,12 @@
 // the launch page (apps/web/v2-launchpad.mjs launchV2), for the native pair. Token details are pinned by the server's
 // own metadata store and their IPFS reference goes into the launch transaction, as on the site.
 import { Contract, ZeroAddress, formatUnits, parseUnits } from 'ethers';
-import { V2, maxFirstBuyGross, virtualToken, feeOn, modelVersionOf } from '../../../packages/core/v2-economics.mjs';
+import { V2, maxFirstBuyGross, virtualToken, feeOn, modelVersionOf, feeSplitOf } from '../../../packages/core/v2-economics.mjs';
 
 export const FACTORY_ABI = [
   'function launch(string name,string symbol,address asset,uint256 feeBps,uint256 firstBuy,uint256 minOut,address reward,string uri,bool inUsdc) payable returns(address token,uint256 bought)',
   'function launchFee() view returns(uint256)', 'function nativeVirtualQuote() view returns(uint256)', 'function hook() view returns(address)', 'function MODEL_VERSION() view returns(uint256)',
+  'function launchesLeftToday() view returns(uint256)',
   'event Launched(address indexed creator,address indexed token,address indexed quote,uint256 feeBps,uint256 firstBuy,uint256 bought)'];
 export const HOOK_ABI = ['function minFeeBps() view returns(uint256)'];
 
@@ -16,6 +17,24 @@ export function launchTiers(net) {
   if (low?.factory && low.hook) out.push({ id: 'lowcap', label: `$${Number(low.terms?.startMcapUsd ?? 3000).toLocaleString('en-US')}`, startUsd: Number(low.terms?.startMcapUsd ?? 3000), graduationUsd: Number(low.terms?.graduationMcapUsd ?? 30000), deployment: low });
   if (shared?.factory && shared.hook && net?.v4?.poolManager) out.push({ id: 'standard', label: '$20,000', startUsd: Number(V2.startFdvUsdE6 / 1_000_000n), graduationUsd: Number(V2.graduationFdvUsdE6 / 1_000_000n), deployment: shared });
   return out;
+}
+/**
+ * How a launchpad's trading fee is shared, in words for the review (the V2.3 and low-cap hooks pay 50/30/20; the V2.0
+ * hook pays five ways).
+ */
+export function feeSplitText(model) {
+  const s = feeSplitOf(model), p = v => `${v / 100}%`;
+  return s.flywheel != null ? `${p(s.traderAirdrop)} traders, ${p(s.creator)} you, ${p(s.flywheel)} flywheel, ${p(s.holderRewards)} holders, ${p(s.treasury)} Elpida`
+    : `${p(s.traderAirdrop)} traders, ${p(s.creator)} you, ${p(s.treasury)} Elpida`;
+}
+/**
+ * Launches the launchpad still takes today: 0 while its guardian has paused launches or the daily cap is reached; null
+ * when the factory is older and has no such controls, or the read failed (the launch itself checks again).
+ */
+export async function launchesLeft({ net, tier, provider }) {
+  const t = launchTiers(net).find(x => x.id === tier);
+  if (!t) return 0n;
+  try { return await new Contract(t.deployment.factory, FACTORY_ABI, provider).launchesLeftToday(); } catch { return null; }
 }
 export const launchNetworks = networks => networks.filter(n => n.kind !== 'solana' && launchTiers(n).length);
 const curveOf = d => (d?.terms ? { vT: BigInt(d.terms.virtualToken), feeUsd: Number(d.terms.launchFeeUsd) } : { vT: virtualToken(), feeUsd: Number(V2.launchFeeUsdE6 / 1_000_000n) });
@@ -41,6 +60,7 @@ export async function quoteLaunch({ net, tier, provider, feeBps = V2.defaultFeeB
   const minFee = Number(minFeeRaw);
   if (!Number.isInteger(feeBps) || feeBps < minFee || feeBps > V2.maxFeeBps) throw new Error(`Choose a fee from ${(minFee / 100).toFixed(2)}% to ${(V2.maxFeeBps / 100).toFixed(2)}%.`);
   if (vQ === 0n) throw new Error(`Launch pricing is not active on ${net.name} right now. Nothing was submitted.`);
+  if (await launchesLeft({ net, tier, provider }) === 0n) throw new Error(`Launches on this ${net.name} launchpad are paused or full for today. Try again later. Nothing was submitted.`);
   const cap = maxFirstBuyGross({ feeBps, vQ, vT });
   const launchValue = (fee * 101n + 99n) / 100n;
   const gasPrice = feeData.maxFeePerGas ?? feeData.gasPrice ?? 0n, gasCost = gasPrice * gasLimit;

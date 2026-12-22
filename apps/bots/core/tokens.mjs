@@ -127,12 +127,9 @@ export function installTokenTools(Engine) {
       const botFee = this.outsideFee(net.key, ELPIDA_BOT_FEE_BPS), slippageBps = this.slippageOf(userId);
       const feeIn = op === 'buy' ? amount * BigInt(botFee.bps) / 10000n : 0n;
       const q = await t.quoteTrade({ provider, token: d.token, side: op, amountIn: amount - feeIn, slippageBps });
-      const feeOut = op === 'sell' ? q.out * BigInt(botFee.bps) / 10000n : 0n, minOut = op === 'sell' ? q.minimum - q.minimum * BigInt(botFee.bps) / 10000n : q.minimum;
+      const feeOut = op === 'sell' ? q.out * BigInt(botFee.bps) / 10000n : 0n;
       lines.push(`{e:${op}} **Review your ${op}**`, '', op === 'buy' ? `Spend ${fmt(amount, 18)} ${sym} on ${tok} on ${net.name}` : `Sell ${fmt(amount, 18, 2)} ${tok} on ${net.name}`,
-        op === 'buy' ? `You get about ${fmt(q.out, 18, 2)} ${tok}, at least ${fmt(q.minimum, 18, 2)}` : `You get about ${fmt(q.out - feeOut, 18)} ${sym}, at least ${fmt(minOut, 18)}`,
-        `Trading fee: ${(d.token.feeBps / 100).toFixed(2)}% (50% to traders, 30% to the creator, 20% to Elpida)`,
-        `Elpida bot fee: ${botFee.bps / 100}% (about ${fmt(op === 'buy' ? feeIn : feeOut, 18, 6)} ${sym})`,
-        `Price can move up to ${slippageBps / 100}% before the trade stops (change it in /settings)`, `Wallet: ${esc(w.label)} \`${w.address}\``);
+        op === 'buy' ? `You get about ${fmt(q.out, 18, 2)} ${tok}` : `You get about ${fmt(q.out - feeOut, 18)} ${sym}`, `Wallet: ${esc(w.label)} \`${w.address}\``);
       return this.ask(io, userId, { action: op, payload: { ...d, slippageBps, botFee }, text: lines.join('\n') });
     }
     if (op === 'send') {

@@ -263,7 +263,7 @@ balance should be visible and available to claim". Code: `apps/bots/core/rewards
 - Inside each trade the reward share goes to Elpida's **rewards wallet** instead of the treasury, so every balance is
   funded: Kyber splits the fee between the two in the same swap (outside EVM tokens); on Solana both payments go in one
   transaction; on Elpida's EVM tokens the reward part is a second small transfer after the treasury's.
-- The rewards wallet is made by the bot the first time it is needed (one EVM address for every EVM network, one Solana
+- The rewards wallet is made by the bot the first time it is needed, or when an admin opens /admin → Rewards (one EVM address for every EVM network, one Solana
   address), sealed like users' wallets. `/admin` → Rewards shows its addresses, what is owed and the partners.
 - Send the Solana rewards wallet about 0.01 SOL and 1 USDC once: the SOL opens it (Solana's rent minimum) and pays the
   network fee on cash claims; the USDC opens its USDC account. Until then Solana rewards go to the treasury and nothing

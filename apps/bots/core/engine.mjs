@@ -15,7 +15,7 @@
 import { randomBytes } from 'node:crypto';
 import { V2 } from '../../../packages/core/v2-economics.mjs';
 import { KINDS, shortAddress, MAX_WALLETS_PER_KIND } from './wallets.mjs';
-import { launchNetworks, launchTiers, quoteLaunch, executeLaunch, fmt, parseNative, supplyPercent } from './evm-launch.mjs';
+import { launchNetworks, launchTiers, quoteLaunch, executeLaunch, fmt, parseNative, supplyPercent, feeSplitText, launchesLeft } from './evm-launch.mjs';
 import { installTokenTools, TOKEN_FLOWS, DEFAULT_SELL_PRESETS, parseSellPresets } from './tokens.mjs';
 import { installSolanaLaunch, SOLANA_CHAIN, GAS_RESERVE as SOL_LAUNCH_RESERVE } from './solana-flow.mjs';
 import { installMarketTools, MarketFeed, WINDOWS } from './market.mjs';
@@ -414,7 +414,10 @@ export class BotEngine {
     const s = this.session(userId), d = s.draft, net = this.netByKey(d.chain);
     switch (s.step) {
       case 'tier': {
-        const tiers = launchTiers(net);
+        // A launchpad that is paused or full for today is left out, so nobody fills in a launch it would refuse.
+        const all = launchTiers(net), left = await Promise.all(all.map(t => launchesLeft({ net, tier: t.id, provider: this.providerFor(net) })));
+        const tiers = all.filter((t, i) => left[i] !== 0n);
+        if (!tiers.length) { this.reset(userId); return io.send({ text: `{e:warning} Launches on ${net.name} are paused or full for today. Try again later, or pick another network.`, buttons: [[{ label: 'Launch', data: 'go:launch', icon: 'launch' }, { label: 'Home', data: 'menu', icon: 'home' }]] }); }
         if (tiers.length === 1) { d.tier = tiers[0].id; s.step = 'name'; return this.launchStep(userId, io); }
         return io.send({ text: ['Which **starting market cap**?', ...tiers.map(t => `{e:${t.id === 'lowcap' ? 'lowcap' : 'standard'}} ${t.label} start, graduates at $${t.graduationUsd.toLocaleString('en-US')}`)].join('\n'), buttons: [tiers.map(t => ({ label: `${usdShort(t.startUsd)} → ${usdShort(t.graduationUsd)}`, data: `lt:${t.id}`, icon: t.id === 'lowcap' ? 'lowcap' : 'standard' })), [CANCEL]] });
       }
@@ -428,7 +431,8 @@ export class BotEngine {
         d.minFeeBps = q.minFeeBps;
         const choices = FEE_CHOICES.filter(b => b >= q.minFeeBps && b <= V2.maxFeeBps);
         const rows = []; for (let i = 0; i < choices.length; i += 3) rows.push(choices.slice(i, i + 3).map(b => ({ label: pct(b), data: `lf:${b}`, ...(b === V2.defaultFeeBps ? { style: 'primary' } : {}) })));
-        return io.send({ text: `Choose the **trading fee**, fixed for good. It is split 50% to traders (monthly airdrop), 30% to you and 20% to Elpida. ${pct(V2.defaultFeeBps)} is the default.`, buttons: rows });
+        const model = launchTiers(net).find(t => t.id === d.tier)?.deployment?.model;
+        return io.send({ text: `Choose the **trading fee**, fixed for good. It is shared ${feeSplitText(model)} (traders' share goes to the monthly airdrop). ${pct(V2.defaultFeeBps)} is the default.`, buttons: rows });
       }
       case 'wallet': {
         const list = this.store.wallets(userId, 'evm');
@@ -458,7 +462,7 @@ export class BotEngine {
     const text = ['{e:launch} **Review your launch**', '',
       `**${esc(d.name)}** (${esc(d.symbol)}) on {e:${chainIcon(net.key)}} ${net.name}`,
       `{e:mcap} Starting market cap: ${tier.label}, graduates at $${tier.graduationUsd.toLocaleString('en-US')}`,
-      `{e:fee} Trading fee: ${pct(d.feeBps)}, fixed for good (50% traders, 30% you, 20% Elpida)`,
+      `{e:fee} Trading fee: ${pct(d.feeBps)}, fixed for good (${feeSplitText(tier.deployment.model)})`,
       `{e:liquidity} Liquidity: locked from launch in a Uniswap v4 pool`,
       `{e:buy} First buy: ${fmt(q.firstBuy, dec)} ${sym}, about ${supplyPercent(q.tokens)}% of the supply`,
       `{e:receipt} Launch fee: ${fmt(q.launchValue, dec)} ${sym} ($${q.feeUsd}, any unused part is refunded by the contract)`,
@@ -996,6 +1000,7 @@ export const HELP = ['{e:docs} **What I can do**', '',
   '/trending and /runners: the most traded and fastest-rising Elpida tokens, 5m to 24h, by chain',
   '/s or /search: find an Elpida token by ticker, name or address',
   'Paste any token address (EVM or Solana) to see its card and buy or sell it. Tokens not launched on Elpida carry a 1% Elpida fee.',
+  '/rewards: your referral link, cashback and referral balances to claim',
   '/orders: your take profit, stop loss and trailing stop orders (set them from a token card with TP / SL)',
   'PnL card: on any token you bought here, a 4K picture or a short video to share (switch artwork, glow, shade and shape on the card)',
   '/cash: one USDC balance (in your Solana wallet) that buys any token on any network, and takes sales back in',
@@ -1014,6 +1019,9 @@ export const HELP = ['{e:docs} **What I can do**', '',
   '/2fa: set up your authenticator code',
   '/docs and /support: the docs and how to reach Elpida',
   '/cancel: stop what you are doing', '',
+  '{e:fee} **Fees:** 1% of each trade on tokens Elpida did not launch; on Elpida tokens their own trading fee plus a 0.45% bot fee. 15% of the fee comes back to you as cashback (/rewards).',
+  '{e:usdc} **Blue buttons** on a token card buy with your cash (USDC); its last row sells into cash.',
+  '**Slippage:** how far the price may move before a trade stops. Set it in /settings.', '',
   'Every launch, trade and transfer shows a review first and needs your Confirm. Wallets here are held by Elpida for you: keep only what you need.'].join('\n');
 
 installTokenTools(BotEngine);

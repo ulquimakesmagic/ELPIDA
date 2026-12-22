@@ -144,8 +144,10 @@ export function installAnyToken(Engine) {
       ...(warn ? [warn, ''] : []),
       `{e:mcap} MC: ${usd(d?.mcap)} · {e:liquidity} Liq: ${usd(liq)}${d?.priceUsd ? ` · Price: ${usd(d.priceUsd)}` : ''}`,
       `{e:wallets} ${esc(w.label)}: ${coin == null ? '?' : fmt(coin, nat.decimals, 4)} ${nat.symbol} · ${held == null ? '?' : fmt(held, card.decimals, 2)} ${esc(card.symbol)}`, '',
-      card.elpida ? `{e:verified} Launched on Elpida: its own trading fee applies, plus a ${ELPIDA_BOT_FEE_BPS / 100}% bot fee.` : `{e:fee} Elpida fee on this token: ${OUTSIDE_FEE_BPS / 100}% of each trade.`,
-      `Slippage ${this.slippageOf(userId) / 100}% (/settings) · updated ${new Date(this.now()).toISOString().slice(11, 19)} UTC`, ...(!this.cashCardRows(card, id).length ? [] : card.elpida && card.chain !== SOLANA ? [`{e:usdc} Blue buttons buy with your cash (/cash): it buys ${nat.symbol} first, then you review the buy.`] : ['{e:usdc} Blue buttons buy with your cash (/cash); the last row sells into it.'])].join('\n');
+      // Fees, slippage and what the blue (cash) buttons do are in /help and the docs (Malik, 22 Dec 2026: "don't put too
+      // much info"); the card keeps the token, its numbers, the wallet and when it was read.
+      ...(card.elpida ? ['{e:verified} Launched on Elpida'] : []),
+      `{e:clock} updated ${new Date(this.now()).toISOString().slice(11, 19)} UTC`].join('\n');
     const amounts = BUY_AMOUNTS[nat.symbol] ?? ['1', '5', '10', '50'];
     const buttons = [amounts.slice(0, 3).map(a => ({ label: `${a} ${nat.symbol}`, data: `xb:${id}:${a}`, style: 'success' })), [{ label: `${amounts[3]} ${nat.symbol}`, data: `xb:${id}:${amounts[3]}`, style: 'success' }, { label: `X ${nat.symbol}`, data: `xx:${id}:buy`, style: 'success' }],
       // The four sells on one row (Malik, 22 Dec 2026), red like the sales below: "Sell" on the first only, to fit a phone.
@@ -217,10 +219,7 @@ export function installAnyToken(Engine) {
     const outSym = side === 'buy' ? esc(card.symbol) : nat.symbol, outDec = side === 'buy' ? card.decimals : nat.decimals;
     const lines = [`{e:${side}} **Review your ${side}**`, '',
       side === 'buy' ? `Spend ${fmt(amount, nat.decimals)} ${nat.symbol} on $${esc(card.symbol)} on ${this.chainName(card.chain)}` : `Sell ${fmt(amount, card.decimals, 2)} $${esc(card.symbol)} on ${this.chainName(card.chain)}`,
-      `You get about ${fmt(out, outDec, side === 'buy' ? 2 : 6)} ${outSym}, or less if the price moves up to ${slippageBps / 100}%`,
-      `${card.elpida ? 'Elpida bot fee' : 'Elpida fee'}: ${fee.bps / 100}% (about ${fmt(feeAmount, nat.decimals, 6)} ${nat.symbol})${card.elpida ? ', on top of the token\'s own trading fee' : ''}`,
-      ...(this.cashbackLine ? [this.cashbackLine(userId, feeAmount, nat)] : []),
-      `Route: ${card.chain === SOLANA ? 'Jupiter' : 'KyberSwap'}`, `Wallet: ${esc(w.label)} \`${w.address}\``].filter(Boolean);
+      `You get about ${fmt(out, outDec, side === 'buy' ? 2 : 6)} ${outSym}`, `Wallet: ${esc(w.label)} \`${w.address}\``];
     return this.ask(io, userId, { action: 'xtrade', payload: { card: { ...card, dex: null }, side, amount: amount.toString(), wallet: w.id, slippageBps, fee }, text: lines.join('\n') });
   };
 

@@ -59,7 +59,7 @@ test('Kyber takes a split fee as comma-separated lists; one receiver stays as it
 test('a regular trader gets 15% cashback inside the trade, shown on the review and booked to claim later', async () => {
   const h = harness();
   const { review, trade } = await buyOutside(h, 'tg:1');
-  assert.match(review.text, /Cashback: 15% of the fee \(about 0\.00015 BNB\) to claim in \/rewards/);
+  assert.doesNotMatch(review.text, /Elpida (bot )?fee|Route|Cashback|Blue buttons|before the trade stops|Trading fee/, 'reviews and cards stay lean (22 Dec 2026)');
   const vault = h.store.wallets(VAULT_USER, 'evm')[0].address;
   assert.deepEqual(trade.fee.parts, [{ bps: 85, receiver: TREASURY }, { bps: 15, receiver: vault }]);
   const [b] = h.store.rewardBalances('tg:1');
@@ -108,7 +108,6 @@ test('an admin makes a partner; 50% referral and 50% cashback are held to the 70
   assert.match(m.text, /tg:1: 50% referral, 50% cashback/);
   const { trade, review } = await buyOutside(h, 'tg:1');
   assert.deepEqual(trade.fee.parts.map(x => x.bps), [30, 70], 'the cap holds: 70% of the fee, split 35/35');
-  assert.match(review.text, /Cashback: 35% of the fee/);
   assert.equal(h.store.rewardBalances('tg:1')[0].cash, 35n * 10n ** 13n);
   assert.equal(h.store.rewardBalances('tg:2')[0].ref, 35n * 10n ** 13n);
   // The admin changes the cap.
@@ -143,4 +142,25 @@ test('a claim the rewards wallet cannot cover is paused and leaves the balance a
   assert.match(m.text, /paused for a moment/);
   assert.ok(!h.calls.some(c => c[0] === 'claim'));
   assert.equal(h.store.rewardBalances('tg:1')[0].available, 6n * 10n ** 15n);
+});
+
+test('an admin sees both rewards wallet addresses before any reward, so the Solana one can be funded first', async () => {
+  const h = harness();
+  await h.say('tg:9', 'command', { command: 'admin' });
+  const m = await h.say('tg:9', 'button', { data: 'ad:rw' });
+  const evm = h.store.wallets(VAULT_USER, 'evm')[0], sol = h.store.wallets(VAULT_USER, 'solana')[0];
+  assert.ok(evm && sol, 'made when the admin opens Rewards');
+  assert.ok(m.text.includes(`EVM: \`${evm.address}\``));
+  assert.ok(m.text.includes(`Solana: \`${sol.address}\``));
+  assert.match(m.text, /about 0\.01 SOL and 1 USDC once/);
+  const again = await h.say('tg:9', 'button', { data: 'ad:rw' });
+  assert.ok(again.text.includes(sol.address), 'the same wallet each time');
+  assert.equal(h.store.wallets(VAULT_USER, 'solana').length, 1);
+});
+
+test('the launch review names the fee split each launchpad really pays', async () => {
+  const { feeSplitText } = await import('../apps/bots/core/evm-launch.mjs');
+  assert.equal(feeSplitText('v2.3-hook'), '50% traders, 30% you, 20% Elpida');
+  assert.equal(feeSplitText('lowcap-hook'), '50% traders, 30% you, 20% Elpida');
+  assert.equal(feeSplitText('v2-hook'), '30% traders, 30% you, 10% flywheel, 10% holders, 20% Elpida');
 });

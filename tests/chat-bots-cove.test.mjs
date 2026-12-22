@@ -168,7 +168,6 @@ test('settings change the trade slippage, which the buy review then uses', async
   await h.say('command', { command: 'buy', args: [TOKEN] });
   await h.say('button', { data: 'kc:base-mainnet' });
   m = await h.say('text', { text: '0.1' });
-  assert.match(m.text, /up to 5% before the trade stops/);
   const ok = data(m).find(d => d.startsWith('ok:'));
   assert.ok(ok);
   assert.equal(h.engine.session(h.user).pending.payload.slippageBps, 500);

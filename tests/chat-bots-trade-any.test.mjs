@@ -74,7 +74,7 @@ test('a Solana address pasted in the BNB step opens its Solana card instead of a
   await h.say('tg:1', 'button', { data: 'kc:bnb-mainnet' });
   const m = await h.say('tg:1', 'text', { text: MINT });
   assert.match(m.text, /· Solana/);
-  assert.match(m.text, /Elpida fee on this token: 1%/);
+  assert.doesNotMatch(m.text, /Elpida (bot )?fee|Route|Cashback|Blue buttons|before the trade stops|Trading fee/, 'reviews and cards stay lean (22 Dec 2026)');
   assert.ok(data(m).some(d => /^xb:\w+:0\.1$/.test(d)), 'quick buys in SOL');
 });
 
@@ -88,8 +88,7 @@ test('paste-to-trade: an outside EVM token shows its card, the review shows the 
   const buy = data(m).find(d => /^xb:\w+:0\.1$/.test(d));
   m = await h.say('tg:1', 'button', { data: buy });
   assert.match(m.text, /Review your buy/);
-  assert.match(m.text, /Elpida fee: 1% \(about 0\.001 BNB\)/);
-  assert.match(m.text, /KyberSwap/);
+  assert.doesNotMatch(m.text, /Elpida (bot )?fee|Route|Cashback|Blue buttons|before the trade stops|Trading fee/, 'reviews and cards stay lean (22 Dec 2026)');
   m = await h.say('tg:1', 'button', { data: data(m).find(d => d.startsWith('ok:')) });
   const trade = h.calls.find(c => c[0] === 'evmTrade')[1];
   // 15% of the fee (the regular cashback, 22 Dec 2026) goes to the rewards wallet inside the same swap.
@@ -105,7 +104,6 @@ test('paste-to-trade: an outside EVM token shows its card, the review shows the 
   m = await h.say('tg:1', 'text', { text: OUTSIDE });
   m = await h.say('tg:1', 'button', { data: data(m).find(d => /^xs:\w+:50$/.test(d)) });
   assert.match(m.text, /Sell 1\.5 \$FOMO/);
-  assert.match(m.text, /Elpida fee: 1%/);
 });
 
 test('an EVM token on several networks: the bot asks which; with no treasury there it refuses the trade', async () => {
@@ -125,8 +123,7 @@ test('Solana outside token: 99% is swapped, 1% goes to the Solana treasury after
   const h = harness();
   let m = await h.say('tg:1', 'text', { text: MINT });
   m = await h.say('tg:1', 'button', { data: data(m).find(d => /^xb:\w+:1$/.test(d)) });
-  assert.match(m.text, /Elpida fee: 1% \(about 0\.01 SOL\)/);
-  assert.match(m.text, /Jupiter/);
+  assert.doesNotMatch(m.text, /Elpida (bot )?fee|Route|Cashback|Blue buttons|before the trade stops|Trading fee/, 'reviews and cards stay lean (22 Dec 2026)');
   m = await h.say('tg:1', 'button', { data: data(m).find(d => d.startsWith('ok:')) });
   const order = h.calls.filter(c => c[0] === 'solOrder').at(-1)[1];
   assert.equal(order.amount, 990_000_000n);
