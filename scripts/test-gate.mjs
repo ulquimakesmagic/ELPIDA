@@ -45,6 +45,7 @@ const ENVIRONMENTAL = [
   /solana cli not found/i,
   /cargo not found/i,
   /no solana validator/i,
+  /ffmpeg with libx264 is not installed/i,
 ];
 
 function collect(paths) {
