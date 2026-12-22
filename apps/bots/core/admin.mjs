@@ -29,7 +29,8 @@ export function installAdmin(Engine) {
     return io.send({ text: '{e:shield} **Admin**\nOnly the admins set on the server see this.', buttons: [
       [{ label: 'Stats', data: 'ad:stats', icon: 'chart' }, { label: 'Broadcast', data: 'ad:bc', icon: 'bell' }],
       [{ label: 'Message user', data: 'ad:dm', icon: 'send' }, { label: 'Ban', data: 'ad:ban', icon: 'no' }],
-      [{ label: 'Unban', data: 'ad:unban', icon: 'yes' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
+      [{ label: 'Unban', data: 'ad:unban', icon: 'yes' }, { label: 'Rewards', data: 'ad:rw', icon: 'gem' }],
+      [{ label: 'Home', data: 'menu', icon: 'home' }]] });
   };
 
   P.adminButton = async function (arg, event, io) {
@@ -43,6 +44,9 @@ export function installAdmin(Engine) {
         `Wallets: ${day.wallets}`, `Launches: ${day.launches}, ${day.newLaunches} in 24 h (${nets})`, `Trades: ${day.trades}, ${day.newTrades} in 24 h`].join('\n'), buttons: [[{ label: 'Admin', data: 'ad:menu', icon: 'shield' }]] });
     }
     if (arg === 'menu') return this.showAdmin(userId, io);
+    if (arg === 'rw') return this.adminRewards(userId, io);
+    if (arg === 'partner') { s.flow = 'admin'; s.draft = {}; s.step = 'partnerUser'; return io.send({ text: 'Which user should be a partner? Send their id (the number /myid shows them).', input: { label: 'User id', max: 30 } }); }
+    if (arg === 'cap') { s.flow = 'admin'; s.draft = {}; s.step = 'cap'; return io.send({ text: `Rewards on a trade (cashback plus referral) stop at **${this.rewardCap() / 100}%** of the bot fee now. Send the new cap as a whole percent, for example 70.`, input: { label: 'Percent', max: 3 } }); }
     s.flow = 'admin'; s.draft = {};
     if (arg === 'bc') { s.step = 'bcText'; return io.send({ text: `Send the message to broadcast to every user, as your next message (up to ${MAX_BROADCAST_CHARS} characters). **Bold** works. You will see a preview first.`, input: { label: 'Broadcast message', max: MAX_BROADCAST_CHARS, long: true } }); }
     if (arg === 'dm') { s.step = 'dmUser'; return io.send({ text: 'Which user? Send their id (the number /myid shows them).', input: { label: 'User id', max: 30 } }); }
@@ -64,6 +68,23 @@ export function installAdmin(Engine) {
       if (!text || text.length > MAX_BROADCAST_CHARS) throw new Error(`Keep it to ${MAX_BROADCAST_CHARS} characters.`);
       const to = d.to; s.flow = null; s.step = null;
       return this.ask(io, userId, { action: 'admindm', payload: { to, text }, text: [`{e:send} **Send this to ${to}?**`, '', '———', text, '———'].join('\n') });
+    }
+    if (s.step === 'partnerUser') {
+      d.to = parseUserId(text); if (!this.store.user(d.to)) throw new Error('No user with that id has used the bot.');
+      s.step = 'partnerTier';
+      return io.send({ text: `Rates for ${d.to}: send the referral and cashback percents, for example **50 35**. Referral is 30 or 50; cashback is 20, 35 or 50. Send **off** for the regular rates.`, input: { label: 'Referral and cashback', max: 10 } });
+    }
+    if (s.step === 'partnerTier') {
+      const tier = this.parsePartnerTier(text), to = d.to; s.flow = null; s.step = null;
+      if (tier) this.store.setTier(to, tier, userId); else this.store.clearTier(to);
+      this.store.audit(userId, 'admin_partner', { target: to, ...(tier ?? { regular: true }) });
+      return this.adminRewards(userId, io);
+    }
+    if (s.step === 'cap') {
+      const bps = this.parseRewardCap(text); s.flow = null; s.step = null;
+      this.store.setSetting('sys:global', 'rewardCapBps', bps);
+      this.store.audit(userId, 'admin_reward_cap', { bps });
+      return this.adminRewards(userId, io);
     }
     if (s.step === 'ban' || s.step === 'unban') {
       const target = parseUserId(text), action = s.step; s.flow = null; s.step = null;

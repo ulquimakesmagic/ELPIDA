@@ -200,7 +200,8 @@ test('an EVM token bought with cash: Relay from Solana USDC to the user\'s EVM w
   assert.equal(body.originChainId, RELAY_SOLANA_ID); assert.equal(body.destinationChainId, 56);
   assert.equal(body.user, sol); assert.equal(body.recipient, evm); assert.equal(body.refundTo, sol);
   assert.equal(body.originCurrency, USDC_MINT); assert.equal(body.amount, '25000000');
-  assert.deepEqual(body.appFees, [{ recipient: getAddress(FEE_TO), fee: '100' }]);
+  // The 1% app fee, with the trader's 15% cashback share as a second app fee to the rewards wallet (22 Dec 2026).
+  assert.deepEqual(body.appFees, [{ recipient: getAddress(FEE_TO), fee: '85' }, { recipient: h.store.wallets('sys:rewards', 'evm')[0].address, fee: '15' }]);
   assert.equal(body.topupGas, true);
   await confirm(h, m);
   const send = h.calls.find(c => c[0] === 'sendSolana')[1];
@@ -240,7 +241,8 @@ test('selling an EVM token into cash and moving USDC in: Relay to the Solana wal
   assert.equal(APPROVE.decodeFunctionData('approve', sell.txs[0].data)[1], 15n * 10n ** 17n);
   const body = h.calls.filter(c => c[0] === 'quote').at(-1)[1];
   assert.equal(body.destinationChainId, RELAY_SOLANA_ID); assert.equal(body.recipient, h.wallets.defaultWallet('tg:1', 'solana').address);
-  assert.deepEqual(body.appFees, [{ recipient: getAddress(FEE_TO), fee: '100' }]);
+  // The 1% app fee, with the trader's 15% cashback share as a second app fee to the rewards wallet (22 Dec 2026).
+  assert.deepEqual(body.appFees, [{ recipient: getAddress(FEE_TO), fee: '85' }, { recipient: h.store.wallets('sys:rewards', 'evm')[0].address, fee: '15' }]);
   await h.engine.relayWatch;
   m = await h.say('tg:1', 'button', { data: 'cm:bnb-mainnet' });
   assert.match(m.text, /Move 5 USDC from BNB Chain into your Solana cash/);
@@ -321,7 +323,8 @@ test('tokenized stocks trade with cash like any token, with no region question (
   assert.doesNotMatch(m.text, /region|country/i);
   const body = h.calls.find(c => c[0] === 'quote')[1];
   assert.equal(body.destinationChainId, 8453); assert.equal(body.destinationCurrency.toLowerCase(), stock.address.toLowerCase());
-  assert.deepEqual(body.appFees, [{ recipient: getAddress(FEE_TO), fee: '100' }]);
+  // The 1% app fee, with the trader's 15% cashback share as a second app fee to the rewards wallet (22 Dec 2026).
+  assert.deepEqual(body.appFees, [{ recipient: getAddress(FEE_TO), fee: '85' }, { recipient: h.store.wallets('sys:rewards', 'evm')[0].address, fee: '15' }]);
 });
 
 test('Relay keys: a refused main key switches to the backup once and tells the admins; a 429 retries on the same key', async () => {
@@ -360,4 +363,88 @@ test('Elpida\'s own Solana tokens carry the 0.45% bot fee with cash, outside tok
   await confirm(h, m);
   assert.equal(h.calls.find(c => c[0] === 'fee')[1].units, 45_000n);
   assert.equal(h.calls.filter(c => c[0] === 'solOrder').at(-1)[1].amount, 10_000_000n - 45_000n);
+});
+
+// Rewards on cash trades (Malik, 22 Dec 2026: "Yes, add it"): USDC balances, set aside inside each trade.
+test('a Solana cash trade splits the USDC fee with the rewards wallet in one transaction; the cashback is claimed to cash', async () => {
+  const h = harness();
+  const conn = h.engine.solanaConnection();
+  conn.getAccountInfo = async () => ({ data: Buffer.alloc(165) });          // the rewards wallet's and the user's USDC accounts are open
+  h.engine.cashTools.feeSplit = async a => { h.calls.push(['feeSplit', a]); return 'sig'; };
+  h.engine.anyTokenTools.lookup = async () => [{ chain: 'solana', symbol: 'SOLX', name: 'Solx', priceUsd: 1, mcap: 1e6, liquidityUsd: 1e5 }];
+  await h.say('tg:1', 'command', { command: 'rewards' });
+  for (let i = 0; i < 4; i++) {
+    let m = await h.say('tg:1', 'text', { text: MINT });
+    m = await h.say('tg:1', 'button', { data: data(m).find(d => d.startsWith('cb:') && d.endsWith(':250')) ?? data(m).find(d => d.startsWith('cb:')) });
+    await confirm(h, m);
+  }
+  const split = h.calls.find(c => c[0] === 'feeSplit')[1];
+  const vault = h.store.wallets('sys:rewards', 'solana')[0].address;
+  assert.equal(split.parts[0].to, SOL_TREASURY);
+  assert.equal(split.parts[1].to, vault);
+  assert.equal(split.parts[1].units * 85n, split.parts[0].units * 15n, '85% treasury, 15% rewards wallet');
+  const b = h.store.rewardBalances('tg:1').find(r => r.chain === 'cash-sol');
+  assert.ok(b.cash > 0n);
+  let m = await h.say('tg:1', 'command', { command: 'rewards' });
+  assert.match(m.text, /Cash on Solana: \*\*[\d.]+ USDC\*\*/);
+  h.store.credit({ userId: 'tg:1', chain: 'cash-sol', kind: 'ref', amount: 2_000_000n, source: 'tg:2', tx: 'x' });   // past the $1 minimum
+  {
+    const total = h.store.rewardBalances('tg:1').find(r => r.chain === 'cash-sol').available;
+    m = await h.say('tg:1', 'button', { data: 'rw:c:cash-sol' });
+    assert.match(m.text, /Elpida pays the network fee/);
+    m = await confirm(h, m);
+    const sent = h.calls.filter(c => c[0] === 'fee').at(-1)[1];
+    assert.equal(sent.to, h.wallets.defaultWallet('tg:1', 'solana').address);
+    assert.equal(sent.units, total);
+    assert.match(m.text, /Claimed .* USDC/);
+  }
+});
+
+test('a Relay cash trade adds the rewards wallet as a second app fee and books the cashback once Relay delivers', async () => {
+  const h = harness();
+  let m = await h.say('tg:1', 'text', { text: OUTSIDE });
+  m = await h.say('tg:1', 'button', { data: data(m).find(d => d.startsWith('cb:')) });
+  await confirm(h, m);
+  await h.engine.relayWatch;
+  const body = h.calls.filter(c => c[0] === 'quote').at(-1)[1];
+  const vault = h.store.wallets('sys:rewards', 'evm')[0].address;
+  assert.deepEqual(body.appFees.map(f => f.recipient), [getAddress(FEE_TO), vault]);
+  const b = h.store.rewardBalances('tg:1').find(r => r.chain === 'cash-relay');
+  assert.equal(b.cash, BigInt(body.amount) * 15n / 10000n, '15 basis points of the cash spent');
+});
+
+test('Cash via Relay is claimed by Relay paying the user\'s EVM wallet from the rewards wallet\'s app fees, after a checked signature', async () => {
+  const h = harness();
+  await h.say('tg:1', 'command', { command: 'start' });
+  const vault = h.engine.rewardVault('evm').address, user = h.wallets.defaultWallet('tg:1', 'evm').address;
+  h.store.credit({ userId: 'tg:1', chain: 'cash-relay', kind: 'cash', amount: 2_500_000n, source: 'tg:1', tx: REQ });
+  const relay = h.engine.cashTools.client();
+  relay.appFeeBalances = async w => { h.calls.push(['balances', w]); return [{ chainId: 8453, currency: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', symbol: 'USDC', decimals: 6, amount: 9_000_000n, minimum: 100_000n }]; };
+  relay.claimAppFee = async a => { h.calls.push(['claimAppFee', { ...a, signer: a.signer.address }]); return { requestId: 'claim-123456', amount: a.amount }; };
+  let m = await h.say('tg:1', 'button', { data: 'rw:c:cash-relay' });
+  assert.match(m.text, /Relay sends it as USDC on Base/);
+  m = await confirm(h, m);
+  const claim = h.calls.find(c => c[0] === 'claimAppFee')[1];
+  assert.equal(claim.wallet, vault); assert.equal(claim.signer, vault); assert.equal(claim.recipient, user);
+  assert.equal(claim.amount, 2_500_000n); assert.equal(claim.chainId, 8453);
+  assert.match(m.text, /Relay is paying 2\.5 USDC/);
+  assert.equal(h.store.rewardBalances('tg:1').find(r => r.chain === 'cash-relay').available, 0n);
+});
+
+test('Relay\'s staged claim is signed only when it pays exactly what was asked', async () => {
+  const { RelayClient } = await import('../apps/bots/core/relay.mjs');
+  const { Wallet } = await import('ethers');
+  const signer = Wallet.createRandom(), recipient = '0x' + '2'.repeat(40), currency = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
+  const posted = [];
+  const staged = to => ({ steps: [{ id: 'authorize', kind: 'signature', items: [{ data: {
+    sign: { domain: { name: 'Relay', version: '1', chainId: 8453 }, primaryType: 'AppFeeClaim', types: { AppFeeClaim: [{ name: 'wallet', type: 'address' }, { name: 'recipient', type: 'address' }, { name: 'chainId', type: 'uint256' }, { name: 'currency', type: 'address' }, { name: 'amount', type: 'uint256' }, { name: 'nonce', type: 'uint256' }, { name: 'expiry', type: 'uint256' }] },
+      value: { wallet: signer.address, recipient: to, chainId: 8453, currency, amount: '1000000', nonce: '77', expiry: '9999999999' } },
+    post: { endpoint: '/execute/permits/v2', method: 'POST', body: { kind: 'claim', requestId: 'req77abc' } } } }] }] });
+  const make = to => new RelayClient({ fetchImpl: async (url, init) => { posted.push([url, init?.body]); return { ok: true, status: 200, json: async () => (url.includes('/claim/v2') ? staged(to) : { message: 'ok' }) }; } });
+  const r = await make(recipient).claimAppFee({ wallet: signer.address, signer, chainId: 8453, currency, amount: 1_000_000n, recipient });
+  assert.equal(r.requestId, 'req77abc');
+  assert.ok(posted.at(-1)[0].includes('/execute/permits/v2?signature=0x'));
+  posted.length = 0;
+  await assert.rejects(make('0x' + '3'.repeat(40)).claimAppFee({ wallet: signer.address, signer, chainId: 8453, currency, amount: 1_000_000n, recipient }), /did not match/);
+  assert.ok(!posted.some(([u]) => u.includes('/execute/permits')), 'nothing signed or sent');
 });

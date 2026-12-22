@@ -133,6 +133,8 @@ export const defaultAnyTools = {
   },
   /** Elpida's fee on a Solana trade, in SOL, to the treasury. */
   solTransfer: ({ connection, keypair, to, lamports }) => new SolanaMover(connection).send(keypair, to, lamports),
+  /** The fee's treasury and rewards parts in one Solana transaction. */
+  solPay: ({ connection, keypair, parts }) => new SolanaMover(connection).sendMany(keypair, parts),
   /** A Jupiter order (quote, and with `taker` the transaction to sign). */
   async solOrder({ apiKey, inputMint, outputMint, amount, slippageBps, taker, fetchImpl = fetch }) {
     if (!apiKey) throw new Error('Trading on Solana is not set up on this server yet (it needs JUPITER_API_KEY).');

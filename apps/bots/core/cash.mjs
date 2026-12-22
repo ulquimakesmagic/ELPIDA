@@ -161,3 +161,9 @@ export async function sendSolanaItems(connection, keypair, items, { amount }) {
 
 /** Elpida's 1% on a Jupiter trade against cash, sent in USDC to the Solana treasury (creating its USDC account once). */
 export const sendCashFee = ({ connection, keypair, to, units }) => usdcMover(connection).send(keypair, to, units);
+/** Elpida's USDC fee split in one transaction: rows of { to, units } (the treasury's part and the rewards wallet's). */
+export async function sendCashFees({ connection, keypair, parts }) {
+  const m = usdcMover(connection), tx = new web3.Transaction();
+  for (const x of parts) if (x.units > 0n) tx.add(...m.instructions(keypair.publicKey, x.to, x.units));
+  return web3.sendAndConfirmTransaction(connection, tx, [keypair], { commitment: 'confirmed' });
+}

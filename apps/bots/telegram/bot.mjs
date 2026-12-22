@@ -139,7 +139,7 @@ export class TelegramApi {
 export const COMMANDS = [
   ['home', 'Addresses, balances and positions'], ['launch', 'Launch a token'], ['buy', 'Buy a token'], ['sell', 'Sell a token'], ['positions', 'Your tokens and profit'],
   ['trending', 'Most traded Elpida tokens'], ['runners', 'Fastest-rising Elpida tokens'], ['s', 'Search a token by ticker, name or address'],
-  ['cash', 'Your USDC cash: buy and launch on any chain'], ['orders', 'Take profit, stop loss and trailing stops'], ['deposit', 'Where to send coins'], ['withdraw', 'Send coins out'], ['wallets', 'Your wallets'], ['generate', 'Make new wallets'], ['balance', 'Balances on every network'],
+  ['cash', 'Your USDC cash: buy and launch on any chain'], ['orders', 'Take profit, stop loss and trailing stops'], ['rewards', 'Referral link and cashback to claim'], ['deposit', 'Where to send coins'], ['withdraw', 'Send coins out'], ['wallets', 'Your wallets'], ['generate', 'Make new wallets'], ['balance', 'Balances on every network'],
   ['split', 'Split funds across your wallets'], ['consolidate', 'Gather funds into one wallet'], ['send', 'Send a token'], ['burn', 'Burn a token'], ['lock', 'Lock a token'],
   ['launches', 'Tokens you launched'], ['chains', 'Networks and what each supports'], ['settings', 'Slippage and authenticator code'], ['import', 'Import a wallet'],
   ['export', 'Show a private key'], ['2fa', 'Set up your authenticator code'], ['docs', 'How Elpida works'], ['support', 'Get help'], ['myid', 'Your Telegram user id'], ['help', 'What I can do'], ['cancel', 'Stop what you are doing']];
@@ -312,7 +312,7 @@ export class TelegramBot {
   }
   async start() {
     this.running = true;
-    try { const me = await this.api.call('getMe'); this.username = me.username ?? ''; await this.api.call('deleteWebhook', { drop_pending_updates: false }); await this.registerCommands(); }
+    try { const me = await this.api.call('getMe'); this.username = me.username ?? ''; if (this.engine && this.username) this.engine.botUsername = this.username; await this.api.call('deleteWebhook', { drop_pending_updates: false }); await this.registerCommands(); }
     catch (error) { this.log({ event: 'telegram_start_failed', code: String(error.code ?? 'Error').slice(0, 40) }); }
     this.log({ event: 'telegram_bot_started', username: this.username || null });
     this.loop = this.poll();

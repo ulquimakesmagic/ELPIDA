@@ -249,6 +249,39 @@ now keeps one screen per chat (`TelegramBot.show` in `apps/bots/telegram/bot.mjs
   screen get a Back button to it (wallet screens go back to Wallets).
 - Typed amounts read a lone comma as a decimal point: `0,5` is 0.5, `1,000` is a thousand.
 
+## Referral and cashback (22 December 2026)
+
+Malik: regular users get "30% of all referrals fee and 15% cashback on every trade"; partners, set only by an admin, get
+30% or 50% referral and 20%, 35% or 50% cashback; "Keep the 70% cap"; "Paid inside each trade but claimed later,
+balance should be visible and available to claim". Code: `apps/bots/core/rewards.mjs`.
+
+- Shares are of Elpida's bot fee only (1% on outside tokens, 0.45% on Elpida's tokens). A token's own trading fee, and
+  with it the creators' and the monthly airdrop's shares, is untouched.
+- Cashback goes to the trader and the referral share to whoever referred them (one level). Together they stop at the
+  cap (70%, admin can change it); above it both shrink in proportion. A 50/50 partner referred by a 50/50 partner gets
+  35% and 35%.
+- Inside each trade the reward share goes to Elpida's **rewards wallet** instead of the treasury, so every balance is
+  funded: Kyber splits the fee between the two in the same swap (outside EVM tokens); on Solana both payments go in one
+  transaction; on Elpida's EVM tokens the reward part is a second small transfer after the treasury's.
+- The rewards wallet is made by the bot the first time it is needed (one EVM address for every EVM network, one Solana
+  address), sealed like users' wallets. `/admin` → Rewards shows its addresses, what is owed and the partners.
+- Send the Solana rewards wallet about 0.01 SOL and 1 USDC once: the SOL opens it (Solana's rent minimum) and pays the
+  network fee on cash claims; the USDC opens its USDC account. Until then Solana rewards go to the treasury and nothing
+  is booked, so no user ever pays to open them.
+- `/rewards` shows the user's rates, referral link (`t.me/<bot>?start=ref_<code>`), people joined and balance per
+  network. A link counts only for a user who has not traded yet, never for yourself or someone you referred.
+- Claims: from 0.01 SOL, 0.005 BNB, 0.002 ETH or 0.1 HYPE. The rewards wallet sends the balance to the user's default
+  wallet; the transfer's network fee comes out of the claim. Claims from one rewards wallet go one at a time, and a
+  claim the wallet cannot cover is refused with the balance left as it was.
+- Cash trades (Malik: "Yes, add it") earn rewards in USDC, kept as two balances:
+  - **Cash on Solana** (Jupiter cash trades): the USDC fee is split between the treasury and the rewards wallet in one
+    transaction. Claimed as USDC to the user's cash wallet; Elpida pays the network fee.
+  - **Cash via Relay** (cross-chain cash trades): the rewards wallet is a second Relay app fee. Relay holds app fees as
+    USDC and pays them out on a claim the owner signs (EIP-712 `AppFeeClaim`), so a claim has Relay pay the user's EVM
+    wallet from the rewards wallet's balance, less Relay's network fee. The bot checks the staged claim (wallet,
+    recipient, currency, chain, at most the amount) before signing. Booked only once Relay reports the trade done.
+  - USDC claims start at $1.
+
 ## Risks to keep in mind
 
 - The bot holds users' keys. Anyone with both the database and `ELPIDA_BOT_WALLET_KEY` can take every bot wallet's

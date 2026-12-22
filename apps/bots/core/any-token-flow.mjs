@@ -219,7 +219,8 @@ export function installAnyToken(Engine) {
       side === 'buy' ? `Spend ${fmt(amount, nat.decimals)} ${nat.symbol} on $${esc(card.symbol)} on ${this.chainName(card.chain)}` : `Sell ${fmt(amount, card.decimals, 2)} $${esc(card.symbol)} on ${this.chainName(card.chain)}`,
       `You get about ${fmt(out, outDec, side === 'buy' ? 2 : 6)} ${outSym}, or less if the price moves up to ${slippageBps / 100}%`,
       `${card.elpida ? 'Elpida bot fee' : 'Elpida fee'}: ${fee.bps / 100}% (about ${fmt(feeAmount, nat.decimals, 6)} ${nat.symbol})${card.elpida ? ', on top of the token\'s own trading fee' : ''}`,
-      `Route: ${card.chain === SOLANA ? 'Jupiter' : 'KyberSwap'}`, `Wallet: ${esc(w.label)} \`${w.address}\``];
+      ...(this.cashbackLine ? [this.cashbackLine(userId, feeAmount, nat)] : []),
+      `Route: ${card.chain === SOLANA ? 'Jupiter' : 'KyberSwap'}`, `Wallet: ${esc(w.label)} \`${w.address}\``].filter(Boolean);
     return this.ask(io, userId, { action: 'xtrade', payload: { card: { ...card, dex: null }, side, amount: amount.toString(), wallet: w.id, slippageBps, fee }, text: lines.join('\n') });
   };
 
@@ -239,14 +240,17 @@ export function installAnyToken(Engine) {
       if (fee) {
         const owed = side === 'buy' ? amount - swapIn : r.out * BigInt(fee.bps) / 10000n;
         if (owed > 0n) {
-          try { await t.solTransfer({ connection: this.solanaConnection(), keypair, to: fee.receiver, lamports: owed }); if (side === 'sell') got -= owed; }
+          try { await this.payTradeFee({ userId, chain: SOLANA, owed, fee, tx: hash, send: async parts => { for (const x of parts) await t.solTransfer({ connection: this.solanaConnection(), keypair, to: x.to, lamports: x.value }); }, many: t.solPay ? parts => t.solPay({ connection: this.solanaConnection(), keypair, parts }) : null }); if (side === 'sell') got -= owed; }
           catch (e) { this.log({ event: 'bot_trade_fee_failed', chain: SOLANA, code: String(e.code ?? e.name ?? 'Error').slice(0, 40) }); this.store.audit(userId, 'trade_fee_unpaid', { chain: SOLANA, token: card.address, owed: owed.toString(), tx: hash }); }
         }
       }
     } else {
       const net = this.netByKey(card.chain), signer = this.wallets.evmSigner(userId, w.id, this.providerFor(net));
-      const r = await t.evmTrade({ net, signer, token: card.address, side, amountIn: amount, slippageBps: p.slippageBps, fee, fetchImpl: this.fetchImpl, progress: text => { io.send({ text }).catch(() => {}); } });
+      // The reward share of the fee goes to the rewards wallet inside the same swap (Kyber splits it).
+      const split = fee && this.kyberRewardFee ? this.kyberRewardFee(userId, fee) : { fee, rewardBps: 0 };
+      const r = await t.evmTrade({ net, signer, token: card.address, side, amountIn: amount, slippageBps: p.slippageBps, fee: split.fee, fetchImpl: this.fetchImpl, progress: text => { io.send({ text }).catch(() => {}); } });
       hash = r.hash; got = r.out;
+      if (split.rewardBps > 0) this.creditRewards(userId, { chain: card.chain, amount: side === 'buy' ? amount * BigInt(split.rewardBps) / 10000n : got * BigInt(split.rewardBps) / BigInt(10000 - fee.bps), plan: split.plan, tx: hash });
     }
     this.store.recordTrade({ userId, network: card.chain, token: card.address, wallet: w.address, side, native: side === 'buy' ? amount : got, tokens: side === 'buy' ? got : amount, tx: hash, usd: await this.tradeUsd(card.chain, side === 'buy' ? amount : got).catch(() => null) });
     this.store.audit(userId, `outside_${side}`, { network: card.chain, token: card.address, wallet: w.address, amount: p.amount, fee: fee ? fee.bps : 0, tx: hash });

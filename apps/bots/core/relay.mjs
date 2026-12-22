@@ -96,6 +96,32 @@ export class RelayClient {
     this.cache = { at: this.now(), map };
     return map;
   }
+  /** The app fees Relay holds for `wallet` (an EVM address): [{ chainId, currency, symbol, decimals, amount, minimum }]. */
+  async appFeeBalances(wallet) {
+    if (!/^0x[0-9a-fA-F]{40}$/.test(String(wallet ?? ''))) throw new RelayError('Unknown wallet.');
+    const body = await this.json(`/app-fees/${wallet}/balances`), list = Array.isArray(body) ? body : Array.isArray(body.balances) ? body.balances : [];
+    return list.map(b => ({ chainId: Number(b?.currency?.chainId), currency: String(b?.currency?.address ?? ''), symbol: String(b?.currency?.symbol ?? ''), decimals: Number(b?.currency?.decimals),
+      amount: /^\d+$/.test(String(b?.amount ?? '')) ? BigInt(b.amount) : 0n, minimum: /^\d+$/.test(String(b?.minimumAmount ?? '')) ? BigInt(b.minimumAmount) : 0n }))
+      .filter(b => Number.isSafeInteger(b.chainId) && /^0x[0-9a-fA-F]{40}$/.test(b.currency));
+  }
+  /**
+   * Claims `amount` of `wallet`'s app fees to `recipient` (claim v2): Relay stages it, `signer` (the wallet) signs the
+   * EIP-712 AppFeeClaim, and the signature goes back to Relay. The typed data is checked first: it must pay exactly this
+   * recipient no more than this amount of this currency, from this wallet. Returns the claim's request id.
+   */
+  async claimAppFee({ wallet, signer, chainId, currency, amount, recipient }) {
+    const staged = await this.json(`/app-fees/${wallet}/claim/v2`, { method: 'POST', body: JSON.stringify({ chainId, currency, amount: String(amount), recipient }) });
+    const step = (staged.steps ?? []).find(x => x?.kind === 'signature'), item = step?.items?.[0]?.data, sign = item?.sign, post = item?.post;
+    const v = sign?.value ?? sign?.message ?? {}, same = (a, b) => String(a ?? '').toLowerCase() === String(b ?? '').toLowerCase();
+    const ok = sign?.primaryType === 'AppFeeClaim' && same(v.wallet, wallet) && same(v.recipient, recipient) && same(v.currency, currency) && Number(v.chainId) === Number(chainId)
+      && /^\d+$/.test(String(v.amount ?? '')) && BigInt(v.amount) <= BigInt(amount) && post?.endpoint === '/execute/permits/v2' && post?.body?.kind === 'claim'
+      && /^[0-9a-zA-Z_-]{6,100}$/.test(String(post?.body?.requestId ?? ''));
+    if (!ok) throw new RelayError('Relay\'s claim did not match what was asked. Nothing was signed.');
+    const types = { ...sign.types }; delete types.EIP712Domain;
+    const signature = await signer.signTypedData(sign.domain, types, v);
+    await this.json(`/execute/permits/v2?signature=${signature}`, { method: 'POST', body: JSON.stringify(post.body) });
+    return { requestId: String(post.body.requestId), amount: BigInt(v.amount) };
+  }
   async supports(chainId) { const c = (await this.chains()).get(Number(chainId)); return !!c && !c.disabled; }
   async quote(body) { return this.json('/quote/v2', { method: 'POST', body: JSON.stringify(body) }); }
   async status(requestId) {
