@@ -51,3 +51,13 @@ test('a Solana token still on its curve labels its liquidity as the SOL in the c
   assert.match(page, /liquidityLabel: token\?\.launchlab && !token\.graduated \? `\$\{q\} in curve` : 'Liquidity'/);
   assert.match(readFileSync('apps/web/token-market.mjs', 'utf8'), /metric\(liquidityLabel,/);
 });
+
+test('people can put their own clip or photo behind the card on the site; the network shows as its icon', () => {
+  const share = readFileSync('apps/web/pnl-share.mjs', 'utf8');
+  assert.match(share, /'My clip or photo'/);
+  assert.match(share, /accept:'video\/mp4,video\/webm,video\/quicktime,image\/png,image\/jpeg,image\/webp'/);
+  assert.match(share, /recordVideo\(card,look,\{images,backdrop,/);
+  assert.match(share, /'\/assets\/chains\/'\+chainFile/);
+  // The picked clip plays from a blob: address, which the page's policy allows for media only.
+  assert.match(readFileSync('apps/api/server.mjs', 'utf8'), /media-src 'self' blob:;/);
+});

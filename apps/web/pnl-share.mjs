@@ -6,7 +6,7 @@ import {h,artworkVariantUrl,safeImage,short} from './ui.mjs';
 import {bindPosition} from './pnl-data.mjs';
 // The PnL Studio loads only when someone opens it.
 const openStudio=input=>import('./pnl-editor.mjs').then(m=>m.openStudio(input));
-import {SCENE_THEMES,FONT,VIDEO,backgroundSvg,sceneOps,sceneSize,lookOf,nextTheme,themeOf,glyphRun,drift,designSize} from './pnl-scene.mjs';
+import {chainIconFile,SCENE_THEMES,FONT,VIDEO,backgroundSvg,sceneOps,sceneSize,lookOf,nextTheme,themeOf,glyphRun,drift,designSize} from './pnl-scene.mjs';
 
 const LOOK_KEY='elpida.pnlLook';
 export function savedLook(storage=globalThis.localStorage){try{return lookOf(JSON.parse(storage?.getItem(LOOK_KEY)??'{}'));}catch{return lookOf({});}}
@@ -66,9 +66,10 @@ export function drawScene(g,{W,H,ops},{width,height,images={}}){
     }else if(o.t==='image'){
       const cx=o.x+o.w/2,cy=o.y+o.h/2,r=o.w/2,img=images[o.key];
       g.save();g.beginPath();g.arc(cx,cy,r,0,Math.PI*2);g.clip();
-      if(img){const s=Math.max(o.w/img.naturalWidth,o.h/img.naturalHeight);g.drawImage(img,cx-img.naturalWidth*s/2,cy-img.naturalHeight*s/2,img.naturalWidth*s,img.naturalHeight*s);}
+      if(img&&!o.ring){g.restore();g.save();g.drawImage(img,o.x,o.y,o.w,o.h);}
+      else if(img){const s=Math.max(o.w/img.naturalWidth,o.h/img.naturalHeight);g.drawImage(img,cx-img.naturalWidth*s/2,cy-img.naturalHeight*s/2,img.naturalWidth*s,img.naturalHeight*s);}
       else{g.fillStyle=o.ring;g.fillRect(o.x,o.y,o.w,o.h);g.fillStyle='#0a0a12';g.font=`800 ${r*.85}px ${FONT}`;g.textAlign='center';g.fillText(o.fallback,cx,cy+r*.3);}
-      g.restore();g.beginPath();g.arc(cx,cy,r,0,Math.PI*2);g.strokeStyle=o.ring;g.lineWidth=4;g.stroke();
+      g.restore();if(o.ring){g.beginPath();g.arc(cx,cy,r,0,Math.PI*2);g.strokeStyle=o.ring;g.lineWidth=4;g.stroke();}
     }
     g.restore();
   }
@@ -89,11 +90,19 @@ export function backgroundImage(theme,portrait,width,bleed=0){
 }
 
 /** One frame (or the finished card when time is null) on a canvas of the card's size. */
-export async function paintCard(canvas,card,look,{time=null,images={},bleed=0}={}){
+export async function paintCard(canvas,card,look,{time=null,images={},bleed=0,backdrop=null}={}){
   const L=lookOf(look),g=canvas.getContext('2d');
   if(!g)throw Error('This device cannot draw a card this large. Try the preview size.');
-  const bg=await backgroundImage(L.theme,L.portrait,canvas.width,bleed),d=drift(time);
   g.save();g.fillStyle='#000';g.fillRect(0,0,canvas.width,canvas.height);
+  // The person's own clip or photo behind the card (Malik, 22 Dec 2026: "make it possible for users to add short
+  // videos"), cropped to fill; a photo drifts like the artwork, a clip plays as it is.
+  if(backdrop){
+    const w0=backdrop.videoWidth||backdrop.naturalWidth||1,h0=backdrop.videoHeight||backdrop.naturalHeight||1,d=backdrop.videoWidth?drift(null):drift(time);
+    const s=Math.max(canvas.width/w0,canvas.height/h0)*(bleed&&!backdrop.videoWidth?(1+2*bleed)/d.scale:1),w=w0*s,hh=h0*s;
+    g.drawImage(backdrop,(canvas.width-w)/2-(w-canvas.width)/2*d.dx,(canvas.height-hh)/2-(hh-canvas.height)/2*d.dy,w,hh);g.restore();
+    drawScene(g,sceneOps(card,L,time),{width:canvas.width,height:canvas.height,images});return;
+  }
+  const bg=await backgroundImage(L.theme,L.portrait,canvas.width,bleed),d=drift(time);
   // With bleed the artwork is larger than the card: move and zoom it as the video plays.
   const bw=canvas.width*(1+2*bleed),bh=canvas.height*(1+2*bleed),z=bleed?1/d.scale:1;
   const w=bw*z,hh=bh*z,x=(canvas.width-w)/2-(w-canvas.width)/2*d.dx,y=(canvas.height-hh)/2-(hh-canvas.height)/2*d.dy;
@@ -107,13 +116,19 @@ export function videoType(Recorder=globalThis.MediaRecorder){
   return ['video/mp4;codecs=avc1.640028','video/mp4','video/webm;codecs=vp9','video/webm'].find(t=>Recorder.isTypeSupported(t))??null;
 }
 
-/** Records the six-second video in real time from a canvas. */
-export async function recordVideo(card,look,{images={},edge=1920,onProgress=()=>{}}={}){
+/** Records the video in real time from a canvas: six seconds, or the length of the person's clip up to ten. */
+export async function recordVideo(card,look,{images={},edge=1920,backdrop=null,onProgress=()=>{}}={}){
   const type=videoType();
   if(!type)throw Error('This browser cannot record video. Try Chrome, Edge or Safari, or save the picture.');
   const L=lookOf(look),canvas=Object.assign(document.createElement('canvas'),sceneSize(L.portrait,edge));
-  await paintCard(canvas,card,L,{time:0,images,bleed:.05});
-  const stream=canvas.captureStream(VIDEO.fps),rec=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:12_000_000}),chunks=[];
+  const clip=backdrop?.videoWidth?backdrop:null,seconds=clip?Math.min(10,Math.max(VIDEO.seconds,Math.round(clip.duration)||VIDEO.seconds)):VIDEO.seconds;
+  if(clip){clip.loop=true;clip.currentTime=0;await clip.play().catch(()=>{});}
+  await paintCard(canvas,card,L,{time:0,images,bleed:.05,backdrop});
+  const stream=canvas.captureStream(VIDEO.fps);
+  // The clip's own sound goes into the video where the browser allows it.
+  let audio=null;
+  if(clip){try{audio=new AudioContext();const src=audio.createMediaElementSource(clip),out=audio.createMediaStreamDestination();src.connect(out);out.stream.getAudioTracks().forEach(t=>stream.addTrack(t));}catch{audio=null;}}
+  const rec=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:12_000_000}),chunks=[];
   rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
   const stopped=new Promise(resolve=>{rec.onstop=resolve;});
   rec.start(250);
@@ -121,13 +136,14 @@ export async function recordVideo(card,look,{images={},edge=1920,onProgress=()=>
   await new Promise((resolve,reject)=>{
     const step=async()=>{
       const time=(performance.now()-start)/1000;
-      if(time>=VIDEO.seconds){resolve();return;}
-      try{await paintCard(canvas,card,L,{time,images,bleed:.05});}catch(e){reject(e);return;}
-      onProgress(time/VIDEO.seconds);requestAnimationFrame(step);
+      if(time>=seconds){resolve();return;}
+      try{await paintCard(canvas,card,L,{time,images,bleed:.05,backdrop});}catch(e){reject(e);return;}
+      onProgress(time/seconds);requestAnimationFrame(step);
     };
     requestAnimationFrame(step);
   });
   rec.stop();await stopped;stream.getTracks().forEach(t=>t.stop());
+  if(clip)clip.pause();audio?.close().catch(()=>{});
   return new Blob(chunks,{type:type.split(';')[0]});
 }
 
@@ -143,8 +159,29 @@ export function openShare(input){
   const href=new URL(input.href,location.origin+'/').href;
   const data=bindPosition({...input,href}),card=shareCard(input,data);
   if(!card)return openStudio(input);
-  let look=savedLook(),busy=false;
+  let look=savedLook(),busy=false,backdrop=null,backdropUrl=null;
   const images={};
+  const MAX_CLIP=50*1024*1024;
+  const clipNote=h('p.small.muted');
+  const picker=h('input',{type:'file',hidden:true,accept:'video/mp4,video/webm,video/quicktime,image/png,image/jpeg,image/webp','aria-label':'Your clip or photo',on:{change:async()=>{
+    const f=picker.files?.[0];picker.value='';if(!f)return;
+    if(f.size>MAX_CLIP){report('Choose a clip or photo up to 50 MB.');return;}
+    clearBackdrop();
+    try{
+      if(f.type.startsWith('video/')){
+        backdropUrl=URL.createObjectURL(f);
+        const v=document.createElement('video');v.muted=false;v.playsInline=true;v.preload='auto';v.src=backdropUrl;
+        await new Promise((resolve,reject)=>{v.onloadeddata=resolve;v.onerror=()=>reject(Error('This browser cannot play that clip. Try an MP4.'));});
+        backdrop=v;clipNote.textContent=`Your clip: ${Math.round(v.duration)||'?'} s. Videos use up to 10 seconds of it, and a shorter clip repeats.`;
+      }else{
+        const url=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(Error('Unable to read that photo.'));r.readAsDataURL(f);});
+        const img=new Image();await new Promise((resolve,reject)=>{img.onload=resolve;img.onerror=()=>reject(Error('Choose a PNG, JPG or WebP photo.'));img.src=url;});
+        backdrop=img;clipNote.textContent='Your photo is behind the card.';
+      }
+      paint();
+    }catch(e){clearBackdrop();report(e.message);}
+  }}});
+  function clearBackdrop(){backdrop?.pause?.();backdrop=null;if(backdropUrl)URL.revokeObjectURL(backdropUrl);backdropUrl=null;clipNote.textContent='';}
   const dialog=h('dialog.pnl-studio.pnl-share',{'aria-label':'Share your PnL'});
   const preview=h('canvas.ps-preview',{'aria-label':'Your PnL card'});
   const status=h('p.pn-status',{role:'status'});
@@ -157,24 +194,25 @@ export function openShare(input){
     const size=sceneSize(look.portrait,1600);
     Object.assign(preview,size);preview.style.setProperty('--ratio',size.width/size.height);
     artName.textContent=themeOf(look.theme).name;
-    try{await paintCard(preview,card,look,{images});}catch(e){report(e.message);}
+    try{await paintCard(preview,card,look,{images,backdrop});}catch(e){report(e.message);}
   }
   function changed(){saveLook(look);paint();}
+  const pickArt=theme=>{clearBackdrop();look={...look,theme};changed();};
   const save4k=btn('Save 4K picture',busyWrap(async()=>{
     report('Drawing your 4K card…');
     const canvas=Object.assign(document.createElement('canvas'),sceneSize(look.portrait,3840));
-    await paintCard(canvas,card,look,{images});
+    await paintCard(canvas,card,look,{images,backdrop});
     save(await toBlob(canvas),`elpida-pnl-${String(card.symbol).replace(/[^A-Za-z0-9]/g,'').slice(0,12)||'token'}-${canvas.width}x${canvas.height}.png`);
     report(`Saved ${canvas.width} × ${canvas.height}.`);
   }),'.pn-primary');
   const copy=navigator.clipboard?.write?btn('Copy picture',busyWrap(async()=>{
     const canvas=Object.assign(document.createElement('canvas'),sceneSize(look.portrait,1920));
-    await paintCard(canvas,card,look,{images});
+    await paintCard(canvas,card,look,{images,backdrop});
     await navigator.clipboard.write([new ClipboardItem({'image/png':toBlob(canvas)})]);report('Copied.');
   })):null;
   const video=btn('Record video',busyWrap(async()=>{
     report('Recording a 6-second video. Keep this tab open…');
-    const blob=await recordVideo(card,look,{images,onProgress:p=>report(`Recording… ${Math.round(p*100)}%`)});
+    const blob=await recordVideo(card,look,{images,backdrop,onProgress:p=>report(`Recording… ${Math.round(p*100)}%`)});
     save(blob,`elpida-pnl-${String(card.symbol).replace(/[^A-Za-z0-9]/g,'').slice(0,12)||'token'}.${blob.type.includes('mp4')?'mp4':'webm'}`);
     report(blob.type.includes('mp4')?'Saved the MP4 video.':'Saved the video as WebM, the format this browser records.');
   }));
@@ -182,15 +220,18 @@ export function openShare(input){
     h('header.pn-top',h('h2',h('span.pn-mark','✦'),' Share your PnL'),h('div.pn-row',btn('Design my own',()=>{dialog.close();openStudio(input);}),btn('Close',()=>dialog.close()))),
     h('div.ps-body',h('div.ps-stage',preview),
       h('aside.ps-panel',
-        h('h3','Artwork'),h('div.pn-row.ps-arts',btn('◀',()=>{look={...look,theme:nextTheme(look.theme,-1)};changed();}),artName,btn('▶',()=>{look={...look,theme:nextTheme(look.theme,1)};changed();})),
-        h('div.ps-swatches',SCENE_THEMES.map(t=>h('button.ps-swatch',{type:'button',title:t.name,'aria-label':t.name,'data-theme':t.key,on:{click:()=>{look={...look,theme:t.key};changed();}}},t.name))),
+        h('h3','Artwork'),h('div.pn-row.ps-arts',btn('◀',()=>pickArt(nextTheme(look.theme,-1))),artName,btn('▶',()=>pickArt(nextTheme(look.theme,1)))),
+        h('div.ps-swatches',SCENE_THEMES.map(t=>h('button.ps-swatch',{type:'button',title:t.name,'aria-label':t.name,'data-theme':t.key,on:{click:()=>pickArt(t.key)}},t.name))),
+        h('h3','Background'),h('div.pn-row',btn('Elpida artwork',()=>{clearBackdrop();paint();}),btn('My clip or photo',()=>picker.click()),picker),clipNote,
         h('h3','Look'),h('div.ps-toggles',toggle('glow','Neon glow'),toggle('overlay','Dark shade'),toggle('portrait','Portrait'),toggle('name','Show name')),
         h('h3','Name'),nameInput,
         h('h3','Save'),h('div.pn-row',save4k,copy,video),status,
         h('p.pn-note',`${data.note}. Figures are a snapshot of your indexed trades.`))));
   document.body.append(dialog);
-  dialog.addEventListener('close',()=>dialog.remove());
+  dialog.addEventListener('close',()=>{clearBackdrop();dialog.remove();});
   dialog.showModal();
+  const chainFile=chainIconFile(input.network.key);
+  if(chainFile){const img=new Image();img.onload=()=>{images.chain=img;card.chainIcon=true;paint();};img.src='/assets/chains/'+chainFile;}
   const src=safeImage(input.token.metadata?.image??input.token.image??'');
   if(src){const img=new Image();img.crossOrigin='anonymous';img.referrerPolicy='no-referrer';img.onload=()=>{images.icon=img;paint();};img.src=artworkVariantUrl(src,512);}
   paint();

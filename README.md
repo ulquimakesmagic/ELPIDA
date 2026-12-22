@@ -63,7 +63,7 @@ Launch and trade tokens on 7 chains from one USDC balance. Details are in [chat 
 - **Buy any token:** paste any EVM or Solana address to get a token card with market cap, liquidity, balance and quick buys. Tokens not launched on Elpida carry a 1% Elpida fee; Elpida's own tokens a 0.45% bot fee on top of their trading fee.
 - **Take profit, stop loss and trailing stops** set from a token card, run by the bot.
 - **Sell buttons of your own:** three sell shares chosen in /settings, plus Sell X% for any other share (the site has them too).
-- **4K PnL cards and short videos:** eight original Elpida backgrounds, neon figures, glow, shade, portrait and name switches, a 4K file and a six-second MP4 (the site makes the same cards).
+- **4K PnL cards and short videos:** eight original Elpida backgrounds, neon figures, glow, shade, portrait and name switches, a 4K file and a short MP4 over Elpida's artwork or your own clip or photo (the site makes the same cards).
 - **Cash:** one USDC balance in the user's Solana wallet that buys any token on any network, takes sales back in, pays for launches on any chain ("Pay from cash") and buys Elpida's own EVM tokens. Users keep a little SOL for fees. Cross-chain moves go through Relay; every transaction is checked, and Solana ones are simulated, before signing.
 - **Tokenized stocks:** traded like any token, with their own icons.
 - **Split and consolidate** any asset across the user's wallets: native coins, launched tokens, stablecoins, stocks.

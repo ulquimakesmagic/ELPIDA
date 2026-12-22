@@ -36,6 +36,10 @@ export function lookOf(v = {}) {
 /** Video length in seconds and frames per second. */
 export const VIDEO = Object.freeze({ seconds: 6, fps: 30 });
 
+/** Network icon files in apps/web/assets/chains, by the first part of a network key (base-mainnet → base). */
+export const CHAIN_ICON_FILES = Object.freeze({ base: 'base.svg', bnb: 'bnb.svg', ethereum: 'ethereum.png', hyperevm: 'hyperevm.svg', robinhood: 'robinhood.png', elysium: 'elysium.svg', solana: 'solana.svg', arbitrum: 'arbitrum-one.svg' });
+export const chainIconFile = key => CHAIN_ICON_FILES[String(key ?? '').split('-')[0]] ?? null;
+
 /* ---------- numbers ---------- */
 
 const group3 = s => s.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
@@ -251,9 +255,14 @@ export function sceneOps(card, look = DEFAULT_LOOK, time = null) {
   const head = fade(0, .5), hy = P ? 120 : 130;
   ops.push({ t: 'path', d: EMBLEM, x: m + 22, y: hy, k: 22, fill: theme.accent, o: head, glow: glow ? 8 : 0, glowColor: theme.accent });
   ops.push({ t: 'text', x: m + 62, y: hy + 12, s: 34, w: 800, ls: 9, fill: INK, o: head, text: 'ELPIDA' });
-  const chain = `${clip(card.chain, 22)}${card.test ? ' · TEST' : ''}`.toUpperCase(), cw = chain.length * 15.5 + 44;
-  ops.push({ t: 'rect', x: W - m - cw, y: hy - 26, w: cw, h: 52, r: 26, fill: '#ffffff', o: .1 * head, stroke: '#ffffff', so: .28 * head, sw: 2 });
-  ops.push({ t: 'text', x: W - m - cw / 2, y: hy + 9, s: 24, w: 700, ls: 3, fill: INK, a: 'middle', o: head, text: chain });
+  // The network as its icon (Malik, 22 Dec 2026: "the chains should be rep by their icons and not text"), with a TEST
+  // tag on test networks; its name in a pill only when no icon could be loaded.
+  const tag = (text, right) => { const cw = text.length * 15.5 + 44; ops.push({ t: 'rect', x: right - cw, y: hy - 26, w: cw, h: 52, r: 26, fill: '#ffffff', o: .1 * head, stroke: '#ffffff', so: .28 * head, sw: 2 }); ops.push({ t: 'text', x: right - cw / 2, y: hy + 9, s: 24, w: 700, ls: 3, fill: INK, a: 'middle', o: head, text }); return cw; };
+  if (card.chainIcon) {
+    const cs = 72;
+    ops.push({ t: 'image', key: 'chain', x: W - m - cs, y: hy - cs / 2, w: cs, h: cs, o: head, fallback: '', ring: null });
+    if (card.test) tag('TEST', W - m - cs - 16);
+  } else tag(`${clip(card.chain, 22)}${card.test ? ' · TEST' : ''}`.toUpperCase(), W - m);
   // Token: icon, ticker, name.
   const tok = fade(.3, 1), slide = (1 - tok) * 40, ty = P ? 790 : 250, icon = P ? 120 : 116;
   ops.push({ t: 'image', key: 'icon', x: m - slide, y: ty, w: icon, h: icon, o: tok, fallback: String(card.symbol ?? '?').slice(0, 2).toUpperCase(), ring: theme.accent });
@@ -351,9 +360,9 @@ export function opsToSvg({ W, H, ops }, { width, height, images = {} } = {}) {
       defs.push(`<clipPath id="${id}"><circle cx="${f1(cx)}" cy="${f1(cy)}" r="${f1(r)}"/></clipPath>`);
       const src = images[o.key];
       const inner = src && /^data:image\/(png|jpeg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/=]+$/.test(src)
-        ? `<image href="${src}" x="${f1(o.x)}" y="${f1(o.y)}" width="${f1(o.w)}" height="${f1(o.h)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${id})"/>`
+        ? `<image href="${src}" x="${f1(o.x)}" y="${f1(o.y)}" width="${f1(o.w)}" height="${f1(o.h)}" preserveAspectRatio="xMidYMid ${o.ring ? 'slice' : 'meet'}"${o.ring ? ` clip-path="url(#${id})"` : ''}/>`
         : `<circle cx="${f1(cx)}" cy="${f1(cy)}" r="${f1(r)}" fill="${o.ring}"/><text x="${f1(cx)}" y="${f1(cy + r * .3)}" font-family="${xml(FONT)}" font-size="${f1(r * .85)}" font-weight="800" text-anchor="middle" fill="#0a0a12">${xml(o.fallback)}</text>`;
-      body.push(`<g${op(o.o)}>${inner}<circle cx="${f1(cx)}" cy="${f1(cy)}" r="${f1(r)}" fill="none" stroke="${o.ring}" stroke-width="4"/></g>`);
+      body.push(`<g${op(o.o)}>${inner}${o.ring ? `<circle cx="${f1(cx)}" cy="${f1(cy)}" r="${f1(r)}" fill="none" stroke="${o.ring}" stroke-width="4"/>` : ''}</g>`);
     }
   }
   const w = width ?? W, h = height ?? H;

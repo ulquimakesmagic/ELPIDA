@@ -123,10 +123,11 @@ test('a PnL card from the token card, with saved switches that swap the picture 
   await h.say('button', { data: `pf:${card}` });
   assert.equal(h.media.at(-1).kind, 'document'); assert.match(h.media.at(-1).filename, /elpida-pnl-FOMO-2160x3840\.png/);
   assert.equal(h.calls.filter(c => c[0] === 'card').at(-1)[3].edge, 3840);
-  // Video, once a minute
+  // Video, over Elpida's artwork, once a minute
   await h.say('button', { data: `pm:${card}` });
+  await h.say('button', { data: `pm:${card}:art` });
   assert.equal(h.media.at(-1).kind, 'video'); assert.equal(h.media.at(-1).type, 'video/mp4');
-  await h.say('button', { data: `pm:${card}` });
+  await h.say('button', { data: `pm:${card}:art` });
   assert.match(h.sent.at(-1).text, /one video a minute/);
   h.tick(61_000); h.state.ffmpeg = false;
   await h.say('button', { data: `pm:${card}` });
@@ -182,4 +183,59 @@ test('token cards are saved: Refresh works after the session ends and after a re
   const again = new BotEngine({ store: h.store, wallets: h.engine.wallets, codes: h.engine.codes, networks: [BNB], providerFor: h.engine.providerFor, now: h.engine.now, eventsPerMinute: 1000, market: async () => [], publishMetadata: async () => 'x' });
   assert.equal(again.cardOf('tg:1', id).address.toLowerCase(), OUTSIDE.toLowerCase());
   assert.throws(() => again.cardOf('tg:2', id), /no longer have that card/, 'only its owner can use it');
+});
+
+test('a PnL video over the user\'s own clip or photo (Telegram), remembered for next time; artwork stays the other choice', async () => {
+  const h = harness();
+  let m = await h.say('text', { text: OUTSIDE });
+  const card = data(m).find(d => d.startsWith('xp:')).split(':')[1];
+  await h.say('button', { data: `xx:${card}:buy` }); await h.say('text', { text: '1' });
+  await h.say('button', { data: data(h.sent.at(-1)).find(d => d.startsWith('ok:')) });
+  m = await h.say('button', { data: `pm:${card}` });
+  assert.match(m.text, /What goes behind your PnL video\? Send a short clip or a photo/);
+  assert.deepEqual(labels(m).slice(0, 1), ['Elpida artwork']);
+  assert.ok(h.engine.wantsClip('tg:1'));
+  const mp4 = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypisom'), Buffer.alloc(16)]);
+  await h.engine.handle({ userId: 'tg:1', platform: 'telegram', account: '@malik_test', type: 'clip', clip: { bytes: mp4, kind: 'video', fileId: 'F1' }, duration: 8 }, { send: async x => { h.sent.push(x); }, sendMedia: async x => { h.media.push(x); } });
+  const [, , , opts] = h.calls.filter(c => c[0] === 'video').at(-1) ?? [];
+  assert.equal(h.media.at(-1).kind, 'video');
+  assert.equal(h.store.settings('tg:1').pnlClip.fileId, 'F1');
+  assert.ok(!h.engine.wantsClip('tg:1'));
+  // Next time: "My last clip" downloads it again by its file id.
+  h.tick(61_000); h.engine.fetchClip = async id => { h.calls.push(['fetch', id]); return mp4; };
+  m = await h.say('button', { data: `pm:${card}` });
+  assert.ok(labels(m).includes('My last clip'));
+  await h.say('button', { data: `pm:${card}:last` });
+  assert.deepEqual(h.calls.find(c => c[0] === 'fetch'), ['fetch', 'F1']);
+  // Not a clip
+  h.tick(61_000); await h.say('button', { data: `pm:${card}` });
+  await h.engine.handle({ userId: 'tg:1', platform: 'telegram', type: 'clip', clip: { bytes: Buffer.from('<html>'), kind: 'video' } }, { send: async x => { h.sent.push(x); } });
+  assert.match(h.sent.at(-1).text, /MP4, MOV, WebM or GIF/);
+});
+
+test('a real video over a real clip with sound, and over a photo, where ffmpeg is installed', async t => {
+  const { clipFormat } = await import('../apps/bots/core/pnl-card.mjs');
+  assert.equal(clipFormat(Buffer.from('GIF89a......')), 'gif'); assert.equal(clipFormat(Buffer.from('#EXTM3U\nfile:///etc/passwd')), null);
+  if (!(await ffmpegReady()) || spawnSync('ffmpeg', ['-hide_banner', '-encoders']).stdout?.toString().indexOf('libx264') < 0) { t.skip('ffmpeg with libx264 is not installed here'); return; }
+  const { mkdtempSync, readFileSync: read } = await import('node:fs'), { join } = await import('node:path'), { tmpdir } = await import('node:os');
+  const dir = mkdtempSync(join(tmpdir(), 'clip-')), path = join(dir, 'c.mp4');
+  spawnSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=30:duration=2', '-f', 'lavfi', '-i', 'sine=duration=2', '-shortest', '-c:v', 'libx264', '-c:a', 'aac', path]);
+  const card = { symbol: 'FOMO', name: 'Fomo', chain: 'Base', chainKey: 'base-mainnet', pnlUsd: 10, pnlPct: 5, boughtUsd: 200, soldUsd: 0, holdUsd: 210, user: '@a', date: 'today' };
+  const v = await renderVideo(card, {}, { edge: 640, clip: { bytes: read(path), kind: 'video', seconds: 2 } });
+  assert.equal(v.bytes.subarray(4, 8).toString(), 'ftyp'); assert.equal(v.seconds, 6, 'a short clip repeats to six seconds');
+  const probe = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', '-i', 'pipe:0'], { input: v.bytes }).stdout.toString();
+  assert.match(probe, /video/); assert.match(probe, /audio/, 'the clip\'s sound is kept');
+  const sharp = (await import('sharp')).default, photo = await sharp({ create: { width: 300, height: 200, channels: 3, background: '#335' } }).jpeg().toBuffer();
+  const p = await renderVideo(card, { portrait: true }, { edge: 640, clip: { bytes: photo, kind: 'photo' } });
+  assert.deepEqual([p.width, p.height], [360, 640]);
+});
+
+test('the network shows as its icon on the card, its name only when the icon is missing', async () => {
+  const { chainIconData } = await import('../apps/bots/core/pnl-card.mjs');
+  for (const k of ['base-mainnet', 'bnb-mainnet', 'ethereum-mainnet', 'hyperevm-mainnet', 'robinhood-mainnet', 'elysium-mainnet', 'solana']) assert.match(await chainIconData(k) ?? '', /^data:image\/png;base64,/, k);
+  const card = { symbol: 'A', chain: 'Base', pnlUsd: 1, pnlPct: 1 };
+  const withIcon = sceneOps({ ...card, chainIcon: true }).ops;
+  assert.ok(withIcon.some(o => o.t === 'image' && o.key === 'chain') && !withIcon.some(o => o.text === 'BASE'));
+  assert.ok(sceneOps({ ...card, chainIcon: true, test: true }).ops.some(o => o.text === 'TEST'));
+  assert.ok(sceneOps(card).ops.some(o => o.text === 'BASE'));
 });

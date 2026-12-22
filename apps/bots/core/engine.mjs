@@ -141,6 +141,7 @@ export class BotEngine {
       this.wallets.ensureDefaults(userId, event.platform);
       if (event.type === 'command') return await this.command(event, io);
       if (event.type === 'button') return await this.button(event, io);
+      if (event.type === 'clip') return await this.pnlClip(event, io);
       if (event.type === 'photo' || event.type === 'text') return await this.input(event, io);
     } catch (error) {
       this.log({ event: 'bot_error', platform: event.platform, code: String(error.code ?? error.name ?? 'Error').slice(0, 40) });

@@ -208,6 +208,11 @@ networks, with a button to move each into cash. Token cards get $10/$25/$50/$100
   1080p MP4 (the figure counts up, the rows come in, sparks rise, the artwork drifts), one at a time on the server and
   one a minute per user; it needs `ffmpeg` on the server (`ELPIDA_FFMPEG_PATH` if it is not on the PATH) and says so
   when it is missing. Token pictures come only from DexScreener's and Codex's image hosts.
+- **Own clips:** for a video the bot asks what goes behind it: Elpida's artwork, a clip or photo the user sends (up to
+  20 MB, MP4, MOV, WebM or GIF; 6 to 10 seconds are used and a shorter clip repeats; its sound is kept), or their last
+  clip again (kept as Telegram's file id). ffmpeg only opens local files for it. On the site, "My clip or photo" does the
+  same in the browser (up to 50 MB); the page's policy now allows `blob:` for media so a picked clip can play.
+- **Networks** show as their icons on the card (from `apps/web/assets/chains`), with a TEST tag on test networks.
 - **Site (`apps/web/pnl-share.mjs`):** "Share PnL" opens the same card with the same switches, saves a 4K PNG, copies
   it, and records the video in the browser (MP4 where the browser can, otherwise WebM). "Design my own" opens the
   layered PnL Studio as before.

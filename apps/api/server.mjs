@@ -647,7 +647,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
     if (/^\/(api\/|health|ready)/.test(String(req.url))) res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
-    res.setHeader('Content-Security-Policy', `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https:; connect-src 'self' https://openrouter.ai/api/v1/ ${connectSources}; frame-src https://www.gmgn.cc; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`);
+    res.setHeader('Content-Security-Policy', `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https:; media-src 'self' blob:; connect-src 'self' https://openrouter.ai/api/v1/ ${connectSources}; frame-src https://www.gmgn.cc; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`);
     // Crawlers and link checkers probe public pages with HEAD. Node drops the body of a HEAD response itself, so a public
     // non-API path is handled exactly like GET; the API keeps its strict method rules.
     // Uptime monitors on free plans can only send HEAD (UptimeRobot, 1 Dec 2026), so the health probes answer it too.
