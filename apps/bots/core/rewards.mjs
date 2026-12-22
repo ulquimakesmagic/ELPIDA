@@ -148,13 +148,22 @@ export function installRewards(Engine) {
     }
     throw new Error('Could not make your referral link just now. Try again.');
   };
-  P.refLink = function (userId) { return `https://t.me/${this.botUsername || 'ElpidaLaunchBot'}?start=ref_${this.refCodeOf(userId)}`; };
+  /** The code in the user's link: their @username when they have one nobody else claimed first, else their random code. */
+  P.linkCode = function (userId) {
+    const u = this.store.username(userId);
+    if (u && this.store.userByRefCode(u) === userId) return u.toLowerCase();
+    if (u && !this.store.userByRefCode(u) && this.store.addRefAlias(userId, u)) return u.toLowerCase();
+    return this.refCodeOf(userId);
+  };
+  P.refLink = function (userId) { return `https://t.me/${this.botUsername || 'ElpidaLaunchBot'}?start=ref_${this.linkCode(userId)}`; };
   /**
    * Links a new user to whoever's link they opened. Only once, only before their first trade, never to themselves or to
    * someone they referred. Returns the referrer's id, or null.
    */
   P.bindReferral = function (userId, code) {
-    const ref = this.store.userByRefCode(String(code ?? '').toLowerCase());
+    // A code is a link code or an @username; a username nobody has claimed for a link yet is claimed by its owner now.
+    let ref = this.store.userByRefCode(String(code ?? '').toLowerCase());
+    if (!ref) { const owner = this.store.userByUsername(code); if (owner && this.store.addRefAlias(owner, code)) ref = owner; }
     if (!ref || ref === userId || this.store.referrer(userId) || this.store.tradeCount(userId) > 0 || this.store.referrer(ref) === userId) return null;
     if (!this.store.setReferrer(userId, ref)) return null;
     this.store.audit(userId, 'referral_joined', { referrer: ref });
@@ -186,7 +195,7 @@ export function installRewards(Engine) {
       lines.push('', `Claims start at ${[...new Set(balances.map(b => { const a = this.rewardAsset(b.chain); return `${fmt(this.minClaim(b.chain), a.decimals)} ${a.symbol}`; }))].join(', ')}.`);
     }
     const rows = []; for (let i = 0; i < buttons.length; i += 2) rows.push(buttons.slice(i, i + 2));
-    return io.send({ text: lines.filter(l => l !== null).join('\n'), buttons: [...rows, [{ label: 'Refresh', data: 'rw', icon: 'refresh' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
+    return io.send({ text: lines.filter(l => l !== null).join('\n'), buttons: [...rows, [{ label: 'Referred', data: 'rwl:0', icon: 'user' }, { label: 'Stats', data: 'stt:all', icon: 'chart' }], [{ label: 'Refresh', data: 'rw', icon: 'refresh' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
   };
   P.rewardsButton = async function (arg, event, io) {
     const { userId } = event, [op, chain] = String(arg ?? '').split(':');

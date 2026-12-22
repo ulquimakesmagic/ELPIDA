@@ -43,6 +43,8 @@ CREATE INDEX IF NOT EXISTS bot_orders_state ON bot_orders (state, id);
 CREATE INDEX IF NOT EXISTS bot_orders_user ON bot_orders (user_id, state);
 -- Referral and cashback (22 Dec 2026). Amounts are base units of the network's coin, as text.
 CREATE TABLE IF NOT EXISTS bot_ref_codes (user_id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE);
+-- Referral links by username (22 Dec 2026): ref_<username> as well as the user's random code.
+CREATE TABLE IF NOT EXISTS bot_ref_aliases (code TEXT PRIMARY KEY, user_id TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS bot_referrals (user_id TEXT PRIMARY KEY, referrer TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS bot_referrals_referrer ON bot_referrals (referrer);
 CREATE TABLE IF NOT EXISTS bot_tiers (user_id TEXT PRIMARY KEY, ref_bps INTEGER NOT NULL, cash_bps INTEGER NOT NULL, by TEXT NOT NULL, at INTEGER NOT NULL);
@@ -67,6 +69,8 @@ export class BotStore {
     this.db.exec(SCHEMA);
     // PnL cards in dollars (21 Dec 2026): what each trade was worth in USD when it ran, where known.
     if (!this.db.prepare('PRAGMA table_info(bot_trades)').all().some(c => c.name === 'usd')) this.db.exec('ALTER TABLE bot_trades ADD COLUMN usd REAL');
+    // The user's @username, kept as they last used the bot (referral links and the people you referred, 22 Dec 2026).
+    if (!this.db.prepare('PRAGMA table_info(bot_users)').all().some(c => c.name === 'username')) this.db.exec('ALTER TABLE bot_users ADD COLUMN username TEXT');
   }
   close() { try { this.db.close(); } catch {} }
 
@@ -173,7 +177,30 @@ export class BotStore {
   /* ---------- referral and cashback (22 Dec 2026) ---------- */
   refCode(userId) { return this.db.prepare('SELECT code FROM bot_ref_codes WHERE user_id = ?').get(userId)?.code ?? null; }
   setRefCode(userId, code) { this.db.prepare('INSERT OR IGNORE INTO bot_ref_codes (user_id, code) VALUES (?, ?)').run(userId, code); return this.refCode(userId); }
-  userByRefCode(code) { return this.db.prepare('SELECT user_id FROM bot_ref_codes WHERE code = ?').get(String(code))?.user_id ?? null; }
+  userByRefCode(code) {
+    const c = String(code).toLowerCase();
+    return this.db.prepare('SELECT user_id FROM bot_ref_aliases WHERE code = ?').get(c)?.user_id ?? this.db.prepare('SELECT user_id FROM bot_ref_codes WHERE code = ?').get(c)?.user_id ?? null;
+  }
+  /** Claims `code` (a username) for the user's referral link; false when someone else already holds it. */
+  addRefAlias(userId, code) {
+    this.db.prepare('INSERT OR IGNORE INTO bot_ref_aliases (code, user_id, at) VALUES (?, ?, ?)').run(String(code).toLowerCase(), userId, this.now());
+    return this.db.prepare('SELECT user_id FROM bot_ref_aliases WHERE code = ?').get(String(code).toLowerCase())?.user_id === userId;
+  }
+  setUsername(userId, name) {
+    const u = /^@?([A-Za-z0-9_]{3,32})$/.exec(String(name ?? ''))?.[1] ?? null;
+    if (u) this.db.prepare('UPDATE bot_users SET username = ? WHERE id = ? AND (username IS NULL OR username != ?)').run(u, userId, u);
+  }
+  userByUsername(name) { return this.db.prepare('SELECT id FROM bot_users WHERE lower(username) = lower(?) ORDER BY created_at LIMIT 1').get(String(name))?.id ?? null; }
+  username(userId) { return this.db.prepare('SELECT username FROM bot_users WHERE id = ?').get(userId)?.username ?? null; }
+  /** The people a user referred, newest first: [{ userId, at, username }], `limit` from `offset`. */
+  referrals(referrer, { limit = 10, offset = 0 } = {}) {
+    return this.db.prepare('SELECT r.user_id, r.at, u.username FROM bot_referrals r LEFT JOIN bot_users u ON u.id = r.user_id WHERE r.referrer = ? ORDER BY r.at DESC, r.user_id LIMIT ? OFFSET ?')
+      .all(referrer, limit, offset).map(r => ({ userId: r.user_id, at: Number(r.at), username: r.username ?? null }));
+  }
+  /** Every trade of a user, oldest first (stats). */
+  allTrades(userId) { return this.db.prepare('SELECT network, token, side, native, tokens, usd, at FROM bot_trades WHERE user_id = ? ORDER BY at, id').all(userId); }
+  /** A user's trading volume in dollars since `since` (trades with a known dollar value). */
+  volumeUsd(userId, since = 0) { return Number(this.db.prepare('SELECT COALESCE(SUM(usd), 0) AS v FROM bot_trades WHERE user_id = ? AND at >= ? AND usd IS NOT NULL').get(userId, since).v); }
   referrer(userId) { return this.db.prepare('SELECT referrer FROM bot_referrals WHERE user_id = ?').get(userId)?.referrer ?? null; }
   setReferrer(userId, referrer) { return this.db.prepare('INSERT OR IGNORE INTO bot_referrals (user_id, referrer, at) VALUES (?, ?, ?)').run(userId, referrer, this.now()).changes > 0; }
   referralCount(referrer) { return Number(this.db.prepare('SELECT COUNT(*) AS n FROM bot_referrals WHERE referrer = ?').get(referrer).n); }

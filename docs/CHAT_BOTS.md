@@ -282,6 +282,21 @@ balance should be visible and available to claim". Code: `apps/bots/core/rewards
     recipient, currency, chain, at most the amount) before signing. Booked only once Relay reports the trade done.
   - USDC claims start at $1.
 
+## Stats and the people you referred (22 December 2026)
+
+Malik: "referral link should be with usernames and you should be able to see list of people you referred with their
+volume stats ... paginated and each user should also be able to see stats like total volume and 24hr, 7d, 30d or
+lifetime pnl/volume with amount of buys and sells txn ... like the pnl card but as a stats card". Code:
+`apps/bots/core/stats.mjs`, the card in `statsOps` (`apps/web/pnl-scene.mjs`).
+
+- A referral link is `t.me/<bot>?start=ref_<username>` for a user with a Telegram @username (first come, first served;
+  someone who takes the same username later does not get the link). The older random code keeps working.
+- `/referrals` (or Referred in /rewards): the people you referred, ten to a page, with their lifetime and 30-day volume.
+- `/stats`: volume, buys, sells and realized PnL for 24 hours, 7 days, 30 days and all time. Volume is each trade's
+  dollar value when it ran. PnL is realized: each sale against the average cost of the buys before it, so tokens still
+  held count for nothing yet. Trades with no dollar price are counted as buys or sells and named on the screen.
+- Stats card: a 4K picture in the user's PnL card look (theme, portrait or landscape, name on or off).
+
 ## Risks to keep in mind
 
 - The bot holds users' keys. Anyone with both the database and `ELPIDA_BOT_WALLET_KEY` can take every bot wallet's
