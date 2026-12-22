@@ -329,6 +329,7 @@ dialog::backdrop { background: var(--scrim); }
 .top-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; flex: none; }
 .top-icon { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; border: .67px solid var(--line-soft); background: rgba(255, 255, 255, .02); color: var(--ink-2); cursor: pointer; }
 .top-icon:hover { background: var(--hover); color: var(--ink); }
+.top-bot:hover { color: #2aabee; }
 .btn-wallet { min-height: 40px; padding: 0 16px; font-size: 12.5px; max-width: 220px; }
 .btn-wallet .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .btn-wallet[data-connected] { background: rgba(255, 255, 255, .03); color: var(--ink); border-color: var(--line); box-shadow: none; font-weight: 550; }
