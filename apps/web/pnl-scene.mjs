@@ -312,6 +312,53 @@ export function sceneOps(card, look = DEFAULT_LOOK, time = null) {
   return { W, H, ops, theme: theme.key, accent: theme.accent };
 }
 
+/**
+ * A trader's stats card (Malik, 22 Dec 2026: "total volume and 24hr, 7d, 30d or lifetime pnl/volume with amount of buys
+ * and sells txn ... like the pnl card but as a stats card"): the same artwork, header and footer as the PnL card, with
+ * realized PnL as the figure and volume, buys and sells under it. card: { window, pnlUsd, volumeUsd, buys, sells,
+ * user, date }.
+ */
+export function statsOps(card, look = DEFAULT_LOOK) {
+  const L = lookOf(look), P = L.portrait, { W, H } = designSize(P), theme = themeOf(L.theme), glow = L.glow;
+  const neg = Number(card.pnlUsd) < 0, color = card.pnlUsd == null ? INK : neg ? LOSS : GAIN;
+  const ops = [], m = P ? 90 : 120;
+  if (L.overlay) ops.push(P ? { t: 'shade', dir: 'y', stops: [[0, 0], [.32, .15], [.5, .72], [1, .9]] } : { t: 'shade', dir: 'x', stops: [[0, .86], [.42, .62], [.72, .12], [1, 0]] });
+  const hy = P ? 120 : 130;
+  ops.push({ t: 'path', d: EMBLEM, x: m + 22, y: hy, k: 22, fill: theme.accent, o: 1, glow: glow ? 8 : 0, glowColor: theme.accent });
+  ops.push({ t: 'text', x: m + 62, y: hy + 12, s: 34, w: 800, ls: 9, fill: INK, o: 1, text: 'ELPIDA' });
+  // The window, in a pill at the top right.
+  const win = String(card.window ?? '').toUpperCase(), cw = win.length * 15.5 + 44;
+  ops.push({ t: 'rect', x: W - m - cw, y: hy - 26, w: cw, h: 52, r: 26, fill: theme.accent, o: .22, stroke: theme.accent, so: .7, sw: 2 });
+  ops.push({ t: 'text', x: W - m - cw / 2, y: hy + 9, s: 24, w: 700, ls: 3, fill: INK, a: 'middle', o: 1, text: win });
+  // Title.
+  const ty = P ? 820 : 280;
+  ops.push({ t: 'text', x: m, y: ty, s: P ? 74 : 72, w: 800, fill: INK, o: 1, text: 'Trading stats', glow: glow ? 6 : 0, glowColor: '#ffffff' });
+  // The figure: realized PnL.
+  const hy2 = P ? 1010 : 440;
+  ops.push({ t: 'text', x: m, y: hy2, s: 30, w: 700, ls: 10, fill: INK, o: .78, text: 'REALIZED PNL' });
+  const big = card.pnlUsd == null ? '-' : formatUsd(Number(card.pnlUsd), true), maxW = P ? W - 2 * m : 1080, top = hy2 + 34;
+  let h = P ? 210 : 200; const wAt = glyphWidth(big) * h / 100; if (wAt > maxW) h *= maxW / wAt;
+  ops.push({ t: 'glyphs', text: big, x: m, y: top, h, stroke: color, sw: 10.5, core: true, o: 1, glow: glow ? 18 : 0, glowColor: color });
+  // Volume, buys and sells.
+  const cols = [['VOLUME', formatUsd(card.volumeUsd)], ['BUYS', String(card.buys ?? 0)], ['SELLS', String(card.sells ?? 0)]];
+  const sy = P ? 1450 : 820, colW = P ? (W - 2 * m) / 3 : 330;
+  cols.forEach(([name, val], i) => {
+    const x = m + i * colW;
+    ops.push({ t: 'rect', x, y: sy, w: 4, h: 92, r: 2, fill: i === 0 ? theme.accent : '#ffffff', o: i === 0 ? .9 : .35 });
+    ops.push({ t: 'text', x: x + 24, y: sy + 26, s: 24, w: 700, ls: 5, fill: INK, o: .66, text: name });
+    ops.push({ t: 'text', x: x + 24, y: sy + 78, s: P ? 46 : 48, w: 700, fill: INK, o: 1, text: val });
+  });
+  const fy = H - (P ? 130 : 86);
+  if (L.name && card.user) {
+    ops.push({ t: 'circle', cx: m + 26, cy: fy - 10, r: 26, fill: theme.accent, o: .9 });
+    ops.push({ t: 'text', x: m + 26, y: fy, s: 26, w: 800, a: 'middle', fill: '#0a0a12', o: 1, text: String(card.user).replace(/^@/, '').slice(0, 1).toUpperCase() });
+    ops.push({ t: 'text', x: m + 68, y: fy, s: 30, w: 700, fill: INK, o: 1, text: clip(card.user, 24) });
+  }
+  ops.push({ t: 'text', x: W - m, y: fy, s: 30, w: 800, ls: 2, a: 'end', fill: theme.accent, o: 1, text: 'elpida.fun', glow: glow ? 5 : 0, glowColor: theme.accent });
+  ops.push({ t: 'text', x: W - m, y: fy + 38, s: 22, w: 500, a: 'end', fill: INK, o: .55, text: clip(card.date, 40) });
+  return { W, H, ops, theme: theme.key, accent: theme.accent };
+}
+
 /** How the background moves in a video: scale and offset (shares of the bleed) at a time. */
 export function drift(time) {
   if (time == null) return { scale: 1, dx: 0, dy: 0 };

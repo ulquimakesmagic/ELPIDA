@@ -25,6 +25,7 @@ import { installCash } from './cash-flow.mjs';
 import { installOrders } from './orders.mjs';
 import { installPnl } from './pnl-card.mjs';
 import { installRewards } from './rewards.mjs';
+import { installStats } from './stats.mjs';
 import { feeAddress } from './relay.mjs';
 import { addressKind } from './any-token.mjs';
 import { chainIcon } from './icons.mjs';
@@ -159,6 +160,7 @@ export class BotEngine {
       // A banned user gets one line and nothing else (admins cannot be banned).
       if (this.store.banned(userId) && !this.isAdmin(userId)) { if (event.type !== 'button') await io.send({ text: 'Your access to this bot is paused. Contact Elpida support if you think this is a mistake.' }); return; }
       this.wallets.ensureDefaults(userId, event.platform);
+      if (event.platform === 'telegram' && event.account) this.store.setUsername(userId, event.account);
       if (event.type === 'command') return await this.command(event, io);
       if (event.type === 'button') return await this.button(event, io);
       if (event.type === 'clip') return await this.pnlClip(event, io);
@@ -178,12 +180,14 @@ export class BotEngine {
     switch (name) {
       case 'start': {
         // A referral link (t.me/<bot>?start=ref_<code>) links a new user to whoever shared it.
-        const code = String(event.args?.[0] ?? '').match(/^ref_([a-z0-9]{6,12})$/i)?.[1];
+        const code = String(event.args?.[0] ?? '').match(/^ref_([a-z0-9_]{3,32})$/i)?.[1];
         if (code && this.bindReferral(userId, code)) await io.send({ text: '{e:gift} You joined through a friend\'s link. You get cashback on every trade; see /rewards.', deleteAfterMs: 120_000 });
         return this.welcome(event, io);
       }
       case 'menu': case 'home': return this.welcome(event, io);
-      case 'rewards': case 'referral': case 'referrals': case 'cashback': return this.showRewards(userId, io);
+      case 'rewards': case 'referral': case 'cashback': return this.showRewards(userId, io);
+      case 'referrals': return this.showReferrals(userId, io, 0);
+      case 'stats': return this.showStats(userId, io, event.args?.[0]);
       case 'help': return io.send({ text: HELP });
       case 'admin': return this.showAdmin(userId, io);
       case 'cancel': this.reset(userId); return io.send({ text: '{e:cancel} Cancelled. Nothing was sent.', buttons: MENU });
@@ -773,6 +777,7 @@ export class BotEngine {
       case 'xc': case 'xb': case 'xs': case 'xr': case 'xx': return this.cardButton(key, arg, event, io);
       case 'ad': return this.adminButton(arg, event, io);
       case 'rw': return this.rewardsButton(arg, event, io);
+      case 'stt': case 'stc': case 'rwl': return this.statsButton(key, arg, event, io);
       case 'cash': case 'cb': case 'cx': case 'cs': case 'cm': return this.cashButton(key, arg, event, io);
       case 'cf': return this.fundLaunchFromCash(userId, io);
       case 'orders': case 'xo': case 'oc': case 'os': case 'ox': return this.orderButton(key, arg, event, io);
@@ -1000,7 +1005,8 @@ export const HELP = ['{e:docs} **What I can do**', '',
   '/trending and /runners: the most traded and fastest-rising Elpida tokens, 5m to 24h, by chain',
   '/s or /search: find an Elpida token by ticker, name or address',
   'Paste any token address (EVM or Solana) to see its card and buy or sell it. Tokens not launched on Elpida carry a 1% Elpida fee.',
-  '/rewards: your referral link, cashback and referral balances to claim',
+  '/rewards: your referral link, cashback and referral balances to claim; /referrals: the people you referred',
+  '/stats: your volume, buys, sells and PnL for 24h, 7d, 30d and all time, and a stats card to share',
   '/orders: your take profit, stop loss and trailing stop orders (set them from a token card with TP / SL)',
   'PnL card: on any token you bought here, a 4K picture or a short video to share (switch artwork, glow, shade and shape on the card)',
   '/cash: one USDC balance (in your Solana wallet) that buys any token on any network, and takes sales back in',
@@ -1033,3 +1039,4 @@ installCash(BotEngine);
 installOrders(BotEngine);
 installPnl(BotEngine);
 installRewards(BotEngine);
+installStats(BotEngine);

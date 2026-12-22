@@ -53,10 +53,10 @@ let sharpLib = null;
 const loadSharp = async () => { if (!sharpLib) { sharpLib = (await import('sharp')).default; try { sharpLib.cache(false); sharpLib.concurrency(1); } catch {} } return sharpLib; };
 
 /** The finished card as a picture: JPEG for a chat preview, PNG for the 4K file. */
-export async function renderCard(card, look, { edge = FILE_EDGE, format = 'png', icon = null, images = icon ? { icon } : {} } = {}) {
+export async function renderCard(card, look, { edge = FILE_EDGE, format = 'png', icon = null, images = icon ? { icon } : {}, scene = sceneOps } = {}) {
   const sharp = await loadSharp(), L = lookOf(look), size = sceneSize(L.portrait, edge);
   const bg = await sharp(Buffer.from(backgroundSvg(L.theme, { portrait: L.portrait, ...size })), { limitInputPixels: false }).png().toBuffer();
-  const fg = Buffer.from(opsToSvg(sceneOps(card, L), { ...size, images }));
+  const fg = Buffer.from(opsToSvg(scene(card, L), { ...size, images }));
   const out = sharp(bg).composite([{ input: fg }]);
   return format === 'jpeg' ? out.jpeg({ quality: 90, chromaSubsampling: '4:4:4' }).toBuffer() : out.png({ compressionLevel: 8 }).toBuffer();
 }
