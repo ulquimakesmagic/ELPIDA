@@ -25,7 +25,7 @@ export function holderTerminal(ctx,token,{onMarket}={}){
         (usdRate(token)===null?'Values use the trading-pair asset.':'USD values use the current conversion rate.'))]:[]));
     if(p&&(Number(p.balance)>0||Number(p.investedQuote)>0)){
       positionBody.append(h('button.btn.btn-secondary.pnl-launch',{type:'button',on:{click:async()=>{
-        const {openStudio}=await import('./pnl-editor.mjs');
+        const {openShare:openStudio}=await import('./pnl-share.mjs');
         if(!position.isConnected)return;
         openStudio({ctx,token,wallet:author,position:p,network:ctx.networkByKey?.(network)??{key:network,name:network},
           href:'#/token/'+token.address+(network==='local'?'':'?network='+encodeURIComponent(network))});

@@ -2,6 +2,7 @@
 // Stock pairs come from the selected chain's verified list (config/stocks/<network>.json). The server asks KyberSwap
 // for a route and the calldata (apps/api/swap.mjs); this page approves the exact input when needed and sends the swap
 // from the visitor's own wallet, only ever to Kyber's router. Stocks follow the same region rule as stock pairs.
+import { sellPresets } from './sell-presets.mjs';
 import { Contract, parseUnits, formatUnits } from '/vendor/ethers.js';
 import { h, icon, callout, number, errorText, toast } from './ui.mjs';
 import { chainLabel } from './chain-ui.mjs';
@@ -13,7 +14,7 @@ import { renderSolanaSwap } from './solana-swap-view.mjs';
 export const KYBER_ROUTER = '0x6131B5fae19EA4f9D964eAc0408E4408b66337b5';
 const NATIVE = '0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE';
 const ERC20 = ['function balanceOf(address) view returns(uint256)', 'function allowance(address,address) view returns(uint256)', 'function approve(address,uint256) returns(bool)'];
-const SLIPPAGES = [50, 100, 200], PORTIONS = [25, 50, 100];
+const SLIPPAGES = [50, 100, 200];
 // Kept back from a 100% native-coin swap so the wallet can still pay gas.
 const GAS_RESERVE = { 'base-mainnet': 200_000_000_000_000n, 'bnb-mainnet': 1_000_000_000_000_000n, 'ethereum-mainnet': 3_000_000_000_000_000n };
 
@@ -193,7 +194,7 @@ export function renderSwap(ctx, { bridge = false } = {}) {
       if (units <= 0n) { amount = ''; discardQuote(); draw(); return; }
       amount = formatUnits(units, from.decimals).replace(/\.0$/, ''); input.value = amount; requestQuote();
     };
-    const portions = h('div.swap-portions', PORTIONS.map(p => h('button.btn.btn-ghost.btn-sm', { type: 'button', disabled: balances[from.address] == null, on: { click: () => setPortion(p) } }, p === 100 ? 'Max' : `${p}%`)));
+    const portions = h('div.swap-portions', sellPresets().map(p => h('button.btn.btn-ghost.btn-sm', { type: 'button', disabled: balances[from.address] == null, on: { click: () => setPortion(p) } }, p === 100 ? 'Max' : `${p}%`)));
     const out = quote?.amountOut ? number(Number(formatUnits(BigInt(quote.amountOut), to.decimals)), 6) : quoteFor && !quote && amount ? '…' : '0.00';
     const error = h('p.error-text', { role: 'alert' }, quote?.error ?? '');
     const reason = blocked();

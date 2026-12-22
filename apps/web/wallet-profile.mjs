@@ -276,7 +276,7 @@ export function walletProfile(ctx,source,route){
       if(holdings){
         content.append(holdingLine(item,source,position,()=>{
           const {t,amount}=item,entry=positions.get(key(t.network,t.address));
-          Promise.all([import('./pnl-editor.mjs'),entry?.ready]).then(([{openStudio}])=>{
+          Promise.all([import('./pnl-share.mjs'),entry?.ready]).then(([{openShare:openStudio}])=>{
             if(disposed||document.querySelector('.pnl-studio'))return;
             openStudio({token:t,network:item.network,wallet,identity:name.textContent,ctx,
               position:Number(entry?.position?.balance)===amount?entry.position:null,

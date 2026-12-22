@@ -39,6 +39,13 @@ Details: docs/CHAT_BOTS.md, "Elpida's custom emoji pack".
 3. The 1% fee on outside tokens goes to the treasury each network already uses for launch fees. A network with no
    treasury set refuses outside trades rather than trading without the fee.
 
+## Bot PnL videos: install ffmpeg (22 December 2026)
+
+PnL pictures work with nothing new. PnL videos need ffmpeg on each server that runs the bot:
+`sudo apt-get install -y ffmpeg` on Oracle and on Altare (the Docker image installs it already), then restart. Until
+then the Video button says videos are not switched on yet. If ffmpeg lives outside the PATH, set
+`ELPIDA_FFMPEG_PATH=` in `.env`. A video takes about half a minute of one CPU core; the bot makes one at a time.
+
 ## Bot token data: Codex (21 December 2026, optional)
 
 For more reliable market cap and liquidity on the bot's token cards, get an API key at codex.io and add

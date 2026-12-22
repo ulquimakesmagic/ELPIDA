@@ -186,7 +186,7 @@ resources.set('/search.mjs',['search.mjs','text/javascript']);
 resources.set('/shell.mjs', ['shell.mjs', 'text/javascript']);
 resources.set('/theme-boot.js', ['theme-boot.js', 'text/javascript']);
 for (const name of ['hub','pulse','practice','studio','studio-models','studio-prompts','community','proof','install']) resources.set('/'+name+'.mjs',[name+'.mjs','text/javascript']);
-for(const file of ['performance','pnl-data','pnl-templates','pnl-images','pnl-layers','pnl-render','pnl-editor','pnl-output','pnl-export','pnl-viewer'])resources.set('/'+file+'.mjs',[file+'.mjs','text/javascript']);
+for(const file of ['performance','pnl-scene','pnl-share','sell-presets','pnl-data','pnl-templates','pnl-images','pnl-layers','pnl-render','pnl-editor','pnl-output','pnl-export','pnl-viewer'])resources.set('/'+file+'.mjs',[file+'.mjs','text/javascript']);
 resources.set('/studio.css',['studio.css','text/css']);
 resources.set('/card',['card.html','text/html']);
 resources.set('/hub.css',['hub.css','text/css']);

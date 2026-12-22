@@ -2,12 +2,13 @@
 // Jupiter for an order with the visitor as taker (apps/api/solana-swap.mjs); this page checks the transaction
 // (solana-swap-check.mjs), has the wallet sign it, and the server relays it to Jupiter, which lands it.
 // Stocks follow the same region rule as everywhere else: buying is off where stock pairs are; selling stays open.
+import { sellPresets } from './sell-presets.mjs';
 import { h, icon, callout, number, errorText, toast } from './ui.mjs';
 import { stockPicker, loadStockCatalog } from './stock-picker.mjs';
 import { stockRegionOff } from '/pairs.mjs';
 import { swapTransactionProblems, fromUnits, toUnitsText, solanaPortion } from './solana-swap-check.mjs';
 
-const SLIPPAGES = [50, 100, 200], PORTIONS = [25, 50, 100];
+const SLIPPAGES = [50, 100, 200];
 const TOKEN_PROGRAMS = ['TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'];
 // The edge may return a 503 for a moment during a deployment: retry a read once, unless it is no longer wanted.
 async function swapRead(url, current = () => true) {
@@ -118,7 +119,7 @@ export function renderSolanaSwap(ctx, root, net) {
       const units = solanaPortion(bal, pct, from.kind === 'native');
       amount = units > 0n ? fromUnits(units, from.decimals) : ''; input.value = amount; requestQuote();
     };
-    const portions = h('div.swap-portions', PORTIONS.map(p => h('button.btn.btn-ghost.btn-sm', { type: 'button', disabled: balances[from.address] == null, on: { click: () => setPortion(p) } }, p === 100 ? 'Max' : `${p}%`)));
+    const portions = h('div.swap-portions', sellPresets().map(p => h('button.btn.btn-ghost.btn-sm', { type: 'button', disabled: balances[from.address] == null, on: { click: () => setPortion(p) } }, p === 100 ? 'Max' : `${p}%`)));
     const error = h('p.error-text', { role: 'alert' }, quote?.error ?? '');
     const reason = blocked();
     const button = h('button.btn.btn-block.btn-lg.btn-buy', { type: 'button', disabled: true }, !connected ? 'Connect a wallet' : `Swap ${from.symbol} for ${to.symbol}`);

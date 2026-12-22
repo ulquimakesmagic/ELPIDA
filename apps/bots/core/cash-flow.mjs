@@ -299,7 +299,7 @@ export function installCash(Engine) {
           catch (e) { this.log({ event: 'bot_trade_fee_failed', chain: SOLANA, code: String(e.code ?? e.name ?? 'Error').slice(0, 40) }); this.store.audit(userId, 'trade_fee_unpaid', { chain: SOLANA, token: card.address, owed: owed.toString(), currency: 'USDC', tx: r.signature }); }
         }
       }
-      this.store.recordTrade({ userId, network: SOLANA, token: card.address, wallet: w.address, side: kind, native: 0n, tokens: kind === 'buy' ? got : units, tx: r.signature });
+      this.store.recordTrade({ userId, network: SOLANA, token: card.address, wallet: w.address, side: kind, native: 0n, tokens: kind === 'buy' ? got : units, tx: r.signature, usd: Number(kind === 'buy' ? units : got) / 1e6 });
       this.store.audit(userId, `cash_${kind}`, { network: SOLANA, token: card.address, units: p.units, fee: p.fee ? p.fee.bps : 0, tx: r.signature });
       const text = kind === 'buy' ? `{e:check} Bought about ${fmt(got, card.decimals, 2)} $${esc(card.symbol)} with ${dollars(units)} of cash.` : `{e:check} Sold ${fmt(units, card.decimals, 2)} $${esc(card.symbol)} for about ${dollars(got)} in cash.`;
       return io.send({ text: `${text}\n${this.txUrl(SOLANA, r.signature)}`, buttons: this.afterCashButtons(userId, card) });
@@ -315,8 +315,8 @@ export function installCash(Engine) {
       const net = this.netByKey(p.chain), signer = this.wallets.evmSigner(userId, w.id, this.providerFor(net));
       hash = await c.sendEvm(signer, q.transactions, { progress: text => { io.send({ text }).catch(() => {}); } }); origin = net.key;
     }
-    if (card && kind === 'buy') this.store.recordTrade({ userId, network: card.chain, token: card.address, wallet: this.wallets.defaultWallet(userId, 'evm').address, side: 'buy', native: 0n, tokens: BigInt(p.out), tx: hash });
-    if (card && kind === 'sell') this.store.recordTrade({ userId, network: card.chain, token: card.address, wallet: w.address, side: 'sell', native: 0n, tokens: units, tx: hash });
+    if (card && kind === 'buy') this.store.recordTrade({ userId, network: card.chain, token: card.address, wallet: this.wallets.defaultWallet(userId, 'evm').address, side: 'buy', native: 0n, tokens: BigInt(p.out), tx: hash, usd: Number(BigInt(p.units)) / 1e6 });
+    if (card && kind === 'sell') this.store.recordTrade({ userId, network: card.chain, token: card.address, wallet: w.address, side: 'sell', native: 0n, tokens: units, tx: hash, usd: Number(BigInt(p.out)) / 1e6 });
     this.store.audit(userId, `cash_${kind}`, { network: kind === 'fuel' ? p.chain : origin, token: card?.address ?? null, units: p.units, fee: p.fee ? p.fee.bps : 0, tx: hash });
     await io.send({ text: `{e:pending} Sent. Relay is delivering it now, usually in ${relayEta(p.seconds)}. I will message you when it lands.\n${this.txUrl(origin, hash)}` });
     this.watchRelay(userId, io, q.requestId, { kind, card, units, origin, plan: p });

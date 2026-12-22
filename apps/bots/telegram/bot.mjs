@@ -158,8 +158,33 @@ export class TelegramBot {
     try { return await this.api.call('editMessageText', body(emoji)); }
     catch (error) { if (error.code !== 400 || /not modified/i.test(String(error.message ?? '')) || !usesCustom(text, buttons, emoji)) throw error; return this.api.call('editMessageText', body({})); }
   }
+  /**
+   * A picture, video or file with a caption and buttons (PnL cards, 21 Dec 2026). With messageId it replaces the media
+   * of that message in place (editMessageMedia), so switching a card's background does not post it again.
+   */
+  async sendMedia(chatId, { kind = 'photo', bytes, filename, type, caption = '', buttons, width, height, messageId = null }) {
+    const field = kind === 'video' ? 'video' : kind === 'document' ? 'document' : 'photo';
+    const fields = emoji => {
+      const markup = keyboard(buttons, emoji), text = toHtml(String(caption ?? '').slice(0, 1000), emoji);
+      if (messageId) return { chat_id: chatId, message_id: messageId, media: { type: field, media: 'attach://file', caption: text, parse_mode: 'HTML', ...(kind === 'video' ? { width, height, supports_streaming: true } : {}) }, reply_markup: markup ?? { inline_keyboard: [] } };
+      return { chat_id: chatId, caption: text, parse_mode: 'HTML', ...(markup ? { reply_markup: markup } : {}), ...(kind === 'video' ? { width, height, supports_streaming: true } : {}) };
+    };
+    const files = { [messageId ? 'file' : field]: { bytes, filename, type } };
+    const method = messageId ? 'editMessageMedia' : kind === 'video' ? 'sendVideo' : kind === 'document' ? 'sendDocument' : 'sendPhoto';
+    const emoji = this.customEmoji();
+    try { return await this.api.callForm(method, fields(emoji), files, { timeoutMs: 120_000 }); }
+    catch (error) { if (error.code !== 400 || !usesCustom(caption, buttons, emoji)) throw error; return this.api.callForm(method, fields({}), files, { timeoutMs: 120_000 }); }
+  }
   io(event) {
     return {
+      // Pictures and videos. replace: true swaps the media of the message whose button was pressed.
+      sendMedia: async ({ replace = false, ...media }) => {
+        if (replace && event.type === 'button' && event.messageId) {
+          try { return await this.sendMedia(event.chatId, { ...media, messageId: event.messageId }); }
+          catch (error) { if (/not modified/i.test(String(error.message ?? ''))) return null; }
+        }
+        return this.sendMedia(event.chatId, media);
+      },
       send: async ({ text, buttons, secret = false, deleteAfterMs = 0 }) => {
         const sent = await this.sendMessage(event.chatId, { text, buttons, secret });
         if (deleteAfterMs > 0) setTimeout(() => this.api.call('deleteMessage', { chat_id: event.chatId, message_id: sent.message_id }).catch(() => {}), deleteAfterMs).unref?.();

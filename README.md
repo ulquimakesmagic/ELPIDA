@@ -62,6 +62,8 @@ Launch and trade tokens on 7 chains from one USDC balance. Details are in [chat 
 - **Wallets held for the user:** an EVM and a Solana wallet made on first use, more on demand (up to 10 at once), imports, a default per kind, and key export behind an authenticator code.
 - **Buy any token:** paste any EVM or Solana address to get a token card with market cap, liquidity, balance and quick buys. Tokens not launched on Elpida carry a 1% Elpida fee; Elpida's own tokens a 0.45% bot fee on top of their trading fee.
 - **Take profit, stop loss and trailing stops** set from a token card, run by the bot.
+- **Sell buttons of your own:** three sell shares chosen in /settings, plus Sell X% for any other share (the site has them too).
+- **4K PnL cards and short videos:** eight original Elpida backgrounds, neon figures, glow, shade, portrait and name switches, a 4K file and a six-second MP4 (the site makes the same cards).
 - **Cash:** one USDC balance in the user's Solana wallet that buys any token on any network, takes sales back in, pays for launches on any chain ("Pay from cash") and buys Elpida's own EVM tokens. Users keep a little SOL for fees. Cross-chain moves go through Relay; every transaction is checked, and Solana ones are simulated, before signing.
 - **Tokenized stocks:** traded like any token, with their own icons.
 - **Split and consolidate** any asset across the user's wallets: native coins, launched tokens, stablecoins, stocks.
@@ -70,6 +72,7 @@ Launch and trade tokens on 7 chains from one USDC balance. Details are in [chat 
 - **Telegram polish:** a custom emoji pack (189 icons with chain, stock and pair badges) and buttons sized to fit a phone.
 
 ## Recent developments
+- **22 Dec 2026:** new 4K PnL cards and short PnL videos on the site and in the bot, each user's own sell buttons, and token cards that keep working months later.
 - **21 Dec 2026:** the chat bots (PRs 596 to 613): Telegram and Discord on one engine, trading, Solana launches, the home card and markets, icons, bulk wallets and key export, split and consolidate any token, buying any token with the 1% outside-token fee, admin tools, and cash through Relay with launches from cash, tokenized stocks and a backup Relay key. The site now points to the bot.
 - **21 Dec 2026:** automatic failover between Oracle and Altare, and a restarted server keeps its own newer data; Alchemy and Helius keys cover every chain; startup scripts survive RPC rate limits.
 - **20 to 21 Dec 2026:** Solana keeper ledger recovery after a failover; Solana analytics; the BNB indexer no longer stalls on a contract revert.
@@ -83,6 +86,7 @@ Settings live in `.env` (see [`.env.example`](.env.example)). Never commit real 
 - `JUPITER_API_KEY`: Solana trades
 - `RELAY_API_KEY`, optional `RELAY_API_KEY_BACKUP` (used only if Relay refuses the main key), and `ELPIDA_RELAY_FEE_ADDRESS` (the EVM address Relay credits the 1% fee on cash trades to)
 - optional `CODEX_API_KEY`: Codex token data for the bot's token cards (DexScreener without it)
+- `ffmpeg` installed on the server for PnL videos, or `ELPIDA_FFMPEG_PATH` pointing at it
 - optional `ELPIDA_TELEGRAM_BOT_USERNAME`: the bot's username for the site's link on a server where the bot itself is off
 
 Step-by-step setup is in [chat bots](docs/CHAT_BOTS.md) and [human actions](docs/HUMAN_ACTIONS.md).

@@ -751,3 +751,7 @@ details.tk-lock[open] > summary > svg { transform: rotate(180deg); }
 .tk-trade .btn-lg{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tk-trade .swap-card-top>label,.tk-trade .swap-card-top>span:first-child{flex-shrink:0}
 .tk-trade .pay-input .swap-asset-slot{max-width:46%}
+/* Sell X% and the person's own sell buttons (sell-presets.mjs). */
+.shortcuts .sell-panel{display:flex;flex-wrap:wrap;align-items:center;gap:6px;flex-basis:100%;margin-top:4px}
+.shortcuts .sell-panel .input{flex:1 1 140px;min-width:0;min-height:32px;padding:6px 10px;font-size:13px}
+.shortcuts .sell-panel .small{flex-basis:100%}

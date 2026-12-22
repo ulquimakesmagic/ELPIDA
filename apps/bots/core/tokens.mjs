@@ -20,6 +20,28 @@ const TITLES = { buy: 'Buy a token', sell: 'Sell a token', send: 'Send a token',
 const LOCK_DAYS = [30, 90, 180, 365];
 const esc = s => String(s ?? '').replace(/[*`{}]/g, '');
 const pctOf = (v, p) => v * BigInt(p) / 100n;
+export const DEFAULT_SELL_PRESETS = Object.freeze([25, 50, 100]);
+/** Three whole percents from 1 to 100, or the defaults when the saved value is missing or bad. */
+export function sellPresets(value) {
+  const list = Array.isArray(value) ? value.map(Number) : [];
+  return list.length === 3 && list.every(n => Number.isInteger(n) && n >= 1 && n <= 100) ? list : [...DEFAULT_SELL_PRESETS];
+}
+/** Parses what a user types for their sell buttons ("10 33 100", "10%, 33%, 100%"), or throws with a plain reason. */
+export function parseSellPresets(text) {
+  const parts = String(text ?? '').split(/[\s,;/]+/).map(x => x.replace(/%$/, '')).filter(Boolean);
+  if (parts.length !== 3) throw new Error('Send three percents, for example: 10 33 100');
+  const nums = parts.map(Number);
+  if (!nums.every(n => Number.isInteger(n) && n >= 1 && n <= 100)) throw new Error('Each one must be a whole number from 1 to 100, for example: 10 33 100');
+  return nums;
+}
+/** A typed share of a holding: "37", "37%" or "12.5" percent, more than 0 and at most 100. */
+export function parsePercent(text) {
+  const v = Number(String(text ?? '').trim().replace(/%$/, ''));
+  if (!Number.isFinite(v) || v <= 0 || v > 100) throw new Error('Send a percent above 0 and up to 100, for example 37.');
+  return Math.round(v * 100) / 100;
+}
+/** A share of an amount in base units, for a percent with up to two decimals. */
+export const shareOf = (v, pct) => v * BigInt(Math.round(pct * 100)) / 10000n;
 
 /** The default trading tools: real chain calls. Tests replace them. */
 export const chainTools = { findToken, quoteTrade, executeTrade, sendToken, lockToken, tokenBalance };
@@ -40,6 +62,8 @@ export function installTokenTools(Engine) {
   P.canTrade = function (chain) { return this.launchNets().some(n => n.key === chain); };
   /** The user's trade slippage in basis points (/settings), 3% unless they changed it. */
   P.slippageOf = function (userId) { const v = Number(this.store.settings(userId).slippageBps); return SLIPPAGES.includes(v) ? v : DEFAULT_SLIPPAGE_BPS; };
+  /** The user's three sell buttons, in percent (Malik, 21 Dec 2026: "sell buttons should be 25%, 50%, X% in which they can be customized by each user"). */
+  P.sellPresetsOf = function (userId) { return sellPresets(this.store.settings(userId).sellPresets); };
 
   P.startTokenFlow = async function (userId, io, op, tokenArg, chain = null) {
     const s = this.session(userId); s.flow = op; s.step = 'chain'; s.draft = tokenArg ? { tokenArg } : {};
@@ -83,7 +107,7 @@ export function installTokenTools(Engine) {
         }
         const bal = await t.tokenBalance(provider, d.token.address, w.address); d.balance = bal.toString();
         return io.send({ text: `How much **${esc(d.token.symbol)}**? ${esc(w.label)} holds ${fmt(bal, 18, 2)}. Tap a share or type an amount.`,
-          buttons: [[25, 50, 100].map(p => ({ label: `${p}%`, data: `ka:${p}%` })), [{ label: 'Cancel', data: 'cancel', icon: 'cancel' }]], input: { label: `${d.token.symbol} amount`, max: 40 } });
+          buttons: [(s.flow === 'sell' ? this.sellPresetsOf(userId) : [25, 50, 100]).map(p => ({ label: `${p}%`, data: `ka:${p}%` })), [{ label: 'Cancel', data: 'cancel', icon: 'cancel' }]], input: { label: `${d.token.symbol} amount`, max: 40 } });
       }
       case 'to': return io.send({ text: 'Send it to which address? Paste it, or pick one of your own wallets.', buttons: this.store.wallets(userId, 'evm').filter(w => w.id !== d.wallet).slice(0, 4).map(w => [{ label: `${w.label} · ${shortAddress(w.address)}`, data: `kto:${w.id}` }]), input: { label: 'EVM address', max: 42 } });
       case 'days': return io.send({ text: 'Lock it for how long? It cannot be withdrawn before the date, and the date can only move later.', buttons: [LOCK_DAYS.slice(0, 2).map(n => ({ label: `${n} days`, data: `kd:${n}` })), LOCK_DAYS.slice(2).map(n => ({ label: n === 365 ? '1 year' : `${n} days`, data: `kd:${n}` })), [{ label: 'Cancel', data: 'cancel', icon: 'cancel' }]], input: { label: `Days (1 to ${MAX_LOCK_DAYS})`, max: 4 } });
@@ -191,7 +215,7 @@ export function installTokenTools(Engine) {
         try { await (this.evmFeeSender?.(net) ?? new EvmMover(net, provider)).send(signer, botFee.receiver, owed); if (action === 'sell') got -= owed; }
         catch (e) { this.log({ event: 'bot_trade_fee_failed', chain: net.key, code: String(e.code ?? e.name ?? 'Error').slice(0, 40) }); this.store.audit(userId, 'trade_fee_unpaid', { chain: net.key, token: p.token.address, owed: owed.toString(), tx: r.hash }); }
       }
-      this.store.recordTrade({ userId, network: net.key, token: p.token.address, wallet: w.address, side: action, native: action === 'buy' ? amount : got, tokens: action === 'buy' ? got : amount, tx: r.hash });
+      this.store.recordTrade({ userId, network: net.key, token: p.token.address, wallet: w.address, side: action, native: action === 'buy' ? amount : got, tokens: action === 'buy' ? got : amount, tx: r.hash, usd: await this.tradeUsd(net.key, action === 'buy' ? amount : got).catch(() => null) });
       this.store.audit(userId, action, { network: net.key, token: p.token.address, wallet: w.address, amount: p.amount, tx: r.hash });
       return io.send({ text: `${action === 'buy' ? `Bought ${fmt(got, 18, 2)} ${tok} for ${fmt(amount, 18)} ${sym}` : `Sold ${fmt(amount, 18, 2)} ${tok} for about ${fmt(got, 18)} ${sym}`} on ${net.name}.\n${this.txUrl(net.key, r.hash)}`, buttons: [[{ label: 'Positions', data: 'go:tokens', icon: 'positions' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
     }
