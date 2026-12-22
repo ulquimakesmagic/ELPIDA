@@ -12,8 +12,9 @@
 //   1. elpida-pin.txt in the home folder, if present: a full commit sha runs that commit; "hold" keeps the release that
 //      ran last. This is the rollback: write the file from Altare's file manager and restart. Delete it to go back to
 //      automatic updates.
-//   2. Otherwise the newest commit on main whose CI checks all passed. A commit whose checks are still running, failed
-//      or were cancelled is never deployed; the walk stops at the release already running, so it never goes backwards.
+//   2. Otherwise the newest commit on main whose CI checks all passed, following main's own line (first parents: merge
+//      commits and direct pushes, never a commit from inside a pull request). A commit whose checks are still running,
+//      failed or were cancelled is never deployed; the walk stops at the release already running, so it never goes back.
 //   3. If GitHub cannot be reached, the release that ran last (elpida-release.json), else the newest ELPIDA-<sha>
 //      folder on disk. The server always starts.
 //
@@ -34,7 +35,7 @@ const SHA = /^[0-9a-f]{40}$/;
 const RELEASE_DIR = /^ELPIDA-([0-9a-f]{40})$/;
 const MARKER = '.elpida-release';
 const GREEN = new Set(['success', 'skipped', 'neutral']);
-const API_TIMEOUT_MS = 20_000, TARBALL_TIMEOUT_MS = 180_000, WALK = 15;
+const API_TIMEOUT_MS = 20_000, TARBALL_TIMEOUT_MS = 180_000, WALK = 15, LIST = 100;
 
 const q = s => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
@@ -61,10 +62,14 @@ export async function isGreen(fetchImpl, sha, repo = REPO) {
  * or null when nothing in the last WALK commits is green. Throws when GitHub cannot be read.
  */
 export async function latestGreen(fetchImpl, { current = null, repo = REPO, branch = BRANCH, log = () => {} } = {}) {
-  const commits = await getJson(fetchImpl, `https://api.github.com/repos/${repo}/commits?sha=${branch}&per_page=${WALK}`);
-  for (const c of commits) {
-    const sha = String(c?.sha ?? '');
-    if (!SHA.test(sha)) continue;
+  // GitHub lists every commit reachable from main, including the commits inside merged pull requests. A PR's own commit
+  // can be based on an older main (green, yet missing work merged since), so only main's own line is walked: from the
+  // newest commit, always to its first parent (the merge commits and direct pushes, each checked by CI on push).
+  const listed = await getJson(fetchImpl, `https://api.github.com/repos/${repo}/commits?sha=${branch}&per_page=${LIST}`);
+  const parent = new Map(listed.filter(c => SHA.test(String(c?.sha ?? ''))).map(c => [c.sha, c.parents?.[0]?.sha ?? null]));
+  const line = [];
+  for (let sha = listed[0]?.sha; sha && parent.has(sha) && line.length < WALK; sha = parent.get(sha)) line.push(sha);
+  for (const sha of line) {
     if (sha === current) { log(`already on the newest green commit ${sha.slice(0, 7)}`); return sha; }
     if (await isGreen(fetchImpl, sha, repo)) return sha;
     log(`skipping ${sha.slice(0, 7)}: its checks have not all passed`);

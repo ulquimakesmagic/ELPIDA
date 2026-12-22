@@ -43,14 +43,16 @@ const release = (s, extra = []) => tar([
 ]);
 
 /** A fake GitHub: commits on main (newest first), each sha's check runs, and tarballs. */
-function github({ commits, checks, tarballs = {}, down = false }) {
+function github({ commits, checks, tarballs = {}, down = false, listed = null }) {
+  // By default `commits` is main's own line, newest first, each the first parent of the one before it.
+  const list = listed ?? (commits ?? []).map((s, i) => ({ sha: s, parents: commits[i + 1] ? [{ sha: commits[i + 1] }] : [] }));
   const calls = [];
   const fetchImpl = async url => {
     calls.push(url);
     if (down) throw new Error('getaddrinfo ENOTFOUND api.github.com');
     const json = body => ({ ok: true, status: 200, json: async () => body });
     let m;
-    if (/\/commits\?sha=main/.test(url)) return json(commits.map(s => ({ sha: s })));
+    if (/\/commits\?sha=main/.test(url)) return json(list);
     if ((m = /\/commits\/([0-9a-f]{40})\/check-runs/.exec(url))) return json({ check_runs: checks[m[1]] ?? [] });
     if ((m = /tar\.gz\/([0-9a-f]{40})$/.exec(url))) {
       const t = tarballs[m[1]] ?? release(m[1]);
@@ -74,6 +76,21 @@ test('takes the newest main commit whose checks all passed, skipping running and
   assert.equal(await latestGreen(none.fetchImpl), null, 'a commit with no check runs at all is not green');
   const cancelled = github({ commits: [A, B], checks: { [A]: [{ status: 'completed', conclusion: 'cancelled' }], [B]: ok } });
   assert.equal(await latestGreen(cancelled.fetchImpl), B);
+});
+
+test('only main\'s own line is walked, never a green commit from inside a pull request', async () => {
+  // Seen on 22 Dec: GitHub listed the PR's own commit right after the merge. A PR based on an older main is green but
+  // lacks work merged since, so it must not be picked while the merges are still being checked.
+  const M2 = sha('e'), M1 = sha('f'), M0 = sha('0'), P = sha('9');
+  const listed = [
+    { sha: M2, parents: [{ sha: M1 }, { sha: P }] },
+    { sha: P, parents: [{ sha: M0 }] },
+    { sha: M1, parents: [{ sha: M0 }, { sha: sha('8') }] },
+    { sha: M0, parents: [] },
+  ];
+  const { fetchImpl, calls } = github({ listed, checks: { [M2]: pending, [P]: ok, [M1]: pending, [M0]: ok } });
+  assert.equal(await latestGreen(fetchImpl), M0);
+  assert.ok(!calls.some(u => u.includes(`${P}/check-runs`)), 'the pull request\'s own commit is not even looked at');
 });
 
 test('never goes backwards: the walk stops at the release already running', async () => {
