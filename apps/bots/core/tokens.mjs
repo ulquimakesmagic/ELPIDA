@@ -214,7 +214,9 @@ export function installTokenTools(Engine) {
       let got = action === 'buy' ? after - before : (after > before ? after - before : r.minimum);
       const owed = action === 'buy' ? feeIn : got * BigInt(botFee.bps) / 10000n;
       if (owed > 0n) {
-        try { await (this.evmFeeSender?.(net) ?? new EvmMover(net, provider)).send(signer, botFee.receiver, owed); if (action === 'sell') got -= owed; }
+        // The treasury's part, then the rewards wallet's part (cashback and referral, 22 Dec 2026).
+        const feeMover = this.evmFeeSender?.(net) ?? new EvmMover(net, provider);
+        try { await this.payTradeFee({ userId, chain: net.key, owed, fee: botFee, tx: r.hash, send: async parts => { for (const x of parts) if (x.value > 0n) await feeMover.send(signer, x.to, x.value); } }); if (action === 'sell') got -= owed; }
         catch (e) { this.log({ event: 'bot_trade_fee_failed', chain: net.key, code: String(e.code ?? e.name ?? 'Error').slice(0, 40) }); this.store.audit(userId, 'trade_fee_unpaid', { chain: net.key, token: p.token.address, owed: owed.toString(), tx: r.hash }); }
       }
       this.store.recordTrade({ userId, network: net.key, token: p.token.address, wallet: w.address, side: action, native: action === 'buy' ? amount : got, tokens: action === 'buy' ? got : amount, tx: r.hash, usd: await this.tradeUsd(net.key, action === 'buy' ? amount : got).catch(() => null) });

@@ -24,6 +24,7 @@ import { installAdmin } from './admin.mjs';
 import { installCash } from './cash-flow.mjs';
 import { installOrders } from './orders.mjs';
 import { installPnl } from './pnl-card.mjs';
+import { installRewards } from './rewards.mjs';
 import { feeAddress } from './relay.mjs';
 import { addressKind } from './any-token.mjs';
 import { chainIcon } from './icons.mjs';
@@ -175,7 +176,14 @@ export class BotEngine {
     const s = this.session(userId);
     if (!['cancel'].includes(name)) { s.flow = null; s.step = null; s.draft = {}; }
     switch (name) {
-      case 'start': case 'menu': case 'home': return this.welcome(event, io);
+      case 'start': {
+        // A referral link (t.me/<bot>?start=ref_<code>) links a new user to whoever shared it.
+        const code = String(event.args?.[0] ?? '').match(/^ref_([a-z0-9]{6,12})$/i)?.[1];
+        if (code && this.bindReferral(userId, code)) await io.send({ text: '{e:gift} You joined through a friend\'s link. You get cashback on every trade; see /rewards.', deleteAfterMs: 120_000 });
+        return this.welcome(event, io);
+      }
+      case 'menu': case 'home': return this.welcome(event, io);
+      case 'rewards': case 'referral': case 'referrals': case 'cashback': return this.showRewards(userId, io);
       case 'help': return io.send({ text: HELP });
       case 'admin': return this.showAdmin(userId, io);
       case 'cancel': this.reset(userId); return io.send({ text: '{e:cancel} Cancelled. Nothing was sent.', buttons: MENU });
@@ -760,6 +768,7 @@ export class BotEngine {
       case 'kc': case 'kt': case 'kw': case 'ka': case 'kto': case 'kd': return this.tokenButton(key, arg, event, io);
       case 'xc': case 'xb': case 'xs': case 'xr': case 'xx': return this.cardButton(key, arg, event, io);
       case 'ad': return this.adminButton(arg, event, io);
+      case 'rw': return this.rewardsButton(arg, event, io);
       case 'cash': case 'cb': case 'cx': case 'cs': case 'cm': return this.cashButton(key, arg, event, io);
       case 'cf': return this.fundLaunchFromCash(userId, io);
       case 'orders': case 'xo': case 'oc': case 'os': case 'ox': return this.orderButton(key, arg, event, io);
@@ -883,6 +892,7 @@ export class BotEngine {
       if (p.action === 'xtrade') return await this.runCardTrade(userId, io, p.payload);
       if (p.action === 'cash') return await this.runCash(userId, io, p.payload);
       if (p.action === 'order') return await this.runOrder(userId, io, p.payload);
+      if (p.action === 'rclaim') return await this.runClaim(userId, io, p.payload);
       if (['broadcast', 'admindm', 'adminban', 'adminunban'].includes(p.action)) return await this.runAdmin(userId, io, p.action, p.payload);
       if (p.action === 'withdraw') return await this.runWithdraw(userId, io, p.payload);
       if (p.action === 'split') return await this.runSplit(userId, io, p.payload);
@@ -970,7 +980,7 @@ const NAV_PARENTS = [
 ];
 /** The main buttons (the home card adds Docs, X and Support links below them). */
 export const MENU = [
-  [{ label: 'Launch', data: 'go:launch', icon: 'launch', style: 'success' }],
+  [{ label: 'Launch', data: 'go:launch', icon: 'launch', style: 'success' }, { label: 'Rewards', data: 'rw', icon: 'gem', style: 'primary' }],
   [{ label: 'Buy', data: 'go:buy', icon: 'buy', style: 'success' }, { label: 'Sell', data: 'go:sell', icon: 'sell', style: 'danger' }, { label: 'Positions', data: 'go:positions', icon: 'positions' }],
   [{ label: 'Trending', data: 'mk:t:1h:all', icon: 'trending' }, { label: 'Runners', data: 'mk:r:1h:all', icon: 'runners' }, { label: 'Search', data: 'go:search', icon: 'search' }],
   [{ label: 'Cash', data: 'cash', icon: 'usdc', style: 'primary' }, { label: 'Deposit', data: 'go:deposit', icon: 'deposit' }, { label: 'Withdraw', data: 'go:withdraw', icon: 'withdraw' }],
@@ -1014,3 +1024,4 @@ installAdmin(BotEngine);
 installCash(BotEngine);
 installOrders(BotEngine);
 installPnl(BotEngine);
+installRewards(BotEngine);

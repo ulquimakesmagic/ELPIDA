@@ -50,6 +50,16 @@ export function feeSide(tokens, tokenIn) {
   return t && (t.kind === 'native' || t.kind === 'usdc') ? 'currency_in' : 'currency_out';
 }
 
+/**
+ * The fee's amounts and receivers as Kyber takes them. A fee with `parts` splits across receivers in one swap
+ * (Kyber accepts comma-separated lists; the bot's referral and cashback share, 22 Dec 2026); otherwise one receiver.
+ */
+export function feeLists(fee) {
+  const parts = Array.isArray(fee?.parts) && fee.parts.length ? fee.parts.filter(p => p.bps > 0) : [{ bps: fee.bps, receiver: fee.receiver }];
+  return { amounts: parts.map(p => String(p.bps)).join(','), receivers: parts.map(p => String(p.receiver)).join(',') };
+}
+const sameList = (a, b) => String(a ?? '').split(',').map(x => x.trim().toLowerCase()).join(',') === String(b ?? '').split(',').map(x => x.trim().toLowerCase()).join(',');
+
 export function createSwap({ fetchImpl = fetch, tokensFor, feeFor = () => null, launchPairsFor = () => [] }) {
   // A creator's first buy paid in the native coin (Malik, 21 Nov: "pay first buy with native or the stock"): native →
   // a launch pair asset (USDC or an approved stock), swapped just before the launch. Creators already pay the $10 launch
@@ -78,7 +88,7 @@ export function createSwap({ fetchImpl = fetch, tokensFor, feeFor = () => null, 
       if (!AMOUNT.test(String(amountIn ?? ''))) { const e = new Error('Enter an amount.'); e.status = 400; throw e; }
       if (PURPOSES.has(purpose) && !launchConversion(network, tokenIn, tokenOut, purpose)) { const e = new Error('A launch conversion goes between the native coin and the launch pair.'); e.status = 400; throw e; }
       const fee = PURPOSES.has(purpose) ? null : feeFor(network), side = fee ? feeSide(tokensFor(network), tokenIn) : null;
-      const feeQuery = fee ? `&feeAmount=${fee.bps}&isInBps=true&chargeFeeBy=${side}&feeReceiver=${fee.receiver}` : '';
+      const lists = fee ? feeLists(fee) : null, feeQuery = fee ? `&feeAmount=${lists.amounts}&isInBps=true&chargeFeeBy=${side}&feeReceiver=${lists.receivers}` : '';
       const d = await call(`${KYBER_API}/${chain}/api/v1/routes?tokenIn=${tokenIn}&tokenOut=${tokenOut}&amountIn=${amountIn}&gasInclude=true${feeQuery}`);
       if (String(d.routerAddress ?? '').toLowerCase() !== KYBER_ROUTER.toLowerCase()) { const e = new Error('Unexpected swap router; nothing was sent.'); e.status = 502; throw e; }
       const s = d.routeSummary ?? {};
@@ -93,7 +103,8 @@ export function createSwap({ fetchImpl = fetch, tokensFor, feeFor = () => null, 
       if (fee) {
         // The fee the quote asked for must still be in the route the page sends back (Kyber builds from routeSummary).
         const x = routeSummary.extraFee ?? {};
-        if (String(x.feeAmount) !== String(fee.bps) || x.isInBps !== true || String(x.feeReceiver ?? '').toLowerCase() !== fee.receiver.toLowerCase() || x.chargeFeeBy !== feeSide(tokensFor(network), routeSummary.tokenIn)) {
+        const lists = feeLists(fee);
+        if (!sameList(x.feeAmount, lists.amounts) || x.isInBps !== true || !sameList(x.feeReceiver, lists.receivers) || x.chargeFeeBy !== feeSide(tokensFor(network), routeSummary.tokenIn)) {
           const e = new Error('This quote is out of date. Get a new quote and try again.'); e.status = 400; throw e;
         }
       }
