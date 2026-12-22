@@ -15,11 +15,12 @@ const KEY = Buffer.alloc(32, 9);
 const ERC20 = ['function balanceOf(address) view returns(uint256)', 'function symbol() view returns(string)'];
 const DEAD = '0x000000000000000000000000000000000000dEaD';
 
+const BOT_FEE_TO = '0x' + '7'.repeat(40);
 test('a bot wallet launches on the V2 launchpad, splits and consolidates ETH, trades, burns and locks', { timeout: 240_000 }, async t => {
   const f = await v2Fixture(t);
   const tokenLock = await f.deploy(v4Art('ElpidaTokenLock'));
   const net = { key: 'local-v2', name: 'Local chain', kind: 'evm', mainnet: false, explorer: '', nativeCurrency: { symbol: 'ETH', decimals: 18 },
-    v2: { shared: { factory: f.factory.target, hook: f.hook.target, router: f.router.target, model: 'v2-hook' } }, v4: { poolManager: f.manager.target }, tokenLock: { address: tokenLock.target } };
+    v2: { shared: { factory: f.factory.target, hook: f.hook.target, router: f.router.target, model: 'v2-hook', treasury: BOT_FEE_TO } }, v4: { poolManager: f.manager.target }, tokenLock: { address: tokenLock.target } };
   const store = new BotStore(':memory:');
   const wallets = new WalletService({ store, masterKey: KEY }), codes = new CodeGuard({ store, masterKey: KEY });
   const sent = [], published = [];
@@ -84,8 +85,11 @@ test('a bot wallet launches on the V2 launchpad, splits and consolidates ETH, tr
   await say('button', { data: `kw:${second.id}` });
   m = await say('button', { data: 'ka:0.1' });
   assert.match(m.text, /Review your buy/, m.text);
+  assert.match(m.text, /Elpida bot fee: 0\.45% \(about 0\.00045 ETH\)/, m.text);
+  const feeBefore = await f.provider.getBalance(BOT_FEE_TO);
   m = await say('button', { data: data(m).find(d => d.startsWith('ok:')) });
   assert.match(m.text, /Bought [\d.,]+ BHOPE for 0\.1 ETH/, m.text);
+  assert.equal(await f.provider.getBalance(BOT_FEE_TO) - feeBefore, parseEther('0.00045'), 'the 0.45% bot fee reached the treasury');
   const held = await token.balanceOf(second.address);
   assert.ok(held > 0n);
   await say('command', { command: 'sell' });

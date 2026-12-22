@@ -39,6 +39,11 @@ Details: docs/CHAT_BOTS.md, "Elpida's custom emoji pack".
 3. The 1% fee on outside tokens goes to the treasury each network already uses for launch fees. A network with no
    treasury set refuses outside trades rather than trading without the fee.
 
+## Bot token data: Codex (21 December 2026, optional)
+
+For more reliable market cap and liquidity on the bot's token cards, get an API key at codex.io and add
+`CODEX_API_KEY=` to `.env` on both servers, then restart. Without it the bot uses DexScreener, as before.
+
 ## Bot cash: one USDC balance on Solana (21 December 2026)
 
 Cash is USDC in each user's own default Solana wallet. Users keep a little SOL there for fees (your choice, 21 Dec);

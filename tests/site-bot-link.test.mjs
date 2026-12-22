@@ -75,3 +75,18 @@ test('the bot sets its own command menu at start: everyone gets /cash, only the 
   assert.deepEqual(admin.map(a => a.scope), [{ type: 'chat', chat_id: 6744346194 }, { type: 'chat', chat_id: 7487712982 }]);
   assert.ok(admin.every(a => a.commands.some(c => c.command === 'admin') && a.commands.length === COMMANDS.length + 1));
 });
+
+test('Refresh on a token card edits that message instead of sending the card again; unchanged text is fine', async () => {
+  const { TelegramBot } = await import('../apps/bots/telegram/bot.mjs');
+  const calls = [];
+  let edits = 0;
+  const api = { call: async (method, body) => { calls.push([method, body]); if (method === 'editMessageText' && ++edits === 2) throw Object.assign(new Error('Bad Request: message is not modified'), { code: 400 }); return { message_id: 99 }; } };
+  const engine = { handle: async (event, io) => io.replace({ text: 'card', buttons: [[{ label: 'Refresh', data: 'xr:1:r' }]] }) };
+  const bot = new TelegramBot({ api, engine, canRun: () => true, sleep: async () => {} });
+  const press = { update_id: 1, callback_query: { id: 'q', data: 'xr:1:r', from: { id: 5 }, message: { message_id: 42, chat: { id: 5, type: 'private' } } } };
+  await bot.process(press);
+  await bot.process({ ...press, update_id: 2 });
+  const edited = calls.filter(c => c[0] === 'editMessageText');
+  assert.equal(edited.length, 2); assert.equal(edited[0][1].message_id, 42);
+  assert.ok(!calls.some(c => c[0] === 'sendMessage'), 'nothing sent again, even when the card did not change');
+});

@@ -66,7 +66,7 @@ export function installCash(Engine) {
     }));
     return rows.sort((a, b) => a.net.name.localeCompare(b.net.name));
   };
-  P.showCash = async function (userId, io) {
+  P.showCash = async function (userId, io, { replace = false } = {}) {
     if (!this.cashOn()) throw new Error('Cash needs Solana, which is not connected on this server right now.');
     const { w, usdc, sol } = await this.cashBalances(userId), elsewhere = await this.usdcElsewhere(userId);
     const lines = ['{e:usdc} **Cash**', '', `${usdc == null ? 'Your balance could not be read right now.' : `**${dollars(usdc)}** USDC`} in your default Solana wallet. Buy any token on any network with it: paste a token's address and tap a dollar amount.`, '',
@@ -81,8 +81,8 @@ export function installCash(Engine) {
         buttons.push([{ label: `Move from ${r.net.name.replace(/ Chain$/, '')}`, data: `cm:${r.net.key}`, icon: 'bridge' }]);
       }
     }
-    buttons.push([{ label: 'Refresh', data: 'cash', icon: 'refresh' }, { label: 'Home', data: 'menu', icon: 'home' }]);
-    return io.send({ text: lines.join('\n'), buttons });
+    buttons.push([{ label: 'Refresh', data: 'cash:r', icon: 'refresh' }, { label: 'Home', data: 'menu', icon: 'home' }]);
+    return this.show(io, { text: lines.join('\n'), buttons }, replace);
   };
 
   /** Cash buttons for a token card, or none when cash cannot trade it (Elpida's own EVM tokens). */
@@ -118,7 +118,7 @@ export function installCash(Engine) {
     const t = this.anyTools();
     if (kind !== 'move' && card.chain === SOLANA) {
       // Same chain: Jupiter, fee in USDC.
-      const fee = card.elpida ? null : this.outsideFee(SOLANA);
+      const fee = this.tradeFee(card);
       if (kind === 'buy') {
         const feeUnits = fee ? units * BigInt(fee.bps) / 10000n : 0n, swapIn = units - feeUnits;
         const o = await t.solOrder({ apiKey: this.jupiterKey, inputMint: USDC_MINT, outputMint: card.address, amount: swapIn, slippageBps, fetchImpl: this.fetchImpl });
@@ -241,7 +241,7 @@ export function installCash(Engine) {
     }
     const plan = await this.cashPlan(userId, { kind, card, units, chain, address, need });
     const lines = [], route = plan.route === 'jupiter' ? 'Jupiter' : 'Relay';
-    const feeText = plan.fee ? `Elpida fee: ${plan.fee.bps / 100}%` : null;
+    const feeText = plan.fee ? `${card?.elpida ? 'Elpida bot fee' : 'Elpida fee'}: ${plan.fee.bps / 100}%` : null;
     if (kind === 'buy') {
       lines.push('{e:buy} **Review your buy with cash**', '', `Spend ${dollars(units)} of cash on $${esc(card.symbol)} on ${this.chainName(card.chain)}`,
         `You get about ${fmt(BigInt(plan.out), card.decimals, 2)} $${esc(card.symbol)}${plan.minOut ? `, at least ${fmt(BigInt(plan.minOut), card.decimals, 2)}` : `, or less if the price moves up to ${plan.slippageBps / 100}%`}`);
@@ -275,7 +275,7 @@ export function installCash(Engine) {
     const kind = p.kind, card = p.card, units = BigInt(p.units), w = this.store.wallet(userId, p.wallet);
     if (!w) throw new Error('That wallet is no longer available.');
     // The fee must still be the one shown.
-    const feeNow = kind === 'move' || kind === 'fuel' ? null : card.chain === SOLANA && p.route === 'jupiter' ? (card.elpida ? null : this.outsideFee(SOLANA)) : this.relayFeeFor(card);
+    const feeNow = kind === 'move' || kind === 'fuel' ? null : card.chain === SOLANA && p.route === 'jupiter' ? this.tradeFee(card) : this.relayFeeFor(card);
     if (JSON.stringify(feeNow) !== JSON.stringify(p.fee ?? null)) throw new Error('The fee changed since your review. Nothing was sent; start again.');
     const nat = kind === 'fuel' ? this.nativeOf(p.chain) : null;
     await io.send({ text: `{e:pending} ${kind === 'buy' ? 'Buying with cash' : kind === 'sell' ? 'Selling to cash' : kind === 'fuel' ? `Getting ${nat.symbol} with cash` : 'Moving USDC into cash'}…` });
@@ -360,7 +360,7 @@ export function installCash(Engine) {
   /** Buttons: cash (screen), cb (buy $), cx (type $), cs (sell % to cash), cm (move USDC from a network). */
   P.cashButton = async function (key, arg, event, io) {
     const { userId } = event, [id, value] = arg.split(':');
-    if (key === 'cash') return this.showCash(userId, io);
+    if (key === 'cash') return this.showCash(userId, io, { replace: arg === 'r' });
     if (key === 'cb') { if (!CASH_BUYS.includes(value)) return undefined; return this.cashReview(userId, io, { kind: 'buy', id, units: parseDollars(value) }); }
     if (key === 'cs') { const pct = Number(value); if (![50, 100].includes(pct)) return undefined; return this.cashReview(userId, io, { kind: 'sell', id, pct }); }
     if (key === 'cm') return this.cashReview(userId, io, { kind: 'move', chain: arg });

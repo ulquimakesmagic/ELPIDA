@@ -19,7 +19,7 @@ import { stockIssuers, stockIconPaths, fetchStockIcons } from '../apps/bots/tele
 
 const KEY = Buffer.alloc(32, 9);
 const NET = { key: 'base-mainnet', name: 'Base', kind: 'evm', mainnet: true, explorer: 'https://basescan.org', nativeCurrency: { symbol: 'ETH', decimals: 18 },
-  v2: { shared: { factory: '0x' + '1'.repeat(40), hook: '0x' + '2'.repeat(40), model: 'v2.3-hook' }, lowcap: { factory: '0x' + '3'.repeat(40), hook: '0x' + '4'.repeat(40), model: 'lowcap-hook', terms: { startMcapUsd: 3000, graduationMcapUsd: 30000, launchFeeUsd: 10, virtualToken: '1000000000000000000000000000' } } },
+  v2: { shared: { factory: '0x' + '1'.repeat(40), hook: '0x' + '2'.repeat(40), model: 'v2.3-hook', treasury: '0x' + '9'.repeat(40) }, lowcap: { factory: '0x' + '3'.repeat(40), hook: '0x' + '4'.repeat(40), model: 'lowcap-hook', terms: { startMcapUsd: 3000, graduationMcapUsd: 30000, launchFeeUsd: 10, virtualToken: '1000000000000000000000000000' } } },
   v4: { poolManager: '0x' + '5'.repeat(40) } };
 const TOKEN = '0x' + 'c'.repeat(40);
 const act = (change, buys, sells, traders, vol = 1) => ({ change, buys, sells, buyVolume: vol, sellVolume: vol, traders });
@@ -133,7 +133,7 @@ test('trending ranks by traders in the window, runners by price rise, with windo
   let m = await h.say('command', { command: 'trending' });
   assert.match(m.text, /Trending on Elpida\*\* · 1h/);
   assert.match(m.text.split('\n').find(l => l.startsWith('{e:n1}')), /MOON/, 'MOON has the most traders over 1 hour');
-  assert.ok(['mk:t:5m:all', 'mk:t:1h:all', 'mk:t:6h:all', 'mk:t:24h:all', 'mk:t:1h:base-mainnet', 'mk:t:1h:solana'].every(d => data(m).includes(d)));
+  assert.ok(['mk:t:5m:all:r', 'mk:t:1h:all:r', 'mk:t:6h:all:r', 'mk:t:24h:all:r', 'mk:t:1h:base-mainnet:r', 'mk:t:1h:solana:r'].every(d => data(m).includes(d)));
   m = await h.say('button', { data: 'mk:r:1h:all' });
   const lines = m.text.split('\n').filter(l => /^\{e:n\d+\}/.test(l));
   assert.deepEqual(lines.map(l => l.match(/\$([A-Z]+)/)[1]), ['SHIBPEPE', 'HOPE'], 'runners: biggest rise first, and only rises');

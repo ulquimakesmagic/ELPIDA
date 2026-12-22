@@ -16,6 +16,9 @@ import { swapTransactionProblems } from '../../web/solana-swap-check.mjs';
 import { SolanaMover } from './transfers.mjs';
 
 export const OUTSIDE_FEE_BPS = 100;
+/** The bot's fee on Elpida's own tokens (Malik, 21 Dec 2026: "elpida tokens in bot only trade with a 0.45% fee while external
+ * tokens retain their 1% fee"). It comes on top of the token's own trading fee, which the launchpad contract charges. */
+export const ELPIDA_BOT_FEE_BPS = 45;
 export const SOL_MINT = 'So11111111111111111111111111111111111111112';
 export const JUPITER_API = 'https://api.jup.ag';
 const DEX_API = 'https://api.dexscreener.com/latest/dex/tokens/';
@@ -42,12 +45,48 @@ export async function dexLookup(address, { fetchImpl = fetch } = {}) {
   for (const p of Array.isArray(json?.pairs) ? json.pairs : []) {
     const chain = keyOf[p?.chainId]; if (!chain || String(p.baseToken?.address ?? '').toLowerCase() !== a) continue;
     const row = { chain, symbol: clean(p.baseToken.symbol, 12), name: clean(p.baseToken.name), priceUsd: Number(p.priceUsd) || null, mcap: Number(p.marketCap ?? p.fdv) || null,
-      liquidityUsd: Number(p.liquidity?.usd) || 0, url: /^https:\/\/dexscreener\.com\/[a-z0-9]+\/[A-Za-z0-9]+$/.test(String(p.url ?? '')) ? p.url : null };
-    const prev = byChain.get(chain);
-    if (!prev || row.liquidityUsd > prev.liquidityUsd) byChain.set(chain, { ...row, liquidityUsd: (prev?.liquidityUsd ?? 0) + row.liquidityUsd, mcap: row.mcap ?? prev?.mcap ?? null });
-    else prev.liquidityUsd += row.liquidityUsd;
+      // DexScreener leaves liquidity out for some pools (bonding curves, some v4 pools): unknown, not $0 (Malik, 21 Dec
+      // 2026: "some tokens show as $0 liquidity even when they have liquidity").
+      liquidityUsd: Number.isFinite(Number(p.liquidity?.usd)) && p.liquidity?.usd != null ? Number(p.liquidity.usd) : null, url: /^https:\/\/dexscreener\.com\/[a-z0-9]+\/[A-Za-z0-9]+$/.test(String(p.url ?? '')) ? p.url : null };
+    const prev = byChain.get(chain), sum = (a, b) => (a == null && b == null ? null : (a ?? 0) + (b ?? 0));
+    if (!prev || (row.liquidityUsd ?? -1) > (prev.liquidityUsd ?? -1)) byChain.set(chain, { ...row, liquidityUsd: sum(prev?.liquidityUsd ?? null, row.liquidityUsd), mcap: row.mcap ?? prev?.mcap ?? null, url: row.url ?? prev?.url ?? null });
+    else prev.liquidityUsd = sum(prev.liquidityUsd, row.liquidityUsd);
   }
   return [...byChain.values()];
+}
+
+/** Codex's network ids: EVM chain ids, and Solana's own. */
+export const CODEX_NETWORKS = Object.freeze({ 'base-mainnet': 8453, 'bnb-mainnet': 56, 'ethereum-mainnet': 1, 'hyperevm-mainnet': 999, 'robinhood-mainnet': 4663, 'elysium-mainnet': 99901, solana: 1399811149 });
+const CODEX_API = 'https://graph.codex.io/graphql';
+const BIG = 1e15;   // Codex returns 9223372036854775806 for a market cap it could not compute
+/**
+ * Codex's view of a token (Malik, 21 Dec 2026: "perhaps we need to use codex or something for more reliable token data"):
+ * the same rows as dexLookup, from Codex's stats aggregated across pairs. Codex counts liquidity on one side of the pool
+ * (DexScreener counts both), so its numbers run about half of DexScreener's for the same pool. [] without a key or on error.
+ */
+export async function codexLookup(address, { apiKey, fetchImpl = fetch, chains = Object.keys(CODEX_NETWORKS) } = {}) {
+  if (!apiKey) return [];
+  const sol = addressKind(address) === 'solana', ids = chains.filter(c => (c === 'solana') === sol && CODEX_NETWORKS[c]).map(c => `${address}:${CODEX_NETWORKS[c]}`);
+  if (!ids.length) return [];
+  const query = 'query($tokens:[String]){filterTokens(tokens:$tokens,useAggregatedStats:true){results{liquidity marketCap priceUSD token{address name symbol networkId}}}}';
+  let json = null;
+  try {
+    const r = await fetchImpl(CODEX_API, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8_000), headers: { 'content-type': 'application/json', accept: 'application/json', Authorization: apiKey }, body: JSON.stringify({ query, variables: { tokens: ids } }) });
+    json = r.ok ? await r.json() : null;
+  } catch { json = null; }
+  const keyOf = Object.fromEntries(Object.entries(CODEX_NETWORKS).map(([k, v]) => [v, k])), num = v => { if (v == null || v === '') return null; const n = Number(v); return Number.isFinite(n) && n >= 0 && n < BIG ? n : null; };
+  return (json?.data?.filterTokens?.results ?? []).filter(x => keyOf[Number(x?.token?.networkId)]).map(x => ({
+    chain: keyOf[Number(x.token.networkId)], symbol: clean(x.token.symbol, 12), name: clean(x.token.name), priceUsd: num(x.priceUSD), mcap: num(x.marketCap), liquidityUsd: num(x.liquidity), url: null, source: 'codex' }));
+}
+/** Codex first where it has a number, DexScreener for the rest (and for the chart link). */
+export async function tokenLookup(address, { fetchImpl = fetch, codexKey = null } = {}) {
+  const [dex, codex] = await Promise.all([dexLookup(address, { fetchImpl }), codexLookup(address, { apiKey: codexKey, fetchImpl })]);
+  const out = new Map(dex.map(d => [d.chain, d]));
+  for (const c of codex) {
+    const d = out.get(c.chain);
+    out.set(c.chain, d ? { ...d, symbol: d.symbol || c.symbol, name: d.name || c.name, priceUsd: c.priceUsd ?? d.priceUsd, mcap: c.mcap ?? d.mcap, liquidityUsd: c.liquidityUsd ?? d.liquidityUsd, source: 'codex' } : c);
+  }
+  return [...out.values()];
 }
 
 /** An ERC-20's symbol, name and decimals on `provider`, or null when nothing token-like is there. */
@@ -65,7 +104,7 @@ export function kyberFor(net, { fetchImpl = fetch, fee }) {
   return (token) => createSwap({ fetchImpl, tokensFor: () => [{ address: NATIVE, kind: 'native' }, { address: token, kind: 'token' }], feeFor: () => fee });
 }
 export const defaultAnyTools = {
-  lookup: dexLookup,
+  lookup: (address, o = {}) => tokenLookup(address, o),
   evmToken,
   async evmQuote({ net, token, side, amountIn, fee, fetchImpl }) {
     const swap = kyberFor(net, { fetchImpl, fee })(token);

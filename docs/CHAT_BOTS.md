@@ -179,6 +179,22 @@ networks, with a button to move each into cash. Token cards get $10/$25/$50/$100
   again at Confirm and refused if it gives less than the review's minimum. Relay's status is followed for 10 minutes
   and the user is told when it lands or is refunded.
 
+## Fees, orders and token data (21 December 2026)
+
+- **Bot fee:** Elpida's own tokens carry a 0.45% bot fee on every trade in the bot, on top of the token's own trading fee
+  (which the launchpad contract charges and the bot cannot change). Tokens Elpida did not launch keep the 1% fee. Both
+  go to the network's treasury, the 0.45% taken from what is spent on a buy and from what comes back on a sale.
+- **Orders (`apps/bots/core/orders.mjs`):** TP / SL on a token card sets a take profit, stop loss or trailing stop that
+  sells 50% or 100% for the network's coin. The price is what the wallet's holding would sell for now; trailing stops
+  follow the highest price since they were set. The server holding the failover lock checks every 30 seconds and sells
+  through the same code as a confirmed sale (fees and slippage apply), then messages the user. Selling everything
+  cancels the other orders on that token. `/orders` lists and cancels them; at most 20 per user.
+- **Refresh** on a token card, /cash and the trending and runners tabs edits the message in place.
+- **Token data:** a pool DexScreener lists without a liquidity figure now shows as unknown, not $0 (that was the cause
+  of "$0 liquidity" on cards). With `CODEX_API_KEY` set, Codex's aggregated figures are used where it has them, with
+  DexScreener for the rest and for the chart link. Codex counts one side of a pool, so its liquidity reads about half
+  of DexScreener's.
+
 ## Risks to keep in mind
 
 - The bot holds users' keys. Anyone with both the database and `ELPIDA_BOT_WALLET_KEY` can take every bot wallet's

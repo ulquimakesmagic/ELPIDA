@@ -6,6 +6,8 @@ import { formatUnits } from 'ethers';
 import { shortAddress } from './wallets.mjs';
 import { chainIcon } from './icons.mjs';
 import { findToken, quoteTrade, executeTrade, sendToken, lockToken, tokenBalance, DEAD, MAX_LOCK_DAYS, DEFAULT_SLIPPAGE_BPS } from './evm-trade.mjs';
+import { ELPIDA_BOT_FEE_BPS } from './any-token.mjs';
+import { EvmMover } from './transfers.mjs';
 import { fmt, parseNative } from './evm-launch.mjs';
 import { checkEvmAddress } from './transfers.mjs';
 import { addressKind } from './any-token.mjs';
@@ -94,11 +96,18 @@ export function installTokenTools(Engine) {
     const s = this.session(userId), d = s.draft, op = s.flow, net = this.netByKey(d.chain), provider = this.providerFor(net), w = this.store.wallet(userId, d.wallet), sym = net.nativeCurrency.symbol, t = this.tools();
     const amount = BigInt(d.amount), tok = esc(d.token.symbol), lines = [];
     if (op === 'buy' || op === 'sell') {
-      const slippageBps = this.slippageOf(userId), q = await t.quoteTrade({ provider, token: d.token, side: op, amountIn: amount, slippageBps });
+      // The bot's 0.45% (Malik, 21 Dec 2026), on top of the token's own trading fee: taken from what is spent on a buy,
+      // from what comes back on a sell, and sent to the treasury the launchpad's fees go to.
+      const botFee = this.outsideFee(net.key, ELPIDA_BOT_FEE_BPS), slippageBps = this.slippageOf(userId);
+      const feeIn = op === 'buy' ? amount * BigInt(botFee.bps) / 10000n : 0n;
+      const q = await t.quoteTrade({ provider, token: d.token, side: op, amountIn: amount - feeIn, slippageBps });
+      const feeOut = op === 'sell' ? q.out * BigInt(botFee.bps) / 10000n : 0n, minOut = op === 'sell' ? q.minimum - q.minimum * BigInt(botFee.bps) / 10000n : q.minimum;
       lines.push(`{e:${op}} **Review your ${op}**`, '', op === 'buy' ? `Spend ${fmt(amount, 18)} ${sym} on ${tok} on ${net.name}` : `Sell ${fmt(amount, 18, 2)} ${tok} on ${net.name}`,
-        op === 'buy' ? `You get about ${fmt(q.out, 18, 2)} ${tok}, at least ${fmt(q.minimum, 18, 2)}` : `You get about ${fmt(q.out, 18)} ${sym}, at least ${fmt(q.minimum, 18)}`,
-        `Trading fee: ${(d.token.feeBps / 100).toFixed(2)}% (50% to traders, 30% to the creator, 20% to Elpida)`, `Price can move up to ${slippageBps / 100}% before the trade stops (change it in /settings)`, `Wallet: ${esc(w.label)} \`${w.address}\``);
-      return this.ask(io, userId, { action: op, payload: { ...d, slippageBps }, text: lines.join('\n') });
+        op === 'buy' ? `You get about ${fmt(q.out, 18, 2)} ${tok}, at least ${fmt(q.minimum, 18, 2)}` : `You get about ${fmt(q.out - feeOut, 18)} ${sym}, at least ${fmt(minOut, 18)}`,
+        `Trading fee: ${(d.token.feeBps / 100).toFixed(2)}% (50% to traders, 30% to the creator, 20% to Elpida)`,
+        `Elpida bot fee: ${botFee.bps / 100}% (about ${fmt(op === 'buy' ? feeIn : feeOut, 18, 6)} ${sym})`,
+        `Price can move up to ${slippageBps / 100}% before the trade stops (change it in /settings)`, `Wallet: ${esc(w.label)} \`${w.address}\``);
+      return this.ask(io, userId, { action: op, payload: { ...d, slippageBps, botFee }, text: lines.join('\n') });
     }
     if (op === 'send') {
       const own = this.store.wallets(userId, 'evm').some(x => x.address.toLowerCase() === d.to.toLowerCase());
@@ -169,10 +178,19 @@ export function installTokenTools(Engine) {
     const signer = this.wallets.evmSigner(userId, w.id, this.providerFor(net)), amount = BigInt(p.amount), tok = esc(p.token.symbol), sym = net.nativeCurrency.symbol;
     const progress = text => { io.send({ text }).catch(() => {}); };
     if (action === 'buy' || action === 'sell') {
+      // The fee must still be the one shown on the review.
+      const botFee = this.outsideFee(net.key, ELPIDA_BOT_FEE_BPS);
+      if (botFee.bps !== p.botFee?.bps || botFee.receiver !== p.botFee?.receiver) throw new Error('The fee changed since your review. Nothing was sent; start again.');
+      const feeIn = action === 'buy' ? amount * BigInt(botFee.bps) / 10000n : 0n;
       const provider = this.providerFor(net), before = action === 'buy' ? await t.tokenBalance(provider, p.token.address, w.address) : await provider.getBalance(w.address);
-      const r = await t.executeTrade({ signer, token: p.token, side: action, amountIn: amount, slippageBps: SLIPPAGES.includes(p.slippageBps) ? p.slippageBps : DEFAULT_SLIPPAGE_BPS, progress });
+      const r = await t.executeTrade({ signer, token: p.token, side: action, amountIn: amount - feeIn, slippageBps: SLIPPAGES.includes(p.slippageBps) ? p.slippageBps : DEFAULT_SLIPPAGE_BPS, progress });
       const after = action === 'buy' ? await t.tokenBalance(provider, p.token.address, w.address) : await provider.getBalance(w.address);
-      const got = action === 'buy' ? after - before : (after > before ? after - before : r.minimum);
+      let got = action === 'buy' ? after - before : (after > before ? after - before : r.minimum);
+      const owed = action === 'buy' ? feeIn : got * BigInt(botFee.bps) / 10000n;
+      if (owed > 0n) {
+        try { await (this.evmFeeSender?.(net) ?? new EvmMover(net, provider)).send(signer, botFee.receiver, owed); if (action === 'sell') got -= owed; }
+        catch (e) { this.log({ event: 'bot_trade_fee_failed', chain: net.key, code: String(e.code ?? e.name ?? 'Error').slice(0, 40) }); this.store.audit(userId, 'trade_fee_unpaid', { chain: net.key, token: p.token.address, owed: owed.toString(), tx: r.hash }); }
+      }
       this.store.recordTrade({ userId, network: net.key, token: p.token.address, wallet: w.address, side: action, native: action === 'buy' ? amount : got, tokens: action === 'buy' ? got : amount, tx: r.hash });
       this.store.audit(userId, action, { network: net.key, token: p.token.address, wallet: w.address, amount: p.amount, tx: r.hash });
       return io.send({ text: `${action === 'buy' ? `Bought ${fmt(got, 18, 2)} ${tok} for ${fmt(amount, 18)} ${sym}` : `Sold ${fmt(amount, 18, 2)} ${tok} for about ${fmt(got, 18)} ${sym}`} on ${net.name}.\n${this.txUrl(net.key, r.hash)}`, buttons: [[{ label: 'Positions', data: 'go:tokens', icon: 'positions' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
