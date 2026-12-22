@@ -234,6 +234,21 @@ networks, with a button to move each into cash. Token cards get $10/$25/$50/$100
   always names the wallet.
 - **Site:** the bot is a Telegram icon beside Connect wallet (and the footer link); the notes on Explore and Launch are gone.
 
+## One screen per chat (22 December 2026)
+
+Malik: "the commands send new messages instead of it being relative and navigational with each other". The Telegram bot
+now keeps one screen per chat (`TelegramBot.show` in `apps/bots/telegram/bot.mjs`):
+
+- A button edits the message it was pressed on. Every later message of the same turn edits that screen again, so a
+  trade's progress and its result share one message. Messages of a turn are sent in order, one at a time.
+- A typed command or answer opens the screen at the bottom of the chat and removes the old screen and what was typed.
+- Kept apart, and never edited over: receipts with a transaction link, secrets and messages that delete themselves,
+  pictures and videos. An error under a button is its own message and goes after a minute.
+- A message that comes after the turn ended (Relay saying cash arrived) lands below and removes nothing.
+- Every screen has a way on (`BotEngine.withNav`): Home, or Cancel while a flow is open. Screens opened from another
+  screen get a Back button to it (wallet screens go back to Wallets).
+- Typed amounts read a lone comma as a decimal point: `0,5` is 0.5, `1,000` is a thousand.
+
 ## Risks to keep in mind
 
 - The bot holds users' keys. Anyone with both the database and `ELPIDA_BOT_WALLET_KEY` can take every bot wallet's

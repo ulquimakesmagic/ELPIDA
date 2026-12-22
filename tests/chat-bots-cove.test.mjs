@@ -482,7 +482,7 @@ test('several wallets in one tap, up to the limit of 25 per kind', async () => {
   assert.match(m.text, /the most you can keep/);
   assert.equal(h.store.wallets(h.user, 'solana').length, 25);
   m = await h.say('command', { command: 'generate', args: ['3'] });
-  assert.deepEqual(data(m), ['gen:evm:3', 'gen:solana:3']);
+  assert.deepEqual(data(m), ['gen:evm:3', 'gen:solana:3', 'menu'], 'every screen has a way home (22 Dec 2026)');
   m = await h.say('button', { data: 'gen:evm:3' });
   assert.match(m.text, /3 new EVM wallets/);
 });

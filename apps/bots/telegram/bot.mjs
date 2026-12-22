@@ -9,7 +9,9 @@ const API = 'https://api.telegram.org';
 /** How long custom emoji stay off after Telegram refuses them (for example when the owner's Premium lapses). */
 export const CUSTOM_EMOJI_OFF_MS = 60 * 60_000;
 export const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
-export const MAX_CLIP_BYTES = 20 * 1024 * 1024;   // the most a bot can download from Telegram
+export const MAX_CLIP_BYTES = 20 * 1024 * 1024;
+/** How long an error note under a pressed button stays before it clears itself. */
+export const NOTICE_MS = 60_000;   // the most a bot can download from Telegram
 
 /**
  * **bold**, `code` and {e:icon} to Telegram HTML, everything else escaped. `emoji` maps icon names to Elpida's custom
@@ -149,6 +151,8 @@ export class TelegramBot {
   constructor({ api, engine, canRun = () => true, log = () => {}, sleep = ms => new Promise(r => setTimeout(r, ms)), emoji = loadCustomEmoji(), now = () => Date.now() }) {
     Object.assign(this, { api, engine, canRun, log, sleep, emoji, now });
     this.offset = 0; this.running = false; this.queues = new Map(); this.username = ''; this.customOffUntil = 0;
+    // The chat's current screen (one message id per chat), receipts that stay, and media messages that cannot be edited as text.
+    this.screens = new Map(); this.kept = new Set(); this.media = new Set();
     // A clip a user saved for PnL videos is downloaded again by its Telegram file id.
     if (engine && !engine.fetchClip) engine.fetchClip = fileId => this.api.downloadFile(fileId, MAX_CLIP_BYTES, 'That clip is too large now. Send a new one.');
   }
@@ -191,7 +195,63 @@ export class TelegramBot {
     try { return await this.api.callForm(method, fields(emoji), files, { timeoutMs: 120_000 }); }
     catch (error) { if (error.code !== 400 || !usesCustom(caption, buttons, emoji)) throw error; return this.api.callForm(method, fields({}), files, { timeoutMs: 120_000 }); }
   }
+  /** Whether a message is a receipt to keep: it links a transaction on an explorer. */
+  static isReceipt(text) { return /https:\/\/\S+\/tx\/[0-9A-Za-z]{20,}/.test(String(text ?? '')); }
+  // Message ids count up per chat, so a remembered id carries its chat: id 42 in one chat is not id 42 in another.
+  remember(set, chatId, id) { if (id == null) return; set.add(`${chatId}:${id}`); if (set.size > 5000) set.delete(set.values().next().value); }
+  marked(set, chatId, id) { return id != null && set.has(`${chatId}:${id}`); }
+  async deleteMessage(chatId, messageId) { if (messageId) await this.api.call('deleteMessage', { chat_id: chatId, message_id: messageId }).catch(() => {}); }
+  /** Shows one message for an event: the screen logic described in io(). */
+  /**
+   * One message at a time per turn. A trade's progress lines are sent without waiting; unchained, a late "Waiting for
+   * confirmation" edit could land after the result and hide it, or two new messages could each replace the other.
+   */
+  show(event, turn, m) {
+    const run = turn.chain.then(() => this.showNow(event, turn, m));
+    turn.chain = run.catch(() => {});
+    return run;
+  }
+  async showNow(event, turn, { text, buttons, secret = false, deleteAfterMs = 0, notice = false }) {
+    const chatId = event.chatId, receipt = TelegramBot.isReceipt(text);
+    // Apart from the screen: secrets, self-deleting messages, and an error under a button (cleared after a while).
+    if (secret || deleteAfterMs > 0 || (notice && event.type === 'button')) {
+      const sent = await this.sendMessage(chatId, { text, buttons, secret });
+      const after = deleteAfterMs > 0 ? deleteAfterMs : notice ? NOTICE_MS : 0;
+      if (after > 0) setTimeout(() => this.deleteMessage(chatId, sent?.message_id), after).unref?.();
+      return sent;
+    }
+    // Which message to edit: this turn's screen, else the pressed message unless it is a receipt or a media message.
+    let target = turn.screen ?? (event.type === 'button' && event.messageId && !this.marked(this.kept, chatId, event.messageId) && !this.marked(this.media, chatId, event.messageId) ? event.messageId : null);
+    if (target && this.marked(this.kept, chatId, target)) target = null;
+    if (target) {
+      try {
+        const edited = await this.editMessage(chatId, target, { text, buttons });
+        turn.screen = target; this.screens.set(chatId, target);
+        if (receipt) { this.remember(this.kept, chatId, target); turn.screen = null; }
+        return edited;
+      } catch (error) {
+        if (/not modified/i.test(String(error.message ?? error.description ?? ''))) { turn.screen = target; return null; }
+        if (/no text in the message|message to edit not found|can't be edited/i.test(String(error.message ?? ''))) this.remember(this.media, chatId, target);
+        // Falls through to a new message.
+      }
+    }
+    const sent = await this.sendMessage(chatId, { text, buttons });
+    const id = sent?.message_id ?? null, previous = this.screens.get(chatId);
+    // A message that comes after the turn has ended (Relay says the cash arrived, minutes later) lands below without
+    // removing whatever screen the user has open by then.
+    if (turn.closed) { if (receipt) this.remember(this.kept, chatId, id); return sent; }
+    // A new screen replaces the old one (unless the old one is a receipt), and a typed command or answer is tidied away.
+    if (!turn.cleaned) {
+      turn.cleaned = true;
+      if (previous && previous !== id && previous !== target && !this.marked(this.kept, chatId, previous)) await this.deleteMessage(chatId, previous);
+      if (event.type !== 'button' && event.messageId && (event.type === 'command' || event.type === 'text')) await this.deleteMessage(chatId, event.messageId);
+    }
+    if (receipt) { this.remember(this.kept, chatId, id); turn.screen = null; } else turn.screen = id;
+    if (id != null) this.screens.set(chatId, id);
+    return sent;
+  }
   io(event) {
+    const turn = { screen: null, cleaned: false, closed: false, chain: Promise.resolve() };
     return {
       // Pictures and videos. replace: true swaps the media of the message whose button was pressed.
       sendMedia: async ({ replace = false, ...media }) => {
@@ -199,20 +259,19 @@ export class TelegramBot {
           try { return await this.sendMedia(event.chatId, { ...media, messageId: event.messageId }); }
           catch (error) { if (/not modified/i.test(String(error.message ?? ''))) return null; }
         }
-        return this.sendMedia(event.chatId, media);
-      },
-      send: async ({ text, buttons, secret = false, deleteAfterMs = 0 }) => {
-        const sent = await this.sendMessage(event.chatId, { text, buttons, secret });
-        if (deleteAfterMs > 0) setTimeout(() => this.api.call('deleteMessage', { chat_id: event.chatId, message_id: sent.message_id }).catch(() => {}), deleteAfterMs).unref?.();
+        const sent = await this.sendMedia(event.chatId, media);
+        this.remember(this.media, event.chatId, sent?.message_id);
         return sent;
       },
-      // A refresh edits the message it was pressed on instead of sending the card again (Malik, 21 Dec 2026: "refreshing
-      // a token's page resends it in chat"). Unchanged text is not an error; anything else falls back to a new message.
-      replace: async ({ text, buttons }) => {
-        if (event.type !== 'button' || !event.messageId) return this.sendMessage(event.chatId, { text, buttons });
-        try { return await this.editMessage(event.chatId, event.messageId, { text, buttons }); }
-        catch (error) { if (/not modified/i.test(String(error.message ?? error.description ?? ''))) return null; return this.sendMessage(event.chatId, { text, buttons }); }
-      },
+      // One screen per chat (Malik, 22 Dec 2026: "the commands send new messages instead of it being relative and
+      // navigational with each other"). A button edits the message it was pressed on; every later message of the same
+      // turn edits that screen again (progress, then the result). A typed command or answer opens the screen at the
+      // bottom of the chat and removes the old screen and what was typed, so nothing stacks. Kept apart: secrets and
+      // messages that delete themselves, notices (an error under a button), and receipts with a transaction link,
+      // which stay in the chat and are never edited over.
+      close: () => { turn.closed = true; },
+      send: async m => this.show(event, turn, m),
+      replace: async m => this.show(event, turn, m),
       deleteIncoming: async () => { if (event.messageId && event.type !== 'button') await this.api.call('deleteMessage', { chat_id: event.chatId, message_id: event.messageId }).catch(() => {}); },
     };
   }
@@ -220,10 +279,14 @@ export class TelegramBot {
     const event = toEvent(update, this.username);
     if (!event) return;
     const io = this.io(event);
+    try { await this.route(event, io); } finally { io.close(); }
+  }
+  async route(event, io) {
     if (event.type === 'button') {
       this.api.call('answerCallbackQuery', { callback_query_id: event.callbackId }).catch(() => {});
       // A question's buttons go once one is pressed, so Confirm cannot be tapped twice and an old step cannot run again.
-      if (ONE_TAP.test(event.data) && event.messageId) this.api.call('editMessageReplyMarkup', { chat_id: event.chatId, message_id: event.messageId, reply_markup: { inline_keyboard: [] } }).catch(() => {});
+      // Awaited, so it cannot land after the screen is edited and wipe the new buttons.
+      if (ONE_TAP.test(event.data) && event.messageId) await this.api.call('editMessageReplyMarkup', { chat_id: event.chatId, message_id: event.messageId, reply_markup: { inline_keyboard: [] } }).catch(() => {});
     }
     // A clip or picture for a PnL video goes to the engine as bytes, only while it is waiting for one.
     if ((event.type === 'video' || event.type === 'photo') && this.engine.wantsClip?.(event.userId)) {
