@@ -1,10 +1,14 @@
-// Referral and cashback (Malik, 22 Dec 2026: "a regular user get's 30% of all referrals fee and 15% cashback on every
-// trade"; partners, set only by an admin, get 30% or 50% referral and 20%, 35% or 50% cashback; "Keep the 70% cap";
-// "Paid inside each trade but claimed later, balance should be visible and available to claim").
+// Referral and cashback (Malik, 22 Dec 2026). Tiers by trading volume ("make each standard user cash back 30% and
+// referral as 40% … when $500k volume is achieved by a user they advance to gold … platinum tier of $1m volume … for
+// partners admin should be able to help them jumpstart to gold or platinum"), then the rates he chose, cashback/referral:
+// "Let's make it 30/30, 40/40 and 55/45". The rates are also settings (admin: Rewards → Change rates).
+// "Paid inside each trade but claimed later, balance should be visible and available to claim".
 // - Shares are of Elpida's own bot fee on a trade (1% on outside tokens, 0.45% on Elpida's tokens), never of a token's
 //   own trading fee, so the creators' and the monthly airdrop's shares are untouched.
-// - Cashback goes to the trader, referral to whoever referred them (one level). Together they are capped at the admin's
-//   cap (70% unless changed); above it both shrink in proportion.
+// - A user's tier comes from their own lifetime trading volume in dollars, or the tier an admin started them at if that
+//   is higher. The trader's tier sets their cashback; the referrer's tier sets the referral share (one level).
+// - Together the two stop at the admin's cap (100% unless changed);
+//   above it both shrink in proportion. A Platinum trader referred by a Platinum user takes the whole fee (55 + 45).
 // - Inside each trade the reward share of the fee goes to Elpida's rewards wallet instead of the treasury, so every
 //   balance is already funded. A balance is per network, in that network's coin, and the user claims it from the menu:
 //   the rewards wallet sends it to their default wallet, less that transfer's network fee.
@@ -18,10 +22,13 @@ import { chainIcon } from './icons.mjs';
 import { SOL_RENT_FLOOR } from './transfers.mjs';
 import { usdcMover } from './cash.mjs';
 
-export const DEFAULT_TIER = Object.freeze({ refBps: 3000, cashBps: 1500 });
-export const PARTNER_REF_BPS = Object.freeze([3000, 5000]);
-export const PARTNER_CASH_BPS = Object.freeze([2000, 3500, 5000]);
-export const DEFAULT_REWARD_CAP_BPS = 7000;
+/** The tiers, lowest first: from how many dollars of the user's own trading, and the two shares of the bot fee. */
+export const TIER_LEVELS = Object.freeze([
+  Object.freeze({ key: 'standard', name: 'Standard', minUsd: 0, cashBps: 3000, refBps: 3000 }),
+  Object.freeze({ key: 'gold', name: 'Gold', minUsd: 500_000, cashBps: 4000, refBps: 4000 }),
+  Object.freeze({ key: 'platinum', name: 'Platinum', minUsd: 1_000_000, cashBps: 5500, refBps: 4500 }),
+]);
+export const DEFAULT_REWARD_CAP_BPS = 10000;
 /** Elpida's rewards wallet: one EVM address for every EVM network and one Solana address, held like users' wallets. */
 export const VAULT_USER = 'sys:rewards';
 const GLOBAL = 'sys:global';
@@ -44,11 +51,34 @@ export function rewardShares({ cashBps, refBps, capBps }) {
   return { cashBps: cash, refBps: Math.floor(refBps * capBps / sum) };
 }
 
+/** $620K, $1M, $3,200. */
+export const usdText = n => { const v = Math.max(0, Number(n) || 0); return v >= 1e6 ? `$${+(v / 1e6).toFixed(2)}M` : v >= 1e4 ? `$${+(v / 1e3).toFixed(1)}K` : `$${Math.round(v).toLocaleString('en-US')}`; };
+/** ▰▰▰▱▱▱▱▱▱▱ for a share from 0 to 1. */
+export const progressBar = (frac, cells = 10) => { const n = Math.max(0, Math.min(cells, Math.floor((Number(frac) || 0) * cells))); return '▰'.repeat(n) + '▱'.repeat(cells - n); };
+/**
+ * A user's tier: the highest level their volume reaches, or the level an admin started them at if higher. Adds
+ * { index, volumeUsd, partner, next, toNextUsd, progress } (progress toward the next level, 0 to 1; 1 at the top).
+ */
+export function tierFor(levels, volumeUsd, startAt = null) {
+  let i = 0;
+  levels.forEach((l, j) => { if (volumeUsd >= l.minUsd) i = j; });
+  const s = startAt ? levels.findIndex(l => l.key === startAt) : -1;
+  const partner = s > i;
+  if (partner) i = s;
+  const next = levels[i + 1] ?? null;
+  return { ...levels[i], index: i, volumeUsd, partner, next, toNextUsd: next ? Math.max(0, next.minUsd - volumeUsd) : 0, progress: next ? Math.min(1, volumeUsd / next.minUsd) : 1 };
+}
+
 export function installRewards(Engine) {
   const P = Engine.prototype;
 
   P.rewardCap = function () { const v = Number(this.store.settings(GLOBAL).rewardCapBps); return Number.isInteger(v) && v >= 0 && v <= 10000 ? v : DEFAULT_REWARD_CAP_BPS; };
-  P.tierOf = function (userId) { return this.store.tier(userId) ?? DEFAULT_TIER; };
+  /** The tiers with the admin's rates in place of the defaults. */
+  P.tierLevels = function () {
+    const over = this.store.settings(GLOBAL).tierRates ?? {}, ok = v => Number.isInteger(v) && v >= 0 && v <= 10000;
+    return TIER_LEVELS.map(l => { const o = over[l.key] ?? {}; return { ...l, cashBps: ok(o.cashBps) ? o.cashBps : l.cashBps, refBps: ok(o.refBps) ? o.refBps : l.refBps }; });
+  };
+  P.tierOf = function (userId) { return tierFor(this.tierLevels(), this.store.volumeUsd(userId), this.store.level(userId)); };
   /** What a reward balance is held in, and how it is named. */
   P.rewardAsset = function (chain) { return String(chain).startsWith('cash-') ? { symbol: 'USDC', decimals: 6 } : this.nativeOf(chain); };
   P.rewardPlace = function (chain) { return chain === CASH_SOL ? 'Cash on Solana' : chain === CASH_RELAY ? 'Cash via Relay' : this.chainName(chain); };
@@ -175,31 +205,63 @@ export function installRewards(Engine) {
     const a = this.rewardAsset(chain);
     return parseNative(MIN_CLAIM[a.symbol] ?? MIN_CLAIM.ETH, a.decimals);
   };
+  /** The tier block shared by the rewards screens: the tier, its bar and what the next one needs. */
+  P.tierLines = function (t, which = null) {
+    const rate = which === 'cash' ? `${pct(t.cashBps)} cashback` : which === 'ref' ? `${pct(t.refBps)} referral` : `${pct(t.cashBps)} cashback, ${pct(t.refBps)} referral`;
+    const nextRate = !t.next ? '' : which === 'cash' ? `${pct(t.next.cashBps)} cashback` : which === 'ref' ? `${pct(t.next.refBps)} referral` : `${pct(t.next.cashBps)} cashback, ${pct(t.next.refBps)} referral`;
+    return [`{e:gem} Tier: **${t.name}**${t.partner ? ' (partner)' : ''}, ${rate}`,
+      `${progressBar(t.progress)} ${Math.floor(t.progress * 100)}%`,
+      t.next ? `${usdText(t.volumeUsd)} traded. ${usdText(t.toNextUsd)} more reaches **${t.next.name}**: ${nextRate}.` : `${usdText(t.volumeUsd)} traded. You're at the top tier.`];
+  };
+  /** Every tier for one kind of reward, the user's own marked. */
+  P.tierLadder = function (t, which) {
+    return this.tierLevels().map((l, i) => `${i === t.index ? '▸ **' : '  '}${l.name}${l.minUsd ? ` (${usdText(l.minUsd)})` : ''}: ${pct(which === 'cash' ? l.cashBps : l.refBps)}${i === t.index ? '**' : ''}`);
+  };
+  P.claimButtons = function (balances) {
+    const buttons = balances.filter(b => b.available >= this.minClaim(b.chain)).map(b => ({ label: `Claim ${b.chain === CASH_RELAY ? 'Relay' : this.rewardAsset(b.chain).symbol}`, data: `rw:c:${b.chain}`, icon: 'withdraw', style: 'success' }));
+    const rows = []; for (let i = 0; i < buttons.length; i += 2) rows.push(buttons.slice(i, i + 2));
+    return rows;
+  };
+  P.rewardAmount = function (chain, v) { const a = this.rewardAsset(chain); return `${fmt(v, a.decimals, a.symbol === 'USDC' ? 2 : 6)} ${a.symbol}`; };
+  /** Rewards home: tier, progress, balances to claim, and the way to the cashback and referral screens. */
   P.showRewards = async function (userId, io) {
-    const tier = this.tierOf(userId), partner = !!this.store.tier(userId), plan = this.rewardPlan(userId);
+    const t = this.tierOf(userId), plan = this.rewardPlan(userId);
     const balances = this.store.rewardBalances(userId).filter(b => b.cash + b.ref > 0n);
-    const lines = ['{e:gem} **Referral and cashback**', '',
-      `${partner ? 'Partner' : 'Your'} rates: ${pct(tier.cashBps)} cashback on your trades, ${pct(tier.refBps)} of the fees from people you refer. Both are shares of Elpida's bot fee.`,
-      plan.cashBps < tier.cashBps ? `With your referrer's share, your cashback is ${pct(plan.cashBps)} (rewards on a trade stop at ${pct(this.rewardCap())} of the fee).` : null,
-      '', `{e:link} **Your link** (${this.store.referralCount(userId)} joined)`, `\`${this.refLink(userId)}\``, ''];
-    const buttons = [];
+    const lines = ['{e:gem} **Rewards**', '', ...this.tierLines(t), 'Both are shares of Elpida\'s bot fee, paid into your balance on every trade.',
+      plan.cashBps < t.cashBps ? `With your referrer's share, your cashback is ${pct(plan.cashBps)} (rewards on a trade stop at ${pct(this.rewardCap())} of the fee).` : null, '',
+      `{e:link} **Your link** (${this.store.referralCount(userId)} joined)`, `\`${this.refLink(userId)}\``, ''];
     if (!balances.length) lines.push('{e:balance} **To claim:** nothing yet. Rewards appear here after each trade.');
     else {
       lines.push('{e:balance} **To claim**');
-      const show = (v, a) => `${fmt(v, a.decimals, a.symbol === 'USDC' ? 2 : 6)} ${a.symbol}`;
-      for (const b of balances) {
-        const a = this.rewardAsset(b.chain);
-        lines.push(`{e:${this.rewardIcon(b.chain)}} ${this.rewardPlace(b.chain)}: **${show(b.available, a)}** (cashback ${show(b.cash, a)}, referral ${show(b.ref, a)}, claimed ${show(b.claimed, a)})`);
-        if (b.available >= this.minClaim(b.chain)) buttons.push({ label: `Claim ${b.chain === CASH_RELAY ? 'Relay' : a.symbol}`, data: `rw:c:${b.chain}`, icon: 'withdraw', style: 'success' });
-      }
+      for (const b of balances) lines.push(`{e:${this.rewardIcon(b.chain)}} ${this.rewardPlace(b.chain)}: **${this.rewardAmount(b.chain, b.available)}** (claimed ${this.rewardAmount(b.chain, b.claimed)})`);
       lines.push('', `Claims start at ${[...new Set(balances.map(b => { const a = this.rewardAsset(b.chain); return `${fmt(this.minClaim(b.chain), a.decimals)} ${a.symbol}`; }))].join(', ')}.`);
     }
-    const rows = []; for (let i = 0; i < buttons.length; i += 2) rows.push(buttons.slice(i, i + 2));
-    return io.send({ text: lines.filter(l => l !== null).join('\n'), buttons: [...rows, [{ label: 'Referred', data: 'rwl:0', icon: 'user' }, { label: 'Stats', data: 'stt:all', icon: 'chart' }], [{ label: 'Refresh', data: 'rw', icon: 'refresh' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
+    return io.send({ text: lines.filter(l => l !== null).join('\n'), buttons: [...this.claimButtons(balances),
+      [{ label: 'Cashback', data: 'rw:cb', icon: 'gift' }, { label: 'Referral', data: 'rw:rf', icon: 'link' }],
+      [{ label: 'Referred', data: 'rwl:0', icon: 'user' }, { label: 'Stats', data: 'stt:all', icon: 'chart' }],
+      [{ label: 'Refresh', data: 'rw', icon: 'refresh' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
+  };
+  /** Cashback or referral: the user's share, every tier, progress, and what they earned of that kind. */
+  P.showRewardKind = async function (userId, io, which) {
+    const t = this.tierOf(userId), cash = which === 'cash';
+    const balances = this.store.rewardBalances(userId).filter(b => b.cash + b.ref > 0n);
+    const earned = balances.filter(b => (cash ? b.cash : b.ref) > 0n).map(b => `{e:${this.rewardIcon(b.chain)}} ${this.rewardPlace(b.chain)}: **${this.rewardAmount(b.chain, cash ? b.cash : b.ref)}**`);
+    const lines = cash
+      ? ['{e:gift} **Cashback**', '', `You get **${pct(t.cashBps)}** of Elpida's bot fee back on every trade you make.`]
+      : ['{e:link} **Referral**', '', `You get **${pct(t.refBps)}** of Elpida's bot fee on every trade by people you refer.`, '',
+        `{e:link} **Your link** (${this.store.referralCount(userId)} joined)`, `\`${this.refLink(userId)}\``];
+    lines.push('', ...this.tierLines(t, which), '', ...this.tierLadder(t, which), '',
+      `{e:balance} **${cash ? 'Cashback' : 'Referral'} earned**`, ...(earned.length ? earned : ['Nothing yet.']));
+    if (balances.length) lines.push('', 'Claims pay out cashback and referral together, from the Rewards screen.');
+    return io.send({ text: lines.join('\n'), buttons: [...this.claimButtons(balances),
+      ...(cash ? [] : [[{ label: 'Referred', data: 'rwl:0', icon: 'user' }]]),
+      [{ label: 'Refresh', data: cash ? 'rw:cb' : 'rw:rf', icon: 'refresh' }, { label: 'Back to Rewards', data: 'rw', icon: 'back' }]] });
   };
   P.rewardsButton = async function (arg, event, io) {
     const { userId } = event, [op, chain] = String(arg ?? '').split(':');
     if (!op) return this.showRewards(userId, io);
+    if (op === 'cb') return this.showRewardKind(userId, io, 'cash');
+    if (op === 'rf') return this.showRewardKind(userId, io, 'ref');
     if (op === 'c') return this.claimReview(userId, io, chain);
     return undefined;
   };
@@ -285,23 +347,34 @@ export function installRewards(Engine) {
     // Made here if they do not exist yet, so the admin can fund the Solana one before the first reward needs it.
     const owed = this.store.rewardsOwed(), evm = this.rewardVault('evm'), sol = this.rewardVault('solana');
     const owedLines = [...owed.entries()].filter(([, v]) => v > 0n).map(([chain, v]) => `${this.rewardPlace(chain)}: ${fmt(v, this.rewardAsset(chain).decimals, 6)} ${this.rewardAsset(chain).symbol}`);
-    const partners = this.store.partners().map(p => `${p.userId}: ${pct(p.refBps)} referral, ${pct(p.cashBps)} cashback`);
+    const levels = this.tierLevels(), nameOf = k => levels.find(l => l.key === k)?.name ?? k;
+    const partners = this.store.partners().map(p => `${p.userId}: starts at ${nameOf(p.level)}`);
     return io.send({ text: ['{e:gem} **Referral and cashback**', '',
-      `Regular users: ${pct(DEFAULT_TIER.refBps)} referral, ${pct(DEFAULT_TIER.cashBps)} cashback. Cap per trade: **${pct(this.rewardCap())}** of the bot fee.`, '',
+      '**Tiers** (by each user\'s own trading volume)', ...levels.map(l => `${l.name}${l.minUsd ? ` from ${usdText(l.minUsd)}` : ''}: ${pct(l.cashBps)} cashback, ${pct(l.refBps)} referral`),
+      `Cap per trade: **${pct(this.rewardCap())}** of the bot fee.`, '',
       '**Rewards wallet** (keep it for claims only)', `EVM: \`${evm.address}\``, `Solana: \`${sol.address}\``, 'Send the Solana one about 0.01 SOL and 1 USDC once: the SOL opens it and pays the network fee on cash claims, the USDC opens its cash account. Until then Solana rewards go to the treasury.', '',
       '**Owed to users**', ...(owedLines.length ? owedLines : ['Nothing yet.']), '',
       `**Partners** (${partners.length})`, ...(partners.length ? partners : ['None yet.'])].join('\n'), buttons: [
-      [{ label: 'Set partner', data: 'ad:partner', icon: 'gem' }, { label: 'Change cap', data: 'ad:cap', icon: 'settings' }],
+      [{ label: 'Set partner', data: 'ad:partner', icon: 'gem' }, { label: 'Change rates', data: 'ad:rates', icon: 'fee' }],
+      [{ label: 'Change cap', data: 'ad:cap', icon: 'settings' }],
       [{ label: 'Admin', data: 'ad:menu', icon: 'shield' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
   };
-  /** "50 35" (referral and cashback percents) makes a partner; "off" goes back to the regular rates. */
-  P.parsePartnerTier = function (text) {
+  /** "gold" or "platinum" starts a partner at that tier; "off" (or "standard") goes back to tiers by volume alone. */
+  P.parsePartnerLevel = function (text) {
     const t = String(text ?? '').trim().toLowerCase();
-    if (t === 'off' || t === 'regular') return null;
-    const m = t.replace(/%/g, '').match(/^(\d{2})[\s,/]+(\d{2})$/);
-    const refBps = m ? Number(m[1]) * 100 : NaN, cashBps = m ? Number(m[2]) * 100 : NaN;
-    if (!PARTNER_REF_BPS.includes(refBps) || !PARTNER_CASH_BPS.includes(cashBps)) throw new Error('Send the referral and cashback percents, for example 50 35. Referral is 30 or 50; cashback is 20, 35 or 50. Send off for regular rates.');
-    return { refBps, cashBps };
+    if (t === 'off' || t === 'regular' || t === 'standard') return null;
+    const l = TIER_LEVELS.find(x => x.key === t && x.minUsd > 0);
+    if (!l) throw new Error('Send gold or platinum, or off to go back to tiers by volume.');
+    return l.key;
+  };
+  /** "gold 35 45": that tier's cashback and referral percents. */
+  P.parseTierRates = function (text) {
+    const m = String(text ?? '').trim().toLowerCase().replace(/%/g, '').match(/^([a-z]+)[\s,]+(\d{1,3})[\s,/]+(\d{1,3})$/);
+    const l = m && TIER_LEVELS.find(x => x.key === m[1]);
+    const cashBps = m ? Number(m[2]) * 100 : NaN, refBps = m ? Number(m[3]) * 100 : NaN;
+    if (!l || !(cashBps <= 10000) || !(refBps <= 10000)) throw new Error('Send the tier, its cashback percent and its referral percent, for example gold 35 45.');
+    if (cashBps + refBps > 10000) throw new Error('Cashback and referral together can be at most 100% of the fee.');
+    return { key: l.key, cashBps, refBps };
   };
   P.parseRewardCap = function (text) {
     const n = Number(String(text ?? '').trim().replace(/%$/, ''));

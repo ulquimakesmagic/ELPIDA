@@ -45,7 +45,12 @@ export function installAdmin(Engine) {
     }
     if (arg === 'menu') return this.showAdmin(userId, io);
     if (arg === 'rw') return this.adminRewards(userId, io);
-    if (arg === 'partner') { s.flow = 'admin'; s.draft = {}; s.step = 'partnerUser'; return io.send({ text: 'Which user should be a partner? Send their id (the number /myid shows them).', input: { label: 'User id', max: 30 } }); }
+    if (arg === 'partner') { s.flow = 'admin'; s.draft = {}; s.step = 'partnerUser'; return io.send({ text: 'Which user should start at a higher tier? Send their id (the number /myid shows them).', input: { label: 'User id', max: 30 } }); }
+    if (arg === 'rates') {
+      s.flow = 'admin'; s.draft = {}; s.step = 'rates';
+      const now = this.tierLevels().map(l => `${l.key} ${l.cashBps / 100} ${l.refBps / 100}`).join(', ');
+      return io.send({ text: `Send a tier, its cashback percent and its referral percent, for example **gold 35 45**. Now: ${now}. Each tier's two together can be at most 100%.`, input: { label: 'Tier, cashback, referral', max: 20 } });
+    }
     if (arg === 'cap') { s.flow = 'admin'; s.draft = {}; s.step = 'cap'; return io.send({ text: `Rewards on a trade (cashback plus referral) stop at **${this.rewardCap() / 100}%** of the bot fee now. Send the new cap as a whole percent, for example 70.`, input: { label: 'Percent', max: 3 } }); }
     s.flow = 'admin'; s.draft = {};
     if (arg === 'bc') { s.step = 'bcText'; return io.send({ text: `Send the message to broadcast to every user, as your next message (up to ${MAX_BROADCAST_CHARS} characters). **Bold** works. You will see a preview first.`, input: { label: 'Broadcast message', max: MAX_BROADCAST_CHARS, long: true } }); }
@@ -72,12 +77,19 @@ export function installAdmin(Engine) {
     if (s.step === 'partnerUser') {
       d.to = parseUserId(text); if (!this.store.user(d.to)) throw new Error('No user with that id has used the bot.');
       s.step = 'partnerTier';
-      return io.send({ text: `Rates for ${d.to}: send the referral and cashback percents, for example **50 35**. Referral is 30 or 50; cashback is 20, 35 or 50. Send **off** for the regular rates.`, input: { label: 'Referral and cashback', max: 10 } });
+      return io.send({ text: `Which tier should ${d.to} start at? Send **gold** or **platinum**. They move up from there as they trade. Send **off** to go back to tiers by volume.`, input: { label: 'Tier', max: 10 } });
     }
     if (s.step === 'partnerTier') {
-      const tier = this.parsePartnerTier(text), to = d.to; s.flow = null; s.step = null;
-      if (tier) this.store.setTier(to, tier, userId); else this.store.clearTier(to);
-      this.store.audit(userId, 'admin_partner', { target: to, ...(tier ?? { regular: true }) });
+      const level = this.parsePartnerLevel(text), to = d.to; s.flow = null; s.step = null;
+      if (level) this.store.setLevel(to, level, userId); else this.store.clearLevel(to);
+      this.store.audit(userId, 'admin_partner', { target: to, level: level ?? 'by volume' });
+      return this.adminRewards(userId, io);
+    }
+    if (s.step === 'rates') {
+      const r = this.parseTierRates(text); s.flow = null; s.step = null;
+      const all = { ...(this.store.settings('sys:global').tierRates ?? {}), [r.key]: { cashBps: r.cashBps, refBps: r.refBps } };
+      this.store.setSetting('sys:global', 'tierRates', all);
+      this.store.audit(userId, 'admin_tier_rates', r);
       return this.adminRewards(userId, io);
     }
     if (s.step === 'cap') {

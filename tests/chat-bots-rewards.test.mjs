@@ -1,6 +1,5 @@
-// Referral and cashback (Malik, 22 Dec 2026): regular users get 30% of their referrals' fees and 15% cashback; partners
-// (admin only) 30/50% and 20/35/50%; together capped at 70% of the fee ("Keep the 70% cap"); "Paid inside each trade but
-// claimed later, balance should be visible and available to claim".
+// Referral and cashback (Malik, 22 Dec 2026): tiers by trading volume, Standard, Gold from $500K and Platinum from $1M,
+// cashback/referral "30/30, 40/40 and 55/45" (also settings); an admin can start a partner at Gold or Platinum; "Paid inside each trade but claimed later, balance should be visible and available to claim".
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Keypair } from '@solana/web3.js';
@@ -8,7 +7,7 @@ import { BotStore } from '../apps/bots/core/store.mjs';
 import { WalletService } from '../apps/bots/core/wallets.mjs';
 import { CodeGuard } from '../apps/bots/core/auth.mjs';
 import { BotEngine } from '../apps/bots/core/engine.mjs';
-import { rewardShares, DEFAULT_REWARD_CAP_BPS, VAULT_USER } from '../apps/bots/core/rewards.mjs';
+import { rewardShares, DEFAULT_REWARD_CAP_BPS, VAULT_USER, TIER_LEVELS, tierFor, progressBar, usdText } from '../apps/bots/core/rewards.mjs';
 import { feeLists } from '../apps/api/swap.mjs';
 
 const KEY = Buffer.alloc(32, 9), TREASURY = '0x' + 'f'.repeat(40), SOL_TREASURY = Keypair.generate().publicKey.toBase58();
@@ -44,8 +43,24 @@ async function buyOutside(h, user, amount = '0.1') {
   return { review, trade: h.calls.filter(c => c[0] === 'evmTrade').at(-1)[1] };
 }
 
+test('tiers come from volume, or from where an admin started a partner if higher', () => {
+  assert.equal(DEFAULT_REWARD_CAP_BPS, 10000);
+  assert.deepEqual(TIER_LEVELS.map(l => [l.key, l.minUsd, l.cashBps, l.refBps]), [['standard', 0, 3000, 3000], ['gold', 500_000, 4000, 4000], ['platinum', 1_000_000, 5500, 4500]]);
+  let t = tierFor(TIER_LEVELS, 0);
+  assert.equal(t.key, 'standard'); assert.equal(t.next.key, 'gold'); assert.equal(t.toNextUsd, 500_000); assert.equal(t.progress, 0);
+  t = tierFor(TIER_LEVELS, 620_000);
+  assert.equal(t.key, 'gold'); assert.equal(t.toNextUsd, 380_000); assert.equal(t.progress, 0.62); assert.equal(t.partner, false);
+  t = tierFor(TIER_LEVELS, 2_000_000);
+  assert.equal(t.key, 'platinum'); assert.equal(t.next, null); assert.equal(t.progress, 1);
+  t = tierFor(TIER_LEVELS, 10_000, 'platinum');
+  assert.equal(t.key, 'platinum'); assert.equal(t.partner, true);
+  t = tierFor(TIER_LEVELS, 1_500_000, 'gold');
+  assert.equal(t.key, 'platinum', 'volume beyond the partner start moves them up'); assert.equal(t.partner, false);
+  assert.equal(progressBar(0.62), '▰▰▰▰▰▰▱▱▱▱');
+  assert.deepEqual([usdText(380_000), usdText(1_000_000), usdText(3200)], ['$380K', '$1M', '$3,200']);
+});
+
 test('the shares stop at the cap and shrink in proportion above it', () => {
-  assert.equal(DEFAULT_REWARD_CAP_BPS, 7000);
   assert.deepEqual(rewardShares({ cashBps: 1500, refBps: 3000, capBps: 7000 }), { cashBps: 1500, refBps: 3000 });
   assert.deepEqual(rewardShares({ cashBps: 5000, refBps: 5000, capBps: 7000 }), { cashBps: 3500, refBps: 3500 });
   assert.deepEqual(rewardShares({ cashBps: 5000, refBps: 3000, capBps: 7000 }), { cashBps: 4375, refBps: 2625 });
@@ -56,17 +71,19 @@ test('Kyber takes a split fee as comma-separated lists; one receiver stays as it
   assert.deepEqual(feeLists({ bps: 100, receiver: TREASURY, parts: [{ bps: 55, receiver: TREASURY }, { bps: 45, receiver: '0xV' }] }), { amounts: '55,45', receivers: `${TREASURY},0xV` });
 });
 
-test('a regular trader gets 15% cashback inside the trade, shown on the review and booked to claim later', async () => {
+test('a Standard trader gets 30% cashback inside the trade, booked to claim later', async () => {
   const h = harness();
   const { review, trade } = await buyOutside(h, 'tg:1');
   assert.doesNotMatch(review.text, /Elpida (bot )?fee|Route|Cashback|Blue buttons|before the trade stops|Trading fee/, 'reviews and cards stay lean (22 Dec 2026)');
   const vault = h.store.wallets(VAULT_USER, 'evm')[0].address;
-  assert.deepEqual(trade.fee.parts, [{ bps: 85, receiver: TREASURY }, { bps: 15, receiver: vault }]);
+  assert.deepEqual(trade.fee.parts, [{ bps: 70, receiver: TREASURY }, { bps: 30, receiver: vault }]);
   const [b] = h.store.rewardBalances('tg:1');
-  assert.equal(b.cash, 15n * 10n ** 13n);
+  assert.equal(b.cash, 30n * 10n ** 13n);
   const m = await h.say('tg:1', 'command', { command: 'rewards' });
-  assert.match(m.text, /15% cashback on your trades, 30% of the fees from people you refer/);
-  assert.match(m.text, /BNB Chain: \*\*0\.00015 BNB\*\*/);
+  assert.match(m.text, /Tier: \*\*Standard\*\*, 30% cashback, 30% referral/);
+  assert.match(m.text, /▱▱▱▱▱▱▱▱▱▱ 0%/);
+  assert.match(m.text, /more reaches \*\*Gold\*\*: 40% cashback, 40% referral/);
+  assert.match(m.text, /BNB Chain: \*\*0\.0003 BNB\*\*/);
   assert.match(m.text, /https:\/\/t\.me\/ElpidaLaunchBot\?start=ref_[a-z0-9]{6,}/);
   assert.ok(!data(m).some(d => d.startsWith('rw:c:')), 'below the 0.005 BNB minimum: no Claim button yet');
 });
@@ -78,8 +95,8 @@ test('a referral link links a new user once; the referrer earns 30% of their fee
   await h.say('tg:1', 'command', { command: 'start', args: [`ref_${code}`] });
   assert.equal(h.store.referrer('tg:1'), 'tg:2');
   const { trade } = await buyOutside(h, 'tg:1');
-  assert.deepEqual(trade.fee.parts.map(x => x.bps), [55, 45], '15% cashback plus 30% referral of the 1% fee');
-  assert.equal(h.store.rewardBalances('tg:1')[0].cash, 15n * 10n ** 13n);
+  assert.deepEqual(trade.fee.parts.map(x => x.bps), [40, 60], '30% cashback plus 30% referral of the 1% fee');
+  assert.equal(h.store.rewardBalances('tg:1')[0].cash, 30n * 10n ** 13n);
   assert.equal(h.store.rewardBalances('tg:2')[0].ref, 30n * 10n ** 13n);
   // Not again, not to yourself, not after trading, and not back to someone you referred.
   await h.say('tg:3', 'command', { command: 'rewards' });
@@ -91,7 +108,30 @@ test('a referral link links a new user once; the referrer earns 30% of their fee
   assert.equal(h.store.referrer('tg:3'), null, 'not yourself');
 });
 
-test('an admin makes a partner; 50% referral and 50% cashback are held to the 70% cap', async () => {
+test('volume moves a trader up a tier, and the referral share follows the referrer\'s tier', async () => {
+  const h = harness();
+  for (const u of ['tg:1', 'tg:2']) await h.say(u, 'command', { command: 'rewards' });
+  await h.say('tg:1', 'command', { command: 'start', args: [`ref_${h.store.refCode('tg:2')}`] });
+  h.store.recordTrade({ userId: 'tg:1', network: 'bnb-mainnet', token: OUTSIDE, wallet: '0x1', side: 'buy', native: 1n, tokens: 1n, tx: 'v1', usd: 620_000 });
+  h.store.recordTrade({ userId: 'tg:2', network: 'bnb-mainnet', token: OUTSIDE, wallet: '0x2', side: 'buy', native: 1n, tokens: 1n, tx: 'v2', usd: 1_200_000 });
+  const { trade } = await buyOutside(h, 'tg:1');
+  assert.deepEqual(trade.fee.parts.map(x => x.bps), [15, 85], 'Gold cashback 40% plus Platinum referral 45%');
+  let m = await h.say('tg:1', 'command', { command: 'rewards' });
+  assert.match(m.text, /Tier: \*\*Gold\*\*, 40% cashback, 40% referral/);
+  assert.match(m.text, /▰▰▰▰▰▰▱▱▱▱ 62%/);
+  assert.match(m.text, /\$380K more reaches \*\*Platinum\*\*/);
+  m = await h.say('tg:2', 'command', { command: 'referral' });
+  assert.match(m.text, /You get \*\*45%\*\* of Elpida's bot fee on every trade by people you refer/);
+  assert.match(m.text, /You're at the top tier/);
+  assert.match(m.text, /▸ \*\*Platinum \(\$1M\): 45%\*\*/);
+  assert.match(m.text, /Referral earned/);
+  assert.ok(data(m).includes('rw'), 'Back to Rewards');
+  m = await h.say('tg:1', 'button', { data: 'rw:cb' });
+  assert.match(m.text, /You get \*\*40%\*\* of Elpida's bot fee back on every trade you make/);
+  assert.match(m.text, /Cashback earned/);
+});
+
+test('an admin starts a partner at Gold or Platinum, changes a tier\'s rates and the cap', async () => {
   const h = harness();
   for (const u of ['tg:1', 'tg:2']) await h.say(u, 'command', { command: 'rewards' });
   await h.say('tg:1', 'command', { command: 'start', args: [`ref_${h.store.refCode('tg:2')}`] });
@@ -100,25 +140,35 @@ test('an admin makes a partner; 50% referral and 50% cashback are held to the 70
   await h.say('tg:9', 'command', { command: 'admin' });
   await h.say('tg:9', 'button', { data: 'ad:partner' });
   await h.say('tg:9', 'text', { text: '1' });
-  await assert.doesNotReject(h.say('tg:9', 'text', { text: '40 40' }));
-  assert.equal(h.store.tier('tg:1'), null, 'refused: not a partner rate');
-  await h.say('tg:9', 'button', { data: 'ad:partner' }); await h.say('tg:9', 'text', { text: '1' }); await h.say('tg:9', 'text', { text: '50 50' });
-  await h.say('tg:9', 'button', { data: 'ad:partner' }); await h.say('tg:9', 'text', { text: '2' }); m = await h.say('tg:9', 'text', { text: '50 50' });
-  assert.match(m.text, /Cap per trade: \*\*70%\*\*/);
-  assert.match(m.text, /tg:1: 50% referral, 50% cashback/);
-  const { trade, review } = await buyOutside(h, 'tg:1');
-  assert.deepEqual(trade.fee.parts.map(x => x.bps), [30, 70], 'the cap holds: 70% of the fee, split 35/35');
-  assert.equal(h.store.rewardBalances('tg:1')[0].cash, 35n * 10n ** 13n);
-  assert.equal(h.store.rewardBalances('tg:2')[0].ref, 35n * 10n ** 13n);
-  // The admin changes the cap.
+  await assert.doesNotReject(h.say('tg:9', 'text', { text: 'diamond' }));
+  assert.equal(h.store.level('tg:1'), null, 'refused: not a tier');
+  await h.say('tg:9', 'button', { data: 'ad:partner' }); await h.say('tg:9', 'text', { text: '2' }); m = await h.say('tg:9', 'text', { text: 'Platinum' });
+  assert.match(m.text, /tg:2: starts at Platinum/);
+  assert.match(m.text, /Gold from \$500K: 40% cashback, 40% referral/);
+  assert.match(m.text, /Cap per trade: \*\*100%\*\*/);
+  m = await h.say('tg:2', 'command', { command: 'rewards' });
+  assert.match(m.text, /Tier: \*\*Platinum\*\* \(partner\), 55% cashback, 45% referral/);
+  // New Gold rates.
+  await h.say('tg:9', 'button', { data: 'ad:rates' });
+  await assert.doesNotReject(h.say('tg:9', 'text', { text: 'gold 60 60' }));
+  m = await h.say('tg:9', 'button', { data: 'ad:rates' });
+  m = await h.say('tg:9', 'text', { text: 'standard 25 45' });
+  assert.match(m.text, /Standard: 25% cashback, 45% referral/);
+  const { trade } = await buyOutside(h, 'tg:1');
+  assert.deepEqual(trade.fee.parts.map(x => x.bps), [30, 70], 'Standard cashback 25% plus Platinum referral 45%');
+  // The cap holds both shares down in proportion.
   await h.say('tg:9', 'button', { data: 'ad:cap' }); m = await h.say('tg:9', 'text', { text: '60' });
   assert.match(m.text, /Cap per trade: \*\*60%\*\*/);
+  assert.deepEqual(h.engine.rewardPlan('tg:1'), { cashBps: 2142, refBps: 3857, referrer: 'tg:2', totalBps: 5999 });
+  // Back to tiers by volume.
+  await h.say('tg:9', 'button', { data: 'ad:partner' }); await h.say('tg:9', 'text', { text: '2' }); await h.say('tg:9', 'text', { text: 'off' });
+  assert.equal(h.store.level('tg:2'), null);
 });
 
 test('a balance above the minimum is claimed from the rewards wallet to the default wallet, less the network fee', async () => {
   const h = harness();
   await h.say('tg:1', 'command', { command: 'rewards' });
-  for (let i = 0; i < 4; i++) await buyOutside(h, 'tg:1', '1');       // 4 × 0.0015 BNB cashback = 0.006 BNB
+  for (let i = 0; i < 2; i++) await buyOutside(h, 'tg:1', '1');       // 2 × 0.003 BNB cashback = 0.006 BNB
   let m = await h.say('tg:1', 'command', { command: 'rewards' });
   const claim = data(m).find(d => d === 'rw:c:bnb-mainnet');
   assert.ok(claim, m.text);
@@ -136,7 +186,7 @@ test('a balance above the minimum is claimed from the rewards wallet to the defa
 
 test('a claim the rewards wallet cannot cover is paused and leaves the balance as it was', async () => {
   const h = harness({ vaultBalance: 0n });
-  for (let i = 0; i < 4; i++) await buyOutside(h, 'tg:1', '1');
+  for (let i = 0; i < 2; i++) await buyOutside(h, 'tg:1', '1');
   let m = await h.say('tg:1', 'button', { data: 'rw:c:bnb-mainnet' });
   m = await h.say('tg:1', 'button', { data: data(m).find(d => d.startsWith('ok:')) });
   assert.match(m.text, /paused for a moment/);

@@ -60,7 +60,7 @@ test('a take profit is set from the token card, waits, then sells by itself and 
   const sale = h.calls.find(c => c[0] === 'evmTrade')[1];
   assert.equal(sale.side, 'sell'); assert.equal(sale.amountIn, 3n * E18);
   assert.equal(sale.fee.bps, 100, 'the usual 1% on an outside token'); assert.equal(sale.fee.receiver, TREASURY);
-  assert.deepEqual(sale.fee.parts.map(x => x.bps), [85, 15], 'with the seller\'s cashback share split off to the rewards wallet');
+  assert.deepEqual(sale.fee.parts.map(x => x.bps), [70, 30], 'with the seller\'s cashback share split off to the rewards wallet');
   assert.ok(h.delivered.some(([, t]) => /take profit on \$FOMO was reached/.test(t)));
   assert.equal(h.store.orders('tg:1').length, 0);
   assert.equal(h.store.orders('tg:1', 'done').length, 1);

@@ -168,7 +168,8 @@ export function installOrders(Engine) {
   };
   /** Starts the checks; `canRun()` says whether this server holds the lock. Returns a stop function. */
   P.startOrders = function ({ canRun = () => true, everyMs = ORDER_CHECK_MS } = {}) {
-    const timer = setInterval(() => { if (canRun()) this.ordersTick().catch(e => this.log({ event: 'bot_orders_tick_failed', code: String(e.code ?? e.name ?? 'Error').slice(0, 40) })); }, everyMs);
+    // Position alerts ride on the same check (22 Dec 2026).
+    const timer = setInterval(() => { if (canRun()) this.ordersTick().then(() => this.alertsTick?.()).catch(e => this.log({ event: 'bot_orders_tick_failed', code: String(e.code ?? e.name ?? 'Error').slice(0, 40) })); }, everyMs);
     timer.unref?.();
     return () => clearInterval(timer);
   };
