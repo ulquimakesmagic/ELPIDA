@@ -85,7 +85,7 @@ test('a bot wallet launches on the V2 launchpad, splits and consolidates ETH, tr
   await say('button', { data: `kw:${second.id}` });
   m = await say('button', { data: 'ka:0.1' });
   assert.match(m.text, /Review your buy/, m.text);
-  assert.match(m.text, /Elpida bot fee: 0\.45% \(about 0\.00045 ETH\)/, m.text);
+  assert.doesNotMatch(m.text, /Elpida (bot )?fee|Route|Cashback|Blue buttons|before the trade stops|Trading fee/, 'reviews and cards stay lean (22 Dec 2026)');
   const feeBefore = await f.provider.getBalance(BOT_FEE_TO);
   m = await say('button', { data: data(m).find(d => d.startsWith('ok:')) });
   assert.match(m.text, /Bought [\d.,]+ BHOPE for 0\.1 ETH/, m.text);

@@ -243,18 +243,15 @@ export function installCash(Engine) {
       units = row.units; netName = net.name; decimals = net.payoutStable.decimals ?? 6; dollarSym = net.payoutStable.symbol;
     }
     const plan = await this.cashPlan(userId, { kind, card, units, chain, address, need });
-    const lines = [], route = plan.route === 'jupiter' ? 'Jupiter' : 'Relay';
-    const feeText = plan.fee ? `${card?.elpida ? 'Elpida bot fee' : 'Elpida fee'}: ${plan.fee.bps / 100}%` : null;
+    const lines = [];
     if (kind === 'buy') {
       lines.push('{e:buy} **Review your buy with cash**', '', `Spend ${dollars(units)} of cash on $${esc(card.symbol)} on ${this.chainName(card.chain)}`,
-        `You get about ${fmt(BigInt(plan.out), card.decimals, 2)} $${esc(card.symbol)}${plan.minOut ? `, at least ${fmt(BigInt(plan.minOut), card.decimals, 2)}` : `, or less if the price moves up to ${plan.slippageBps / 100}%`}`);
-      if (feeText) lines.push(`${feeText} (about ${dollars(units * BigInt(plan.fee.bps) / 10000n)})`);
+        `You get about ${fmt(BigInt(plan.out), card.decimals, 2)} $${esc(card.symbol)}`);
       if (card.chain !== SOLANA) lines.push(`It arrives in your EVM wallet \`${this.wallets.defaultWallet(userId, 'evm').address}\``);
       if (plan.topup) lines.push(`Includes a little ${this.nativeOf(card.chain).symbol} for gas on ${this.chainName(card.chain)}, so you can sell later`);
     } else if (kind === 'sell') {
       lines.push('{e:sell} **Review your sale to cash**', '', `Sell ${fmt(units, card.decimals, 2)} $${esc(card.symbol)} on ${this.chainName(card.chain)}`,
-        `You get about ${dollars(BigInt(plan.out))} in cash${plan.minOut ? `, at least ${dollars(BigInt(plan.minOut))}` : `, or less if the price moves up to ${plan.slippageBps / 100}%`}`);
-      if (feeText) lines.push(`${feeText}${plan.route === 'jupiter' ? ` (about ${dollars(BigInt(plan.feeUnits))})` : ', taken from the sale'}`);
+        `You get about ${dollars(BigInt(plan.out))} in cash`);
     } else if (kind === 'fuel') {
       const nat = this.nativeOf(chain), name = this.chainName(chain);
       lines.push(`{e:usdc} **Review: ${nat.symbol} from your cash**`, '', `Spend ${plan.need && plan.cap ? `about ${dollars(BigInt(plan.units))} (at most ${dollars(BigInt(plan.cap))})` : dollars(BigInt(plan.units))} of cash`,
@@ -265,11 +262,9 @@ export function installCash(Engine) {
       lines.push(`{e:bridge} **Review: move ${dollarSym} into cash**`, '', `Move ${fmt(units, decimals, 2)} ${dollarSym} from ${netName} into your Solana cash`, `You get about ${dollars(BigInt(plan.out))}${plan.minOut ? `, at least ${dollars(BigInt(plan.minOut))}` : ''}`);
     }
     if (plan.route !== 'jupiter') {
-      if (plan.inUsd != null && plan.outUsd != null) lines.push(`Relay's estimate: about $${plan.inUsd.toFixed(2)} in, $${plan.outUsd.toFixed(2)} out`);
       if (plan.kept != null && plan.kept < RELAY_WARN_BPS) lines.push(`{e:warning} About ${((10000 - plan.kept) / 100).toFixed(1)}% of the value goes to fees and price impact.`);
       lines.push(`Arrives in ${relayEta(plan.seconds)}`);
     }
-    lines.push(`Route: ${route}`);
     const keepCard = c => (c ? { ...c, dex: null } : null);
     return this.ask(io, userId, { action: 'cash', payload: { ...plan, card: keepCard(card), cardId: id, purpose: purpose?.card ? { card: keepCard(purpose.card) } : purpose }, text: lines.join('\n') });
   };

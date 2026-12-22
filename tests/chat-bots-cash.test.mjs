@@ -171,11 +171,10 @@ test('low SOL: the home card warns, and a buy with cash is refused before any qu
 test('a Solana token bought with cash: Jupiter swaps 99% of the USDC and 1% goes to the Solana treasury', async () => {
   const h = harness();
   let m = await h.say('tg:1', 'text', { text: MINT });
-  assert.match(m.text, /Blue buttons buy with your cash/);
+  assert.doesNotMatch(m.text, /Elpida (bot )?fee|Route|Cashback|Blue buttons|before the trade stops|Trading fee/, 'reviews and cards stay lean (22 Dec 2026)');
   m = await h.say('tg:1', 'button', { data: data(m).find(d => /^cb:\w+:25$/.test(d)) });
   assert.match(m.text, /Spend \$25\.00 of cash on \$/);
-  assert.match(m.text, /Elpida fee: 1% \(about \$0\.25\)/);
-  assert.match(m.text, /Route: Jupiter/);
+  assert.doesNotMatch(m.text, /Elpida (bot )?fee|Route|Cashback|Blue buttons|before the trade stops|Trading fee/, 'reviews and cards stay lean (22 Dec 2026)');
   m = await confirm(h, m);
   const order = h.calls.filter(c => c[0] === 'solOrder').at(-1)[1];
   assert.equal(order.inputMint, USDC_MINT); assert.equal(order.amount, 24_750_000n); assert.ok(order.taker);
@@ -191,10 +190,9 @@ test('an EVM token bought with cash: Relay from Solana USDC to the user\'s EVM w
   assert.match(m.text, /\$FOMO\*\* · BNB Chain/);
   m = await h.say('tg:1', 'button', { data: data(m).find(d => /^cb:\w+:25$/.test(d)) });
   assert.match(m.text, /Review your buy with cash/);
-  assert.match(m.text, /Elpida fee: 1% \(about \$0\.25\)/);
+  assert.doesNotMatch(m.text, /Elpida (bot )?fee|Route|Cashback|Blue buttons|before the trade stops|Trading fee/, 'reviews and cards stay lean (22 Dec 2026)');
   assert.match(m.text, /It arrives in your EVM wallet/);
   assert.match(m.text, /a little BNB for gas on BNB Chain/);
-  assert.match(m.text, /Route: Relay/);
   const body = h.calls.find(c => c[0] === 'quote')[1];
   const sol = h.wallets.defaultWallet('tg:1', 'solana').address, evm = h.wallets.defaultWallet('tg:1', 'evm').address;
   assert.equal(body.originChainId, RELAY_SOLANA_ID); assert.equal(body.destinationChainId, 56);
@@ -359,7 +357,7 @@ test('Elpida\'s own Solana tokens carry the 0.45% bot fee with cash, outside tok
   const h = harness();
   const id = h.engine.keepCard('tg:1', { chain: 'solana', address: MINT, symbol: 'ELP', decimals: 6, program: TOKEN_PROGRAM, elpida: { solana: true } });
   const m = await h.say('tg:1', 'button', { data: `cb:${id}:10` });
-  assert.match(m.text, /Elpida bot fee: 0\.45% \(about \$0\.04\)/);
+  assert.doesNotMatch(m.text, /Elpida (bot )?fee|Route|Cashback|Blue buttons|before the trade stops|Trading fee/, 'reviews and cards stay lean (22 Dec 2026)');
   await confirm(h, m);
   assert.equal(h.calls.find(c => c[0] === 'fee')[1].units, 45_000n);
   assert.equal(h.calls.filter(c => c[0] === 'solOrder').at(-1)[1].amount, 10_000_000n - 45_000n);

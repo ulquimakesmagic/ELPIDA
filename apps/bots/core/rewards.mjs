@@ -273,12 +273,13 @@ export function installRewards(Engine) {
 
   /* ---------- admin ---------- */
   P.adminRewards = async function (userId, io) {
-    const owed = this.store.rewardsOwed(), evm = this.store.wallets(VAULT_USER, 'evm')[0], sol = this.store.wallets(VAULT_USER, 'solana')[0];
+    // Made here if they do not exist yet, so the admin can fund the Solana one before the first reward needs it.
+    const owed = this.store.rewardsOwed(), evm = this.rewardVault('evm'), sol = this.rewardVault('solana');
     const owedLines = [...owed.entries()].filter(([, v]) => v > 0n).map(([chain, v]) => `${this.rewardPlace(chain)}: ${fmt(v, this.rewardAsset(chain).decimals, 6)} ${this.rewardAsset(chain).symbol}`);
     const partners = this.store.partners().map(p => `${p.userId}: ${pct(p.refBps)} referral, ${pct(p.cashBps)} cashback`);
     return io.send({ text: ['{e:gem} **Referral and cashback**', '',
       `Regular users: ${pct(DEFAULT_TIER.refBps)} referral, ${pct(DEFAULT_TIER.cashBps)} cashback. Cap per trade: **${pct(this.rewardCap())}** of the bot fee.`, '',
-      '**Rewards wallet** (keep it for claims only)', `EVM: ${evm ? `\`${evm.address}\`` : 'made at the first reward'}`, `Solana: ${sol ? `\`${sol.address}\`` : 'made at the first reward'}`, 'Send the Solana one about 0.01 SOL and 1 USDC once: the SOL opens it and pays the network fee on cash claims, the USDC opens its cash account. Until then Solana rewards go to the treasury.', '',
+      '**Rewards wallet** (keep it for claims only)', `EVM: \`${evm.address}\``, `Solana: \`${sol.address}\``, 'Send the Solana one about 0.01 SOL and 1 USDC once: the SOL opens it and pays the network fee on cash claims, the USDC opens its cash account. Until then Solana rewards go to the treasury.', '',
       '**Owed to users**', ...(owedLines.length ? owedLines : ['Nothing yet.']), '',
       `**Partners** (${partners.length})`, ...(partners.length ? partners : ['None yet.'])].join('\n'), buttons: [
       [{ label: 'Set partner', data: 'ad:partner', icon: 'gem' }, { label: 'Change cap', data: 'ad:cap', icon: 'settings' }],
