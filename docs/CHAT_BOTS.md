@@ -249,6 +249,31 @@ now keeps one screen per chat (`TelegramBot.show` in `apps/bots/telegram/bot.mjs
   screen get a Back button to it (wallet screens go back to Wallets).
 - Typed amounts read a lone comma as a decimal point: `0,5` is 0.5, `1,000` is a thousand.
 
+## Referral and cashback (22 December 2026)
+
+Malik: regular users get "30% of all referrals fee and 15% cashback on every trade"; partners, set only by an admin, get
+30% or 50% referral and 20%, 35% or 50% cashback; "Keep the 70% cap"; "Paid inside each trade but claimed later,
+balance should be visible and available to claim". Code: `apps/bots/core/rewards.mjs`.
+
+- Shares are of Elpida's bot fee only (1% on outside tokens, 0.45% on Elpida's tokens). A token's own trading fee, and
+  with it the creators' and the monthly airdrop's shares, is untouched.
+- Cashback goes to the trader and the referral share to whoever referred them (one level). Together they stop at the
+  cap (70%, admin can change it); above it both shrink in proportion. A 50/50 partner referred by a 50/50 partner gets
+  35% and 35%.
+- Inside each trade the reward share goes to Elpida's **rewards wallet** instead of the treasury, so every balance is
+  funded: Kyber splits the fee between the two in the same swap (outside EVM tokens); on Solana both payments go in one
+  transaction; on Elpida's EVM tokens the reward part is a second small transfer after the treasury's.
+- The rewards wallet is made by the bot the first time it is needed (one EVM address for every EVM network, one Solana
+  address), sealed like users' wallets. `/admin` → Rewards shows its addresses, what is owed and the partners.
+- The Solana rewards wallet needs about 0.002 SOL sent to it once (Solana's rent minimum). Until then Solana rewards
+  go to the treasury and nothing is booked.
+- `/rewards` shows the user's rates, referral link (`t.me/<bot>?start=ref_<code>`), people joined and balance per
+  network. A link counts only for a user who has not traded yet, never for yourself or someone you referred.
+- Claims: from 0.01 SOL, 0.005 BNB, 0.002 ETH or 0.1 HYPE. The rewards wallet sends the balance to the user's default
+  wallet; the transfer's network fee comes out of the claim. Claims from one rewards wallet go one at a time, and a
+  claim the wallet cannot cover is refused with the balance left as it was.
+- Trades paid in cash (USDC) earn no rewards yet.
+
 ## Risks to keep in mind
 
 - The bot holds users' keys. Anyone with both the database and `ELPIDA_BOT_WALLET_KEY` can take every bot wallet's

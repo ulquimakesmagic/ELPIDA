@@ -48,6 +48,12 @@ export class SolanaMover {
     const tx = new Transaction().add(SystemProgram.transfer({ fromPubkey: keypair.publicKey, toPubkey: new PublicKey(to), lamports: value }));
     return sendAndConfirmTransaction(this.connection, tx, [keypair], { commitment: 'confirmed' });
   }
+  /** Several payments from one wallet in one transaction (one network fee): rows of { to, lamports }. */
+  async sendMany(keypair, rows) {
+    const tx = new Transaction();
+    for (const r of rows) if (r.lamports > 0n) tx.add(SystemProgram.transfer({ fromPubkey: keypair.publicKey, toPubkey: new PublicKey(r.to), lamports: r.lamports }));
+    return sendAndConfirmTransaction(this.connection, tx, [keypair], { commitment: 'confirmed' });
+  }
   /** A sweep empties the account fully (balance minus the fee), which needs no rent reserve. */
   async sweepable(address) { const b = await this.balance(address); return b > SOL_FEE ? b - SOL_FEE : 0n; }
   /** Whether `to` would be left below the rent-exempt minimum after receiving `value` (Solana refuses that). */

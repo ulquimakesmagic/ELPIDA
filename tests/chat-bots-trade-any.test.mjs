@@ -92,8 +92,11 @@ test('paste-to-trade: an outside EVM token shows its card, the review shows the 
   assert.match(m.text, /KyberSwap/);
   m = await h.say('tg:1', 'button', { data: data(m).find(d => d.startsWith('ok:')) });
   const trade = h.calls.find(c => c[0] === 'evmTrade')[1];
-  assert.deepEqual(trade.fee, { bps: OUTSIDE_FEE_BPS, receiver: TREASURY });
+  // 15% of the fee (the regular cashback, 22 Dec 2026) goes to the rewards wallet inside the same swap.
+  const vault = h.store.wallets('sys:rewards', 'evm')[0].address;
+  assert.deepEqual(trade.fee, { bps: OUTSIDE_FEE_BPS, receiver: TREASURY, parts: [{ bps: 85, receiver: TREASURY }, { bps: 15, receiver: vault }] });
   assert.equal(trade.amountIn, 10n ** 17n);
+  assert.equal(h.store.rewardBalances('tg:1').find(b => b.chain === 'bnb-mainnet').cash, 15n * 10n ** 13n, 'cashback booked: 15% of the 0.001 BNB fee');
   assert.match(m.text, /Bought about 1200 \$FOMO for 0\.1 BNB/);
   assert.equal(h.store.trades('tg:1', 'bnb-mainnet', OUTSIDE).length, 1);
   m = await h.say('tg:1', 'command', { command: 'positions' });
@@ -128,8 +131,10 @@ test('Solana outside token: 99% is swapped, 1% goes to the Solana treasury after
   const order = h.calls.filter(c => c[0] === 'solOrder').at(-1)[1];
   assert.equal(order.amount, 990_000_000n);
   assert.ok(order.taker);
-  const fee = h.calls.find(c => c[0] === 'solTransfer')[1];
-  assert.equal(fee.to, SOL_TREASURY); assert.equal(fee.lamports, 10_000_000n);
+  const [fee, reward] = h.calls.filter(c => c[0] === 'solTransfer').map(c => c[1]);
+  assert.equal(fee.to, SOL_TREASURY); assert.equal(fee.lamports, 8_500_000n, '85% of the fee to the treasury');
+  assert.equal(reward.to, h.store.wallets('sys:rewards', 'solana')[0].address); assert.equal(reward.lamports, 1_500_000n, '15% to the rewards wallet');
+  assert.equal(h.store.rewardBalances('tg:1')[0].cash, 1_500_000n);
   assert.match(m.text, /Bought about/);
   assert.equal(h.store.knownTokens('tg:1')[0].token, MINT, 'Solana mints keep their case');
 });

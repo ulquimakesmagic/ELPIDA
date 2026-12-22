@@ -41,6 +41,21 @@ CREATE TABLE IF NOT EXISTS bot_orders (
 );
 CREATE INDEX IF NOT EXISTS bot_orders_state ON bot_orders (state, id);
 CREATE INDEX IF NOT EXISTS bot_orders_user ON bot_orders (user_id, state);
+-- Referral and cashback (22 Dec 2026). Amounts are base units of the network's coin, as text.
+CREATE TABLE IF NOT EXISTS bot_ref_codes (user_id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS bot_referrals (user_id TEXT PRIMARY KEY, referrer TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS bot_referrals_referrer ON bot_referrals (referrer);
+CREATE TABLE IF NOT EXISTS bot_tiers (user_id TEXT PRIMARY KEY, ref_bps INTEGER NOT NULL, cash_bps INTEGER NOT NULL, by TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS bot_rewards (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, chain TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('cash','ref')),
+  amount TEXT NOT NULL, source TEXT NOT NULL, tx TEXT NOT NULL, at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS bot_rewards_user ON bot_rewards (user_id, chain);
+CREATE TABLE IF NOT EXISTS bot_claims (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, chain TEXT NOT NULL, amount TEXT NOT NULL, to_address TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('sending','sent','failed')), tx TEXT, at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS bot_claims_user ON bot_claims (user_id, chain);
 `;
 
 export const MAX_CARDS_KEPT = 2000;
@@ -154,6 +169,41 @@ export class BotStore {
     this.db.prepare('INSERT INTO bot_settings (user_id, data) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET data = excluded.data').run(userId, JSON.stringify(next));
     return next;
   }
+
+  /* ---------- referral and cashback (22 Dec 2026) ---------- */
+  refCode(userId) { return this.db.prepare('SELECT code FROM bot_ref_codes WHERE user_id = ?').get(userId)?.code ?? null; }
+  setRefCode(userId, code) { this.db.prepare('INSERT OR IGNORE INTO bot_ref_codes (user_id, code) VALUES (?, ?)').run(userId, code); return this.refCode(userId); }
+  userByRefCode(code) { return this.db.prepare('SELECT user_id FROM bot_ref_codes WHERE code = ?').get(String(code))?.user_id ?? null; }
+  referrer(userId) { return this.db.prepare('SELECT referrer FROM bot_referrals WHERE user_id = ?').get(userId)?.referrer ?? null; }
+  setReferrer(userId, referrer) { return this.db.prepare('INSERT OR IGNORE INTO bot_referrals (user_id, referrer, at) VALUES (?, ?, ?)').run(userId, referrer, this.now()).changes > 0; }
+  referralCount(referrer) { return Number(this.db.prepare('SELECT COUNT(*) AS n FROM bot_referrals WHERE referrer = ?').get(referrer).n); }
+  tradeCount(userId) { return Number(this.db.prepare('SELECT COUNT(*) AS n FROM bot_trades WHERE user_id = ?').get(userId).n); }
+  tier(userId) { const r = this.db.prepare('SELECT ref_bps, cash_bps FROM bot_tiers WHERE user_id = ?').get(userId); return r ? { refBps: Number(r.ref_bps), cashBps: Number(r.cash_bps) } : null; }
+  setTier(userId, { refBps, cashBps }, by) {
+    this.db.prepare('INSERT INTO bot_tiers (user_id, ref_bps, cash_bps, by, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET ref_bps = excluded.ref_bps, cash_bps = excluded.cash_bps, by = excluded.by, at = excluded.at').run(userId, refBps, cashBps, by, this.now());
+  }
+  clearTier(userId) { return this.db.prepare('DELETE FROM bot_tiers WHERE user_id = ?').run(userId).changes > 0; }
+  partners() { return this.db.prepare('SELECT user_id, ref_bps, cash_bps FROM bot_tiers ORDER BY at DESC LIMIT 50').all().map(r => ({ userId: r.user_id, refBps: Number(r.ref_bps), cashBps: Number(r.cash_bps) })); }
+  credit({ userId, chain, kind, amount, source, tx }) {
+    if (!(BigInt(amount) > 0n)) return;
+    this.db.prepare('INSERT INTO bot_rewards (user_id, chain, kind, amount, source, tx, at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(userId, chain, kind, String(amount), source, tx, this.now());
+  }
+  /** Per network: cashback and referral earned, claimed (sent or still sending) and what is left to claim. */
+  rewardBalances(userId) {
+    const out = new Map(), row = chain => { if (!out.has(chain)) out.set(chain, { chain, cash: 0n, ref: 0n, claimed: 0n }); return out.get(chain); };
+    for (const r of this.db.prepare('SELECT chain, kind, amount FROM bot_rewards WHERE user_id = ?').all(userId)) row(r.chain)[r.kind] += BigInt(r.amount);
+    for (const c of this.db.prepare("SELECT chain, amount FROM bot_claims WHERE user_id = ? AND state != 'failed'").all(userId)) row(c.chain).claimed += BigInt(c.amount);
+    return [...out.values()].map(r => ({ ...r, available: r.cash + r.ref - r.claimed }));
+  }
+  /** Everything earned and not yet claimed, per network, across all users: what the rewards wallet owes. */
+  rewardsOwed() {
+    const out = new Map(), add = (chain, v) => out.set(chain, (out.get(chain) ?? 0n) + v);
+    for (const r of this.db.prepare('SELECT chain, amount FROM bot_rewards').all()) add(r.chain, BigInt(r.amount));
+    for (const c of this.db.prepare("SELECT chain, amount FROM bot_claims WHERE state != 'failed'").all()) add(c.chain, -BigInt(c.amount));
+    return out;
+  }
+  addClaim({ userId, chain, amount, to }) { return Number(this.db.prepare("INSERT INTO bot_claims (user_id, chain, amount, to_address, state, at) VALUES (?, ?, ?, ?, 'sending', ?)").run(userId, chain, String(amount), to, this.now()).lastInsertRowid); }
+  finishClaim(id, { state, tx = null }) { this.db.prepare('UPDATE bot_claims SET state = ?, tx = ? WHERE id = ?').run(state, tx, id); }
 
   /** What happened, never a key or code: callers pass addresses, amounts, networks and transaction hashes only. */
   audit(userId, action, detail = {}) { this.db.prepare('INSERT INTO bot_audit (user_id, action, detail, at) VALUES (?, ?, ?, ?)').run(userId, action, JSON.stringify(detail), this.now()); }
