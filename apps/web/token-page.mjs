@@ -113,7 +113,7 @@ export function renderToken(ctx, address, { previousPage } = {}) {
 
   const chartIdentity = `${chainKey}:${token.address}`;
   const sameToken = previousPage?.dataset.chartIdentity === chartIdentity;
-  const market = tokenMarket(token, q, { priceSource, liquidityNote, graduation: graduationCap(ctx, token)?.label ?? null, previous: sameToken ? previousPage.querySelector('.tk-market') : null });
+  const market = tokenMarket(token, q, { priceSource, liquidityNote, liquidityLabel: token?.launchlab && !token.graduated ? `${q} in curve` : 'Liquidity', graduation: graduationCap(ctx, token)?.label ?? null, previous: sameToken ? previousPage.querySelector('.tk-market') : null });
   // The desktop top bar is hidden on token pages (token.css) so the chart fits on first view; its wallet button is
   // mirrored here. The mirror only forwards clicks, so connect and account settings behave exactly as in the bar.
   const accountButton = document.getElementById('account-button'), accountLabel = document.getElementById('account-label');

@@ -45,3 +45,9 @@ test('the share card: dollar figures from a position, the canvas twin draws ever
   assert.equal(videoType({ isTypeSupported: t => t === 'video/webm' }), 'video/webm');
   const s = memory(); saveLook({ theme: 'tide', glow: false }, s); assert.deepEqual(savedLook(s), { theme: 'tide', glow: false, overlay: true, portrait: false, name: true });
 });
+
+test('a Solana token still on its curve labels its liquidity as the SOL in the curve', () => {
+  const page = readFileSync('apps/web/token-page.mjs', 'utf8');
+  assert.match(page, /liquidityLabel: token\?\.launchlab && !token\.graduated \? `\$\{q\} in curve` : 'Liquidity'/);
+  assert.match(readFileSync('apps/web/token-market.mjs', 'utf8'), /metric\(liquidityLabel,/);
+});
