@@ -12,9 +12,10 @@
 //   1. elpida-pin.txt in the home folder, if present: a full commit sha runs that commit; "hold" keeps the release that
 //      ran last. This is the rollback: write the file from Altare's file manager and restart. Delete it to go back to
 //      automatic updates.
-//   2. Otherwise the newest commit on main whose CI checks all passed, following main's own line (first parents: merge
-//      commits and direct pushes, never a commit from inside a pull request). A commit whose checks are still running,
-//      failed or were cancelled is never deployed; the walk stops at the release already running, so it never goes back.
+//   2. Otherwise the newest commit on main, following main's own line (first parents: merge commits and direct pushes,
+//      never a commit from inside a pull request). It does not wait for main's checks (Malik, 22 Dec: "Can't it be
+//      without checks since it also goes through GitHub's CI": each PR's CI already tests the merged result), but a
+//      commit whose checks have failed is skipped. The walk stops at the release already running, so it never goes back.
 //   3. If GitHub cannot be reached, the release that ran last (elpida-release.json), else the newest ELPIDA-<sha>
 //      folder on disk. The server always starts.
 //
@@ -34,7 +35,7 @@ export const KEEP_RELEASES = 3;
 const SHA = /^[0-9a-f]{40}$/;
 const RELEASE_DIR = /^ELPIDA-([0-9a-f]{40})$/;
 const MARKER = '.elpida-release';
-const GREEN = new Set(['success', 'skipped', 'neutral']);
+const FAILED = new Set(['failure', 'timed_out', 'startup_failure', 'action_required']);
 const API_TIMEOUT_MS = 20_000, TARBALL_TIMEOUT_MS = 180_000, WALK = 15, LIST = 100;
 
 const q = s => `'${String(s).replace(/'/g, `'\\''`)}'`;
@@ -50,29 +51,28 @@ async function getJson(fetchImpl, url) {
   return res.json();
 }
 
-/** Green = at least one check run, and every check run finished as success, skipped or neutral. */
-export async function isGreen(fetchImpl, sha, repo = REPO) {
+/** Failed = at least one check run finished as a failure (or timed out, or never started). Running or cancelled is not. */
+export async function hasFailed(fetchImpl, sha, repo = REPO) {
   const body = await getJson(fetchImpl, `https://api.github.com/repos/${repo}/commits/${sha}/check-runs?per_page=100`);
-  const runs = body?.check_runs ?? [];
-  return runs.length > 0 && runs.every(r => r.status === 'completed' && GREEN.has(r.conclusion));
+  return (body?.check_runs ?? []).some(r => r.status === 'completed' && FAILED.has(r.conclusion));
 }
 
 /**
- * The commit to run: the newest green commit on main, or the current one if the walk reaches it first (never go back),
- * or null when nothing in the last WALK commits is green. Throws when GitHub cannot be read.
+ * The commit to run: the newest commit on main whose checks have not failed, or the current one if the walk reaches it
+ * first (never go back), or null when every one of the last WALK commits failed. Throws when GitHub cannot be read.
  */
-export async function latestGreen(fetchImpl, { current = null, repo = REPO, branch = BRANCH, log = () => {} } = {}) {
+export async function latestDeployable(fetchImpl, { current = null, repo = REPO, branch = BRANCH, log = () => {} } = {}) {
   // GitHub lists every commit reachable from main, including the commits inside merged pull requests. A PR's own commit
-  // can be based on an older main (green, yet missing work merged since), so only main's own line is walked: from the
+  // can be based on an older main (missing work merged since), so only main's own line is walked: from the
   // newest commit, always to its first parent (the merge commits and direct pushes, each checked by CI on push).
   const listed = await getJson(fetchImpl, `https://api.github.com/repos/${repo}/commits?sha=${branch}&per_page=${LIST}`);
   const parent = new Map(listed.filter(c => SHA.test(String(c?.sha ?? ''))).map(c => [c.sha, c.parents?.[0]?.sha ?? null]));
   const line = [];
   for (let sha = listed[0]?.sha; sha && parent.has(sha) && line.length < WALK; sha = parent.get(sha)) line.push(sha);
   for (const sha of line) {
-    if (sha === current) { log(`already on the newest green commit ${sha.slice(0, 7)}`); return sha; }
-    if (await isGreen(fetchImpl, sha, repo)) return sha;
-    log(`skipping ${sha.slice(0, 7)}: its checks have not all passed`);
+    if (sha === current) { log(`already on the newest commit ${sha.slice(0, 7)}`); return sha; }
+    if (!await hasFailed(fetchImpl, sha, repo)) return sha;
+    log(`skipping ${sha.slice(0, 7)}: its checks failed`);
   }
   return null;
 }
@@ -170,8 +170,8 @@ export async function run({ home, fetchImpl = globalThis.fetch, log = () => {}, 
     else if (pin && SHA.test(pin)) { sha = pin; log(`pinned to ${pin.slice(0, 7)}`); }
     else {
       if (pin) log(`ignoring elpida-pin.txt: it is neither a full commit sha nor "hold"`);
-      sha = await latestGreen(fetchImpl, { current, log });
-      if (!sha) { sha = fallback(home); log(`no green commit in the last ${WALK} on ${BRANCH}; keeping ${sha?.slice(0, 7) ?? 'nothing'}`); }
+      sha = await latestDeployable(fetchImpl, { current, log });
+      if (!sha) { sha = fallback(home); log(`every one of the last ${WALK} commits on ${BRANCH} failed its checks; keeping ${sha?.slice(0, 7) ?? 'nothing'}`); }
     }
     if (sha) await install(fetchImpl, home, sha, { log });
   } catch (e) {
