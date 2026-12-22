@@ -41,6 +41,14 @@ CREATE TABLE IF NOT EXISTS bot_orders (
 );
 CREATE INDEX IF NOT EXISTS bot_orders_state ON bot_orders (state, id);
 CREATE INDEX IF NOT EXISTS bot_orders_user ON bot_orders (user_id, state);
+-- Position alerts (22 Dec 2026): bps is the move to alert at, positive up and negative down.
+CREATE TABLE IF NOT EXISTS bot_alerts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, chain TEXT NOT NULL, token TEXT NOT NULL, wallet INTEGER NOT NULL,
+  card TEXT NOT NULL, bps INTEGER NOT NULL, ref_price TEXT NOT NULL, ref_value TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'active',
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS bot_alerts_state ON bot_alerts (state, id);
+CREATE INDEX IF NOT EXISTS bot_alerts_user ON bot_alerts (user_id, state);
 -- Referral and cashback (22 Dec 2026). Amounts are base units of the network's coin, as text.
 CREATE TABLE IF NOT EXISTS bot_ref_codes (user_id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE);
 -- Referral links by username (22 Dec 2026): ref_<username> as well as the user's random code.
@@ -48,6 +56,10 @@ CREATE TABLE IF NOT EXISTS bot_ref_aliases (code TEXT PRIMARY KEY, user_id TEXT 
 CREATE TABLE IF NOT EXISTS bot_referrals (user_id TEXT PRIMARY KEY, referrer TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS bot_referrals_referrer ON bot_referrals (referrer);
 CREATE TABLE IF NOT EXISTS bot_tiers (user_id TEXT PRIMARY KEY, ref_bps INTEGER NOT NULL, cash_bps INTEGER NOT NULL, by TEXT NOT NULL, at INTEGER NOT NULL);
+-- Reward tiers (22 Dec 2026): Standard, Gold and Platinum by trading volume; an admin can start a partner at a higher one.
+-- bot_tiers above held the earlier per-partner rates and is no longer read.
+CREATE TABLE IF NOT EXISTS bot_levels (user_id TEXT PRIMARY KEY, level TEXT NOT NULL, by TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS bot_trades_user_at ON bot_trades (user_id, at);
 CREATE TABLE IF NOT EXISTS bot_rewards (
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, chain TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('cash','ref')),
   amount TEXT NOT NULL, source TEXT NOT NULL, tx TEXT NOT NULL, at INTEGER NOT NULL
@@ -136,6 +148,16 @@ export class BotStore {
   /** Moves an order on only from the state given, so two ticks can never both fire it. True when it moved. */
   setOrderState(id, from, to, note = null) { return this.db.prepare('UPDATE bot_orders SET state = ?, note = ?, updated_at = ? WHERE id = ? AND state = ?').run(to, note, this.now(), id, from).changes === 1; }
   setOrderHigh(id, price) { this.db.prepare('UPDATE bot_orders SET high_price = ?, updated_at = ? WHERE id = ?').run(String(price), this.now(), id); }
+  addAlert({ userId, chain, token, wallet, card, bps, refPrice, refValue }) {
+    const t = this.now();
+    return Number(this.db.prepare('INSERT INTO bot_alerts (user_id, chain, token, wallet, card, bps, ref_price, ref_value, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(userId, chain, token, wallet, JSON.stringify(card), bps, String(refPrice), String(refValue), t, t).lastInsertRowid);
+  }
+  alert(id) { const r = this.db.prepare('SELECT * FROM bot_alerts WHERE id = ?').get(id); return r ? { ...r, card: JSON.parse(r.card) } : null; }
+  alerts(userId, state = 'active') { return this.db.prepare('SELECT * FROM bot_alerts WHERE user_id = ? AND state = ? ORDER BY id').all(userId, state).map(r => ({ ...r, card: JSON.parse(r.card) })); }
+  activeAlerts(limit = 200) { return this.db.prepare("SELECT * FROM bot_alerts WHERE state = 'active' ORDER BY id LIMIT ?").all(limit).map(r => ({ ...r, card: JSON.parse(r.card) })); }
+  /** Moves an alert on only from the state given, so it fires once. */
+  setAlertState(id, from, to) { return this.db.prepare('UPDATE bot_alerts SET state = ?, updated_at = ? WHERE id = ? AND state = ?').run(to, this.now(), id, from).changes === 1; }
 
   /* Admin (Malik, 21 Dec 2026): bans, every user for a broadcast, and counts. */
   ban(userId, by) { this.db.prepare('INSERT OR REPLACE INTO bot_bans (user_id, by, at) VALUES (?, ?, ?)').run(userId, by, this.now()); }
@@ -205,12 +227,13 @@ export class BotStore {
   setReferrer(userId, referrer) { return this.db.prepare('INSERT OR IGNORE INTO bot_referrals (user_id, referrer, at) VALUES (?, ?, ?)').run(userId, referrer, this.now()).changes > 0; }
   referralCount(referrer) { return Number(this.db.prepare('SELECT COUNT(*) AS n FROM bot_referrals WHERE referrer = ?').get(referrer).n); }
   tradeCount(userId) { return Number(this.db.prepare('SELECT COUNT(*) AS n FROM bot_trades WHERE user_id = ?').get(userId).n); }
-  tier(userId) { const r = this.db.prepare('SELECT ref_bps, cash_bps FROM bot_tiers WHERE user_id = ?').get(userId); return r ? { refBps: Number(r.ref_bps), cashBps: Number(r.cash_bps) } : null; }
-  setTier(userId, { refBps, cashBps }, by) {
-    this.db.prepare('INSERT INTO bot_tiers (user_id, ref_bps, cash_bps, by, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET ref_bps = excluded.ref_bps, cash_bps = excluded.cash_bps, by = excluded.by, at = excluded.at').run(userId, refBps, cashBps, by, this.now());
+  /** The tier an admin started this user at (a partner), or null. */
+  level(userId) { return this.db.prepare('SELECT level FROM bot_levels WHERE user_id = ?').get(userId)?.level ?? null; }
+  setLevel(userId, level, by) {
+    this.db.prepare('INSERT INTO bot_levels (user_id, level, by, at) VALUES (?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET level = excluded.level, by = excluded.by, at = excluded.at').run(userId, level, by, this.now());
   }
-  clearTier(userId) { return this.db.prepare('DELETE FROM bot_tiers WHERE user_id = ?').run(userId).changes > 0; }
-  partners() { return this.db.prepare('SELECT user_id, ref_bps, cash_bps FROM bot_tiers ORDER BY at DESC LIMIT 50').all().map(r => ({ userId: r.user_id, refBps: Number(r.ref_bps), cashBps: Number(r.cash_bps) })); }
+  clearLevel(userId) { return this.db.prepare('DELETE FROM bot_levels WHERE user_id = ?').run(userId).changes > 0; }
+  partners() { return this.db.prepare('SELECT user_id, level FROM bot_levels ORDER BY at DESC LIMIT 50').all().map(r => ({ userId: r.user_id, level: r.level })); }
   credit({ userId, chain, kind, amount, source, tx }) {
     if (!(BigInt(amount) > 0n)) return;
     this.db.prepare('INSERT INTO bot_rewards (user_id, chain, kind, amount, source, tx, at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(userId, chain, kind, String(amount), source, tx, this.now());

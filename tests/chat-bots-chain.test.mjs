@@ -89,10 +89,10 @@ test('a bot wallet launches on the V2 launchpad, splits and consolidates ETH, tr
   const feeBefore = await f.provider.getBalance(BOT_FEE_TO);
   m = await say('button', { data: data(m).find(d => d.startsWith('ok:')) });
   assert.match(m.text, /Bought [\d.,]+ BHOPE for 0\.1 ETH/, m.text);
-  // The 0.45% bot fee: 85% to the treasury, 15% (the buyer's cashback, 22 Dec 2026) to the rewards wallet.
-  assert.equal(await f.provider.getBalance(BOT_FEE_TO) - feeBefore, parseEther('0.0003825'), 'the treasury\'s part of the 0.45% bot fee');
+  // The 0.45% bot fee: 70% to the treasury, 30% (the buyer's Standard cashback, 22 Dec 2026) to the rewards wallet.
+  assert.equal(await f.provider.getBalance(BOT_FEE_TO) - feeBefore, parseEther('0.000315'), 'the treasury\'s part of the 0.45% bot fee');
   const vault = store.wallets('sys:rewards', 'evm')[0];
-  assert.equal(await f.provider.getBalance(vault.address), parseEther('0.0000675'), 'the cashback part reached the rewards wallet');
+  assert.equal(await f.provider.getBalance(vault.address), parseEther('0.000135'), 'the cashback part reached the rewards wallet');
   const held = await token.balanceOf(second.address);
   assert.ok(held > 0n);
   await say('command', { command: 'sell' });

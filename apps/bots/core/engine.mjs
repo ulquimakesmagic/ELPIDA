@@ -23,6 +23,7 @@ import { installAnyToken } from './any-token-flow.mjs';
 import { installAdmin } from './admin.mjs';
 import { installCash } from './cash-flow.mjs';
 import { installOrders } from './orders.mjs';
+import { installAlerts } from './alerts.mjs';
 import { installPnl } from './pnl-card.mjs';
 import { installRewards } from './rewards.mjs';
 import { installStats } from './stats.mjs';
@@ -185,7 +186,9 @@ export class BotEngine {
         return this.welcome(event, io);
       }
       case 'menu': case 'home': return this.welcome(event, io);
-      case 'rewards': case 'referral': case 'cashback': return this.showRewards(userId, io);
+      case 'rewards': return this.showRewards(userId, io);
+      case 'cashback': return this.showRewardKind(userId, io, 'cash');
+      case 'referral': return this.showRewardKind(userId, io, 'ref');
       case 'referrals': return this.showReferrals(userId, io, 0);
       case 'stats': return this.showStats(userId, io, event.args?.[0]);
       case 'help': return io.send({ text: HELP });
@@ -207,6 +210,7 @@ export class BotEngine {
       case 'deposit': return this.showDeposit(userId, io);
       case 'cash': return this.showCash(userId, io);
       case 'orders': return this.showOrders(userId, io);
+      case 'alerts': return this.showAlerts(userId, io);
       case 'trending': return this.showMarket(userId, io, { kind: 'trending', window: WINDOWS.includes(event.args?.[0]) ? event.args[0] : '1h' });
       case 'runners': return this.showMarket(userId, io, { kind: 'runners', window: WINDOWS.includes(event.args?.[0]) ? event.args[0] : '1h' });
       case 's': case 'search': return this.searchTokens(userId, io, (event.args ?? []).join(' '));
@@ -781,6 +785,7 @@ export class BotEngine {
       case 'cash': case 'cb': case 'cx': case 'cs': case 'cm': return this.cashButton(key, arg, event, io);
       case 'cf': return this.fundLaunchFromCash(userId, io);
       case 'orders': case 'xo': case 'oc': case 'os': case 'ox': return this.orderButton(key, arg, event, io);
+      case 'alerts': case 'xa': case 'al': case 'alx': return this.alertButton(key, arg, event, io);
       case 'xp': case 'pv': case 'pf': case 'pm': case 'pnlset': return this.pnlButton(key, arg, event, io);
       case 'go': return this.command({ ...event, command: arg }, io);
       default: return undefined;
@@ -824,6 +829,7 @@ export class BotEngine {
     }
     if (s.flow === 'search' && s.step === 'query') return this.searchTokens(userId, io, text);
     if (s.flow === 'card' && s.step === 'amount') return this.cardInput(userId, io, text);
+    if (s.flow === 'alert' && s.step === 'level') return this.alertInput(userId, io, text);
     if (s.flow === 'sellset') {
       const list = parseSellPresets(text); s.flow = null; s.step = null;
       this.store.setSetting(userId, 'sellPresets', list); this.store.audit(userId, 'settings', { sellPresets: list });
@@ -1005,9 +1011,10 @@ export const HELP = ['{e:docs} **What I can do**', '',
   '/trending and /runners: the most traded and fastest-rising Elpida tokens, 5m to 24h, by chain',
   '/s or /search: find an Elpida token by ticker, name or address',
   'Paste any token address (EVM or Solana) to see its card and buy or sell it. Tokens not launched on Elpida carry a 1% Elpida fee.',
-  '/rewards: your referral link, cashback and referral balances to claim; /referrals: the people you referred',
+  '/rewards: your tier, cashback and referral balances to claim; /referrals: the people you referred',
   '/stats: your volume, buys, sells and PnL for 24h, 7d, 30d and all time, and a stats card to share',
   '/orders: your take profit, stop loss and trailing stop orders (set them from a token card with TP / SL)',
+  '/alerts: messages when a position you hold moves up or down by your level (set them from a token card with Alert)',
   'PnL card: on any token you bought here, a 4K picture or a short video to share (switch artwork, glow, shade and shape on the card)',
   '/cash: one USDC balance (in your Solana wallet) that buys any token on any network, and takes sales back in',
   '/deposit: where to send coins on each network',
@@ -1025,7 +1032,7 @@ export const HELP = ['{e:docs} **What I can do**', '',
   '/2fa: set up your authenticator code',
   '/docs and /support: the docs and how to reach Elpida',
   '/cancel: stop what you are doing', '',
-  '{e:fee} **Fees:** 1% of each trade on tokens Elpida did not launch; on Elpida tokens their own trading fee plus a 0.45% bot fee. 15% of the fee comes back to you as cashback (/rewards).',
+  '{e:fee} **Fees:** 1% of each trade on tokens Elpida did not launch; on Elpida tokens their own trading fee plus a 0.45% bot fee. 30% or more of the fee comes back to you as cashback, more as your volume grows (/rewards).',
   '{e:usdc} **Blue buttons** on a token card buy with your cash (USDC); its last row sells into cash.',
   '**Slippage:** how far the price may move before a trade stops. Set it in /settings.', '',
   'Every launch, trade and transfer shows a review first and needs your Confirm. Wallets here are held by Elpida for you: keep only what you need.'].join('\n');
@@ -1037,6 +1044,7 @@ installAnyToken(BotEngine);
 installAdmin(BotEngine);
 installCash(BotEngine);
 installOrders(BotEngine);
+installAlerts(BotEngine);
 installPnl(BotEngine);
 installRewards(BotEngine);
 installStats(BotEngine);

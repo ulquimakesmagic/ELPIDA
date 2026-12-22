@@ -153,7 +153,7 @@ export function installAnyToken(Engine) {
       // The four sells on one row (Malik, 22 Dec 2026), red like the sales below: "Sell" on the first only, to fit a phone.
       [...this.sellPresetsOf(userId).map((p, i) => ({ label: i ? `${p}%` : `Sell ${p}%`, data: `xs:${id}:${p}`, style: 'danger' })), { label: 'X%', data: `xx:${id}:pct`, style: 'danger' }],
       ...this.cashCardRows(card, id),
-      [{ label: 'TP / SL', data: `xo:${id}`, icon: 'chart' }, { label: 'PnL card', data: `xp:${id}`, icon: 'pnl' }],
+      [{ label: 'TP / SL', data: `xo:${id}`, icon: 'chart' }, { label: 'Alert', data: `xa:${id}`, icon: 'bell' }, { label: 'PnL card', data: `xp:${id}`, icon: 'pnl' }],
       [{ label: 'Refresh', data: `xr:${id}:r`, icon: 'refresh' }, ...(d?.url ? [{ label: 'Chart', url: d.url, icon: 'chart' }] : []), { label: 'Home', data: 'menu', icon: 'home' }]];
     return this.show(io, { text, buttons }, replace);
   };

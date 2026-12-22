@@ -251,15 +251,26 @@ now keeps one screen per chat (`TelegramBot.show` in `apps/bots/telegram/bot.mjs
 
 ## Referral and cashback (22 December 2026)
 
-Malik: regular users get "30% of all referrals fee and 15% cashback on every trade"; partners, set only by an admin, get
-30% or 50% referral and 20%, 35% or 50% cashback; "Keep the 70% cap"; "Paid inside each trade but claimed later,
-balance should be visible and available to claim". Code: `apps/bots/core/rewards.mjs`.
+Malik: tiers by trading volume, with the rates he chose, cashback/referral: "Let's make it 30/30, 40/40 and 55/45";
+"for partners admin should be able to help them jumpstart to gold or platinum"; "Paid inside each trade but claimed
+later, balance should be visible and available to claim". Code: `apps/bots/core/rewards.mjs`.
+
+| Tier | From (own lifetime trading volume) | Cashback | Referral |
+| --- | --- | --- | --- |
+| Standard | $0 | 30% | 30% |
+| Gold | $500K | 40% | 40% |
+| Platinum | $1M | 55% | 45% |
 
 - Shares are of Elpida's bot fee only (1% on outside tokens, 0.45% on Elpida's tokens). A token's own trading fee, and
   with it the creators' and the monthly airdrop's shares, is untouched.
-- Cashback goes to the trader and the referral share to whoever referred them (one level). Together they stop at the
-  cap (70%, admin can change it); above it both shrink in proportion. A 50/50 partner referred by a 50/50 partner gets
-  35% and 35%.
+- The trader's tier sets their cashback; the referrer's tier sets the referral share (one level). A tier comes from the
+  user's own trading volume in dollars, or from the tier an admin started them at if that is higher (they move up from
+  there as they trade). Admin: /admin → Rewards → Set partner (gold, platinum or off), Change rates (`gold 40 40`).
+- Together the two stop at the cap (100% unless an admin changes it); above it both shrink in proportion. A Platinum
+  trader referred by a Platinum user takes the whole fee (55% + 45%), so Elpida keeps nothing on those trades.
+- `/rewards` shows the tier, a progress bar to the next one, the link and the balances to claim; Cashback and Referral
+  open their own screens with every tier's rate and what was earned of that kind. `/cashback` and `/referral` open them
+  straight away.
 - Inside each trade the reward share goes to Elpida's **rewards wallet** instead of the treasury, so every balance is
   funded: Kyber splits the fee between the two in the same swap (outside EVM tokens); on Solana both payments go in one
   transaction; on Elpida's EVM tokens the reward part is a second small transfer after the treasury's.
@@ -268,8 +279,7 @@ balance should be visible and available to claim". Code: `apps/bots/core/rewards
 - Send the Solana rewards wallet about 0.01 SOL and 1 USDC once: the SOL opens it (Solana's rent minimum) and pays the
   network fee on cash claims; the USDC opens its USDC account. Until then Solana rewards go to the treasury and nothing
   is booked, so no user ever pays to open them.
-- `/rewards` shows the user's rates, referral link (`t.me/<bot>?start=ref_<code>`), people joined and balance per
-  network. A link counts only for a user who has not traded yet, never for yourself or someone you referred.
+- A referral link counts only for a user who has not traded yet, never for yourself or someone you referred.
 - Claims: from 0.01 SOL, 0.005 BNB, 0.002 ETH or 0.1 HYPE. The rewards wallet sends the balance to the user's default
   wallet; the transfer's network fee comes out of the claim. Claims from one rewards wallet go one at a time, and a
   claim the wallet cannot cover is refused with the balance left as it was.
@@ -296,6 +306,16 @@ lifetime pnl/volume with amount of buys and sells txn ... like the pnl card but 
   dollar value when it ran. PnL is realized: each sale against the average cost of the buys before it, so tokens still
   held count for nothing yet. Trades with no dollar price are counted as buys or sells and named on the screen.
 - Stats card: a 4K picture in the user's PnL card look (theme, portrait or landscape, name on or off).
+
+## Position alerts (22 December 2026)
+
+Malik: "alert when a trade hits +25%, +50% or custom percentage either in profit or loss". Code:
+`apps/bots/core/alerts.mjs`.
+
+- Alert on a token card: +25%, +50%, +100%, -25%, -50% or a custom move (+30, -15). The move is in what the holding
+  would sell for, from the moment it is set. Nothing is sold or spent, so a tap sets it with no review.
+- Checked with the orders (about every 30 seconds, on the server holding the lock). An alert fires once, by message.
+  It is dropped with a note if the wallet no longer holds the token. `/alerts` lists and removes them; 20 per user.
 
 ## Risks to keep in mind
 

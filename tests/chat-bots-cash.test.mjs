@@ -199,7 +199,7 @@ test('an EVM token bought with cash: Relay from Solana USDC to the user\'s EVM w
   assert.equal(body.user, sol); assert.equal(body.recipient, evm); assert.equal(body.refundTo, sol);
   assert.equal(body.originCurrency, USDC_MINT); assert.equal(body.amount, '25000000');
   // The 1% app fee, with the trader's 15% cashback share as a second app fee to the rewards wallet (22 Dec 2026).
-  assert.deepEqual(body.appFees, [{ recipient: getAddress(FEE_TO), fee: '85' }, { recipient: h.store.wallets('sys:rewards', 'evm')[0].address, fee: '15' }]);
+  assert.deepEqual(body.appFees, [{ recipient: getAddress(FEE_TO), fee: '70' }, { recipient: h.store.wallets('sys:rewards', 'evm')[0].address, fee: '30' }]);
   assert.equal(body.topupGas, true);
   await confirm(h, m);
   const send = h.calls.find(c => c[0] === 'sendSolana')[1];
@@ -240,7 +240,7 @@ test('selling an EVM token into cash and moving USDC in: Relay to the Solana wal
   const body = h.calls.filter(c => c[0] === 'quote').at(-1)[1];
   assert.equal(body.destinationChainId, RELAY_SOLANA_ID); assert.equal(body.recipient, h.wallets.defaultWallet('tg:1', 'solana').address);
   // The 1% app fee, with the trader's 15% cashback share as a second app fee to the rewards wallet (22 Dec 2026).
-  assert.deepEqual(body.appFees, [{ recipient: getAddress(FEE_TO), fee: '85' }, { recipient: h.store.wallets('sys:rewards', 'evm')[0].address, fee: '15' }]);
+  assert.deepEqual(body.appFees, [{ recipient: getAddress(FEE_TO), fee: '70' }, { recipient: h.store.wallets('sys:rewards', 'evm')[0].address, fee: '30' }]);
   await h.engine.relayWatch;
   m = await h.say('tg:1', 'button', { data: 'cm:bnb-mainnet' });
   assert.match(m.text, /Move 5 USDC from BNB Chain into your Solana cash/);
@@ -322,7 +322,7 @@ test('tokenized stocks trade with cash like any token, with no region question (
   const body = h.calls.find(c => c[0] === 'quote')[1];
   assert.equal(body.destinationChainId, 8453); assert.equal(body.destinationCurrency.toLowerCase(), stock.address.toLowerCase());
   // The 1% app fee, with the trader's 15% cashback share as a second app fee to the rewards wallet (22 Dec 2026).
-  assert.deepEqual(body.appFees, [{ recipient: getAddress(FEE_TO), fee: '85' }, { recipient: h.store.wallets('sys:rewards', 'evm')[0].address, fee: '15' }]);
+  assert.deepEqual(body.appFees, [{ recipient: getAddress(FEE_TO), fee: '70' }, { recipient: h.store.wallets('sys:rewards', 'evm')[0].address, fee: '30' }]);
 });
 
 test('Relay keys: a refused main key switches to the backup once and tells the admins; a 429 retries on the same key', async () => {
@@ -380,7 +380,7 @@ test('a Solana cash trade splits the USDC fee with the rewards wallet in one tra
   const vault = h.store.wallets('sys:rewards', 'solana')[0].address;
   assert.equal(split.parts[0].to, SOL_TREASURY);
   assert.equal(split.parts[1].to, vault);
-  assert.equal(split.parts[1].units * 85n, split.parts[0].units * 15n, '85% treasury, 15% rewards wallet');
+  assert.equal(split.parts[1].units * 70n, split.parts[0].units * 30n, '70% treasury, 30% rewards wallet');
   const b = h.store.rewardBalances('tg:1').find(r => r.chain === 'cash-sol');
   assert.ok(b.cash > 0n);
   let m = await h.say('tg:1', 'command', { command: 'rewards' });
@@ -408,7 +408,7 @@ test('a Relay cash trade adds the rewards wallet as a second app fee and books t
   const vault = h.store.wallets('sys:rewards', 'evm')[0].address;
   assert.deepEqual(body.appFees.map(f => f.recipient), [getAddress(FEE_TO), vault]);
   const b = h.store.rewardBalances('tg:1').find(r => r.chain === 'cash-relay');
-  assert.equal(b.cash, BigInt(body.amount) * 15n / 10000n, '15 basis points of the cash spent');
+  assert.equal(b.cash, BigInt(body.amount) * 30n / 10000n, '30 basis points of the cash spent');
 });
 
 test('Cash via Relay is claimed by Relay paying the user\'s EVM wallet from the rewards wallet\'s app fees, after a checked signature', async () => {
