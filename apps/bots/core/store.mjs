@@ -30,6 +30,8 @@ CREATE TABLE IF NOT EXISTS bot_audit (
 );
 CREATE INDEX IF NOT EXISTS bot_audit_user ON bot_audit (user_id, at);
 CREATE TABLE IF NOT EXISTS bot_settings (user_id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}');
+CREATE TABLE IF NOT EXISTS bot_cards (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, data TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS bot_cards_user ON bot_cards (user_id, id);
 CREATE TABLE IF NOT EXISTS bot_bans (user_id TEXT PRIMARY KEY, by TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS bot_orders (
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, chain TEXT NOT NULL, token TEXT NOT NULL, wallet INTEGER NOT NULL,
@@ -41,12 +43,15 @@ CREATE INDEX IF NOT EXISTS bot_orders_state ON bot_orders (state, id);
 CREATE INDEX IF NOT EXISTS bot_orders_user ON bot_orders (user_id, state);
 `;
 
+export const MAX_CARDS_KEPT = 2000;
 export class BotStore {
   constructor(path = ':memory:', { now = () => Date.now() } = {}) {
     this.db = new DatabaseSync(path);
     this.now = now;
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
     this.db.exec(SCHEMA);
+    // PnL cards in dollars (21 Dec 2026): what each trade was worth in USD when it ran, where known.
+    if (!this.db.prepare('PRAGMA table_info(bot_trades)').all().some(c => c.name === 'usd')) this.db.exec('ALTER TABLE bot_trades ADD COLUMN usd REAL');
   }
   close() { try { this.db.close(); } catch {} }
 
@@ -87,11 +92,13 @@ export class BotStore {
   }
   launchesSince(userId, since) { return Number(this.db.prepare('SELECT COUNT(*) AS n FROM bot_launches WHERE user_id = ? AND created_at >= ?').get(userId, since).n); }
   /** Bot trades, for cost and profit: amounts as decimal strings in base units. */
-  recordTrade({ userId, network, token, wallet, side, native, tokens, tx }) {
-    this.db.prepare('INSERT INTO bot_trades (user_id, network, token, wallet, side, native, tokens, tx, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(userId, network, network === 'solana' ? token : token.toLowerCase(), wallet, side, String(native), String(tokens), tx, this.now());
+  recordTrade({ userId, network, token, wallet, side, native, tokens, tx, usd = null }) {
+    const dollars = usd == null || !Number.isFinite(Number(usd)) || Number(usd) < 0 ? null : Number(usd);
+    this.db.prepare('INSERT INTO bot_trades (user_id, network, token, wallet, side, native, tokens, tx, at, usd) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(userId, network, network === 'solana' ? token : token.toLowerCase(), wallet, side, String(native), String(tokens), tx, this.now(), dollars);
   }
-  trades(userId, network, token) { return this.db.prepare('SELECT * FROM bot_trades WHERE user_id = ? AND network = ? AND token = ? ORDER BY id').all(userId, network, token.toLowerCase()); }
+  // Solana mints are case-sensitive and stored as given; EVM addresses are stored lower-case.
+  trades(userId, network, token) { return this.db.prepare('SELECT * FROM bot_trades WHERE user_id = ? AND network = ? AND token = ? ORDER BY id').all(userId, network, network === 'solana' ? token : token.toLowerCase()); }
   /** Every token this user launched or traded here, as { network, token }. */
   knownTokens(userId) {
     return this.db.prepare("SELECT DISTINCT network, CASE WHEN network = 'solana' THEN token ELSE lower(token) END AS token FROM (SELECT network, token FROM bot_trades WHERE user_id = ? UNION SELECT network, token FROM bot_launches WHERE user_id = ? AND token IS NOT NULL)").all(userId, userId);
@@ -129,6 +136,17 @@ export class BotStore {
     };
   }
 
+  /*
+   * Token cards outlive the chat session and restarts (Malik, 22 Dec 2026: "token cards shouldn't easily expire and
+   * should be able to refresh even after months"). Each user keeps their last MAX_CARDS_KEPT cards.
+   */
+  saveCard(userId, card) {
+    const id = Number(this.db.prepare('INSERT INTO bot_cards (user_id, data, at) VALUES (?, ?, ?)').run(userId, JSON.stringify(card), this.now()).lastInsertRowid);
+    this.db.prepare('DELETE FROM bot_cards WHERE user_id = ? AND id <= ?').run(userId, id - MAX_CARDS_KEPT);
+    return id;
+  }
+  card(userId, id) { try { const r = this.db.prepare('SELECT data FROM bot_cards WHERE user_id = ? AND id = ?').get(userId, id); return r ? JSON.parse(r.data) : null; } catch { return null; } }
+  updateCard(userId, id, card) { this.db.prepare('UPDATE bot_cards SET data = ?, at = ? WHERE user_id = ? AND id = ?').run(JSON.stringify(card), this.now(), userId, id); }
   /** A user's choices from /settings, as an object (empty until they change something). */
   settings(userId) { try { return JSON.parse(this.db.prepare('SELECT data FROM bot_settings WHERE user_id = ?').get(userId)?.data ?? '{}'); } catch { return {}; } }
   setSetting(userId, key, value) {

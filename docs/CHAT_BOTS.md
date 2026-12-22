@@ -195,6 +195,33 @@ networks, with a button to move each into cash. Token cards get $10/$25/$50/$100
   DexScreener for the rest and for the chart link. Codex counts one side of a pool, so its liquidity reads about half
   of DexScreener's.
 
+## PnL cards, videos and sell buttons (22 December 2026)
+
+- **One design for the bot and the site (`apps/web/pnl-scene.mjs`):** eight original Elpida backgrounds drawn from code
+  (Lanterns, Aurora, Dawn, Nebula, Tide, Neon city, Bloom, Crystal), the figure in Elpida's own line numerals with a
+  neon glow, and PnL, return, bought, sold, holding, the user's name and the date. Switches: artwork, glow, dark shade,
+  landscape or portrait, name on or off. Pictures are 3840 × 2160 (or 2160 × 3840).
+- **Bot (`apps/bots/core/pnl-card.mjs`):** PnL card on any token card. Figures are in dollars from the bot's own trades:
+  each trade now records its dollar value (cash trades exactly, coin trades at the coin's price then; older trades are
+  valued at today's coin price). Holdings across all the user's wallets are valued at the market price. The switches
+  swap the picture in place and are saved per user. "4K file" sends the PNG uncompressed. "Video" makes a six-second
+  1080p MP4 (the figure counts up, the rows come in, sparks rise, the artwork drifts), one at a time on the server and
+  one a minute per user; it needs `ffmpeg` on the server (`ELPIDA_FFMPEG_PATH` if it is not on the PATH) and says so
+  when it is missing. Token pictures come only from DexScreener's and Codex's image hosts.
+- **Own clips:** for a video the bot asks what goes behind it: Elpida's artwork, a clip or photo the user sends (up to
+  20 MB, MP4, MOV, WebM or GIF; 6 to 10 seconds are used and a shorter clip repeats; its sound is kept), or their last
+  clip again (kept as Telegram's file id). ffmpeg only opens local files for it. On the site, "My clip or photo" does the
+  same in the browser (up to 50 MB); the page's policy now allows `blob:` for media so a picked clip can play.
+- **Networks** show as their icons on the card (from `apps/web/assets/chains`), with a TEST tag on test networks.
+- **Site (`apps/web/pnl-share.mjs`):** "Share PnL" opens the same card with the same switches, saves a 4K PNG, copies
+  it, and records the video in the browser (MP4 where the browser can, otherwise WebM). "Design my own" opens the
+  layered PnL Studio as before.
+- **Sell buttons:** each user sets three sell shares (25%, 50% and 100% until changed) in /settings; token cards show
+  them with Sell X% for any other share. On the site the token page shows the person's own shares, X% and a pencil to
+  change them (saved in the browser), and Swap uses them too.
+- **Token cards are saved** in the bot's database (the last 2,000 per user), so their buttons keep working after the
+  chat session ends or the server restarts, and Refresh reads the market again.
+
 ## Risks to keep in mind
 
 - The bot holds users' keys. Anyone with both the database and `ELPIDA_BOT_WALLET_KEY` can take every bot wallet's

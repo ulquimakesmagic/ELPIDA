@@ -37,6 +37,12 @@ export function addressKind(text) {
 }
 const clean = (s, n = 24) => String(s ?? '').replace(/[^\p{L}\p{N} .$_()-]/gu, '').trim().slice(0, n);
 
+/** A token picture's address from a data source: plain https on a public host, or null. */
+export function iconUrl(v) {
+  let u; try { u = new URL(String(v ?? '')); } catch { return null; }
+  if (u.protocol !== 'https:' || u.username || u.password || u.port || /^(localhost|\d+\.\d+\.\d+\.\d+|\[.*\])$/i.test(u.hostname) || !u.hostname.includes('.')) return null;
+  return u.href.length <= 500 ? u.href : null;
+}
 /** DexScreener's view of a token: [{ chain (Elpida key), symbol, name, priceUsd, mcap, liquidityUsd, url }], best pair per chain. */
 export async function dexLookup(address, { fetchImpl = fetch } = {}) {
   let json = null;
@@ -47,10 +53,10 @@ export async function dexLookup(address, { fetchImpl = fetch } = {}) {
     const row = { chain, symbol: clean(p.baseToken.symbol, 12), name: clean(p.baseToken.name), priceUsd: Number(p.priceUsd) || null, mcap: Number(p.marketCap ?? p.fdv) || null,
       // DexScreener leaves liquidity out for some pools (bonding curves, some v4 pools): unknown, not $0 (Malik, 21 Dec
       // 2026: "some tokens show as $0 liquidity even when they have liquidity").
-      liquidityUsd: Number.isFinite(Number(p.liquidity?.usd)) && p.liquidity?.usd != null ? Number(p.liquidity.usd) : null, url: /^https:\/\/dexscreener\.com\/[a-z0-9]+\/[A-Za-z0-9]+$/.test(String(p.url ?? '')) ? p.url : null };
+      liquidityUsd: Number.isFinite(Number(p.liquidity?.usd)) && p.liquidity?.usd != null ? Number(p.liquidity.usd) : null, url: /^https:\/\/dexscreener\.com\/[a-z0-9]+\/[A-Za-z0-9]+$/.test(String(p.url ?? '')) ? p.url : null, icon: iconUrl(p.info?.imageUrl) };
     const prev = byChain.get(chain), sum = (a, b) => (a == null && b == null ? null : (a ?? 0) + (b ?? 0));
-    if (!prev || (row.liquidityUsd ?? -1) > (prev.liquidityUsd ?? -1)) byChain.set(chain, { ...row, liquidityUsd: sum(prev?.liquidityUsd ?? null, row.liquidityUsd), mcap: row.mcap ?? prev?.mcap ?? null, url: row.url ?? prev?.url ?? null });
-    else prev.liquidityUsd = sum(prev.liquidityUsd, row.liquidityUsd);
+    if (!prev || (row.liquidityUsd ?? -1) > (prev.liquidityUsd ?? -1)) byChain.set(chain, { ...row, liquidityUsd: sum(prev?.liquidityUsd ?? null, row.liquidityUsd), mcap: row.mcap ?? prev?.mcap ?? null, url: row.url ?? prev?.url ?? null, icon: row.icon ?? prev?.icon ?? null });
+    else { prev.liquidityUsd = sum(prev.liquidityUsd, row.liquidityUsd); prev.icon ??= row.icon; }
   }
   return [...byChain.values()];
 }
@@ -68,7 +74,7 @@ export async function codexLookup(address, { apiKey, fetchImpl = fetch, chains =
   if (!apiKey) return [];
   const sol = addressKind(address) === 'solana', ids = chains.filter(c => (c === 'solana') === sol && CODEX_NETWORKS[c]).map(c => `${address}:${CODEX_NETWORKS[c]}`);
   if (!ids.length) return [];
-  const query = 'query($tokens:[String]){filterTokens(tokens:$tokens,useAggregatedStats:true){results{liquidity marketCap priceUSD token{address name symbol networkId}}}}';
+  const query = 'query($tokens:[String]){filterTokens(tokens:$tokens,useAggregatedStats:true){results{liquidity marketCap priceUSD token{address name symbol networkId info{imageThumbUrl}}}}}';
   let json = null;
   try {
     const r = await fetchImpl(CODEX_API, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8_000), headers: { 'content-type': 'application/json', accept: 'application/json', Authorization: apiKey }, body: JSON.stringify({ query, variables: { tokens: ids } }) });
@@ -76,7 +82,7 @@ export async function codexLookup(address, { apiKey, fetchImpl = fetch, chains =
   } catch { json = null; }
   const keyOf = Object.fromEntries(Object.entries(CODEX_NETWORKS).map(([k, v]) => [v, k])), num = v => { if (v == null || v === '') return null; const n = Number(v); return Number.isFinite(n) && n >= 0 && n < BIG ? n : null; };
   return (json?.data?.filterTokens?.results ?? []).filter(x => keyOf[Number(x?.token?.networkId)]).map(x => ({
-    chain: keyOf[Number(x.token.networkId)], symbol: clean(x.token.symbol, 12), name: clean(x.token.name), priceUsd: num(x.priceUSD), mcap: num(x.marketCap), liquidityUsd: num(x.liquidity), url: null, source: 'codex' }));
+    chain: keyOf[Number(x.token.networkId)], symbol: clean(x.token.symbol, 12), name: clean(x.token.name), priceUsd: num(x.priceUSD), mcap: num(x.marketCap), liquidityUsd: num(x.liquidity), url: null, icon: iconUrl(x.token.info?.imageThumbUrl), source: 'codex' }));
 }
 /** Codex first where it has a number, DexScreener for the rest (and for the chart link). */
 export async function tokenLookup(address, { fetchImpl = fetch, codexKey = null } = {}) {
@@ -84,7 +90,7 @@ export async function tokenLookup(address, { fetchImpl = fetch, codexKey = null 
   const out = new Map(dex.map(d => [d.chain, d]));
   for (const c of codex) {
     const d = out.get(c.chain);
-    out.set(c.chain, d ? { ...d, symbol: d.symbol || c.symbol, name: d.name || c.name, priceUsd: c.priceUsd ?? d.priceUsd, mcap: c.mcap ?? d.mcap, liquidityUsd: c.liquidityUsd ?? d.liquidityUsd, source: 'codex' } : c);
+    out.set(c.chain, d ? { ...d, symbol: d.symbol || c.symbol, name: d.name || c.name, priceUsd: c.priceUsd ?? d.priceUsd, mcap: c.mcap ?? d.mcap, liquidityUsd: c.liquidityUsd ?? d.liquidityUsd, icon: d.icon ?? c.icon ?? null, source: 'codex' } : c);
   }
   return [...out.values()];
 }

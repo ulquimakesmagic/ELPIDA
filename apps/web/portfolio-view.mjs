@@ -231,7 +231,7 @@ export function historyTable(ctx, rows, { rate, author, network, tokenCell, usd,
     const t = row.token, p = row.position ?? {}, known = p.realizedQuote != null;
     const total = known ? h('span', pnl(p.totalQuote, t), p.totalPercent != null ? h('small.pf-pct', ` ${Number(p.totalPercent) >= 0 ? '+' : ''}${number(Number(p.totalPercent), 2)}%`) : null) : h('span.muted', { title: p.reason ?? '' }, 'Unknown basis');
     const share = known ? h('button.btn.btn-secondary.btn-sm', { type: 'button', on: { click: async () => {
-      const { openStudio } = await import('./pnl-editor.mjs');
+      const { openShare: openStudio } = await import('./pnl-share.mjs');
       openStudio({ ctx, token: t, wallet: author, position: p, network: ctx.networkByKey?.(t.network ?? network) ?? { key: network, name: network }, href: `#/token/${t.address}?network=${encodeURIComponent(t.network ?? network)}` });
     } } }, 'Share PnL') : null;
     return h('tr.tk-row', h('td.pf-cell-token', tokenCell(t)),

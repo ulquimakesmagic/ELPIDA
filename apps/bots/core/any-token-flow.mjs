@@ -6,8 +6,10 @@ import { chainIcon } from './icons.mjs';
 import { fmt, parseNative } from './evm-launch.mjs';
 import { SolanaMover } from './transfers.mjs';
 import { SolanaTokenMover, solanaTokenInfo } from './token-movers.mjs';
+import { shareOf, parsePercent } from './tokens.mjs';
 
 const esc = s => String(s ?? '').replace(/[*`{}]/g, '');
+const twoPerRow = items => items.reduce((rows, b, i) => (i % 2 ? rows.at(-1).push(b) : rows.push([b]), rows), []);
 const usd = n => n == null ? '--' : n >= 1e9 ? `$${(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `$${(n / 1e6).toFixed(2)}M` : n >= 1e3 ? `$${(n / 1e3).toFixed(1)}K` : n >= 1 ? `$${n.toFixed(2)}` : n > 0 ? `$${n.toPrecision(3)}` : '$0';
 /** Quick-buy amounts in each native coin (Cove shows dollar amounts; these are the coin the wallet pays in). */
 const BUY_AMOUNTS = { SOL: ['0.1', '0.5', '1', '2'], ETH: ['0.01', '0.05', '0.1', '0.5'], BNB: ['0.05', '0.1', '0.5', '1'] };
@@ -62,13 +64,25 @@ export function installAnyToken(Engine) {
     const id = this.keepCard(userId, { address, pending: true });
     return io.send({ text: 'That token is on several networks. Which one?', buttons: [...chains.map(c => [{ label: this.chainName(c), data: `xc:${id}:${c}`, icon: chainIcon(c) }]), [{ label: 'Cancel', data: 'cancel', icon: 'cancel' }]] });
   };
+  // Cards are saved, so their buttons keep working after the session ends or the bot restarts (ids start with "c";
+  // older in-session ids are still read from the session while it lasts). BigInts never reach a card.
   P.keepCard = function (userId, card) {
-    const s = this.session(userId); s.cards ??= new Map(); s.cardSeq = (s.cardSeq ?? 0) + 1;
-    const id = s.cardSeq.toString(36); s.cards.set(id, card);
+    const plain = JSON.parse(JSON.stringify(card, (k, v) => (typeof v === 'bigint' ? v.toString() : v))), id = `c${this.store.saveCard(userId, plain).toString(36)}`;
+    const s = this.session(userId); s.cards ??= new Map(); s.cards.set(id, plain);
     while (s.cards.size > MAX_CARDS) s.cards.delete(s.cards.keys().next().value);
     return id;
   };
-  P.cardOf = function (userId, id) { const c = this.session(userId).cards?.get(id); if (!c) throw new Error('That card has expired. Paste the address again.'); return c; };
+  P.cardOf = function (userId, id) {
+    const hit = this.session(userId).cards?.get(id); if (hit) return hit;
+    const saved = /^c[0-9a-z]{1,10}$/.test(String(id)) ? this.store.card(userId, parseInt(String(id).slice(1), 36)) : null;
+    if (!saved) throw new Error('I no longer have that card. Paste the address again.');
+    return saved;
+  };
+  /** Saves a changed card under the same id (a refresh's new prices). */
+  P.saveCardAs = function (userId, id, card) {
+    const s = this.session(userId); s.cards?.set(id, card);
+    if (/^c[0-9a-z]{1,10}$/.test(String(id))) this.store.updateCard(userId, parseInt(String(id).slice(1), 36), card);
+  };
 
   /** Reads the token on its network (and whether Elpida launched it), keeps it as a card and shows it. */
   P.openCard = async function (userId, io, { chain, address, dex = null }) {
@@ -115,9 +129,9 @@ export function installAnyToken(Engine) {
       `Slippage ${this.slippageOf(userId) / 100}% (/settings).`, ...(!this.cashCardRows(card, id).length ? [] : card.elpida && card.chain !== SOLANA ? [`{e:usdc} Blue buttons buy with your cash (/cash): it buys ${nat.symbol} first, then you review the buy.`] : ['{e:usdc} Blue buttons buy with your cash (/cash); the last row sells into it.'])].join('\n');
     const amounts = BUY_AMOUNTS[nat.symbol] ?? ['1', '5', '10', '50'];
     const buttons = [amounts.slice(0, 3).map(a => ({ label: `${a} ${nat.symbol}`, data: `xb:${id}:${a}`, style: 'success' })), [{ label: `${amounts[3]} ${nat.symbol}`, data: `xb:${id}:${amounts[3]}`, style: 'success' }, { label: `X ${nat.symbol}`, data: `xx:${id}:buy`, style: 'success' }],
-      [25, 50, 100].map(p => ({ label: `Sell ${p}%`, data: `xs:${id}:${p}`, style: 'danger' })),
+      ...twoPerRow([...this.sellPresetsOf(userId).map(p => ({ label: `Sell ${p}%`, data: `xs:${id}:${p}`, style: 'danger' })), { label: 'Sell X%', data: `xx:${id}:pct`, style: 'danger' }]),
       ...this.cashCardRows(card, id),
-      [{ label: 'TP / SL', data: `xo:${id}`, icon: 'chart' }],
+      [{ label: 'TP / SL', data: `xo:${id}`, icon: 'chart' }, { label: 'PnL card', data: `xp:${id}`, icon: 'pnl' }],
       [{ label: 'Refresh', data: `xr:${id}:r`, icon: 'refresh' }, ...(d?.url ? [{ label: 'Chart', url: d.url, icon: 'chart' }] : []), { label: 'Home', data: 'menu', icon: 'home' }]];
     return this.show(io, { text, buttons }, replace);
   };
@@ -179,7 +193,7 @@ export function installAnyToken(Engine) {
       const r = await t.evmTrade({ net, signer, token: card.address, side, amountIn: amount, slippageBps: p.slippageBps, fee, fetchImpl: this.fetchImpl, progress: text => { io.send({ text }).catch(() => {}); } });
       hash = r.hash; got = r.out;
     }
-    this.store.recordTrade({ userId, network: card.chain, token: card.address, wallet: w.address, side, native: side === 'buy' ? amount : got, tokens: side === 'buy' ? got : amount, tx: hash });
+    this.store.recordTrade({ userId, network: card.chain, token: card.address, wallet: w.address, side, native: side === 'buy' ? amount : got, tokens: side === 'buy' ? got : amount, tx: hash, usd: await this.tradeUsd(card.chain, side === 'buy' ? amount : got).catch(() => null) });
     this.store.audit(userId, `outside_${side}`, { network: card.chain, token: card.address, wallet: w.address, amount: p.amount, fee: fee ? fee.bps : 0, tx: hash });
     const text = side === 'buy' ? `{e:check} Bought about ${fmt(got, card.decimals, 2)} $${esc(card.symbol)} for ${fmt(amount, nat.decimals)} ${nat.symbol} on ${this.chainName(card.chain)}.`
       : `{e:check} Sold ${fmt(amount, card.decimals, 2)} $${esc(card.symbol)} for about ${fmt(got, nat.decimals, 6)} ${nat.symbol} on ${this.chainName(card.chain)}.`;
@@ -191,16 +205,26 @@ export function installAnyToken(Engine) {
   P.cardButton = async function (key, arg, event, io) {
     const { userId } = event, [id, value] = arg.split(':');
     if (key === 'xc') { const c = this.cardOf(userId, id); if (!c.pending) return undefined; return this.openCard(userId, io, { chain: value, address: c.address }); }
-    if (key === 'xr') return this.showCard(userId, io, id, { replace: value === 'r' });
+    if (key === 'xr') {
+      // A refresh reads the market again, so an old card shows today's price, market cap and liquidity.
+      const card = this.cardOf(userId, id);
+      if (!card.pending) {
+        const dex = (await this.anyTools().lookup(card.address, { fetchImpl: this.fetchImpl, codexKey: this.codexKey }).catch(() => [])).find(d => d.chain === card.chain);
+        if (dex) this.saveCardAs(userId, id, { ...card, dex, symbol: dex.symbol || card.symbol, name: dex.name || card.name });
+      }
+      return this.showCard(userId, io, id, { replace: value === 'r' });
+    }
     if (key === 'xb') return this.cardReview(userId, io, id, 'buy', parseNative(value, this.nativeOf(this.cardOf(userId, id).chain).decimals));
     if (key === 'xs') {
       const card = this.cardOf(userId, id), { held } = await this.cardBalances(userId, card), pct = Number(value);
-      if (![25, 50, 100].includes(pct)) return undefined;
+      if (!this.sellPresetsOf(userId).includes(pct)) return undefined;
       if (!held) throw new Error(`Your default wallet holds no $${esc(card.symbol)}.`);
-      return this.cardReview(userId, io, id, 'sell', held * BigInt(pct) / 100n);
+      return this.cardReview(userId, io, id, 'sell', shareOf(held, pct));
     }
     if (key === 'xx') {
-      const card = this.cardOf(userId, id), s = this.session(userId); s.flow = 'card'; s.step = 'amount'; s.draft = { card: id, side: value === 'sell' ? 'sell' : 'buy' };
+      const card = this.cardOf(userId, id), s = this.session(userId);
+      if (value === 'pct') { s.flow = 'card'; s.step = 'amount'; s.draft = { card: id, side: 'sell', pct: true }; return io.send({ text: `What percent of your $${esc(card.symbol)} do you want to sell? Send a number from 1 to 100. Change your sell buttons in /settings.`, input: { label: 'Percent to sell', max: 6 } }); }
+      s.flow = 'card'; s.step = 'amount'; s.draft = { card: id, side: value === 'sell' ? 'sell' : 'buy' };
       const nat = this.nativeOf(card.chain);
       return io.send({ text: s.draft.side === 'buy' ? `How much ${nat.symbol} do you want to spend on $${esc(card.symbol)}?` : `How much $${esc(card.symbol)} do you want to sell?`, input: { label: s.draft.side === 'buy' ? `${nat.symbol} to spend` : `${card.symbol} to sell`, max: 30 } });
     }
@@ -208,6 +232,12 @@ export function installAnyToken(Engine) {
   };
   P.cardInput = async function (userId, io, text) {
     const s = this.session(userId), d = s.draft, card = this.cardOf(userId, d.card);
+    if (d.pct) {
+      const pct = parsePercent(text), { held } = await this.cardBalances(userId, card);
+      if (!held) throw new Error(`Your default wallet holds no $${esc(card.symbol)}.`);
+      s.flow = null; s.step = null;
+      return this.cardReview(userId, io, d.card, 'sell', shareOf(held, pct));
+    }
     const amount = parseNative(text, d.side === 'buy' ? this.nativeOf(card.chain).decimals : card.decimals);
     s.flow = null; s.step = null;
     return this.cardReview(userId, io, d.card, d.side, amount);

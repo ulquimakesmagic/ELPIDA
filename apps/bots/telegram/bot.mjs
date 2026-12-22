@@ -9,6 +9,7 @@ const API = 'https://api.telegram.org';
 /** How long custom emoji stay off after Telegram refuses them (for example when the owner's Premium lapses). */
 export const CUSTOM_EMOJI_OFF_MS = 60 * 60_000;
 export const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+export const MAX_CLIP_BYTES = 20 * 1024 * 1024;   // the most a bot can download from Telegram
 
 /**
  * **bold**, `code` and {e:icon} to Telegram HTML, everything else escaped. `emoji` maps icon names to Elpida's custom
@@ -66,6 +67,9 @@ export function toEvent(update, botUsername = '') {
     const file = msg.photo?.length ? msg.photo[msg.photo.length - 1] : msg.document;
     return { ...base, type: 'photo', fileId: file.file_id, fileSize: file.file_size ?? 0, text, messageId: msg.message_id };
   }
+  // A short clip for a PnL video: a video, a GIF (Telegram sends it as an MP4 animation) or a video file.
+  const clip = msg.video ?? msg.animation ?? (msg.document && /^video\/(mp4|quicktime|webm)$/.test(msg.document.mime_type ?? '') ? msg.document : null);
+  if (clip) return { ...base, type: 'video', fileId: clip.file_id, fileSize: clip.file_size ?? 0, duration: clip.duration ?? null, text, messageId: msg.message_id };
   const m = text.match(/^\/([a-zA-Z0-9_]+)(?:@([A-Za-z0-9_]+))?(?:\s+([\s\S]*))?$/);
   if (m && (!m[2] || !botUsername || m[2].toLowerCase() === botUsername.toLowerCase())) return { ...base, type: 'command', command: m[1].toLowerCase(), args: (m[3] ?? '').trim().split(/\s+/).filter(Boolean), messageId: msg.message_id };
   return { ...base, type: 'text', text, messageId: msg.message_id };
@@ -106,6 +110,16 @@ export class TelegramApi {
     if (!body.ok) throw Object.assign(new Error(`Telegram ${method} failed: ${String(body.description ?? response.status).slice(0, 160)}`), { code: body.error_code ?? response.status, retryAfter: body.parameters?.retry_after });
     return body.result;
   }
+  /** A file the user sent, as bytes (bots can download up to 20 MB), or throws a plain reason. */
+  async downloadFile(fileId, maxBytes, tooBig) {
+    const file = await this.call('getFile', { file_id: fileId });
+    if (!file.file_path || (file.file_size ?? 0) > maxBytes) throw new Error(tooBig);
+    const response = await this.fetch(`${API}/file/bot${this.token}/${file.file_path}`, { signal: AbortSignal.timeout(60_000) }).catch(() => null);
+    if (!response?.ok) throw new Error('I could not download that file. Send it again.');
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.length > maxBytes) throw new Error(tooBig);
+    return bytes;
+  }
   /** A photo the user sent, as a data URL, or throws when it is too large or not an image. */
   async downloadImage(fileId) {
     const file = await this.call('getFile', { file_id: fileId });
@@ -135,6 +149,8 @@ export class TelegramBot {
   constructor({ api, engine, canRun = () => true, log = () => {}, sleep = ms => new Promise(r => setTimeout(r, ms)), emoji = loadCustomEmoji(), now = () => Date.now() }) {
     Object.assign(this, { api, engine, canRun, log, sleep, emoji, now });
     this.offset = 0; this.running = false; this.queues = new Map(); this.username = ''; this.customOffUntil = 0;
+    // A clip a user saved for PnL videos is downloaded again by its Telegram file id.
+    if (engine && !engine.fetchClip) engine.fetchClip = fileId => this.api.downloadFile(fileId, MAX_CLIP_BYTES, 'That clip is too large now. Send a new one.');
   }
   /** Custom emoji ids to use now: none while Telegram is refusing them. */
   customEmoji() { return this.now() < this.customOffUntil ? {} : this.emoji; }
@@ -158,8 +174,33 @@ export class TelegramBot {
     try { return await this.api.call('editMessageText', body(emoji)); }
     catch (error) { if (error.code !== 400 || /not modified/i.test(String(error.message ?? '')) || !usesCustom(text, buttons, emoji)) throw error; return this.api.call('editMessageText', body({})); }
   }
+  /**
+   * A picture, video or file with a caption and buttons (PnL cards, 21 Dec 2026). With messageId it replaces the media
+   * of that message in place (editMessageMedia), so switching a card's background does not post it again.
+   */
+  async sendMedia(chatId, { kind = 'photo', bytes, filename, type, caption = '', buttons, width, height, messageId = null }) {
+    const field = kind === 'video' ? 'video' : kind === 'document' ? 'document' : 'photo';
+    const fields = emoji => {
+      const markup = keyboard(buttons, emoji), text = toHtml(String(caption ?? '').slice(0, 1000), emoji);
+      if (messageId) return { chat_id: chatId, message_id: messageId, media: { type: field, media: 'attach://file', caption: text, parse_mode: 'HTML', ...(kind === 'video' ? { width, height, supports_streaming: true } : {}) }, reply_markup: markup ?? { inline_keyboard: [] } };
+      return { chat_id: chatId, caption: text, parse_mode: 'HTML', ...(markup ? { reply_markup: markup } : {}), ...(kind === 'video' ? { width, height, supports_streaming: true } : {}) };
+    };
+    const files = { [messageId ? 'file' : field]: { bytes, filename, type } };
+    const method = messageId ? 'editMessageMedia' : kind === 'video' ? 'sendVideo' : kind === 'document' ? 'sendDocument' : 'sendPhoto';
+    const emoji = this.customEmoji();
+    try { return await this.api.callForm(method, fields(emoji), files, { timeoutMs: 120_000 }); }
+    catch (error) { if (error.code !== 400 || !usesCustom(caption, buttons, emoji)) throw error; return this.api.callForm(method, fields({}), files, { timeoutMs: 120_000 }); }
+  }
   io(event) {
     return {
+      // Pictures and videos. replace: true swaps the media of the message whose button was pressed.
+      sendMedia: async ({ replace = false, ...media }) => {
+        if (replace && event.type === 'button' && event.messageId) {
+          try { return await this.sendMedia(event.chatId, { ...media, messageId: event.messageId }); }
+          catch (error) { if (/not modified/i.test(String(error.message ?? ''))) return null; }
+        }
+        return this.sendMedia(event.chatId, media);
+      },
       send: async ({ text, buttons, secret = false, deleteAfterMs = 0 }) => {
         const sent = await this.sendMessage(event.chatId, { text, buttons, secret });
         if (deleteAfterMs > 0) setTimeout(() => this.api.call('deleteMessage', { chat_id: event.chatId, message_id: sent.message_id }).catch(() => {}), deleteAfterMs).unref?.();
@@ -184,6 +225,14 @@ export class TelegramBot {
       // A question's buttons go once one is pressed, so Confirm cannot be tapped twice and an old step cannot run again.
       if (ONE_TAP.test(event.data) && event.messageId) this.api.call('editMessageReplyMarkup', { chat_id: event.chatId, message_id: event.messageId, reply_markup: { inline_keyboard: [] } }).catch(() => {});
     }
+    // A clip or picture for a PnL video goes to the engine as bytes, only while it is waiting for one.
+    if ((event.type === 'video' || event.type === 'photo') && this.engine.wantsClip?.(event.userId)) {
+      try { event.clip = { bytes: await this.api.downloadFile(event.fileId, MAX_CLIP_BYTES, 'Send a clip up to 20 MB.'), kind: event.type, fileId: event.fileId }; }
+      catch (error) { await io.send({ text: error.message }); return; }
+      event.type = 'clip';
+      await this.engine.handle(event, io); return;
+    }
+    if (event.type === 'video') { event.type = 'text'; event.text = ''; return this.engine.handle(event, io); }
     if (event.type === 'photo') {
       if (this.engine.wantsPhoto && !this.engine.wantsPhoto(event.userId)) { event.type = 'text'; event.text = ''; return this.engine.handle(event, io); }
       try { event.photo = { dataUrl: await this.api.downloadImage(event.fileId) }; }

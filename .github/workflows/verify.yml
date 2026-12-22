@@ -44,6 +44,10 @@ jobs:
           path: cache/solc
           key: solc-${{ runner.os }}-${{ hashFiles('contracts/evm/**/*.sol', 'tests/fixtures/**/*.sol', 'package-lock.json') }}
 
+      # PnL videos (apps/bots/core/pnl-card.mjs) are rendered through ffmpeg; the suite makes real ones.
+      - name: install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
       - name: compile
         run: npm run compile
 

@@ -40,7 +40,11 @@ export function bindPosition({token,network,identity,wallet,position:p,balance,h
     value:cash(price>0&&finite(held)?Number(held)*price:null)};
   const test=!network.mainnet;
   const scope=estimated?'Manual cost • Open P&L • ':partial?'Tracked portion only • Open P&L • ':open?'Open P&L • ':'';
-  return {values,known,estimated,openOnly:!!open,partial,negative:known&&Number(p.totalQuote)<0,network:network.name,href,
+  // Plain numbers for the share cards (pnl-share.mjs), in dollars when a USD rate is known.
+  const num=n=>finite(n)?Number(n)*(usd?rate:1):null;
+  const numbers={usd,pnl:known?num(p.totalQuote):null,pct:percent,bought:known?num(p.investedQuote):null,
+    sold:known?num(p.receivedQuote??0):null,hold:price>0&&finite(held)?num(Number(held)*price):null};
+  return {values,numbers,known,estimated,openOnly:!!open,partial,negative:known&&Number(p.totalQuote)<0,network:network.name,href,
     note:(test?'TEST • NO VALUE    /    ':'')+scope+(usd?'Current USD rate':'Pair currency')+' • Gas excluded',
     date:new Date().toISOString().slice(0,16).replace('T',' ')+' UTC'};
 }

@@ -16,13 +16,14 @@ import { randomBytes } from 'node:crypto';
 import { V2 } from '../../../packages/core/v2-economics.mjs';
 import { KINDS, shortAddress, MAX_WALLETS_PER_KIND } from './wallets.mjs';
 import { launchNetworks, launchTiers, quoteLaunch, executeLaunch, fmt, parseNative, supplyPercent } from './evm-launch.mjs';
-import { installTokenTools, TOKEN_FLOWS } from './tokens.mjs';
+import { installTokenTools, TOKEN_FLOWS, DEFAULT_SELL_PRESETS, parseSellPresets } from './tokens.mjs';
 import { installSolanaLaunch, SOLANA_CHAIN, GAS_RESERVE as SOL_LAUNCH_RESERVE } from './solana-flow.mjs';
 import { installMarketTools, MarketFeed, WINDOWS } from './market.mjs';
 import { installAnyToken } from './any-token-flow.mjs';
 import { installAdmin } from './admin.mjs';
 import { installCash } from './cash-flow.mjs';
 import { installOrders } from './orders.mjs';
+import { installPnl } from './pnl-card.mjs';
 import { feeAddress } from './relay.mjs';
 import { addressKind } from './any-token.mjs';
 import { chainIcon } from './icons.mjs';
@@ -45,9 +46,9 @@ export class BotEngine {
    * networks: EVM networks (apps/api/evm-networks.mjs). providerFor(net): an ethers provider. solanaConnection(): a
    * web3.js Connection or null. publishMetadata(net, body): an ipfs:// URI. siteUrl: e.g. https://elpida.fun.
    */
-  constructor({ store, wallets, codes, networks = [], providerFor, solanaConnection = () => null, publishMetadata, siteUrl = 'https://elpida.fun', now = () => Date.now(), log = () => {}, launcher = { quote: quoteLaunch, execute: executeLaunch }, eventsPerMinute = EVENTS_PER_MINUTE, solanaLauncher = null, market = null, links = {}, jupiterKey = null, fetchImpl = fetch, admins = [], deliver = null, relayKey = null, relayBackupKey = null, relayFeeAddress = null, cashTools = null, codexKey = null }) {
+  constructor({ store, wallets, codes, networks = [], providerFor, solanaConnection = () => null, publishMetadata, siteUrl = 'https://elpida.fun', now = () => Date.now(), log = () => {}, launcher = { quote: quoteLaunch, execute: executeLaunch }, eventsPerMinute = EVENTS_PER_MINUTE, solanaLauncher = null, market = null, links = {}, jupiterKey = null, fetchImpl = fetch, admins = [], deliver = null, relayKey = null, relayBackupKey = null, relayFeeAddress = null, cashTools = null, codexKey = null, ffmpegPath = 'ffmpeg' }) {
     // Cash (cash-flow.mjs): Relay's API key and the EVM address Relay pays Elpida's 1% app fee to.
-    Object.assign(this, { codexKey, relayKey, relayBackupKey, relayFeeAddress: feeAddress(relayFeeAddress), cashTools });
+    Object.assign(this, { codexKey, ffmpegPath, relayKey, relayBackupKey, relayFeeAddress: feeAddress(relayFeeAddress), cashTools });
     Object.assign(this, { jupiterKey, fetchImpl, deliver, admins: new Set(admins), solanaLauncher, store, wallets, codes, networks, providerFor, solanaConnection, publishMetadata, siteUrl: siteUrl.replace(/\/$/, ''), now, log, launcher, eventsPerMinute });
     // market(): every indexed Elpida token with its activity (apps/bots/core/market.mjs). links: Docs, X and support pages.
     this.market = typeof market === 'function' ? new MarketFeed(market, { now }) : null;
@@ -140,6 +141,7 @@ export class BotEngine {
       this.wallets.ensureDefaults(userId, event.platform);
       if (event.type === 'command') return await this.command(event, io);
       if (event.type === 'button') return await this.button(event, io);
+      if (event.type === 'clip') return await this.pnlClip(event, io);
       if (event.type === 'photo' || event.type === 'text') return await this.input(event, io);
     } catch (error) {
       this.log({ event: 'bot_error', platform: event.platform, code: String(error.code ?? error.name ?? 'Error').slice(0, 40) });
@@ -243,10 +245,12 @@ export class BotEngine {
     await io.send({ text: lines.join('\n'), buttons: [[{ label: 'Launch', data: 'go:launch', icon: 'launch', style: 'success' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
   }
   async showSettings(userId, io) {
-    const slip = this.slippageOf(userId), code = this.codes.enabled(userId);
+    const slip = this.slippageOf(userId), code = this.codes.enabled(userId), sells = this.sellPresetsOf(userId);
     await io.send({ text: ['{e:settings} **Settings**', '', `{e:chart} Trade slippage: **${slip / 100}%** (how far the price may move before a buy or sell stops)`,
+      `{e:sell} Sell buttons on token cards: **${sells.map(p => `${p}%`).join(', ')}**, plus Sell X% for any other share`,
       `{e:${code ? 'on' : 'off'}} Authenticator code: ${code ? 'on' : 'off'}`, '{e:wallets} Default wallets: set them in /wallets'].join('\n'),
       buttons: [[100, 300, 500, 1000].map(b => ({ label: `${b === slip ? '• ' : ''}${b / 100}%`, data: `slip:${b}`, style: b === slip ? 'primary' : undefined })),
+        [{ label: 'Sell buttons', data: 'sellset', icon: 'sell' }, { label: 'PnL cards', data: 'pnlset', icon: 'pnl' }],
         [...(code ? [] : [{ label: '2FA', data: 'go:2fa', icon: 'shield', style: 'primary' }]), { label: 'Wallets', data: 'wal', icon: 'wallets' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
   }
 
@@ -446,7 +450,7 @@ export class BotEngine {
     const body = { network: net.key, name: d.name, symbol: d.symbol, description: d.description ?? '', image: d.image, website: d.website ?? '', twitter: d.twitter ?? '', telegram: d.telegram ?? '', discord: d.discord ?? '', brandingCrop: { image: { x: 0.5, y: 0.5, zoom: 1, rotation: 0 } } };
     const result = await this.launcher.execute({ signer, net, tier: d.tier, name: d.name, symbol: d.symbol, feeBps: d.feeBps, firstBuy: BigInt(d.firstBuy), publish: async () => { const r = await this.publishMetadata(net, body); return typeof r === 'string' ? r : r.uri; }, progress: text => { io.send({ text: `{e:pending} ${text}` }).catch(() => {}); } });
     this.store.recordLaunch({ userId, network: net.key, tier: d.tier, token: result.token, tx: result.hash, name: d.name, symbol: d.symbol });
-    if (result.token && result.bought) this.store.recordTrade({ userId, network: net.key, token: result.token, wallet: w.address, side: 'buy', native: d.firstBuy, tokens: result.bought, tx: result.hash });
+    if (result.token && result.bought) this.store.recordTrade({ userId, network: net.key, token: result.token, wallet: w.address, side: 'buy', native: d.firstBuy, tokens: result.bought, tx: result.hash, usd: await this.tradeUsd(net.key, BigInt(d.firstBuy)).catch(() => null) });
     this.store.audit(userId, 'launch', { network: net.key, tier: d.tier, token: result.token, tx: result.hash, wallet: w.address });
     await io.send({ text: [`{e:launch} **${esc(d.symbol)} is live on ${net.name}.**`, '', result.token ? `Token: \`${result.token}\`` : null, result.token ? `Page: ${this.tokenUrl(net, result.token)}` : null, `Transaction: ${this.txUrl(net.key, result.hash)}`, '', 'Share it with your community. Your 30% creator share can be claimed on the token page.'].filter(v => v !== null).join('\n'), buttons: MENU });
   }
@@ -715,6 +719,12 @@ export class BotEngine {
         this.store.setSetting(userId, 'slippageBps', b); this.store.audit(userId, 'settings', { slippageBps: b });
         return this.showSettings(userId, io);
       }
+      case 'sellset': {
+        if (arg === 'reset') { this.store.setSetting(userId, 'sellPresets', [...DEFAULT_SELL_PRESETS]); this.store.audit(userId, 'settings', { sellPresets: DEFAULT_SELL_PRESETS }); return this.showSettings(userId, io); }
+        s.flow = 'sellset'; s.step = 'input'; s.draft = {};
+        return io.send({ text: `Your sell buttons are ${this.sellPresetsOf(userId).map(p => `${p}%`).join(', ')}. Send three new percents from 1 to 100, for example: 10 33 100`, input: { label: 'Three percents', max: 20 },
+          buttons: [[{ label: 'Back to 25, 50, 100', data: 'sellset:reset', icon: 'refresh' }, { label: 'Cancel', data: 'cancel', icon: 'cancel' }]] });
+      }
       case 'mk': { const [k, w, c, r] = arg.split(':'); return this.showMarket(userId, io, { kind: k === 'r' ? 'runners' : 'trending', window: w, chain: c || 'all', replace: r === 'r' }); }
       case 'qb': return this.quickBuy(userId, io, arg);
       case 'ss': { if (s.flow !== 'split' || s.step !== 'source') return undefined; const w = this.store.wallet(userId, arg); if (!w) throw new Error('Wallet not found.'); d.source = w.id; s.step = 'asset'; return this.transferStep(userId, io); }
@@ -733,6 +743,7 @@ export class BotEngine {
       case 'cash': case 'cb': case 'cx': case 'cs': case 'cm': return this.cashButton(key, arg, event, io);
       case 'cf': return this.fundLaunchFromCash(userId, io);
       case 'orders': case 'xo': case 'oc': case 'os': case 'ox': return this.orderButton(key, arg, event, io);
+      case 'xp': case 'pv': case 'pf': case 'pm': case 'pnlset': return this.pnlButton(key, arg, event, io);
       case 'go': return this.command({ ...event, command: arg }, io);
       default: return undefined;
     }
@@ -775,6 +786,12 @@ export class BotEngine {
     }
     if (s.flow === 'search' && s.step === 'query') return this.searchTokens(userId, io, text);
     if (s.flow === 'card' && s.step === 'amount') return this.cardInput(userId, io, text);
+    if (s.flow === 'sellset') {
+      const list = parseSellPresets(text); s.flow = null; s.step = null;
+      this.store.setSetting(userId, 'sellPresets', list); this.store.audit(userId, 'settings', { sellPresets: list });
+      await io.send({ text: `{e:check} Sell buttons set to ${list.map(p => `${p}%`).join(', ')}. Sell X% still sells any other share.` });
+      return this.showSettings(userId, io);
+    }
     if (s.flow === 'cash' && s.step === 'amount') return this.cashInput(userId, io, text);
     if (s.flow === 'admin') return this.adminInput(userId, io, text);
     if (s.flow === 'launch') return this.launchInput(event, io);
@@ -945,6 +962,7 @@ export const HELP = ['{e:docs} **What I can do**', '',
   '/s or /search: find an Elpida token by ticker, name or address',
   'Paste any token address (EVM or Solana) to see its card and buy or sell it. Tokens not launched on Elpida carry a 1% Elpida fee.',
   '/orders: your take profit, stop loss and trailing stop orders (set them from a token card with TP / SL)',
+  'PnL card: on any token you bought here, a 4K picture or a short video to share (switch artwork, glow, shade and shape on the card)',
   '/cash: one USDC balance (in your Solana wallet) that buys any token on any network, and takes sales back in',
   '/deposit: where to send coins on each network',
   '/withdraw: send coins to an outside address (authenticator code needed)',
@@ -970,3 +988,4 @@ installAnyToken(BotEngine);
 installAdmin(BotEngine);
 installCash(BotEngine);
 installOrders(BotEngine);
+installPnl(BotEngine);

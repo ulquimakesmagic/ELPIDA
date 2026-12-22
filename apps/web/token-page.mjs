@@ -26,6 +26,7 @@ const PAGE_SIZE = 20;
 import { solanaCreatorVaultCard, solanaClaimTag } from './solana-creator-vault-view.mjs';
 import { launchlabCreatorCard, launchlabFeesTag } from './launchlab-creator-view.mjs';
 import { tokenLockCard } from './token-lock.mjs';
+import { sellPresets, saveSellPresets, parseSellPresets, parsePercent, shareOfUnits, DEFAULT_SELL_PRESETS } from './sell-presets.mjs';
 export { exceedsRemaining };
 
 const metadataRequests = new Map();
@@ -112,7 +113,7 @@ export function renderToken(ctx, address, { previousPage } = {}) {
 
   const chartIdentity = `${chainKey}:${token.address}`;
   const sameToken = previousPage?.dataset.chartIdentity === chartIdentity;
-  const market = tokenMarket(token, q, { priceSource, liquidityNote, graduation: graduationCap(ctx, token)?.label ?? null, previous: sameToken ? previousPage.querySelector('.tk-market') : null });
+  const market = tokenMarket(token, q, { priceSource, liquidityNote, liquidityLabel: token?.launchlab && !token.graduated ? `${q} in curve` : 'Liquidity', graduation: graduationCap(ctx, token)?.label ?? null, previous: sameToken ? previousPage.querySelector('.tk-market') : null });
   // The desktop top bar is hidden on token pages (token.css) so the chart fits on first view; its wallet button is
   // mirrored here. The mirror only forwards clicks, so connect and account settings behave exactly as in the bar.
   const accountButton = document.getElementById('account-button'), accountLabel = document.getElementById('account-label');
@@ -475,8 +476,26 @@ export function tradePanel(ctx, token, { dex, solana }) {
     // Buys: one-tap sizes in the pair asset, then Max. Sells: a share of the tokens held.
     const funded = available != null && Number(available) > gasReserve;
     const quick = side === 'buy' ? quickAmounts(currency()).map(v => `quick:${v}`) : [];
-    const presets = [...quick, ...(funded ? (side === 'buy' ? [100] : [25, 50, 75, 100]) : []), ...(!routed() && side === 'buy' && !token.complete && token.remainingBuy ? ['curve'] : [])];
-    shortcuts.replaceChildren(...presets.map(value => h('button.chip-btn', { type: 'button', 'data-preset': String(value), 'aria-label': value === 'curve' ? 'Fill the amount that completes the curve' : String(value).startsWith('quick:') ? `Buy with ${String(value).slice(6)} ${currency()}` : `${value === 100 ? 'Maximum' : value + '%'} of your balance`, on: { click: () => {
+    // Sells: the person's own three shares (sell-presets.mjs), then X% for any other share and a pencil to change them.
+    const presets = [...quick, ...(funded ? (side === 'buy' ? [100] : [...sellPresets(), 'x', 'edit']) : []), ...(!routed() && side === 'buy' && !token.complete && token.remainingBuy ? ['curve'] : [])];
+    const spendableUnits = () => { const v = toUnits(available) - toUnits(String(gasReserve)); return v > 0n ? v : 0n; };
+    const sellPanel = (kind) => {
+      const input = h('input.input', { type: 'text', inputMode: 'decimal', maxLength: 20, 'aria-label': kind === 'x' ? 'Percent to sell' : 'Your three sell buttons', placeholder: kind === 'x' ? 'Percent, e.g. 37' : sellPresets().join(' ') });
+      const note = h('span.small.muted', { role: 'status' });
+      const apply = () => {
+        try {
+          if (kind === 'x') { amount.value = fromUnits(shareOfUnits(spendableUnits(), parsePercent(input.value))); quote(); panel.remove(); }
+          else { saveSellPresets(parseSellPresets(input.value)); panel.remove(); renderShortcuts(); }
+        } catch (e) { note.textContent = e.message; }
+      };
+      input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); apply(); } });
+      const panel = h('div.sell-panel', input, h('button.btn.btn-sm.btn-secondary', { type: 'button', on: { click: apply } }, kind === 'x' ? 'Use' : 'Save'),
+        kind === 'edit' ? h('button.btn.btn-sm.btn-ghost', { type: 'button', on: { click: () => { saveSellPresets([...DEFAULT_SELL_PRESETS]); panel.remove(); renderShortcuts(); } } }, 'Reset') : null, note);
+      shortcuts.querySelector('.sell-panel')?.remove(); shortcuts.append(panel); input.focus();
+    };
+    const renderShortcuts = () => { if (side === 'sell') setSide('sell'); };
+    shortcuts.replaceChildren(...presets.map(value => h('button.chip-btn', { type: 'button', 'data-preset': String(value), 'aria-label': value === 'x' ? 'Sell another share of your balance' : value === 'edit' ? 'Change your sell buttons' : value === 'curve' ? 'Fill the amount that completes the curve' : String(value).startsWith('quick:') ? `Buy with ${String(value).slice(6)} ${currency()}` : `${value === 100 ? 'Maximum' : value + '%'} of your balance`, on: { click: () => {
+      if (value === 'x' || value === 'edit') { sellPanel(value); return; }
       if (value === 'curve') amount.value = token.remainingBuy;
       else if (String(value).startsWith('quick:')) {
         amount.value = String(value).slice(6);
@@ -489,7 +508,7 @@ export function tradePanel(ctx, token, { dex, solana }) {
         if (!routed() && side === 'buy' && remaining && exceedsRemaining(amount.value, token.remainingBuy)) amount.value = token.remainingBuy;
       }
       quote();
-    } } }, value === 'curve' ? 'Complete curve' : String(value).startsWith('quick:') ? String(value).slice(6) : value === 100 ? 'Max' : `${value}%`)));
+    } } }, value === 'x' ? 'X%' : value === 'edit' ? '✎' : value === 'curve' ? 'Complete curve' : String(value).startsWith('quick:') ? String(value).slice(6) : value === 100 ? 'Max' : `${value}%`)));
   }
   function quote() {
     nativeQuote=null; const value = amount.value, rev = ++revision; clearTimeout(timer); error.textContent = '';

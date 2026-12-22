@@ -91,6 +91,18 @@ export class DiscordApi {
     if (!response.ok) throw Object.assign(new Error(`Discord ${method} failed (${response.status})`), { code: response.status });
     return json;
   }
+  /** A follow-up message with one file (PnL cards). */
+  async followupFile(token, body, file) {
+    const form = new FormData();
+    form.append('payload_json', JSON.stringify({ ...body, attachments: [{ id: 0, filename: file.filename }] }));
+    form.append('files[0]', new Blob([file.bytes], { type: file.type }), file.filename);
+    let response;
+    try { response = await this.fetch(`${API}/webhooks/${this.applicationId}/${token}`, { method: 'POST', body: form, signal: AbortSignal.timeout(120_000) }); }
+    catch { throw Object.assign(new Error('Discord POST unreachable'), { code: 'network' }); }
+    const json = await response.json().catch(() => ({}));
+    if (!response.ok) throw Object.assign(new Error(`Discord POST failed (${response.status})`), { code: response.status });
+    return json;
+  }
   editOriginal(token, body) { return this.request('PATCH', `/webhooks/${this.applicationId}/${token}/messages/@original`, body); }
   followup(token, body) { return this.request('POST', `/webhooks/${this.applicationId}/${token}`, body); }
   deleteMessage(token, id) { return this.request('DELETE', `/webhooks/${this.applicationId}/${token}/messages/${id}`); }
@@ -137,6 +149,12 @@ export class DiscordBot {
         catch (error) { if (error.code !== 400) throw error; sent = await post(toDiscord(message, { emoji: false })); }
         if (message.deleteAfterMs > 0) setTimeout(() => this.api.deleteMessage(token, viaOriginal ? '@original' : sent?.id).catch(() => {}), message.deleteAfterMs).unref?.();
         return sent;
+      },
+      // A picture or video: always a new follow-up (Discord's placeholder is answered first with a line of text).
+      sendMedia: async ({ bytes, filename, type, caption, buttons }) => {
+        if (!usedOriginal) { usedOriginal = true; await this.api.editOriginal(token, toDiscord({ text: 'Here it is.' })).catch(() => {}); }
+        try { return await this.api.followupFile(token, toDiscord({ text: caption, buttons }), { bytes, filename, type }); }
+        catch (error) { if (error.code !== 400) throw error; return this.api.followupFile(token, toDiscord({ text: caption, buttons }, { emoji: false }), { bytes, filename, type }); }
       },
       // Forms and slash commands leave nothing in the channel to delete.
       deleteIncoming: async () => {},

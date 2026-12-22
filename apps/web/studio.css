@@ -112,3 +112,17 @@ dialog.pnl-studio {
   .pnl-studio .pn-primary { padding-inline:9px; }
   .pn-mark { display:none; }
 }
+
+/* Share your PnL (pnl-share.mjs): the card on the left, its few switches on the right. */
+dialog.pnl-share { width:min(1320px,96vw); }
+.ps-body { display:grid; grid-template-columns:minmax(0,1fr) 340px; min-height:0; }
+.ps-stage { display:grid; place-items:center; padding:20px; overflow:auto; background:#07090b; }
+.ps-preview { width:100%; max-height:calc(94dvh - 120px); aspect-ratio:var(--ratio,1.7778); object-fit:contain; border-radius:18px; box-shadow:0 24px 80px #000c; }
+.ps-panel { display:flex; flex-direction:column; gap:12px; padding:20px 22px; overflow:auto; border-left:1px solid var(--stroke); }
+.ps-arts { justify-content:space-between; }
+.ps-art { color:white; font-size:15px; }
+.ps-swatches { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
+.pnl-studio .ps-swatch { font-size:12px; min-height:32px; padding:6px 8px; }
+.ps-toggles { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
+.ps-toggles label { display:flex; align-items:center; gap:8px; color:#ddd; }
+@media (max-width:820px) { .ps-body { grid-template-columns:1fr; overflow:auto; } .ps-panel { border-left:0; border-top:1px solid var(--stroke); } }
