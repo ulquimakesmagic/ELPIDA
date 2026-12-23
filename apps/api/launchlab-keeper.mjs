@@ -4,10 +4,12 @@
 // LaunchLab's platform fee (creator fee 0%): LaunchLab's own creator fee pools a wallet's fees from every token it made
 // on any LaunchLab platform, and Malik wants creators to claim per token. The fee collects in the platform fee vault,
 // and this keeper, holding the platform's claim wallet:
-//   1. claims it (claimPlatformFeeFromVault) and unwraps it to SOL in the claim wallet; some bots send the platform
-//      fee to a WSOL account of their own owned by LaunchLab's fee authority, which LaunchLab accepts: those "stray"
-//      vaults are swept too, but only when everything in one came from Elpida's trades (the index records each trade's
-//      fee vault), so another platform's fees are never taken;
+//   1. claims it (claimPlatformFeeFromVault) and unwraps it to SOL in the claim wallet. Between 7 and 21 Dec 2026
+//      LaunchLab also accepted the platform's legacy fee vault (Raydium's fee vault migration), and bots on an older
+//      SDK paid into it: those "stray" vaults are swept too, only when everything in one came from Elpida's trades (the
+//      index records each trade's fee vault). After the cutoff LaunchLab refuses legacy vaults, so they are skipped and
+//      Raydium moves their balance into the platform's own vault; a stray sweep that fails is logged and never holds up
+//      the payments below;
 //   2. sends 20% to the treasury at once, reserves 30% for creators and keeps 50% for the trader airdrop;
 //   3. pays a token's creator, when asked (payCreator), 30% of the fees of that token's trades that a claim has
 //      already swept, minus what that creator was paid for it before, always to the pool's creator on chain;
@@ -26,7 +28,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { createLaunchLab, launchlabQuotes, WSOL_MINT, TOKEN_PROGRAM, TOKEN_DECIMALS } from '../../packages/solana/launchlab.mjs';
+import { createLaunchLab, launchlabQuotes, WSOL_MINT, TOKEN_PROGRAM, TOKEN_DECIMALS, LEGACY_FEE_VAULT_CUTOFF } from '../../packages/solana/launchlab.mjs';
 import { checkedSplit, creatorOnly, checkedHolderRewards } from '../../packages/core/creator-split-doc.mjs';
 import { holderPayouts, eligibleHolders, minimumFromUsd, HOLDER_ROUND_RULES } from '../../packages/core/launchlab-holders.mjs';
 import { createCpmm, decodeCpmmPool } from '../../packages/solana/cpmm.mjs';
@@ -656,18 +658,51 @@ export class LaunchLabKeeper {
     // A stray claim sent before a timeout or restart: settle it first (vault, amount and, for USDC, the asset are in its key).
     for (const { key } of this.db.prepare("SELECT key FROM pending WHERE key LIKE 'stray:%'").all()) {
       const [, vault, amount, symbol = 'SOL'] = key.split(':');
-      const signature = await this.sendOnce(key, this.claimInstructions(this.quote(symbol), vault));
-      this.recordClaim(signature, BigInt(amount), vault, symbol);
+      await this.strayStep(vault, symbol, async () => {
+        // A legacy vault is refused after the cutoff: only record the claim if it landed before, never send it again.
+        const signature = this.legacyRefused(vault, symbol) ? await this.landedOnly(key) : await this.sendOnce(key, this.claimInstructions(this.quote(symbol), vault));
+        if (signature) this.recordClaim(signature, BigInt(amount), vault, symbol);
+      });
     }
     for (const { vault, attributed, swept, asset = 'SOL' } of this.strayVaults()) {
       const q = this.quote(asset), owed = attributed - swept;
       if (owed < q.minClaim) continue;
-      const held = BigInt((await this.connection.getTokenAccountBalance(new this.web3.PublicKey(vault), 'confirmed').catch(() => null))?.value?.amount ?? 0);
-      if (held < q.minClaim) continue;
-      if (held > owed) { this.log({ event: 'launchlab_stray_vault_skipped', network: this.network?.key, vault, asset, held: String(held), owed: String(owed) }); continue; }
-      const signature = await this.sendOnce(`stray:${vault}:${held}${q.wsol ? '' : `:${q.symbol}`}`, this.claimInstructions(q, vault));
-      this.recordClaim(signature, held, vault, q.symbol);
+      // Raydium moves a legacy vault's balance into the platform's own vault, where claim() sweeps it.
+      if (this.legacyRefused(vault, asset)) continue;
+      await this.strayStep(vault, asset, async () => {
+        const held = BigInt((await this.connection.getTokenAccountBalance(new this.web3.PublicKey(vault), 'confirmed').catch(() => null))?.value?.amount ?? 0);
+        if (held < q.minClaim) return;
+        if (held > owed) { this.log({ event: 'launchlab_stray_vault_skipped', network: this.network?.key, vault, asset, held: String(held), owed: String(owed) }); return; }
+        const signature = await this.sendOnce(`stray:${vault}:${held}${q.wsol ? '' : `:${q.symbol}`}`, this.claimInstructions(q, vault));
+        this.recordClaim(signature, held, vault, q.symbol);
+      });
     }
+  }
+  /** True when `vault` is the platform's legacy fee vault for `symbol` and LaunchLab no longer accepts it. */
+  legacyRefused(vault, symbol = 'SOL') {
+    if (this.now() < LEGACY_FEE_VAULT_CUTOFF) return false;
+    const q = this.quote(symbol);
+    return this.ll.platformFeeVaultLegacy(this.platformId, q.mint).toBase58() === vault;
+  }
+  /**
+   * One stray vault's sweep. A failure is logged and skipped so it never holds up the treasury, creator or airdrop
+   * payments; only the failover lock and the reconcile halt stop the tick, as everywhere else.
+   */
+  async strayStep(vault, asset, fn) {
+    try { await fn(); }
+    catch (error) {
+      if (error?.code === 'lease_lost' || error?.code === 'LAUNCHLAB_RECONCILE') throw error;
+      this.log({ event: 'launchlab_stray_claim_failed', network: this.network?.key, vault, asset, code: String(error?.code ?? error?.name ?? 'ERROR').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 64) });
+    }
+  }
+  /** A journaled transaction's signature if it landed; it is never sent again. An expired or failed one is dropped. */
+  async landedOnly(key) {
+    const c = this.connection, row = this.db.prepare('SELECT signature, last_valid FROM pending WHERE key=?').get(key);
+    if (!row) return null;
+    const { value: [status] } = await c.getSignatureStatuses([row.signature], { searchTransactionHistory: true });
+    if (status && !status.err && ['confirmed', 'finalized'].includes(status.confirmationStatus)) { this.db.prepare('DELETE FROM pending WHERE key=?').run(key); return row.signature; }
+    if (status?.err || await c.getBlockHeight('confirmed') > row.last_valid) this.db.prepare('DELETE FROM pending WHERE key=?').run(key);
+    return null;
   }
   /** Sweep an asset's fee vault (the platform's own, or a stray one) into the claim wallet; SOL is unwrapped. */
   claimInstructions(q, vault = null) {
