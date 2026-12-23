@@ -24,7 +24,8 @@ test('the mainnet site serves index.html without testnet wording; the testnet si
   assert.doesNotMatch(page, /og-image\.png/);
   assert.ok(existsSync(new URL('../apps/web/assets/brand/og-image-mainnet.png', import.meta.url)));
   assert.match(page, /graduates in that same pool/);
-  assert.match(siteHtml(html, { mode: 'mainnet', names: ['Base', 'BNB Chain'] }), /Live on Base, BNB Chain mainnet\./);
+  assert.match(siteHtml(html, { mode: 'mainnet', names: ['Base', 'BNB Chain'] }), /Live on Base and BNB Chain mainnet\./);
+  assert.match(siteHtml(html, { mode: 'mainnet', names: ['Base', 'BNB Chain', 'Solana'] }), /Live on Base, BNB Chain and Solana mainnet\./);
 });
 
 test('the site hides a switched-off Solana, labels mainnet networks and offers holder strategies on mainnet (since 20 Nov)', () => {
@@ -41,7 +42,10 @@ test('the site hides a switched-off Solana, labels mainnet networks and offers h
 
 test('the server exposes the site mode to the browser and serves the page through siteHtml', () => {
   assert.match(read('apps/api/curve-runtime.mjs'), /testnets:evmNetworks,siteMode:evm\.mode,/);
-  assert.match(read('apps/api/server.mjs'), /siteHtml\(staticAssets\.html\(.*\), \{ mode: evm\.mode, names: evmNetworks\.map\(n => n\.name\) \}\)/);
+  const server = read('apps/api/server.mjs');
+  assert.match(server, /siteHtml\(staticAssets\.html\(.*\), \{ mode: evm\.mode, names: siteNames\(\) \}\)/);
+  // Solana is named with the EVM mainnets once its mainnet is on (23 Dec 2026).
+  assert.match(server, /const siteNames=\(\)=>\[\.\.\.evmNetworks\.map\(n=>n\.name\),\.\.\.\(solanaNet\.cluster==='mainnet'&&!solanaNet\.disabled\?\[solanaNet\.name\]:\[\]\)\];/);
 });
 
 test('the /learn guides, the FAQ and llms.txt carry no testnet wording on the mainnet site', () => {

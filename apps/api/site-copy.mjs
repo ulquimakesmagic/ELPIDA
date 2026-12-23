@@ -12,11 +12,14 @@ function mainnetPreview(html) {
 /** V2.3, the only launchpad on every mainnet (23 November 2026): 50% traders / 30% creator / 20% Elpida. */
 export const MAINNET_SPLIT = '50% to a monthly USDC airdrop for traders, 30% to the creator and 20% to the Elpida treasury';
 
+/** Chain names as a sentence: 'Base', 'Base and Solana', 'Base, BNB Chain and Solana'. */
+export const joinNames = names => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+
 /** index.html with the network wording for `mode`. `names`: the mainnet chain names, for example ['Base']. */
 export function siteHtml(html, { mode, names = [] } = {}) {
   if (mode !== 'mainnet') return html.replaceAll('Trade across chains on Elpida.', 'Live on public testnets.')
     .replaceAll(MAINNET_OG_IMAGE_PATH, OG_IMAGE_PATH);
-  const where = names.length ? names.join(', ') : 'a supported';
+  const where = names.length ? joinNames(names) : 'a supported';
   const swaps = [
     ['Elpida runs on a local simulation and public testnets.', `Elpida is live on ${where} mainnet.`],
     ['Trade across chains on Elpida.', `Live on ${where} mainnet.`],
@@ -41,7 +44,7 @@ export function siteHtml(html, { mode, names = [] } = {}) {
  */
 export function seoText(text, { mode, names = [] } = {}) {
   if (mode !== 'mainnet') return text;
-  const where = names.length ? names.join(', ') : 'a supported';
+  const where = names.length ? joinNames(names) : 'a supported';
   const swaps = [
     ['Elpida currently runs on public testnets: Base Sepolia, Ethereum Sepolia, BNB Chain Testnet, Robinhood Chain Testnet and Solana Devnet. Mainnet is not open to the public.', `Elpida runs on ${where} mainnet. More chains follow as each gets its own deployment and checks.`],
     ['No. Elpida is in testnet. Its contracts have not had an independent audit. Do not treat any testnet token as having value, and do not send funds you cannot afford to lose to any contract that has not been audited.', `Yes, on ${where} mainnet. The contracts are open source. The Docs page links to each chain explorer. Only trade what you can afford to lose.`],

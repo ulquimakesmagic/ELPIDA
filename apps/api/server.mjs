@@ -404,6 +404,8 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   // Solana public indexer: the deployed program's pools and trades, read-only, stored on the data volume.
   // Solana RPCs: SOLANA_RPC_URL, then every endpoint in SOLANA_RPC_URLS (the rotator), then the network's public ones.
   const solanaNet=solanaConfig(),solanaKeys=solanaRpcList(process.env),solanaRpc=solanaKeys.urls[0]??(/^https?:\/\//.test(solanaNet.rpcUrl)?solanaNet.rpcUrl:null);
+  // Chains named in link previews and search text (23 Dec 2026: Solana, the busiest chain, was left out of them).
+  const siteNames=()=>[...evmNetworks.map(n=>n.name),...(solanaNet.cluster==='mainnet'&&!solanaNet.disabled?[solanaNet.name]:[])];
   if(solanaKeys.invalid)console.log(JSON.stringify({event:'solana_rpc_config',invalid:solanaKeys.invalid,message:'Some SOLANA_RPC_URL(S) entries are not single HTTPS URLs and were skipped.'}));
   // The Solana V2 keeper, rewards reader and admin balance use the indexer's RPC and follow it when it fails over to a backup.
   const solanaFollowers=new Set(),solanaConnection=()=>solanaIndex?.connection??(solanaRpc?new solanaWeb3.Connection(solanaRpc,'confirmed'):null);
@@ -965,7 +967,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
         if (vendorFiles.has(url.pathname)) { const out = staticAssets.serve(url.pathname, url.searchParams.get('v')); return sendCompressed(req, res, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': out.immutable ? IMMUTABLE : 'no-cache' }, out.body); }
         const seoOrigin = canonicalOrigin(), seoPage = PAGES.find(p => p.path === url.pathname);
         const seoBody = url.pathname === '/robots.txt' ? [renderRobots(seoOrigin), 'text/plain'] : url.pathname === '/sitemap.xml' ? [renderSitemap(seoOrigin), 'application/xml'] : url.pathname === '/llms.txt' ? [renderLlms(seoOrigin), 'text/plain'] : seoPage ? [renderPage(seoPage, seoOrigin), 'text/html'] : null;
-        if (seoBody) { res.setHeader('Cache-Control', 'public, max-age=3600'); res.writeHead(200, { 'Content-Type': `${seoBody[1]}; charset=utf-8` }); return res.end(seoText(seoBody[0], { mode: evm.mode, names: evmNetworks.map(n => n.name) })); }
+        if (seoBody) { res.setHeader('Cache-Control', 'public, max-age=3600'); res.writeHead(200, { 'Content-Type': `${seoBody[1]}; charset=utf-8` }); return res.end(seoText(seoBody[0], { mode: evm.mode, names: siteNames() })); }
         const wantsGraphic = url.pathname.startsWith('/token/') && url.pathname.endsWith('/card.png');
         const tokenRoute = (wantsGraphic ? url.pathname.slice(0,-9) : url.pathname).match(TOKEN_PATH);
         if (tokenRoute) {
@@ -1003,7 +1005,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
           // App code changes with every deploy: unversioned URLs are revalidated, versioned ones (?v=<build>, which
           // index.html and every import use) are immutable because a deploy changes the build id.
           if (resource[1] === 'text/html') {
-            const page = siteHtml(staticAssets.html(await readFile(resolve(webRoot, resource[0]), 'utf8')), { mode: evm.mode, names: evmNetworks.map(n => n.name) });
+            const page = siteHtml(staticAssets.html(await readFile(resolve(webRoot, resource[0]), 'utf8')), { mode: evm.mode, names: siteNames() });
             return sendCompressed(req, res, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }, url.pathname === '/' ? homePage(page) : page);
           }
           const out = staticAssets.serve(url.pathname, url.searchParams.get('v'));
