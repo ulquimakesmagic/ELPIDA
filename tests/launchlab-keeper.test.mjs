@@ -7,7 +7,7 @@ import * as web3 from '@solana/web3.js';
 import { DatabaseSync } from 'node:sqlite';
 import { LaunchLabKeeper, splitClaim, creatorShare, previousMonth, configuredLaunchLabKeeper } from '../apps/api/launchlab-keeper.mjs';
 import { launchlabTables } from '../packages/indexer/launchlab-sync.mjs';
-import { createLaunchLab, IX, LAUNCHLAB_PROGRAM, WSOL_MINT, USDC_MINT } from '../packages/solana/launchlab.mjs';
+import { createLaunchLab, IX, LAUNCHLAB_PROGRAM, WSOL_MINT, USDC_MINT, LEGACY_FEE_VAULT_CUTOFF } from '../packages/solana/launchlab.mjs';
 
 const payer = web3.Keypair.generate(), treasury = web3.Keypair.generate().publicKey, platformId = web3.Keypair.generate().publicKey;
 const launchlab = { programId: LAUNCHLAB_PROGRAM.devnet, platformId: platformId.toBase58(), claimFeeWallet: payer.publicKey.toBase58(), globalConfigs: { SOL: web3.Keypair.generate().publicKey.toBase58() }, feeRate: '10000', creatorFeeRate: '0', feesChangedAt: null };
@@ -32,8 +32,11 @@ function chain({ vault = 0n, lamports = 10n * 1_000_000_000n } = {}) {
     getTokenAccountBalance: async address => ({ value: { amount: String(connection.balances.get(address.toBase58()) ?? connection.vault) } }), getBalance: async () => Number(connection.lamports),
     getLatestBlockhash: async () => ({ blockhash: web3.Keypair.generate().publicKey.toBase58(), lastValidBlockHeight: connection.height + 150 }),
     getBlockHeight: async () => connection.height,
+    refuse: new Set(), // fee vaults whose claim LaunchLab refuses at preflight (legacy vaults after 21 Dec 2026)
     sendRawTransaction: async raw => {
       const tx = web3.Transaction.from(raw), signature = bs58(tx.signature);
+      const refused = tx.instructions.find(ix => ix.data.length >= 8 && ix.data[0] === 117 && ix.data[1] === 241 && connection.refuse.has(ix.keys[3].pubkey.toBase58()));
+      if (refused) throw Object.assign(new Error('Simulation failed: ConstraintSeeds'), { code: 'SIMULATION_FAILED' });
       sent.push(tx.instructions); landed.set(signature, true);
       const claimIx = tx.instructions.find(ix => ix.data.length >= 8 && ix.data[0] === 117 && ix.data[1] === 241); // the claim empties the vault it names
       if (claimIx) { const v = claimIx.keys[3].pubkey.toBase58(); if (connection.balances.has(v)) connection.balances.set(v, 0n); else connection.vault = 0n; }
@@ -375,4 +378,41 @@ test('the keeper\'s fee ledger for the analytics page: payouts sent, what it hol
   assert.deepEqual(l.held.map(h => [h.share, h.amountRaw]), [['traderAirdrop', '500000000'], ['creator', '150000000']], 'airdrop kept; creator share less the payouts committed');
   assert.deepEqual(l.lpIncome.map(r => [r.token, r.amountRaw, r.decimals]), [['MintX', '7000', 9]]);
   k.db.close?.();
+});
+
+// Raydium's fee vault migration (changelog 2026-12-07): bots on an older SDK paid Elpida's fee into the platform's
+// legacy vault until 21 Dec 2026 13:00 UTC; after that LaunchLab refuses claims from it and Raydium moves the balance.
+test('legacy fee vault: swept before the 21 Dec cutoff, skipped after it, and never resent', async () => {
+  const legacy = ll.platformFeeVaultLegacy(platformId, WSOL_MINT).toBase58();
+  assert.notEqual(legacy, ll.platformFeeVault(platformId, WSOL_MINT).toBase58());
+  const before = (() => { const idx = index(), c = chain(); idx.addTrade('BOT', DEC + 10, 2.5, true, 'MINT', legacy); c.connection.balances.set(legacy, 25_000_000n); return { idx, c }; })();
+  const early = keeper({ now: LEGACY_FEE_VAULT_CUTOFF - 60, idx: before.idx, c: before.c }).k;
+  await early.claim();
+  assert.equal(early.status().claimed, '25000000', 'before the cutoff the legacy vault is swept like any stray vault');
+
+  const idx = index(), c = chain(), logs = [];
+  idx.addTrade('BOT', DEC + 10, 2.5, true, 'MINT', legacy);
+  c.connection.balances.set(legacy, 25_000_000n); c.connection.refuse.add(legacy);
+  const { k } = keeper({ now: LEGACY_FEE_VAULT_CUTOFF + 60, idx, c, log: e => logs.push(e) });
+  // A legacy claim journaled before the cutoff that never landed: dropped once it expires, not sent again.
+  k.db.prepare('INSERT INTO pending(key, signature, last_valid) VALUES(?,?,?)').run(`stray:${legacy}:25000000`, 'NEVERLANDED', 50);
+  c.connection.vault = 70_000_000n;
+  await k.claim();
+  const claimVaults = c.sent.flatMap(ixs => ixs.filter(ix => ix.data[0] === 117 && ix.data[1] === 241)).map(ix => ix.keys[3].pubkey.toBase58());
+  assert.deepEqual(claimVaults, [ll.platformFeeVault(platformId, WSOL_MINT).toBase58()], 'only the current vault is claimed');
+  assert.equal(k.db.prepare("SELECT COUNT(*) AS n FROM pending WHERE key LIKE 'stray:%'").get().n, 0, 'the expired legacy claim is dropped');
+  assert.deepEqual(c.sent.flatMap(transfers).filter(([to]) => to === treasury.toBase58()), [[treasury.toBase58(), 14_000_000n]], 'the treasury is still paid');
+});
+
+test('a stray sweep LaunchLab refuses is logged and never blocks the treasury share', async () => {
+  const idx = index(), c = chain(), logs = [];
+  const stray = web3.Keypair.generate().publicKey.toBase58();
+  idx.addTrade('BOT', DEC + 10, 2.5, true, 'MINT', stray);
+  c.connection.balances.set(stray, 25_000_000n); c.connection.refuse.add(stray);
+  c.connection.vault = 70_000_000n;
+  const { k } = keeper({ now: DEC + DAY, idx, c, log: e => logs.push(e) });
+  await k.claim(); // does not throw
+  assert.ok(logs.some(e => e.event === 'launchlab_stray_claim_failed' && e.vault === stray), 'the refusal is logged');
+  assert.deepEqual(c.sent.flatMap(transfers).filter(([to]) => to === treasury.toBase58()), [[treasury.toBase58(), 14_000_000n]]);
+  assert.equal(k.status().claimed, '70000000', 'only the platform vault was claimed');
 });

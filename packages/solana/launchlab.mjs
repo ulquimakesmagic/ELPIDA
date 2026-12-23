@@ -29,6 +29,13 @@ export const SYSTEM_PROGRAM = '11111111111111111111111111111111';
 export const RENT_SYSVAR = 'SysvarRent111111111111111111111111111111111';
 export const WSOL_MINT = 'So11111111111111111111111111111111111111112';
 /**
+ * Raydium's fee vault migration (changelog 2026-12-07): from 7 Dec 2026 13:00 UTC to 21 Dec 2026 13:00 UTC, trades and
+ * claims accepted a platform's legacy fee vault, PDA [platform_config, quote_mint] with no prefix, beside the current
+ * one. Bots on an SDK older than 0.2.88-alpha paid fees into the legacy vault. From this time LaunchLab refuses legacy
+ * vaults, and Raydium's admin moves what is left in them into the current vault (MigrateFeeVault).
+ */
+export const LEGACY_FEE_VAULT_CUTOFF = Date.UTC(2026, 11, 21, 13) / 1000;
+/**
  * USDC on each cluster, as the LaunchLab USDC global configs use it (16 Dec 2026: mainnet config 8gj14w…, devnet 4wHbNk…,
  * whose mint is Raydium's devnet USDC, not Circle's faucet mint).
  */
@@ -336,6 +343,8 @@ export function createLaunchLab(web3, { cluster = 'devnet', programId: programId
   const vault = (poolId, mint) => pda(enc('pool_vault'), key(poolId).toBytes(), key(mint).toBytes());
   const platformFeeVault = (platformId, mintB) => pda(enc('platform_fee_vault_seed'), key(platformId).toBytes(), key(mintB).toBytes());
   const creatorFeeVault = (creator, mintB) => pda(enc('creator_fee_vault_seed'), key(creator).toBytes(), key(mintB).toBytes());
+  /** The platform's legacy fee vault (no seed prefix), accepted only before LEGACY_FEE_VAULT_CUTOFF. */
+  const platformFeeVaultLegacy = (platformId, mintB) => pda(key(platformId).toBytes(), key(mintB).toBytes());
   const metadata = mint => PublicKey.findProgramAddressSync([enc('metadata'), mpl.toBytes(), key(mint).toBytes()], mpl)[0];
   const ata = (owner, mint, program = tokenProgram) => PublicKey.findProgramAddressSync([key(owner).toBytes(), key(program).toBytes(), key(mint).toBytes()], key(ATA_PROGRAM))[0];
 
@@ -374,7 +383,7 @@ export function createLaunchLab(web3, { cluster = 'devnet', programId: programId
     computeBudget: (units = TRADE_COMPUTE_UNITS) => new TransactionInstruction({ programId: key(COMPUTE_BUDGET_PROGRAM), keys: [], data: data(concat(Uint8Array.of(2), u32le(units))) }),
     /** getProgramAccounts filters for every pool launched on `platformId`. */
     poolFilters: platformId => [{ dataSize: POOL_SIZE }, { memcmp: { offset: POOL_PLATFORM_OFFSET, bytes: key(platformId).toBase58() } }], eventAuthority, platformFeeVaultAuth, creatorFeeVaultAuth,
-    globalConfig, platform, pool, vault, platformFeeVault, creatorFeeVault, metadata, ata,
+    globalConfig, platform, pool, vault, platformFeeVault, platformFeeVaultLegacy, creatorFeeVault, metadata, ata,
 
     /**
      * Launch a token on Elpida's platform. `mintA` is a fresh keypair's public key (it signs). The curve comes

@@ -91,6 +91,15 @@ The keeper is a hot wallet. Between sweeps it holds the 50% airdrop pool (for up
 
 It refuses to start unless the platform record says 1% platform fee and 0% creator fee.
 
+**Legacy fee vaults (Raydium's fee vault migration, changelog 2026-12-07).** From 7 Dec 2026 13:00 UTC to 21 Dec 2026
+13:00 UTC, LaunchLab accepted a platform's legacy fee vault, PDA `[platform_config, quote_mint]` with no prefix, as well
+as the current `[platform_fee_vault_seed, platform_config, quote_mint]`. Bots on a Raydium SDK older than 0.2.88-alpha
+paid Elpida's 1% into the legacy one (PEPE, 15 Dec: 11 trades, 0.0457 SOL). The keeper swept those "stray" vaults
+before the cutoff. After it, LaunchLab refuses legacy vaults and Raydium's admin moves what is left into the current
+vault, where the normal claim picks it up, so the keeper skips them (`LEGACY_FEE_VAULT_CUTOFF`). Any stray sweep that
+fails is logged as `launchlab_stray_claim_failed` and skipped, so it never holds up the treasury share, creator payouts
+or the airdrop.
+
 **Creator fees, per token.** `payCreator(mint)` pays a token's creator 30% of the fees of that token's curve trades, minus what was paid for it before:
 - It counts only trades a claim has already swept: trades up to a minute before the last claim, and only those after `feesChangedAt`. Before that date, LaunchLab paid creators its own creator fee.
 - The money always goes to the creator recorded in the pool account on chain, never to whoever asked. One wallet's tokens are paid separately.
