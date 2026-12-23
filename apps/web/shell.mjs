@@ -13,9 +13,10 @@ const store = {
 
 /* ---------- Theme ---------- */
 export function currentTheme() { return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark'; }
-export function setTheme(theme) {
+/** `remember`: the visitor chose it (the toggle), so later visits open in it; otherwise the page shows it only. */
+export function setTheme(theme, { remember = false } = {}) {
   document.documentElement.setAttribute('data-theme', theme);
-  store.set('elpida:theme', theme);
+  if (remember) store.set('elpida:theme-choice', theme);
   $$('[data-theme-toggle]').forEach(button => button.setAttribute('aria-label', theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'));
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'light' ? '#f7f8f3' : '#08090b');
 }
@@ -90,7 +91,7 @@ export function renderLastSale(trades, { href, networkName = () => null }) {
 /* ---------- Start ---------- */
 export function initShell({ onSearch = () => {}, onHow = () => {} } = {}) {
   setTheme(currentTheme());
-  $$('[data-theme-toggle]').forEach(button => button.addEventListener('click', () => setTheme(currentTheme() === 'light' ? 'dark' : 'light')));
+  $$('[data-theme-toggle]').forEach(button => button.addEventListener('click', () => setTheme(currentTheme() === 'light' ? 'dark' : 'light', { remember: true })));
   $$('[data-open-how]').forEach(button => button.addEventListener('click', onHow));
   initDock();
   initSearch(onSearch);

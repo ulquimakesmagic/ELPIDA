@@ -46,3 +46,20 @@ test('the recent-trades endpoint returns a list for the Last sale strip', async 
   assert.equal(response.status, 200);
   assert.ok(Array.isArray(await response.json()));
 });
+
+test('light is the default theme; dark is kept only once the visitor picks it (23 December 2026)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const boot = readFileSync(new URL('../apps/web/theme-boot.js', import.meta.url), 'utf8');
+  const shell = readFileSync(new URL('../apps/web/shell.mjs', import.meta.url), 'utf8');
+  const html = readFileSync(new URL('../apps/web/index.html', import.meta.url), 'utf8');
+  const run = saved => { const attrs = {}; const document = { documentElement: { setAttribute: (k, v) => { attrs[k] = v; } } };
+    const localStorage = { getItem: k => saved[k] ?? null }; new Function('document', 'localStorage', boot)(document, localStorage); return attrs['data-theme']; };
+  assert.equal(run({}), 'light');
+  assert.equal(run({ 'elpida:theme': 'dark' }), 'light', 'the old key was saved on every visit, so it is not a choice');
+  assert.equal(run({ 'elpida:theme-choice': 'dark' }), 'dark');
+  assert.match(shell, /if \(remember\) store\.set\('elpida:theme-choice', theme\);/);
+  assert.match(shell, /setTheme\(currentTheme\(\) === 'light' \? 'dark' : 'light', \{ remember: true \}\)/);
+  assert.match(shell, /^  setTheme\(currentTheme\(\)\);$/m, 'opening a page does not save a theme');
+  assert.match(html, /<meta name="theme-color" content="#f7f8f3">/);
+  assert.doesNotMatch(html, /aria-label="Switch to light mode"/);
+});
