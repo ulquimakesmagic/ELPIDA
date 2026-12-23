@@ -1,8 +1,9 @@
 # Audit brief: ELPIDA V2 (11 November 2026)
 
-ELPIDA V2 is the launchpad version that goes to mainnet. **Mainnet waits for this audit and its fixes** (Malik,
-11 November 2026). `AUDIT_SCOPE.md` describes the earlier Model 10 contracts. Those stay live on testnets for tokens
-already launched, but they are not what goes to mainnet.
+ELPIDA V2 is the launchpad version live on mainnet. **The contracts are live on mainnet and source-verified on the
+block explorers, but not yet independently audited.** This brief is the scope for that audit. `AUDIT_SCOPE.md`
+describes the earlier Model 10 contracts. Those stay live on testnets for tokens already launched, but they are not
+what runs on mainnet.
 
 The code to audit is the `main` commit at engagement time (record its hash). It was written from `7946489`, plus the
 open setup-fix PRs. Freeze `main` for the audit once the testnet proof below is complete.
