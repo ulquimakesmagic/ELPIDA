@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="description" content="Create a token, choose its network and creator rewards, and trade it on a fair bonding curve. Elpida runs on a local simulation and public testnets.">
-  <meta name="theme-color" content="#08090b">
+  <meta name="theme-color" content="#f7f8f3">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Elpida">
   <meta property="og:title" content="Elpida: launch tokens with hope on every chain">
@@ -74,7 +74,7 @@
     <div class="dock-spacer"></div>
     <div class="dock-network chain-selector"><button type="button" class="env-button dock-env" id="env-button" aria-label="Choose chain" aria-expanded="false" data-env="local"></button></div>
     <div class="dock-tools">
-      <button type="button" class="dock-tool" data-theme-toggle aria-label="Switch to light mode"><svg class="icon theme-sun" aria-hidden="true"><use href="/assets/icons.svg#i-sun"/></svg><svg class="icon theme-moon" aria-hidden="true"><use href="/assets/icons.svg#i-moon"/></svg></button>
+      <button type="button" class="dock-tool" data-theme-toggle aria-label="Switch to dark mode"><svg class="icon theme-sun" aria-hidden="true"><use href="/assets/icons.svg#i-sun"/></svg><svg class="icon theme-moon" aria-hidden="true"><use href="/assets/icons.svg#i-moon"/></svg></button>
       <button type="button" class="dock-tool" data-open-how aria-label="How Elpida works"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#i-circle-help"/></svg></button>
       <button type="button" class="dock-tool" id="dock-pin" aria-pressed="false" aria-label="Keep the sidebar open"><svg class="icon pin-open" aria-hidden="true"><use href="/assets/icons.svg#i-panel-left-open"/></svg><svg class="icon pin-close" aria-hidden="true"><use href="/assets/icons.svg#i-panel-left-close"/></svg></button>
     </div>
@@ -98,7 +98,7 @@
       <div class="top-actions">
         <div class="chain-selector mobile-chain"><button type="button" class="env-button" id="env-button-mobile" aria-label="Choose chain" aria-expanded="false" data-env="local"></button></div>
         <button type="button" class="top-icon mobile-only" id="mobile-search-button" aria-label="Search tokens"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#i-search"/></svg></button>
-        <button type="button" class="top-icon mobile-only" data-theme-toggle aria-label="Switch to light mode"><svg class="icon theme-sun" aria-hidden="true"><use href="/assets/icons.svg#i-sun"/></svg><svg class="icon theme-moon" aria-hidden="true"><use href="/assets/icons.svg#i-moon"/></svg></button>
+        <button type="button" class="top-icon mobile-only" data-theme-toggle aria-label="Switch to dark mode"><svg class="icon theme-sun" aria-hidden="true"><use href="/assets/icons.svg#i-sun"/></svg><svg class="icon theme-moon" aria-hidden="true"><use href="/assets/icons.svg#i-moon"/></svg></button>
         <a class="top-icon top-bot" id="top-bot" hidden target="_blank" rel="noopener noreferrer" aria-label="Elpida Telegram bot" title="Trade and launch on Telegram"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#i-send"/></svg></a>
         <button type="button" class="btn-accent btn-wallet account-button" id="account-button"><svg class="icon icon-sm" aria-hidden="true"><use href="/assets/icons.svg#i-wallet"/></svg><span class="label" id="account-label">Connect wallet</span></button>
       </div>
@@ -126,7 +126,7 @@
           <nav class="footer-col" aria-label="Elpida"><h2>Elpida</h2><a href="https://x.com/elpidadotfun" target="_blank" rel="noopener noreferrer" aria-label="Elpida on X, @elpidadotfun"><svg class="icon icon-xs" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.9 1.15h3.68l-8.04 9.19L24 22.85h-7.4l-5.8-7.58-6.64 7.58H.47l8.6-9.83L0 1.15h7.6l5.24 6.93zm-1.29 19.5h2.04L6.49 3.24H4.3z"/></svg>@elpidadotfun</a><a href="https://t.me/elpidadotfun" target="_blank" rel="noopener noreferrer" aria-label="Elpida Telegram channel"><svg class="icon icon-xs" aria-hidden="true"><use href="/assets/icons.svg#i-send"/></svg>Telegram</a><a id="footer-bot" hidden target="_blank" rel="noopener noreferrer"><svg class="icon icon-xs" aria-hidden="true"><use href="/assets/icons.svg#i-send"/></svg>Telegram bot</a><a href="/api/public/status" target="_blank" rel="noopener noreferrer">Status <svg class="icon icon-xs" aria-hidden="true"><use href="/assets/icons.svg#i-arrow-up-right"/></svg></a><a href="https://elpidalabs.xyz" target="_blank" rel="noopener noreferrer" aria-label="Built by Elpida Labs">By Elpida Labs <svg class="icon icon-xs" aria-hidden="true"><use href="/assets/icons.svg#i-arrow-up-right"/></svg></a></nav>
         </div>
         <div class="footer-watermark" aria-hidden="true">elpida.</div>
-        <div class="footer-strip"><img class="brand-dark" src="/assets/brand/elpida-mark-dark.svg?v=mark-20261019" alt="" width="16" height="16"><img class="brand-light" src="/assets/brand/elpida-mark.svg?v=mark-20261019" alt="" width="16" height="16"><span id="footer-note">Prototype on test networks. Test tokens have no monetary value.</span><button type="button" class="footer-theme" data-theme-toggle aria-label="Switch to light mode"><svg class="icon theme-sun" aria-hidden="true"><use href="/assets/icons.svg#i-sun"/></svg><svg class="icon theme-moon" aria-hidden="true"><use href="/assets/icons.svg#i-moon"/></svg><span class="theme-label-dark">Light mode</span><span class="theme-label-light">Dark mode</span></button></div>
+        <div class="footer-strip"><img class="brand-dark" src="/assets/brand/elpida-mark-dark.svg?v=mark-20261019" alt="" width="16" height="16"><img class="brand-light" src="/assets/brand/elpida-mark.svg?v=mark-20261019" alt="" width="16" height="16"><span id="footer-note">Prototype on test networks. Test tokens have no monetary value.</span><button type="button" class="footer-theme" data-theme-toggle aria-label="Switch to dark mode"><svg class="icon theme-sun" aria-hidden="true"><use href="/assets/icons.svg#i-sun"/></svg><svg class="icon theme-moon" aria-hidden="true"><use href="/assets/icons.svg#i-moon"/></svg><span class="theme-label-dark">Light mode</span><span class="theme-label-light">Dark mode</span></button></div>
       </div>
     </footer>
   </div>
