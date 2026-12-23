@@ -360,6 +360,11 @@ main { width: 100%; max-width: 1180px; margin: 0 auto; padding: 28px 24px 48px; 
 [data-theme="light"] .footer-strip { background: rgba(29, 39, 26, .03); }
 .footer-strip img { width: 16px; height: 16px; }
 .footer-strip > span { flex: 1; min-width: 0; }
+/* Language picker (23 December 2026), next to the theme switch. */
+.footer-lang { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; padding: 4px 6px 4px 10px; border-radius: var(--r-pill); border: .67px solid var(--line-soft); color: var(--muted); flex: none; }
+.footer-lang select { appearance: none; border: 0; background: none; color: var(--ink-2); font: 500 11px var(--font-sans); padding: 2px 4px; cursor: pointer; }
+.footer-lang select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+.footer-lang + .footer-theme { margin-left: 0; }
 .footer-theme { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; padding: 6px 10px; border-radius: var(--r-pill); border: .67px solid var(--line-soft); background: none; color: var(--muted); font: 500 11px var(--font-sans); cursor: pointer; flex: none; }
 .footer-theme:hover { color: var(--ink); background: var(--hover); }
 .footer-theme .icon { width: 13px; height: 13px; }
@@ -464,6 +469,8 @@ main { width: 100%; max-width: 1180px; margin: 0 auto; padding: 28px 24px 48px; 
     color: var(--muted); text-decoration: none; font: 500 clamp(10px, 2.65vw, 11.5px)/1.2 var(--font-sans); -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
   .tabbar .tab-icon { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 11px; transition: transform .18s, background-color .18s; }
   .tabbar .tab-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* Translated labels run longer than the English ones (23 December 2026). */
+  html:not([lang="en"]) .tabbar .tab-label { font-size: 10px; letter-spacing: -.1px; }
   .tabbar a[aria-current="page"] { color: var(--accent-text); }
   .tabbar a[aria-current="page"] .tab-icon { background: var(--accent-tint); }
   .tabbar a[aria-current="page"]::after { content: ""; position: absolute; bottom: 3px; width: 4px; height: 4px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--accent-tint); }

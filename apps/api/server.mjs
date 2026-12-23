@@ -184,6 +184,7 @@ resources.set('/clock.mjs', ['clock.mjs', 'text/javascript']);
 resources.set('/theme.css', ['theme.css', 'text/css']);
 resources.set('/search.mjs',['search.mjs','text/javascript']);
 resources.set('/shell.mjs', ['shell.mjs', 'text/javascript']);
+resources.set('/i18n.mjs', ['i18n.mjs', 'text/javascript']);
 resources.set('/theme-boot.js', ['theme-boot.js', 'text/javascript']);
 for (const name of ['hub','pulse','practice','studio','studio-models','studio-prompts','community','proof','install']) resources.set('/'+name+'.mjs',[name+'.mjs','text/javascript']);
 for(const file of ['performance','pnl-scene','pnl-share','sell-presets','pnl-data','pnl-templates','pnl-images','pnl-layers','pnl-render','pnl-editor','pnl-output','pnl-export','pnl-viewer'])resources.set('/'+file+'.mjs',[file+'.mjs','text/javascript']);
@@ -208,7 +209,7 @@ resources.set('/terms.mjs', ['terms.mjs', 'text/javascript']);
 resources.set('/consent.css', ['consent.css', 'text/css']);
 resources.set('/glass.css', ['glass.css', 'text/css']);
 resources.set('/admin-visitors.mjs', ['admin-visitors.mjs', 'text/javascript']);
-const assetTypes = { '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8' };
+const assetTypes = { '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8', '.json': 'application/json; charset=utf-8' };
 const vendorFiles = new Map([
   ['/vendor/qrcode.mjs',fileURLToPath(new URL('../../node_modules/qrcode-generator/dist/qrcode.mjs',import.meta.url))],
   ['/vendor/lightweight-charts.js', fileURLToPath(new URL('../../node_modules/lightweight-charts/dist/lightweight-charts.standalone.production.js', import.meta.url))],

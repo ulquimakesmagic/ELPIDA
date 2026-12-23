@@ -3,6 +3,7 @@ import { freshUsd } from './discovery.mjs';
 // Small DOM and formatting helpers shared by every Elpida view. All dynamic text goes through
 // textContent; no untrusted value is ever inserted as HTML.
 import { normalizeMetadata } from './metadata.mjs';
+import { tr } from './i18n.mjs';
 
 export const $ = selector => document.querySelector(selector);
 export const $$ = selector => [...document.querySelectorAll(selector)];
@@ -18,7 +19,8 @@ export function h(spec, attrs, ...children) {
     if (value === undefined || value === null || value === false) continue;
     if (key === 'on') for (const [event, handler] of Object.entries(value)) node.addEventListener(event, handler);
     else if (key === 'class') node.className += ` ${value}`;
-    else if (key === 'text') node.textContent = value;
+    else if (key === 'text') node.textContent = tr(value);
+    else if (key === 'aria-label' || key === 'placeholder' || key === 'title') node.setAttribute(key, tr(String(value)));
     // `element.style` is read-only, so assigning it throws and the catch below falls back to a style
     // attribute, which `style-src 'self'` blocks. Write through CSSOM instead: allowed by CSP.
     else if (key === 'style') { if (typeof value === 'string') node.style.cssText = value; else Object.assign(node.style, value); }
@@ -31,7 +33,8 @@ export function h(spec, attrs, ...children) {
 export function append(node, children) {
   for (const child of children.flat(Infinity)) {
     if (child === undefined || child === null || child === false) continue;
-    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+    // Interface text is translated (i18n.mjs); numbers and anything not in the dictionary stay as they are.
+    node.append(child instanceof Node ? child : document.createTextNode(typeof child === 'string' ? tr(child) : String(child)));
   }
   return node;
 }

@@ -1,3 +1,4 @@
+import { inEnglish } from './i18n.mjs';
 import {h,short} from './ui.mjs';
 import {termsDocument,renderTermsBody} from './terms.mjs';
 import {privacySections,policyText,signingText} from './wallet-policy.mjs';
@@ -48,7 +49,7 @@ function dialogStep(ctx,username,code){
     h('p.hint',agreeing?'Review both documents. Elpida records your signed agreement for this wallet.':'Optional. Your public @username replaces the generated name across Elpida. You can change it on your profile.'));
   if(agreeing){
     const doc=termsDocument({mainnet:mainnet(ctx.config),restricted:ctx.config.consent?.restricted});
-    content.append(h('details',h('summary','Terms of Use'),h('div.identity-doc',renderTermsBody(doc))),
+    content.append(h('details',h('summary','Terms of Use'),h('div.identity-doc',inEnglish(()=>renderTermsBody(doc)))),
       h('details',h('summary','Privacy Policy'),h('div.identity-doc',privacySections.map(([title,body])=>h('p',h('strong',title+' · '),body)))),
       h('p.small','By signing I agree to both documents and confirm I am not a Restricted Person under section 4.'));
   }else content.append(h('label.hub-field','Username',input),h('p.hint','3–18 letters, numbers or underscores. Start with a letter.'));

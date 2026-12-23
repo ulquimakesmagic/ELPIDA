@@ -5,6 +5,7 @@
 import { h, icon, short, number, avatar, tokenBanner, pricing, fmtMarketCap, fmtValue, progressOf, toast } from './ui.mjs';
 import { odometer, setOdometer, changeDirection } from './odometer.mjs';
 import { assetIcon, chainIcon, pairAssetIcon } from './chain-ui.mjs';
+import { tr } from './i18n.mjs';
 import { nowSeconds } from './clock.mjs';
 import { isOfficial, OFFICIAL_LABEL } from './discovery.mjs';
 /** Verification checkmark for Elpida's official token (8 December 2026). */
@@ -386,7 +387,7 @@ export function createExplore(source) {
     const tokens = source.tokens() ?? [];
     // A chain chip from a shared link that this environment does not list falls back to all chains.
     if (state.chain !== 'all' && !source.networks().some(n => n.key === state.chain)) state.chain = 'all';
-    launched.textContent = `· ${number(tokens.length, 0)} launched`;
+    launched.textContent = tr(`· ${number(tokens.length, 0)} launched`);
     tabs.querySelectorAll('[data-tab]').forEach(b => { const on = b.dataset.tab === state.tab; b.setAttribute('aria-pressed', String(on)); b.classList.toggle('is-active', on); });
     const model = exploreModel(tokens, state);
     const view = { ...pageOf(model.items, state.page, perPage()), total: model.items.length };
