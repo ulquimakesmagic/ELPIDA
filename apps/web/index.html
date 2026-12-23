@@ -106,8 +106,10 @@
 
     <main id="main" tabindex="-1">
       <div id="view" aria-live="off" aria-busy="true">
-        <!-- Heading kept in the static page for crawlers and the API smoke test. -->
-        <div class="page-head"><div><h1>Create a token. Start something new.</h1><p class="muted">Loading the launchpad…</p></div></div>
+        <!-- Heading kept in the static page for crawlers and the API smoke test. The cards below are placeholders, so
+             the first paint already looks like the page instead of a blank screen (23 Dec 2026). -->
+        <div class="visually-hidden"><h1>Create a token. Start something new.</h1><p>Loading the launchpad…</p></div>
+        <div class="token-grid" aria-hidden="true"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>
       </div>
     </main>
 

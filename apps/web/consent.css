@@ -77,8 +77,10 @@
 @media (max-width: 780px) {
   /* Above the fixed tabbar (86px tall, 12px from the bottom). */
   .ck-banner { bottom: calc(108px + env(safe-area-inset-bottom)); max-height: calc(100dvh - 140px); overflow-y: auto; }
-  .tm-notice-bar { bottom: calc(108px + env(safe-area-inset-bottom)); flex-direction: column; align-items: stretch; }
-  .tm-notice-buttons .btn-accent { flex: 1 1 auto; justify-content: center; }
+  /* Phones (23 Dec 2026): a tighter bar with its button at the right, so it covers less of the first tokens. */
+  .tm-notice-bar { bottom: calc(108px + env(safe-area-inset-bottom)); flex-direction: column; align-items: stretch; gap: 8px; padding: 10px 14px; border-radius: 18px; }
+  .tm-notice-bar p { font-size: 12px; line-height: 1.45; }
+  .tm-notice-buttons { justify-content: flex-end; }
   .ck-main { flex-direction: column; align-items: stretch; }
   .ck-buttons { justify-content: stretch; }
   .ck-buttons .btn, .ck-buttons .btn-accent { flex: 1 1 auto; justify-content: center; }

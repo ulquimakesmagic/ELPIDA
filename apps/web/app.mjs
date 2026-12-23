@@ -617,7 +617,7 @@ async function init() {
   stripLoop();
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')liveTrades?.resume();else liveTrades?.pause();});
   if (mainnetSite()) {
-    const names = config.testnets.map(n => n.name).join(', ') || 'Mainnet';
+    const names = (list => list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`)(networks().map(n => n.name)) || 'Mainnet'; // Solana included (23 Dec)
     // The mainnet notice lives on How it works, not in the footer (Malik, 20 Nov).
     $('#footer-note').textContent = ''; $('#footer-note').hidden = true;
     $('#how-network-note').textContent = `Elpida runs on ${names} mainnet with real funds. New launches have a daily cap and a launch stop. Every trade's fee goes 50% to traders (a monthly airdrop in USDC), 30% to the token's creator and 20% to Elpida.`;
