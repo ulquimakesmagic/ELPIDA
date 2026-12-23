@@ -22,6 +22,8 @@ node_modules
 *.pfx
 *.keystore
 id.json
+# The Indonesian dictionary (apps/web/assets/i18n, 23 Dec 2026) shares the keypair file's name; it holds no key.
+!apps/web/assets/i18n/id.json
 *keypair*.json
 deployments/*.rehearsal.json
 deployments/*.rehearsal-safe-batch.json

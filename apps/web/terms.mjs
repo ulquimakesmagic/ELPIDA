@@ -5,6 +5,7 @@
 // naming something invented. Raise TERMS_VERSION and TERMS_UPDATED when the meaning changes: every visitor is asked to
 // accept again. The restricted places come from ELPIDA_RESTRICTED_JURISDICTIONS via /api/config.
 import { h } from './ui.mjs';
+import { inEnglish, lang } from './i18n.mjs';
 
 export const TERMS_VERSION = 6;
 export const TERMS_UPDATED = '21 December 2026';
@@ -203,7 +204,9 @@ export function renderTermsBody(doc) {
 export function renderTermsPage(ctx) {
   const doc = termsDocument({ mainnet: ctx.config?.siteMode === 'mainnet' || !!ctx.config?.solana?.mainnet, restricted: ctx.config?.consent?.restricted });
   return h('article.tm-page.tk-card',
-    h('header.tm-page-head', h('h1', doc.title), h('p.muted', `Last updated: ${doc.updated}`)),
-    h('div.tm-body', renderTermsBody(doc)),
+    h('header.tm-page-head', h('h1', doc.title), h('p.muted', `Last updated: ${doc.updated}`),
+      // The Terms stay in English in every language (23 December 2026).
+      lang !== 'en' ? h('p.tm-notice', 'The Terms of Use are in English, and the English version is the one that applies.') : null),
+    h('div.tm-body', inEnglish(() => renderTermsBody(doc))),
     h('p.tm-page-foot.muted', 'Also see ', h('a', { href: '#/docs/risk' }, 'Risk disclaimer'), ' and ', h('a', { href: '#/docs/privacy' }, 'Privacy and cookies'), '.'));
 }

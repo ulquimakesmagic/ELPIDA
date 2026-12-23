@@ -3,6 +3,7 @@ import {bindSearch} from './search.mjs';
 // keyboard search (Ctrl/⌘ K), the phone search sheet and the "Last sale" strip in the top bar.
 // Views and data stay in app.mjs; this module only drives the frame around them.
 import { $, $$, h, avatar } from './ui.mjs';
+import { LANGUAGES, lang, setLanguage, tr, translatePage } from './i18n.mjs';
 import { nowSeconds } from './clock.mjs';
 import { chainIcon } from './chain-ui.mjs';
 
@@ -17,7 +18,7 @@ export function currentTheme() { return document.documentElement.getAttribute('d
 export function setTheme(theme, { remember = false } = {}) {
   document.documentElement.setAttribute('data-theme', theme);
   if (remember) store.set('elpida:theme-choice', theme);
-  $$('[data-theme-toggle]').forEach(button => button.setAttribute('aria-label', theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'));
+  $$('[data-theme-toggle]').forEach(button => button.setAttribute('aria-label', tr(theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode')));
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'light' ? '#f7f8f3' : '#08090b');
 }
 
@@ -89,7 +90,17 @@ export function renderLastSale(trades, { href, networkName = () => null }) {
 }
 
 /* ---------- Start ---------- */
+/** The language picker in the footer (23 December 2026). Each option is written in its own language. */
+function initLanguage() {
+  const select = $('#lang-select');
+  if (!select) return;
+  select.replaceChildren(...LANGUAGES.map(l => { const o = document.createElement('option'); o.value = l.code; o.textContent = l.name; o.lang = l.code; o.selected = l.code === lang; return o; }));
+  select.addEventListener('change', () => setLanguage(select.value));
+}
+
 export function initShell({ onSearch = () => {}, onHow = () => {} } = {}) {
+  translatePage(document.body);
+  initLanguage();
   setTheme(currentTheme());
   $$('[data-theme-toggle]').forEach(button => button.addEventListener('click', () => setTheme(currentTheme() === 'light' ? 'dark' : 'light', { remember: true })));
   $$('[data-open-how]').forEach(button => button.addEventListener('click', onHow));

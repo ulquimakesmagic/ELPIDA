@@ -12,6 +12,7 @@
 // Everything is stored in localStorage, wrapped in try/catch: a browser that blocks storage sees the dialog each visit.
 import { h, icon } from './ui.mjs';
 import { TERMS_VERSION } from './terms.mjs';
+import { lang } from './i18n.mjs';
 
 export const CONSENT_VERSION = 1;
 const KEYS = { terms: 'elpida:terms', consent: 'elpida:consent', visitor: 'elpida:vid', session: 'elpida:sid', network: 'elpida:network' };
@@ -149,7 +150,9 @@ export function initConsent({ config, local = globalThis.localStorage, session =
       h('p', h('strong', 'Elpida is experimental software. '),
         mainnet ? 'Networks marked mainnet use real funds, and you can lose everything you put in. ' : 'Tokens on test networks have no monetary value. ',
         'By choosing Continue browsing you confirm you have read the ', h('a', { href: '#/terms' }, 'Terms of Use'),
-        ' and you are not a Restricted Person (section 4). Connecting a wallet asks you to sign the Terms separately.'),
+        ' and you are not a Restricted Person (section 4). Connecting a wallet asks you to sign the Terms separately.',
+        // In another language the notice says the English Terms bind (23 December 2026).
+        lang !== 'en' ? ' The English Terms of Use are the binding version; this is a translation.' : null),
       h('div.tm-notice-buttons', accept));
     document.body.append(notice);
   }
