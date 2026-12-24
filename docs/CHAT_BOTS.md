@@ -317,6 +317,22 @@ Malik: "alert when a trade hits +25%, +50% or custom percentage either in profit
 - Checked with the orders (about every 30 seconds, on the server holding the lock). An alert fires once, by message.
   It is dropped with a note if the wallet no longer holds the token. `/alerts` lists and removes them; 20 per user.
 
+## Back on every screen (24 December 2026)
+
+Malik: "every procedure or command indepth has a back button to easily go back instead of just a cancel or home".
+Code: `apps/bots/core/nav.mjs`.
+
+- Every screen opened from another one has **Back**, next to Cancel or Home, which stay. In a flow (launch, withdraw,
+  split, consolidate, buy, sell, send, burn, lock, cash, orders, alerts, admin steps) Back is the step before, with the
+  earlier answers kept. On a flow's first step, Back goes Home and closes the flow.
+- Each user has a short history (15 screens) of what opened each screen and how the flow stood just before. Back puts
+  the flow back and opens that screen again. A typed command starts a new history; Home, Cancel and a confirmed or
+  cancelled review end it.
+- Never opened again by Back: anything that changes something (slippage, default wallet, new wallets, alerts, orders
+  removed, sell buttons reset), a review with Confirm, a secret, a picture or video. Back from such a screen goes to the
+  screen before it. Typed keys, authenticator codes and imports never go into the history.
+- Switching a stats window or a market list counts as one screen, and so does a refresh.
+
 ## Risks to keep in mind
 
 - The bot holds users' keys. Anyone with both the database and `ELPIDA_BOT_WALLET_KEY` can take every bot wallet's

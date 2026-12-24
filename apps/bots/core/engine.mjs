@@ -24,6 +24,7 @@ import { installAdmin } from './admin.mjs';
 import { installCash } from './cash-flow.mjs';
 import { installOrders } from './orders.mjs';
 import { installAlerts } from './alerts.mjs';
+import { installNav } from './nav.mjs';
 import { installPnl } from './pnl-card.mjs';
 import { installRewards } from './rewards.mjs';
 import { installStats } from './stats.mjs';
@@ -134,18 +135,25 @@ export class BotEngine {
 
   /**
    * Every screen has a way on (Malik, 22 Dec 2026: screens "relative and navigational with each other"): one without a
-   * Home, Back, Cancel or Confirm button gets Cancel while a flow is open, otherwise Home. Secrets, notices and messages
-   * that delete themselves are left as they are.
+   * Home, Back, Cancel or Confirm button gets Cancel while a flow is open, otherwise Home. Since 24 Dec 2026 a screen
+   * opened from another one also gets Back to it (`target`, from nav.mjs). Secrets, notices and messages that delete
+   * themselves are left as they are.
    */
-  withNav(userId, m, event = null) {
+  withNav(userId, m, event = null, target = null) {
     if (!m || m.secret || m.notice || m.deleteAfterMs > 0 || m.noNav) return m;
-    const datas = (m.buttons ?? []).flat().map(b => String(b.data ?? ''));
+    const all = (m.buttons ?? []).flat(), datas = all.map(b => String(b.data ?? ''));
     const s = this.sessions.get(userId), inFlow = !!(s && s.expires > this.now() && s.flow);
     const hasNav = datas.some(d => /^(menu|cancel|back|no:|ok:|go:home)/.test(d));
-    // A screen opened from inside another one gets a way back to it (a wallet screen goes back to Wallets).
-    const parent = !inFlow && event?.type === 'button' ? NAV_PARENTS.find(([re]) => re.test(String(event.data ?? '')))?.[1] : null;
+    const hasBack = all.some(b => /^Back\b/.test(String(b.label ?? '')));
     const row = [];
-    if (parent && !datas.includes(parent.data)) row.push({ ...parent, label: `Back to ${parent.label}`, icon: 'back' });
+    // Back to the screen before (24 Dec 2026, nav.mjs); without a history, a screen opened from inside another one
+    // goes back to it (a wallet screen goes back to Wallets).
+    if (target && !hasBack) row.push({ label: 'Back', data: `back:${target.seq}`, icon: 'back' });
+    else if (!hasBack && inFlow) row.push({ label: 'Back', data: 'back:0', icon: 'back' });   // a flow's first step: Home
+    else if (!hasBack) {
+      const parent = !inFlow && event?.type === 'button' ? NAV_PARENTS.find(([re]) => re.test(String(event.data ?? '')))?.[1] : null;
+      if (parent && !datas.includes(parent.data)) row.push({ ...parent, label: `Back to ${parent.label}`, icon: 'back' });
+    }
     if (!hasNav) row.push(inFlow ? CANCEL : { label: 'Home', data: 'menu', icon: 'home' });
     return row.length ? { ...m, buttons: [...(m.buttons ?? []), row] } : m;
   }
@@ -154,18 +162,31 @@ export class BotEngine {
   async handle(event, raw) {
     const { userId } = event;
     if (this.limited(userId)) return;
+    // Back (24 Dec 2026): the screen before, with its flow put back as it was (nav.mjs). Gone from the history: Home.
+    if (event.type === 'button' && /^back:\d+$/.test(String(event.data ?? ''))) {
+      const back = this.navBack(userId, Number(String(event.data).slice(5)));
+      if (!back) { const s = this.sessions.get(userId); if (s) { s.flow = null; s.step = null; s.draft = {}; s.pending = null; } }
+      event = back ? { ...event, ...back, data: back.data, replay: true } : { ...event, data: 'menu' };
+      if (back && back.type !== 'button') delete event.data;
+    }
+    const before = this.navState(userId), nav = { sent: 0, secret: false, failed: false, target: this.navTarget(userId, event, before) };
+    const seen = m => { if (m && !m.notice) nav.sent++; if (m?.secret) nav.secret = true; return this.withNav(userId, m, event, nav.target); };
     // Remember what typed input the engine last asked for, so an error can ask for it again (Discord's form button).
-    const io = { ...raw, send: m => { if (m.input) this.session(userId).lastInput = m.input; return raw.send(this.withNav(userId, m, event)); },
-      ...(raw.replace ? { replace: m => raw.replace(this.withNav(userId, m, event)) } : {}) };
+    const io = { ...raw, send: m => { if (m.input) this.session(userId).lastInput = m.input; return raw.send(seen(m)); },
+      ...(raw.replace ? { replace: m => raw.replace(seen(m)) } : {}),
+      ...(event.replay ? { deleteIncoming: async () => {} } : {}) };
     try {
       // A banned user gets one line and nothing else (admins cannot be banned).
       if (this.store.banned(userId) && !this.isAdmin(userId)) { if (event.type !== 'button') await io.send({ text: 'Your access to this bot is paused. Contact Elpida support if you think this is a mistake.' }); return; }
       this.wallets.ensureDefaults(userId, event.platform);
       if (event.platform === 'telegram' && event.account) this.store.setUsername(userId, event.account);
-      if (event.type === 'command') return await this.command(event, io);
-      if (event.type === 'button') return await this.button(event, io);
-      if (event.type === 'clip') return await this.pnlClip(event, io);
-      if (event.type === 'photo' || event.type === 'text') return await this.input(event, io);
+      let result;
+      if (event.type === 'command') result = await this.command(event, io);
+      else if (event.type === 'button') result = await this.button(event, io);
+      else if (event.type === 'clip') result = await this.pnlClip(event, io);
+      else if (event.type === 'photo' || event.type === 'text') result = await this.input(event, io);
+      this.navRecord(userId, event, before, nav);
+      return result;
     } catch (error) {
       this.log({ event: 'bot_error', platform: event.platform, code: String(error.code ?? error.name ?? 'Error').slice(0, 40) });
       const s = this.sessions.get(userId);
@@ -369,7 +390,8 @@ export class BotEngine {
     const s = this.session(userId); s.flow = 'totp'; s.step = 'confirm';
     await io.send({ secret: true, deleteAfterMs: 5 * 60_000, text: ['**Set up your authenticator code**', '',
       'In Google Authenticator, Authy or 1Password, add an account with this setup key:', `\`${secret}\``, '', `Or open: ${uri}`, '',
-      'Then send me the 6-digit code it shows. This message deletes itself in 5 minutes.'].join('\n'), input: { label: '6-digit code', max: 6 } });
+      'Then send me the 6-digit code it shows. This message deletes itself in 5 minutes.'].join('\n'), input: { label: '6-digit code', max: 6 },
+      buttons: [[{ label: 'Back', data: 'back:0', icon: 'back' }, { label: 'Cancel', data: 'cancel', icon: 'cancel' }]] });
   }
 
   /* ---------- launch ---------- */
@@ -763,7 +785,7 @@ export class BotEngine {
         if (arg === 'reset') { this.store.setSetting(userId, 'sellPresets', [...DEFAULT_SELL_PRESETS]); this.store.audit(userId, 'settings', { sellPresets: DEFAULT_SELL_PRESETS }); return this.showSettings(userId, io); }
         s.flow = 'sellset'; s.step = 'input'; s.draft = {};
         return io.send({ text: `Your sell buttons are ${this.sellPresetsOf(userId).map(p => `${p}%`).join(', ')}. Send three new percents from 1 to 100, for example: 10 33 100`, input: { label: 'Three percents', max: 20 },
-          buttons: [[{ label: 'Back to 25, 50, 100', data: 'sellset:reset', icon: 'refresh' }, { label: 'Cancel', data: 'cancel', icon: 'cancel' }]] });
+          buttons: [[{ label: 'Reset to 25, 50, 100', data: 'sellset:reset', icon: 'refresh' }, { label: 'Cancel', data: 'cancel', icon: 'cancel' }]] });
       }
       case 'mk': { const [k, w, c, r] = arg.split(':'); return this.showMarket(userId, io, { kind: k === 'r' ? 'runners' : 'trending', window: w, chain: c || 'all', replace: r === 'r' }); }
       case 'qb': return this.quickBuy(userId, io, arg);
@@ -1045,6 +1067,7 @@ installAdmin(BotEngine);
 installCash(BotEngine);
 installOrders(BotEngine);
 installAlerts(BotEngine);
+installNav(BotEngine);
 installPnl(BotEngine);
 installRewards(BotEngine);
 installStats(BotEngine);

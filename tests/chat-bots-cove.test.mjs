@@ -569,7 +569,8 @@ test('split and consolidate ask what to move: the native coin, tokens the wallet
   let m = await h.say('button', { data: 'tc:base-mainnet' });
   assert.match(m.text, /What do you want to gather\?/);
   assert.match(m.text, /HOPE: 5000/);
-  assert.deepEqual(data(m), ['ta:native', `ta:${TOKEN}`, 'ta:other', 'cancel']);
+  assert.deepEqual(data(m).filter(d => !d.startsWith('back:')), ['ta:native', `ta:${TOKEN}`, 'ta:other', 'cancel']);
+  assert.ok(data(m).some(d => d.startsWith('back:')), 'Back to the network step (24 Dec 2026)');
   m = await h.say('button', { data: 'ta:other' });
   assert.match(m.text, /Paste the token's address on Base/);
   m = await h.say('text', { text: '0x' + '9'.repeat(40) });
