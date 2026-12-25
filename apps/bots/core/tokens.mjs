@@ -218,18 +218,18 @@ export function installTokenTools(Engine) {
       }
       this.store.recordTrade({ userId, network: net.key, token: p.token.address, wallet: w.address, side: action, native: action === 'buy' ? amount : got, tokens: action === 'buy' ? got : amount, tx: r.hash, usd: await this.tradeUsd(net.key, action === 'buy' ? amount : got).catch(() => null) });
       this.store.audit(userId, action, { network: net.key, token: p.token.address, wallet: w.address, amount: p.amount, tx: r.hash });
-      return io.send({ text: `${action === 'buy' ? `Bought ${fmt(got, 18, 2)} ${tok} for ${fmt(amount, 18)} ${sym}` : `Sold ${fmt(amount, 18, 2)} ${tok} for about ${fmt(got, 18)} ${sym}`} on ${net.name}.\n${this.txUrl(net.key, r.hash)}`, buttons: [[{ label: 'Positions', data: 'go:tokens', icon: 'positions' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
+      return io.send({ text: `${action === 'buy' ? `Bought ${fmt(got, 18, 2)} ${tok} for ${fmt(amount, 18)} ${sym}` : `Sold ${fmt(amount, 18, 2)} ${tok} for about ${fmt(got, 18)} ${sym}`} on ${net.name}.\n${this.txLink(net.key, r.hash)}`, buttons: [[{ label: 'Positions', data: 'go:tokens', icon: 'positions' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
     }
     if (action === 'send' || action === 'burn') {
       const to = action === 'burn' ? DEAD : p.to, hash = await t.sendToken({ signer, token: p.token.address, to, amount });
       this.store.audit(userId, action, { network: net.key, token: p.token.address, from: w.address, to, amount: p.amount, tx: hash });
-      return io.send({ text: `${action === 'burn' ? `Burned ${fmt(amount, 18, 2)} ${tok}` : `Sent ${fmt(amount, 18, 2)} ${tok} to \`${to}\``} on ${net.name}.\n${this.txUrl(net.key, hash)}`, buttons: [[{ label: 'Home', data: 'menu', icon: 'home' }]] });
+      return io.send({ text: `${action === 'burn' ? `Burned ${fmt(amount, 18, 2)} ${tok}` : `Sent ${fmt(amount, 18, 2)} ${tok} to \`${to}\``} on ${net.name}.\n${this.txLink(net.key, hash)}`, buttons: [[{ label: 'Home', data: 'menu', icon: 'home' }]] });
     }
     if (action === 'lock') {
       const unlockAt = Math.floor((this.now() + p.days * 86_400_000) / 1000);
       const r = await t.lockToken({ signer, lockAddress: net.tokenLock.address, token: p.token.address, amount, unlockAt, progress });
       this.store.audit(userId, 'lock', { network: net.key, token: p.token.address, wallet: w.address, amount: p.amount, unlockAt, tx: r.hash });
-      return io.send({ text: `Locked ${fmt(amount, 18, 2)} ${tok} on ${net.name} until ${new Date(unlockAt * 1000).toUTCString().slice(5, 16)}. It shows on the token page.\n${this.txUrl(net.key, r.hash)}`, buttons: [[{ label: 'Home', data: 'menu', icon: 'home' }]] });
+      return io.send({ text: `Locked ${fmt(amount, 18, 2)} ${tok} on ${net.name} until ${new Date(unlockAt * 1000).toUTCString().slice(5, 16)}. It shows on the token page.\n${this.txLink(net.key, r.hash)}`, buttons: [[{ label: 'Home', data: 'menu', icon: 'home' }]] });
     }
     return undefined;
   };

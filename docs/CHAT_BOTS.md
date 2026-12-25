@@ -332,6 +332,19 @@ Code: `apps/bots/core/nav.mjs`.
   removed, sell buttons reset), a review with Confirm, a secret, a picture or video. Back from such a screen goes to the
   screen before it. Typed keys, authenticator codes and imports never go into the history.
 - Switching a stats window or a market list counts as one screen, and so does a refresh.
+- 25 Dec 2026: a first screen whose only way out was Cancel (the key picker from /export, the wallet-count picker from
+  /generate, a review reached straight from a command) also gets Back, which goes Home.
+
+## Links and wallet safety (25 December 2026)
+
+- Transaction links are named links ("View on Solscan", "View on Basescan"), written `[text](https://…)` and drawn as
+  links by Telegram (`toHtml`, https only) and Discord. A launch links its token page the same way.
+- Wallets belong to one Telegram or Discord account. The account comes from the update itself (Telegram's long polling
+  from its own servers; Discord's signed interactions), never from a button. Every wallet lookup, signer, key export,
+  default and removal is by owner and id together (`store.wallet(userId, id)`), so a button or review naming another
+  user's wallet id finds nothing. Each key is also sealed with its owner, kind and address as associated data, so a
+  sealed key copied to another user's row cannot be opened. Exports need the authenticator code every time, show once
+  with Telegram's content protection and delete themselves after a minute. The bot answers in private chats only.
 
 ## Risks to keep in mind
 

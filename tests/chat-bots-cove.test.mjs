@@ -466,7 +466,7 @@ test('several wallets in one tap, up to the limit of 25 per kind', async () => {
   await h.say('command', { command: 'start' });
   let m = await h.say('button', { data: 'gen:solana' });
   assert.match(m.text, /How many new Solana wallets\? You can add up to 24 more/);
-  assert.deepEqual(data(m), ['gen:solana:1', 'gen:solana:3', 'gen:solana:5', 'gen:solana:10', 'cancel']);
+  assert.deepEqual(data(m).filter(d => !d.startsWith('back:')), ['gen:solana:1', 'gen:solana:3', 'gen:solana:5', 'gen:solana:10', 'cancel']);
   m = await h.say('button', { data: 'gen:solana:10' });
   assert.match(m.text, /10 new Solana wallets/);
   assert.equal(h.store.wallets(h.user, 'solana').length, 11);
@@ -475,7 +475,7 @@ test('several wallets in one tap, up to the limit of 25 per kind', async () => {
   assert.equal(h.store.wallets(h.user, 'solana').length, 21, 'at most 10 in one go');
   m = await h.say('button', { data: 'gen:solana' });
   assert.match(m.text, /up to 4 more/);
-  assert.deepEqual(data(m), ['gen:solana:1', 'gen:solana:3', 'gen:solana:4', 'cancel']);
+  assert.deepEqual(data(m).filter(d => !d.startsWith('back:')), ['gen:solana:1', 'gen:solana:3', 'gen:solana:4', 'cancel']);
   await h.say('button', { data: 'gen:solana:4' });
   m = await h.say('button', { data: 'gen:solana:1' });
   assert.match(m.text, /the most you can keep/);

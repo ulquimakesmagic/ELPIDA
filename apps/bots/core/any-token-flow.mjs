@@ -256,7 +256,7 @@ export function installAnyToken(Engine) {
     const text = side === 'buy' ? `{e:check} Bought about ${fmt(got, card.decimals, 2)} $${esc(card.symbol)} for ${fmt(amount, nat.decimals)} ${nat.symbol} on ${this.chainName(card.chain)}.`
       : `{e:check} Sold ${fmt(amount, card.decimals, 2)} $${esc(card.symbol)} for about ${fmt(got, nat.decimals, 6)} ${nat.symbol} on ${this.chainName(card.chain)}.`;
     const id = this.keepCard(userId, card);
-    return io.send({ text: `${text}\n${this.txUrl(card.chain, hash)}`, buttons: [[{ label: 'Token', data: `xr:${id}`, icon: 'refresh' }, { label: 'Positions', data: 'go:positions', icon: 'positions' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
+    return io.send({ text: `${text}\n${this.txLink(card.chain, hash)}`, buttons: [[{ label: 'Token', data: `xr:${id}`, icon: 'refresh' }, { label: 'Positions', data: 'go:positions', icon: 'positions' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
   };
 
   /** Card buttons: xc (network), xb (buy amount), xx (type an amount), xs (sell share), xr (refresh). */

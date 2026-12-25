@@ -14,12 +14,14 @@ export const MAX_CLIP_BYTES = 20 * 1024 * 1024;
 export const NOTICE_MS = 60_000;   // the most a bot can download from Telegram
 
 /**
- * **bold**, `code` and {e:icon} to Telegram HTML, everything else escaped. `emoji` maps icon names to Elpida's custom
+ * **bold**, `code`, [text](https://…) and {e:icon} to Telegram HTML, everything else escaped. `emoji` maps icon names to Elpida's custom
  * emoji ids; an icon without one is drawn as its plain emoji.
  */
 export function toHtml(text, emoji = {}) {
   const escaped = String(text ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  const marked = escaped.replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
+  const marked = escaped.replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')
+    // [text](https://…) as a named link (25 Dec 2026); the address is already escaped, and quotes cannot appear in it.
+    .replace(/\[([^\]\n]{1,64})\]\((https:\/\/[^\s()"<>]+)\)/g, '<a href="$2">$1</a>');
   return drawIcons(marked, (name, plain) => (emoji[name] ? `<tg-emoji emoji-id="${emoji[name]}">${plain}</tg-emoji>` : plain));
 }
 const STYLES = new Set(['success', 'danger', 'primary']);
