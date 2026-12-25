@@ -153,3 +153,56 @@ test('a token card\'s inner screens (orders, alerts, a custom amount) go back to
   assert.match(m.text, /Alert for \$FOMO/);
   assert.equal(h.engine.session(h.user).flow, null, 'the custom level question is closed');
 });
+
+// 25 Dec 2026: "there are still places without the back button" (the key picker from /export had only Cancel).
+test('a picker opened by a typed command, with only Cancel, also has Back to Home', async () => {
+  const h = harness();
+  h.engine.codes.enabled = () => true;
+  let m = await h.say('command', { command: 'export' });
+  assert.match(m.text, /Which wallet's key do you want to see\?/);
+  assert.equal(back(m), 'back:0');
+  m = await h.say('button', { data: 'back:0' });
+  assert.match(m.text, /\*\*Elpida\*\*/);
+  // From Wallets, the same picker goes back to Wallets.
+  await h.say('command', { command: 'wallets' });
+  m = await h.say('button', { data: 'exp' });
+  m = await h.say('button', { data: back(m) });
+  assert.match(m.text, /EVM wallets/);
+});
+
+// 25 Dec 2026: "links should be embedded".
+test('transaction links are named links, drawn as links on Telegram', async () => {
+  const { toHtml } = await import('../apps/bots/telegram/bot.mjs');
+  const h = harness();
+  h.engine.solanaConnection = () => ({});
+  assert.equal(h.engine.txLink('solana', 'abc123'), '[View on Solscan](https://solscan.io/tx/abc123)');
+  assert.equal(h.engine.txLink('base-mainnet', '0xfeed'), '[View on Basescan](https://basescan.org/tx/0xfeed)');
+  assert.equal(toHtml('Sent.\n[View on Solscan](https://solscan.io/tx/abc)'), 'Sent.\n<a href="https://solscan.io/tx/abc">View on Solscan</a>');
+  assert.equal(toHtml('[x](javascript:alert(1))'), '[x](javascript:alert(1))', 'only https links');
+  assert.equal(toHtml('[a](https://x.io/?a=1&b=2)'), '<a href="https://x.io/?a=1&amp;b=2">a</a>');
+  const { TelegramBot } = await import('../apps/bots/telegram/bot.mjs');
+  assert.ok(TelegramBot.isReceipt(h.engine.txLink('solana', '4WqbZhsp6MNiBDM6aRuYPkqGn5h4kLTB8p')), 'still kept as a receipt');
+});
+
+// 25 Dec 2026: "if a user exports their wallet hope it doesn't give them access to someone else's wallet?"
+test('one user can never reach another user\'s wallet, by button, review or key', async () => {
+  const h = harness();
+  await h.say('command', { command: 'start' });
+  const other = 'tg:6';
+  h.engine.wallets.ensureDefaults(other, 'telegram');
+  const theirs = h.engine.wallets.defaultWallet(other, 'evm');
+  assert.equal(h.store.wallet(h.user, theirs.id), null, 'every lookup is by the owner as well as the id');
+  h.engine.codes.enabled = () => true;
+  for (const data of [`exp:${theirs.id}`, `setdef:${theirs.id}`, `rm:${theirs.id}`]) {
+    const m = await h.say('button', { data });
+    assert.match(m.text, /Wallet not found/, data);
+  }
+  assert.equal(h.engine.session(h.user).pending, null, 'no review was made for their wallet');
+  assert.throws(() => h.engine.wallets.secret(h.user, theirs.id), /Wallet not found/);
+  // Even a copied sealed key opens only for its owner and its address.
+  const { open, walletAad } = await import('../apps/bots/core/keystore.mjs');
+  const row = h.store.db.prepare('SELECT sealed, kind, address FROM bot_wallets WHERE id = ?').get(theirs.id);
+  assert.ok(open(KEY, row.sealed, walletAad(other, row.kind, row.address)), 'it opens for its owner');
+  assert.throws(() => open(KEY, row.sealed, walletAad(h.user, row.kind, row.address)), err => !(err instanceof TypeError), 'and fails for anyone else');
+  assert.equal(h.engine.wallets.defaultWallet(other, 'evm').id, theirs.id, 'their default is untouched');
+});

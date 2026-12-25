@@ -339,7 +339,7 @@ export function installRewards(Engine) {
     const buttons = [[{ label: 'Rewards', data: 'rw', icon: 'gem' }, { label: 'Home', data: 'menu', icon: 'home' }]];
     if (q.how === 'relay') return io.send({ text: `{e:check} Relay is paying ${fmt(q.amount, 6, 2)} USDC, less its network fee, to ${esc(q.to.label)}. It usually lands within a few minutes. Move it to cash from /cash.`, buttons });
     const where = q.how === 'usdc' ? SOLANA : chain;
-    return io.send({ text: `{e:check} Claimed ${fmt(q.value, a.decimals, d)} ${a.symbol} to ${esc(q.to.label)} (${this.rewardPlace(chain)}).\n${this.txUrl(where, hash)}`, buttons });
+    return io.send({ text: `{e:check} Claimed ${fmt(q.value, a.decimals, d)} ${a.symbol} to ${esc(q.to.label)} (${this.rewardPlace(chain)}).\n${this.txLink(where, hash)}`, buttons });
   };
 
   /* ---------- admin ---------- */

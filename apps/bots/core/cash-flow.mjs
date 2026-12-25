@@ -286,7 +286,7 @@ export function installCash(Engine) {
       const r = await t.solExecute({ apiKey: this.jupiterKey, keypair, order, fetchImpl: this.fetchImpl });
       if (kind === 'fuel') {
         this.store.audit(userId, 'cash_fuel', { network: SOLANA, units: p.units, tx: r.signature });
-        await io.send({ text: `{e:check} Swapped ${dollars(units)} of cash for about ${fmt(r.out, 9, 4)} SOL.\n${this.txUrl(SOLANA, r.signature)}` });
+        await io.send({ text: `{e:check} Swapped ${dollars(units)} of cash for about ${fmt(r.out, 9, 4)} SOL.\n${this.txLink(SOLANA, r.signature)}` });
         return this.afterFuel(userId, io, p);
       }
       let got = r.out;
@@ -300,7 +300,7 @@ export function installCash(Engine) {
       this.store.recordTrade({ userId, network: SOLANA, token: card.address, wallet: w.address, side: kind, native: 0n, tokens: kind === 'buy' ? got : units, tx: r.signature, usd: Number(kind === 'buy' ? units : got) / 1e6 });
       this.store.audit(userId, `cash_${kind}`, { network: SOLANA, token: card.address, units: p.units, fee: p.fee ? p.fee.bps : 0, tx: r.signature });
       const text = kind === 'buy' ? `{e:check} Bought about ${fmt(got, card.decimals, 2)} $${esc(card.symbol)} with ${dollars(units)} of cash.` : `{e:check} Sold ${fmt(units, card.decimals, 2)} $${esc(card.symbol)} for about ${dollars(got)} in cash.`;
-      return io.send({ text: `${text}\n${this.txUrl(SOLANA, r.signature)}`, buttons: this.afterCashButtons(userId, card) });
+      return io.send({ text: `${text}\n${this.txLink(SOLANA, r.signature)}`, buttons: this.afterCashButtons(userId, card) });
     }
     // Relay: quote again (checked the same way) and hold it to the review: no less out, no more cash in.
     const fresh = await this.cashPlan(userId, { kind, card, units, chain: p.chain, address: p.address, need: p.need != null ? BigInt(p.need) : null, keep: true }), q = fresh.checked;
@@ -316,7 +316,7 @@ export function installCash(Engine) {
     if (card && kind === 'buy') this.store.recordTrade({ userId, network: card.chain, token: card.address, wallet: this.wallets.defaultWallet(userId, 'evm').address, side: 'buy', native: 0n, tokens: BigInt(p.out), tx: hash, usd: Number(BigInt(p.units)) / 1e6 });
     if (card && kind === 'sell') this.store.recordTrade({ userId, network: card.chain, token: card.address, wallet: w.address, side: 'sell', native: 0n, tokens: units, tx: hash, usd: Number(BigInt(p.out)) / 1e6 });
     this.store.audit(userId, `cash_${kind}`, { network: kind === 'fuel' ? p.chain : origin, token: card?.address ?? null, units: p.units, fee: p.fee ? p.fee.bps : 0, tx: hash });
-    await io.send({ text: `{e:pending} Sent. Relay is delivering it now, usually in ${relayEta(p.seconds)}. I will message you when it lands.\n${this.txUrl(origin, hash)}` });
+    await io.send({ text: `{e:pending} Sent. Relay is delivering it now, usually in ${relayEta(p.seconds)}. I will message you when it lands.\n${this.txLink(origin, hash)}` });
     this.watchRelay(userId, io, q.requestId, { kind, card, units, origin, plan: p, reward: fresh.reward });
     return undefined;
   };

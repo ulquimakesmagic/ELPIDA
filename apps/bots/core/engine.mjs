@@ -112,6 +112,16 @@ export class BotEngine {
     if (chain === SOLANA) return `https://solscan.io/tx/${hash}`;
     const ex = this.netByKey(chain)?.explorer; return ex ? `${ex.replace(/\/$/, '')}/tx/${hash}` : hash;
   }
+  /**
+   * A transaction as a named link, "View on Solscan" (Malik, 25 Dec 2026: "links should be embedded"). Front-ends draw
+   * [text](https://…) as a link; with no explorer the hash is shown as code.
+   */
+  txLink(chain, hash) {
+    const url = this.txUrl(chain, hash);
+    if (!/^https:\/\//.test(url)) return `Transaction: \`${hash}\``;
+    const host = new URL(url).hostname.replace(/^www\./, '').split('.')[0];
+    return `[View on ${host.charAt(0).toUpperCase()}${host.slice(1)}](${url})`;
+  }
   chainButtons(prefix, { solana = true, launchOnly = false } = {}) {
     const nets = launchOnly ? this.launchNets() : this.networks.filter(n => n.kind !== 'solana');
     const items = nets.map(n => ({ label: shortName(n.name), data: `${prefix}:${n.key}`, icon: chainIcon(n.key) }));
@@ -149,7 +159,8 @@ export class BotEngine {
     // Back to the screen before (24 Dec 2026, nav.mjs); without a history, a screen opened from inside another one
     // goes back to it (a wallet screen goes back to Wallets).
     if (target && !hasBack) row.push({ label: 'Back', data: `back:${target.seq}`, icon: 'back' });
-    else if (!hasBack && inFlow) row.push({ label: 'Back', data: 'back:0', icon: 'back' });   // a flow's first step: Home
+    // A flow's first step, or a first screen whose only way out is Cancel (a picker opened by a typed command): Home.
+    else if (!hasBack && (inFlow || datas.some(d => d === 'cancel' || d.startsWith('no:')))) row.push({ label: 'Back', data: 'back:0', icon: 'back' });
     else if (!hasBack) {
       const parent = !inFlow && event?.type === 'button' ? NAV_PARENTS.find(([re]) => re.test(String(event.data ?? '')))?.[1] : null;
       if (parent && !datas.includes(parent.data)) row.push({ ...parent, label: `Back to ${parent.label}`, icon: 'back' });
@@ -514,12 +525,12 @@ export class BotEngine {
     this.store.recordLaunch({ userId, network: net.key, tier: d.tier, token: result.token, tx: result.hash, name: d.name, symbol: d.symbol });
     if (result.token && result.bought) this.store.recordTrade({ userId, network: net.key, token: result.token, wallet: w.address, side: 'buy', native: d.firstBuy, tokens: result.bought, tx: result.hash, usd: await this.tradeUsd(net.key, BigInt(d.firstBuy)).catch(() => null) });
     this.store.audit(userId, 'launch', { network: net.key, tier: d.tier, token: result.token, tx: result.hash, wallet: w.address });
-    await io.send({ text: [`{e:launch} **${esc(d.symbol)} is live on ${net.name}.**`, '', result.token ? `Token: \`${result.token}\`` : null, result.token ? `Page: ${this.tokenUrl(net, result.token)}` : null, `Transaction: ${this.txUrl(net.key, result.hash)}`, '', 'Share it with your community. Your 30% creator share can be claimed on the token page.'].filter(v => v !== null).join('\n'), buttons: MENU });
+    await io.send({ text: [`{e:launch} **${esc(d.symbol)} is live on ${net.name}.**`, '', result.token ? `Token: \`${result.token}\`` : null, result.token ? `[Open the token page](${this.tokenUrl(net, result.token)})` : null, this.txLink(net.key, result.hash), '', 'Share it with your community. Your 30% creator share can be claimed on the token page.'].filter(v => v !== null).join('\n'), buttons: MENU });
   }
   async showLaunches(userId, io) {
     const rows = this.store.launches(userId);
     if (!rows.length) return io.send({ text: 'You have not launched a token from chat yet. Tap Launch to start.', buttons: MENU });
-    await io.send({ text: ['{e:history} **Your launches**', ...rows.map(r => { const net = this.netByKey(r.network); return `${esc(r.symbol)} on ${net?.name ?? r.network}: ${r.token && net ? this.tokenUrl(net, r.token) : this.txUrl(r.network, r.tx)}`; })].join('\n') });
+    await io.send({ text: ['{e:history} **Your launches**', ...rows.map(r => { const net = this.netByKey(r.network); return `${esc(r.symbol)} on ${net?.name ?? r.network}: ${r.token && net ? `[token page](${this.tokenUrl(net, r.token)})` : this.txLink(r.network, r.tx)}`; })].join('\n') });
   }
 
   /* ---------- withdraw, split, consolidate ---------- */
@@ -633,7 +644,7 @@ export class BotEngine {
     await io.send({ text: 'Sending…' });
     const hash = await mover.send(this.signerFor(userId, p.chain, w.id), p.to, BigInt(p.value));
     this.store.audit(userId, 'withdraw', { chain: p.chain, from: w.address, to: p.to, value: p.value, tx: hash });
-    await io.send({ text: `{e:check} Sent ${fmt(BigInt(p.value), mover.decimals)} ${mover.symbol} to \`${p.to}\`.\n${this.txUrl(p.chain, hash)}`, buttons: MENU });
+    await io.send({ text: `{e:check} Sent ${fmt(BigInt(p.value), mover.decimals)} ${mover.symbol} to \`${p.to}\`.\n${this.txLink(p.chain, hash)}`, buttons: MENU });
   }
   async runSplit(userId, io, p) {
     if (p.asset) return this.runTokenSplit(userId, io, p);
