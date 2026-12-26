@@ -4,6 +4,7 @@
 // /admin opens the panel: stats, broadcast to every user, a message to one user, ban and unban. Every send and every
 // ban shows a preview and needs Confirm. Broadcasts go out in the background at 20 messages a second (under
 // Telegram's limit of about 30), wait when Telegram asks them to, skip users who blocked the bot, and report the counts.
+import { codexProbe } from './any-token.mjs';
 export const BROADCAST_PER_SECOND = 20, MAX_BROADCAST_CHARS = 3500;
 const esc = s => String(s ?? '').replace(/[*`{}]/g, '');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -30,12 +31,23 @@ export function installAdmin(Engine) {
       [{ label: 'Stats', data: 'ad:stats', icon: 'chart' }, { label: 'Broadcast', data: 'ad:bc', icon: 'bell' }],
       [{ label: 'Message user', data: 'ad:dm', icon: 'send' }, { label: 'Ban', data: 'ad:ban', icon: 'no' }],
       [{ label: 'Unban', data: 'ad:unban', icon: 'yes' }, { label: 'Rewards', data: 'ad:rw', icon: 'gem' }],
-      [{ label: 'Home', data: 'menu', icon: 'home' }]] });
+      [{ label: 'Data sources', data: 'ad:data', icon: 'info' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
   };
 
   P.adminButton = async function (arg, event, io) {
     const { userId } = event, s = this.session(userId);
     if (!this.isAdmin(userId)) return undefined;
+    // What Codex answers with this server's key, part by part: fees paid, pool tax and top 10 need it (26 Dec 2026).
+    if (arg === 'data') {
+      await io.send({ text: '{e:pending} Asking Codex…', deleteAfterMs: 10_000 });
+      const rows = await codexProbe({ apiKey: this.codexKey, fetchImpl: this.fetchImpl, now: this.now() });
+      const what = { lookup: 'Market cap, price, liquidity', stats: '24h volume', holders: 'Top 10 holders', risk: 'Token tax', life: 'Fees paid since launch', recent: 'Pool tax', bars: 'Price history for replays' };
+      const all = rows.every(r => r.ok), none = rows.every(r => !r.ok);
+      return io.send({ text: ['{e:info} **Data sources: Codex**', this.codexKey ? 'A key is set on this server.' : '**No CODEX_API_KEY on this server.** Without it the card shows no fees paid, pool tax or top 10, and replays use GeckoTerminal.', '',
+        ...rows.map(r => `{e:${r.ok ? 'yes' : 'no'}} ${what[r.part] ?? r.part}${r.ok ? '' : `: ${r.why}`}`), '',
+        all ? 'Everything answers.' : none && this.codexKey ? 'Nothing answers: the key may be wrong or expired. Check it at codex.io.' : 'A part that does not answer is left off the card; the others still show.'].join('\n'),
+        buttons: [[{ label: 'Check again', data: 'ad:data', icon: 'refresh' }, { label: 'Admin', data: 'ad:menu', icon: 'shield' }]] });
+    }
     if (arg === 'stats') {
       const day = this.store.stats(this.now() - 86_400_000);
       const nets = day.launchesByNetwork.map(r => `${this.chainName(r.network)} ${r.n}`).join(', ') || 'none yet';

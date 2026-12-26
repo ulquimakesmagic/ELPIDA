@@ -173,6 +173,30 @@ export async function codexDetails(address, { chain, apiKey, fetchImpl = fetch, 
   return { volume24: num(s?.volume24), fees24: num(s?.totalFees24), poolFees24: num(s?.poolFees24), top10: top != null && top <= 100 ? top : null,
     buyTax: tax(data.risk?.risk?.buyTax), sellTax: tax(data.risk?.risk?.sellTax), feesTotal: sum(data.life?.totalFees), feesTotalNative: inCoin, poolFeePct: rate(pool), tokenTaxPct: rate(tokenTax) };
 }
+/**
+ * What Codex answers with this server's key, part by part, for the admin screen (26 Dec 2026: fees paid and pool tax
+ * did not show live). [{ part, ok, why }] on wrapped SOL; why is Codex's own error, cut short, or what failed.
+ */
+export async function codexProbe({ apiKey, fetchImpl = fetch, now = Date.now() } = {}) {
+  const parts = ['lookup', ...Object.keys(DETAIL_PARTS), 'bars'];
+  if (!apiKey) return parts.map(part => ({ part, ok: false, why: 'CODEX_API_KEY is not set on this server' }));
+  const address = SOL_MINT, network = CODEX_NETWORKS.solana, t = Math.floor(now / 1000);
+  const values = { ids: [`${address}:${network}`], address, network, symbol: `${address}:${network}`, now: t, day: t - 86_400 };
+  const queries = {
+    lookup: ['query($ids:[String]){filterTokens(tokens:$ids,useAggregatedStats:true){results{marketCap priceUSD liquidity}}}', { ids: values.ids }],
+    bars: ['query($symbol:String!,$from:Int!,$to:Int!){getBars(symbol:$symbol,from:$from,to:$to,resolution:"60",symbolType:TOKEN,currencyCode:"USD",removeEmptyBars:true){t c}}', { symbol: values.symbol, from: values.day, to: t }],
+    ...Object.fromEntries(Object.keys(DETAIL_PARTS).map(k => [k, [`query(${PART_VARS[k].map(v => `$${v}:${VAR_TYPES[v]}`).join(',')}){${DETAIL_PARTS[k]}}`, Object.fromEntries(PART_VARS[k].map(v => [v, values[v]]))]])),
+  };
+  return Promise.all(parts.map(async part => {
+    try {
+      const [query, variables] = queries[part];
+      const r = await fetchImpl(CODEX_API, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8_000), headers: { 'content-type': 'application/json', accept: 'application/json', Authorization: apiKey }, body: JSON.stringify({ query, variables }) });
+      const j = await r.json().catch(() => null), err = j?.errors?.[0]?.message;
+      if (!r.ok || err || !j?.data) return { part, ok: false, why: String(err ?? `HTTP ${r.status}`).replace(/[\u0000-\u001f*`{}]/g, ' ').slice(0, 90) };
+      return { part, ok: true, why: null };
+    } catch (e) { return { part, ok: false, why: String(e.name === 'TimeoutError' ? 'no answer in 8 seconds' : e.message ?? e).slice(0, 90) }; }
+  }));
+}
 /** Everything a card shows beyond price: Codex's figures and DexScreener's paid status. */
 export async function tokenDetails(address, { chain, fetchImpl = fetch, codexKey = null, log } = {}) {
   const [codex, paid] = await Promise.all([codexDetails(address, { chain, apiKey: codexKey, fetchImpl, log }).catch(() => ({})), dexPaid(address, { chain, fetchImpl })]);

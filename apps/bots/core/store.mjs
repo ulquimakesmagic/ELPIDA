@@ -140,6 +140,8 @@ export class BotStore {
   }
   // Solana mints are case-sensitive and stored as given; EVM addresses are stored lower-case.
   trades(userId, network, token) { return this.db.prepare('SELECT * FROM bot_trades WHERE user_id = ? AND network = ? AND token = ? ORDER BY id').all(userId, network, network === 'solana' ? token : token.toLowerCase()); }
+  /** Every token this user traded here, most recently traded first, as { network, token }. */
+  tradedTokens(userId) { return this.db.prepare('SELECT network, token, MAX(id) AS last FROM bot_trades WHERE user_id = ? GROUP BY network, token ORDER BY last DESC').all(userId).map(r => ({ network: r.network, token: r.token })); }
   /** Every token this user launched, traded or was sent here (tokens Elpida knows), as { network, token }. */
   knownTokens(userId) {
     return this.db.prepare("SELECT DISTINCT network, CASE WHEN network = 'solana' THEN token ELSE lower(token) END AS token FROM (SELECT network, token FROM bot_trades WHERE user_id = ? UNION SELECT network, token FROM bot_launches WHERE user_id = ? AND token IS NOT NULL UNION SELECT network, token FROM bot_transfers WHERE to_user = ? AND kind = 'token')").all(userId, userId, userId);
