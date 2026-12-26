@@ -6,7 +6,8 @@
 //   was typed before it.
 // - Only screens that are safe to open twice go into the history: nothing that sets something, makes wallets, sells,
 //   alerts or changes a setting, no review (a Confirm card), no secret, no picture. Back from one of those goes to the
-//   screen before it. A confirmed or cancelled review, Home and Cancel end the history; a typed command starts a new one.
+//   screen before it. A confirmed or cancelled review, Home and Cancel end the history. A typed command
+//   adds to it (25 Dec 2026: "back buttons still not in some commands"), so Back from /wallets is the screen before it.
 // - Secrets never go in: no private key, authenticator code or import typed in a flow, and no command with a key in it.
 
 export const NAV_DEPTH = 15;
@@ -18,7 +19,7 @@ const ROOT_COMMANDS = new Set(['start', 'menu', 'home', 'cancel']);
 /** Typed answers in these flows are secrets or change something by themselves. */
 const SKIP_TEXT_FLOWS = new Set(['import', 'totp', 'code', 'alert', 'sellset', 'admin', 'pnlclip']);
 
-/** 'root' ends the path, 'command' starts a new one, 'screen' adds to it, 'skip' leaves it as it is. */
+/** 'root' ends the path, 'command' and 'screen' add to it, 'skip' leaves it as it is. */
 export function navKind(event, before) {
   if (event.type === 'button') {
     const data = String(event.data ?? ''), [key, a, b] = data.split(':');
@@ -56,10 +57,10 @@ export function installNav(Engine) {
     if (!s || s.expires <= this.now()) return { flow: null, step: null, draft: {}, pending: null };
     try { return { flow: s.flow, step: s.step, draft: structuredClone(s.draft ?? {}), pending: s.pending?.id ?? null }; } catch { return null; }
   };
-  /** The screen Back goes to from the one this event shows: none for a new path, never the same screen again. */
+  /** The screen Back goes to from the one this event shows: none when nothing came before, never the same screen again. */
   P.navTarget = function (userId, event, before) {
     const kind = navKind(event, before);
-    if (kind === 'root' || kind === 'command') return null;
+    if (kind === 'root') return null;
     const list = this.navs?.get(userId) ?? [];
     const top = list.at(-1);
     return (top && same(top.event, event) ? list.at(-2) : top) ?? null;
@@ -83,7 +84,7 @@ export function installNav(Engine) {
     // A review (a new Confirm card) is never opened twice.
     const s = this.sessions.get(userId), pending = s?.pending?.id ?? null;
     if (pending && pending !== before.pending) return;
-    const list = kind === 'command' ? [] : (this.navs.get(userId) ?? []);
+    const list = this.navs.get(userId) ?? [];
     this.navSeq = (this.navSeq ?? 0) + 1;
     const entry = { seq: this.navSeq, event: slim(event), pre: before };
     if (list.length && same(list.at(-1).event, event)) list[list.length - 1] = entry;   // Refresh: the same screen again

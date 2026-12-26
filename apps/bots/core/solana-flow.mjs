@@ -81,7 +81,7 @@ export function installSolanaLaunch(Engine) {
       } catch (e) { this.log({ event: 'bot_launch_buy_unrecorded', chain: net.key, code: String(e.code ?? e.name ?? 'Error').slice(0, 40) }); }
     }
     this.store.audit(userId, 'launch', { network: net.key, tier: d.tier, token: result.token, tx: result.hash, wallet: w.address });
-    await io.send({ text: [`{e:launch} **${esc(d.symbol)} is live on Solana.**`, '', `Token: \`${result.token}\``, `Page: ${this.siteUrl}/#/token/${result.token}?network=${encodeURIComponent(net.key)}`, `Transaction: https://solscan.io/tx/${result.hash}${net.mainnet ? '' : '?cluster=devnet'}`, '', 'Share it with your community. Your 30% creator share can be claimed on the token page.'].join('\n') });
+    await io.send({ text: [`{e:launch} **${esc(d.symbol)} is live on Solana.**`, '', `Token: \`${result.token}\``, `[Open the token page](${this.tokenUrl(net, result.token)})`, `[View on Solscan](https://solscan.io/tx/${result.hash}${net.mainnet ? '' : '?cluster=devnet'})`, '', 'Share it with your community. Your 30% creator share can be claimed on the token page.'].join('\n') });
   };
 }
 

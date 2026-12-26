@@ -24,7 +24,7 @@ import { installAdmin } from './admin.mjs';
 import { installCash } from './cash-flow.mjs';
 import { installOrders } from './orders.mjs';
 import { installAlerts } from './alerts.mjs';
-import { installNav } from './nav.mjs';
+import { installNav, navKind } from './nav.mjs';
 import { installPnl } from './pnl-card.mjs';
 import { installRewards } from './rewards.mjs';
 import { installStats } from './stats.mjs';
@@ -159,14 +159,18 @@ export class BotEngine {
     // Back to the screen before (24 Dec 2026, nav.mjs); without a history, a screen opened from inside another one
     // goes back to it (a wallet screen goes back to Wallets).
     if (target && !hasBack) row.push({ label: 'Back', data: `back:${target.seq}`, icon: 'back' });
-    // A flow's first step, or a first screen whose only way out is Cancel (a picker opened by a typed command): Home.
-    else if (!hasBack && (inFlow || datas.some(d => d === 'cancel' || d.startsWith('no:')))) row.push({ label: 'Back', data: 'back:0', icon: 'back' });
+    // A flow's first step, a first screen whose only way out is Cancel, or a typed command with nothing before it: Home.
+    else if (!hasBack && (inFlow || (event?.type === 'command' && navKind(event) !== 'root') || datas.some(d => d === 'cancel' || d.startsWith('no:')))) row.push({ label: 'Back', data: 'back:0', icon: 'back' });
     else if (!hasBack) {
       const parent = !inFlow && event?.type === 'button' ? NAV_PARENTS.find(([re]) => re.test(String(event.data ?? '')))?.[1] : null;
       if (parent && !datas.includes(parent.data)) row.push({ ...parent, label: `Back to ${parent.label}`, icon: 'back' });
     }
     if (!hasNav) row.push(inFlow ? CANCEL : { label: 'Home', data: 'menu', icon: 'home' });
-    return row.length ? { ...m, buttons: [...(m.buttons ?? []), row] } : m;
+    if (!row.length) return m;
+    // Back sits beside Home when the screen's last row has room for it.
+    const rows = m.buttons ?? [], last = rows.at(-1) ?? [];
+    if (hasNav && last.length < 3 && last.at(-1)?.data === 'menu') return { ...m, buttons: [...rows.slice(0, -1), [...last.slice(0, -1), ...row, last.at(-1)]] };
+    return { ...m, buttons: [...rows, row] };
   }
 
   /* ---------- entry ---------- */
