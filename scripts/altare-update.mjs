@@ -16,7 +16,11 @@
 //      never a commit from inside a pull request). It does not wait for main's checks (Malik, 22 Dec: "Can't it be
 //      without checks since it also goes through GitHub's CI": each PR's CI already tests the merged result), but a
 //      commit whose checks have failed is skipped. The walk stops at the release already running, so it never goes back.
-//   3. If GitHub cannot be reached, the release that ran last (elpida-release.json), else the newest ELPIDA-<sha>
+//      GitHub's API limits anonymous callers by address, and Altare's address is shared (26 Dec 2026: "GitHub answered
+//      403", so a restart came back on the old release). When the API refuses, main's newest commit is read the way
+//      `git` reads it, from github.com, which that limit does not cover. Its checks cannot be read then, so it is run
+//      without them, unless this server already saw them fail.
+//   3. If GitHub cannot be reached at all, the release that ran last (elpida-release.json), else the newest ELPIDA-<sha>
 //      folder on disk. The server always starts.
 //
 // A new release is downloaded from GitHub as a tarball, unpacked into a scratch folder and moved into place only when
@@ -57,21 +61,48 @@ export async function hasFailed(fetchImpl, sha, repo = REPO) {
   return (body?.check_runs ?? []).some(r => r.status === 'completed' && FAILED.has(r.conclusion));
 }
 
+/** main's newest commit as `git ls-remote` reads it: from github.com, not from the rate-limited API. */
+export async function branchTip(fetchImpl, { repo = REPO, branch = BRANCH } = {}) {
+  const res = await fetchImpl(`https://github.com/${repo}.git/info/refs?service=git-upload-pack`, { headers: { 'user-agent': 'elpida-update' }, signal: AbortSignal.timeout(API_TIMEOUT_MS) });
+  if (!res.ok) throw new Error(`GitHub answered ${res.status} for the ${branch} branch`);
+  // One line per ref: four hex digits of length, the sha, a space and the ref's name.
+  for (const line of (await res.text()).split('\n')) {
+    const m = /^[0-9a-f]{4}([0-9a-f]{40}) (\S+)$/.exec(line);
+    if (m?.[2] === `refs/heads/${branch}`) return m[1];
+  }
+  throw new Error(`GitHub did not list the ${branch} branch`);
+}
+
 /**
  * The commit to run: the newest commit on main whose checks have not failed, or the current one if the walk reaches it
- * first (never go back), or null when every one of the last WALK commits failed. Throws when GitHub cannot be read.
+ * first (never go back), or null when every one of the last WALK commits failed. When the API refuses, main's newest
+ * commit from branchTip. `failed` holds the shas whose checks were seen failing; it is read and added to. Throws when
+ * GitHub cannot be read either way.
  */
-export async function latestDeployable(fetchImpl, { current = null, repo = REPO, branch = BRANCH, log = () => {} } = {}) {
+export async function latestDeployable(fetchImpl, { current = null, repo = REPO, branch = BRANCH, failed = new Set(), log = () => {} } = {}) {
   // GitHub lists every commit reachable from main, including the commits inside merged pull requests. A PR's own commit
   // can be based on an older main (missing work merged since), so only main's own line is walked: from the
   // newest commit, always to its first parent (the merge commits and direct pushes, each checked by CI on push).
-  const listed = await getJson(fetchImpl, `https://api.github.com/repos/${repo}/commits?sha=${branch}&per_page=${LIST}`);
+  let listed;
+  try { listed = await getJson(fetchImpl, `https://api.github.com/repos/${repo}/commits?sha=${branch}&per_page=${LIST}`); }
+  catch (e) {
+    log(`the GitHub API is unavailable (${e.message}); reading ${branch} from github.com instead`);
+    const tip = await branchTip(fetchImpl, { repo, branch });
+    if (tip === current) { log(`already on the newest commit ${tip.slice(0, 7)}`); return tip; }
+    if (failed.has(tip)) throw new Error(`the newest commit ${tip.slice(0, 7)} failed its checks earlier`);
+    log(`taking ${tip.slice(0, 7)} without reading its checks`);
+    return tip;
+  }
   const parent = new Map(listed.filter(c => SHA.test(String(c?.sha ?? ''))).map(c => [c.sha, c.parents?.[0]?.sha ?? null]));
   const line = [];
   for (let sha = listed[0]?.sha; sha && parent.has(sha) && line.length < WALK; sha = parent.get(sha)) line.push(sha);
   for (const sha of line) {
     if (sha === current) { log(`already on the newest commit ${sha.slice(0, 7)}`); return sha; }
-    if (!await hasFailed(fetchImpl, sha, repo)) return sha;
+    let bad;
+    try { bad = await hasFailed(fetchImpl, sha, repo); }
+    catch (e) { bad = failed.has(sha); log(`could not read the checks of ${sha.slice(0, 7)} (${e.message})`); }
+    if (!bad) { failed.delete(sha); return sha; }
+    failed.add(sha);
     log(`skipping ${sha.slice(0, 7)}: its checks failed`);
   }
   return null;
@@ -138,6 +169,9 @@ export async function install(fetchImpl, home, sha, { repo = REPO, log = () => {
 }
 
 const readState = home => { try { const s = JSON.parse(readFileSync(join(home, 'elpida-release.json'), 'utf8')); return SHA.test(s?.sha) ? s : null; } catch { return null; } };
+// The commits whose checks were seen failing, kept for a restart during which the API refuses to say so.
+const failedFile = home => join(home, 'elpida-failed.json');
+const readFailed = home => { try { return new Set(JSON.parse(readFileSync(failedFile(home), 'utf8')).filter(s => SHA.test(s))); } catch { return new Set(); } };
 const releases = home => readdirSync(home).map(n => RELEASE_DIR.exec(n)).filter(Boolean)
   .map(m => ({ sha: m[1], dir: join(home, m[0]) })).filter(r => existsSync(join(r.dir, 'package.json')))
   .map(r => ({ ...r, mtime: statSync(r.dir).mtimeMs })).sort((a, b) => b.mtime - a.mtime);
@@ -170,7 +204,12 @@ export async function run({ home, fetchImpl = globalThis.fetch, log = () => {}, 
     else if (pin && SHA.test(pin)) { sha = pin; log(`pinned to ${pin.slice(0, 7)}`); }
     else {
       if (pin) log(`ignoring elpida-pin.txt: it is neither a full commit sha nor "hold"`);
-      sha = await latestDeployable(fetchImpl, { current, log });
+      const failed = readFailed(home), before = JSON.stringify([...failed]);
+      try { sha = await latestDeployable(fetchImpl, { current, failed, log }); }
+      finally {
+        const after = JSON.stringify([...failed].slice(-LIST));
+        if (after !== before) try { writeFileSync(failedFile(home), after + '\n'); } catch (e) { log(`could not save the failed commits: ${e.message}`); }
+      }
       if (!sha) { sha = fallback(home); log(`every one of the last ${WALK} commits on ${BRANCH} failed its checks; keeping ${sha?.slice(0, 7) ?? 'nothing'}`); }
     }
     if (sha) await install(fetchImpl, home, sha, { log });
