@@ -93,6 +93,51 @@ export class BotStore {
     this.db.exec('CREATE INDEX IF NOT EXISTS bot_users_username ON bot_users (lower(username))');
     // When the authenticator code was last turned on (26 Dec 2026). Empty for those who had it on before this: no wait.
     if (!this.db.prepare('PRAGMA table_info(bot_users)').all().some(c => c.name === 'totp_since')) this.db.exec('ALTER TABLE bot_users ADD COLUMN totp_since INTEGER');
+    // Where a user first came from (26 Dec 2026, for the Telegram Ads campaign): ref:<code>, share, start:<parameter>
+    // or direct. And one row per user per UTC day they used the bot, for daily, weekly and monthly active users.
+    if (!this.db.prepare('PRAGMA table_info(bot_users)').all().some(c => c.name === 'source')) this.db.exec('ALTER TABLE bot_users ADD COLUMN source TEXT');
+    this.db.exec('CREATE TABLE IF NOT EXISTS bot_activity (user_id TEXT NOT NULL, day TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, last_at INTEGER NOT NULL, PRIMARY KEY (user_id, day))');
+    this.db.exec('CREATE INDEX IF NOT EXISTS bot_activity_day ON bot_activity (day)');
+    this.db.exec('CREATE INDEX IF NOT EXISTS bot_users_created ON bot_users (created_at)');
+  }
+  /** Counts one use of the bot by a user on today's UTC date. */
+  touch(userId) {
+    const at = this.now(), day = new Date(at).toISOString().slice(0, 10);
+    this.db.prepare('INSERT INTO bot_activity (user_id, day, n, last_at) VALUES (?, ?, 1, ?) ON CONFLICT(user_id, day) DO UPDATE SET n = n + 1, last_at = excluded.last_at').run(userId, day, at);
+  }
+  setSource(userId, source) { this.db.prepare('UPDATE bot_users SET source = ? WHERE id = ? AND source IS NULL').run(String(source).slice(0, 40), userId); }
+  /**
+   * The admin's numbers: users, new and active users over 24 hours, 7 and 30 days, trades, traders, volume, launches,
+   * new users per UTC day for the last `days` days, and where the last week's new users came from.
+   */
+  adminStats({ days = 7 } = {}) {
+    const now = this.now(), h24 = now - 86_400_000, d7 = now - 7 * 86_400_000, d30 = now - 30 * 86_400_000, dayOf = t => new Date(t).toISOString().slice(0, 10);
+    const one = (sql, ...a) => Number(Object.values(this.db.prepare(sql).get(...a) ?? { n: 0 })[0] ?? 0);
+    const span = sql => [h24, d7, d30, 0].map(t => one(sql, t));
+    const activeSince = t => one('SELECT COUNT(DISTINCT user_id) FROM bot_activity WHERE last_at >= ?', t);
+    const perDay = [];
+    for (let i = days - 1; i >= 0; i--) {
+      const day = dayOf(now - i * 86_400_000), from = Date.parse(`${day}T00:00:00Z`);
+      perDay.push({ day, newUsers: one('SELECT COUNT(*) FROM bot_users WHERE created_at >= ? AND created_at < ?', from, from + 86_400_000), active: one('SELECT COUNT(*) FROM bot_activity WHERE day = ?', day) });
+    }
+    return {
+      users: one('SELECT COUNT(*) FROM bot_users'), telegram: one("SELECT COUNT(*) FROM bot_users WHERE platform = 'telegram'"), discord: one("SELECT COUNT(*) FROM bot_users WHERE platform = 'discord'"),
+      newUsers: span('SELECT COUNT(*) FROM bot_users WHERE created_at >= ?'),
+      active: [h24, d7, d30].map(activeSince),
+      referred: one('SELECT COUNT(*) FROM bot_referrals'), banned: one('SELECT COUNT(*) FROM bot_bans'), wallets: one('SELECT COUNT(*) FROM bot_wallets WHERE archived = 0'),
+      withTrade: one('SELECT COUNT(DISTINCT user_id) FROM bot_trades'),
+      trades: span('SELECT COUNT(*) FROM bot_trades WHERE at >= ?'), traders: span('SELECT COUNT(DISTINCT user_id) FROM bot_trades WHERE at >= ?'),
+      volumeUsd: span('SELECT COALESCE(SUM(usd), 0) FROM bot_trades WHERE at >= ? AND usd IS NOT NULL'),
+      launches: span('SELECT COUNT(*) FROM bot_launches WHERE created_at >= ?'),
+      launchesByNetwork: this.db.prepare('SELECT network, COUNT(*) AS n FROM bot_launches GROUP BY network ORDER BY n DESC').all(),
+      sources: this.db.prepare("SELECT COALESCE(source, 'unknown') AS source, COUNT(*) AS n FROM bot_users WHERE created_at >= ? GROUP BY 1 ORDER BY n DESC LIMIT 6").all(d7),
+      perDay,
+    };
+  }
+  /** The newest users with their source, referrer and trade count. */
+  newestUsers(limit = 15) {
+    return this.db.prepare(`SELECT u.id, u.username, u.platform, u.created_at AS at, u.source, r.referrer, (SELECT COUNT(*) FROM bot_trades t WHERE t.user_id = u.id) AS trades
+      FROM bot_users u LEFT JOIN bot_referrals r ON r.user_id = u.id ORDER BY u.created_at DESC, u.rowid DESC LIMIT ?`).all(limit);
   }
   close() { try { this.db.close(); } catch {} }
 

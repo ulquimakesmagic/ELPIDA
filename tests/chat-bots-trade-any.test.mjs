@@ -42,7 +42,7 @@ function harness({ networks = [BASE, BNB, BARE], dex = [], onChain = {}, solana 
   };
   engine.deliver = async (id, m) => { if (id === 'tg:404') throw Object.assign(new Error('Forbidden: bot was blocked by the user'), { code: 403 }); delivered.push([id, m.text]); };
   const io = { send: async m => { sent.push(m); return {}; }, deleteIncoming: async () => {} };
-  const say = async (user, type, extra) => { await engine.handle({ userId: user, platform: 'telegram', account: '@m', type, ...extra }, io); return sent.at(-1); };
+  const say = async (user, type, extra, account = '@m') => { await engine.handle({ userId: user, platform: 'telegram', account, type, ...extra }, io); return sent.at(-1); };
   return { store, engine, sent, calls, delivered, say, advance: ms => { t += ms; } };
 }
 const data = m => (m?.buttons ?? []).flat().map(b => b.data).filter(Boolean);
@@ -150,7 +150,36 @@ test('admins come from the environment; others cannot see or use the panel', asy
   m = await h.say('tg:6744346194', 'command', { command: 'admin' });
   assert.match(m.text, /\*\*Admin\*\*/);
   m = await h.say('tg:6744346194', 'button', { data: 'ad:stats' });
-  assert.match(m.text, /Users: 2 \(2 Telegram, 0 Discord\)/);
+  assert.match(m.text, /Total users: \*\*2\*\* \(2 Telegram, 0 Discord\)/);
+});
+
+test('admins get a message for every new user, with where they came from, and can turn it off; stats count new and active users', async () => {
+  const h = harness({ admins: ['tg:6744346194', 'tg:7487712982'] });
+  await h.say('tg:6744346194', 'command', { command: 'start' });
+  await h.say('tg:7487712982', 'command', { command: 'start' });
+  assert.equal(h.delivered.length, 0, 'an admin\'s own first visit is not announced');
+  const tell = async (user, args, account) => { await h.say(user, 'command', { command: 'start', args }, account); await new Promise(r => setImmediate(r)); };
+  await tell('tg:11', ['ad_dec26'], '@ad_user');
+  let got = h.delivered.filter(d => /New user/.test(d[1]));
+  assert.deepEqual(got.map(d => d[0]).sort(), ['tg:6744346194', 'tg:7487712982'], 'every admin');
+  assert.match(got[0][1], /New user:\*\* @ad_user \(tg:11\)\nCame from: a link with start=ad_dec26\nUsers now: \*\*3\*\* · 3 new in 24 h/);
+  await h.say('tg:11', 'command', { command: 'start' }, '@ad_user'); await new Promise(r => setImmediate(r));
+  assert.equal(h.delivered.filter(d => /New user/.test(d[1])).length, 2, 'only the first visit');
+  // A referral; one admin turns the alerts off.
+  await h.say('tg:7487712982', 'button', { data: 'ad:alerts' });
+  await tell('tg:12', ['ref_ad_user'], '@friend');
+  got = h.delivered.filter(d => /New user/.test(d[1])).slice(2);
+  assert.deepEqual(got.map(d => d[0]), ['tg:6744346194']); assert.match(got[0][1], /Came from: a referral link from @ad_user/);
+  await tell('tg:13', [], '@plain');
+  assert.match(h.delivered.at(-1)[1], /Came from: opening the bot directly/);
+  const m = await h.say('tg:6744346194', 'button', { data: 'ad:stats' });
+  assert.match(m.text, /Total users: \*\*5\*\*/); assert.match(m.text, /New users: \*\*5\*\* in 24 h/); assert.match(m.text, /Active users: \*\*5\*\* in 24 h/);
+  assert.match(m.text, /Joined through a referral: \*\*1\*\* \(20%\)/);
+  assert.match(m.text, /: 5 new · 5 active/, 'today\'s row');
+  assert.match(m.text, /a link with start=ad_dec26: 1/);
+  const list = await h.say('tg:6744346194', 'button', { data: 'ad:users' });
+  assert.match(list.text, /1\. @plain · .* UTC · opening the bot directly \(no link code\) · 0 trades/);
+  assert.match(list.text, /@friend · .* · a referral link from @ad_user/);
 });
 
 test('broadcast: preview and Confirm, then every user, blocked users skipped and counted; message one user; ban and unban', async () => {
@@ -161,7 +190,7 @@ test('broadcast: preview and Confirm, then every user, blocked users skipped and
   let m = await h.say('tg:6744346194', 'text', { text: 'New: **trade any token** from the bot.' });
   assert.match(m.text, /Broadcast to 4 Telegram users\?/);
   assert.match(m.text, /trade any token/);
-  assert.equal(h.delivered.length, 0, 'nothing before Confirm');
+  assert.equal(h.delivered.filter(d => d[1].includes('trade any token')).length, 0, 'nothing before Confirm');
   await h.say('tg:6744346194', 'button', { data: data(m).find(d => d.startsWith('ok:')) });
   await h.engine.broadcasting;
   assert.deepEqual(h.delivered.filter(d => d[1].includes('trade any token')).map(d => d[0]).sort(), ['tg:1', 'tg:2', 'tg:6744346194']);
