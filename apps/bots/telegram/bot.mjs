@@ -61,7 +61,9 @@ export function toEvent(update, botUsername = '') {
   const from = msg?.from ?? cb?.from, chat = msg?.chat ?? cb?.message?.chat;
   if (!from || from.is_bot || chat?.type !== 'private') return null;
   const base = { userId: `tg:${from.id}`, platform: 'telegram', account: from.username ? `@${from.username}` : `tg:${from.id}`, chatId: chat.id };
-  if (cb) return { ...base, type: 'button', data: cb.data ?? '', callbackId: cb.id, messageId: cb.message?.message_id };
+  // onCard: the button is on a token card (it has the card's Refresh button), which stays in the chat. Read from the
+  // message itself, so it holds for cards sent before a restart.
+  if (cb) return { ...base, type: 'button', data: cb.data ?? '', callbackId: cb.id, messageId: cb.message?.message_id, onCard: (cb.message?.reply_markup?.inline_keyboard ?? []).flat().some(b => /^xr:c[0-9a-z]{1,10}:r$/.test(b?.callback_data ?? '')) };
   const text = String(msg.text ?? msg.caption ?? '');
   if (msg.photo?.length || (msg.document && /^image\/(png|jpeg|webp|gif)$/.test(msg.document.mime_type ?? ''))) {
     const file = msg.photo?.length ? msg.photo[msg.photo.length - 1] : msg.document;
@@ -157,7 +159,7 @@ export class TelegramBot {
     Object.assign(this, { api, engine, canRun, log, sleep, emoji, now });
     this.offset = 0; this.running = false; this.queues = new Map(); this.username = ''; this.customOffUntil = 0;
     // The chat's current screen (one message id per chat), receipts that stay, and media messages that cannot be edited as text.
-    this.screens = new Map(); this.kept = new Set(); this.media = new Set();
+    this.screens = new Map(); this.kept = new Set(); this.media = new Set(); this.cards = new Set();
     // A clip a user saved for PnL videos is downloaded again by its Telegram file id.
     if (engine && !engine.fetchClip) engine.fetchClip = fileId => this.api.downloadFile(fileId, MAX_CLIP_BYTES, 'That background is too large now. Send a new one.');
     if (engine && !engine.fetchAvatar) engine.fetchAvatar = userId => this.api.profilePhoto(userId);
@@ -217,7 +219,9 @@ export class TelegramBot {
     turn.chain = run.catch(() => {});
     return run;
   }
-  async showNow(event, turn, { text, buttons, secret = false, deleteAfterMs = 0, notice = false }) {
+  /** Whether a message is a token card, which stays in the chat (Malik, 26 Dec 2026: cards keep their value for months). */
+  isCard(event, id) { return id != null && (this.marked(this.cards, event.chatId, id) || (id === event.messageId && !!event.onCard)); }
+  async showNow(event, turn, { text, buttons, secret = false, deleteAfterMs = 0, notice = false, card = false }) {
     const chatId = event.chatId, receipt = TelegramBot.isReceipt(text);
     // Apart from the screen: secrets, self-deleting messages, and an error under a button (cleared after a while).
     if (secret || deleteAfterMs > 0 || (notice && event.type === 'button')) {
@@ -229,10 +233,13 @@ export class TelegramBot {
     // Which message to edit: this turn's screen, else the pressed message unless it is a receipt or a media message.
     let target = turn.screen ?? (event.type === 'button' && event.messageId && !this.marked(this.kept, chatId, event.messageId) && !this.marked(this.media, chatId, event.messageId) ? event.messageId : null);
     if (target && this.marked(this.kept, chatId, target)) target = null;
+    // A card is only ever edited into a card (its Refresh); anything else a card's button opens comes below it.
+    if (target && !card && this.isCard(event, target)) target = null;
     if (target) {
       try {
         const edited = await this.editMessage(chatId, target, { text, buttons });
         turn.screen = target; this.screens.set(chatId, target);
+        if (card) this.remember(this.cards, chatId, target);
         if (receipt) { this.remember(this.kept, chatId, target); turn.screen = null; }
         return edited;
       } catch (error) {
@@ -249,11 +256,12 @@ export class TelegramBot {
     // A new screen replaces the old one (unless the old one is a receipt), and a typed command or answer is tidied away.
     if (!turn.cleaned) {
       turn.cleaned = true;
-      if (previous && previous !== id && previous !== target && !this.marked(this.kept, chatId, previous)) await this.deleteMessage(chatId, previous);
+      if (previous && previous !== id && previous !== target && !this.marked(this.kept, chatId, previous) && !this.isCard(event, previous)) await this.deleteMessage(chatId, previous);
       if (event.type !== 'button' && event.messageId && (event.type === 'command' || event.type === 'text')) await this.deleteMessage(chatId, event.messageId);
     }
     if (receipt) { this.remember(this.kept, chatId, id); turn.screen = null; } else turn.screen = id;
     if (id != null) this.screens.set(chatId, id);
+    if (card) this.remember(this.cards, chatId, id);
     return sent;
   }
   io(event) {
@@ -282,11 +290,16 @@ export class TelegramBot {
       close: () => { turn.closed = true; },
       send: async m => this.show(event, turn, m),
       replace: async m => this.show(event, turn, m),
-      // A live card (26 Dec 2026): edits the turn's screen and nothing else. False once it cannot be edited or is a receipt.
-      live: async m => {
-        if (!turn.screen || !this.canRun() || this.screens.get(event.chatId) !== turn.screen || this.marked(this.kept, event.chatId, turn.screen)) return false;
-        try { await this.editMessage(event.chatId, turn.screen, m); return true; }
-        catch (error) { return /not modified/i.test(String(error.message ?? '')); }
+      // The message this turn's screen is on, for a card that keeps itself up to date.
+      screenId: () => turn.screen,
+      // A live card (26 Dec 2026): edits one card message (`at`, else this turn's screen) and nothing else. A card stays
+      // in the chat, so it is edited wherever it is; any other screen only while it is the one on screen. False once it
+      // cannot be edited or is a receipt.
+      live: async (m, at = turn.screen) => {
+        if (!at || !this.canRun() || this.marked(this.kept, event.chatId, at)) return false;
+        if (!this.marked(this.cards, event.chatId, at) && this.screens.get(event.chatId) !== at) return false;
+        try { await this.editMessage(event.chatId, at, m); return true; }
+        catch (error) { return /not modified/i.test(String(error.message ?? '')) || (error.retryAfter != null); }
       },
       deleteIncoming: async () => { if (event.messageId && event.type !== 'button') await this.api.call('deleteMessage', { chat_id: event.chatId, message_id: event.messageId }).catch(() => {}); },
     };

@@ -201,7 +201,13 @@ export class BotEngine {
   async handle(event, raw) {
     const { userId } = event;
     if (this.limited(userId)) return;
-    await this.stopLive(userId);
+    // Cards stay in the chat and keep updating while the user does other things (position.mjs); only the card a button
+    // was pressed on holds its updates until that button's result is on screen.
+    const resume = event.type === 'button' ? await this.holdLive(userId, event.messageId ?? null) : () => {};
+    try { return await this.handleTurn(event, raw); } finally { resume(); }
+  }
+  async handleTurn(event, raw) {
+    const { userId } = event;
     // Back (24 Dec 2026): the screen before, with its flow put back as it was (nav.mjs). Gone from the history: Home.
     if (event.type === 'button' && /^back:\d+$/.test(String(event.data ?? ''))) {
       const back = this.navBack(userId, Number(String(event.data).slice(5)));
@@ -214,7 +220,7 @@ export class BotEngine {
     // Remember what typed input the engine last asked for, so an error can ask for it again (Discord's form button).
     const io = { ...raw, send: m => { if (m.input) this.session(userId).lastInput = m.input; return raw.send(seen(m)); },
       ...(raw.replace ? { replace: m => raw.replace(seen(m)) } : {}),
-      ...(raw.live ? { live: m => raw.live(this.withNav(userId, m, event, nav.target)) } : {}),
+      ...(raw.live ? { live: (m, at) => raw.live(this.withNav(userId, m, event, nav.target), at) } : {}),
       ...(event.replay ? { deleteIncoming: async () => {} } : {}) };
     try {
       // A banned user gets one line and nothing else (admins cannot be banned).

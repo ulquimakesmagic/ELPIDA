@@ -6,11 +6,11 @@ import { BotStore } from '../apps/bots/core/store.mjs';
 import { WalletService } from '../apps/bots/core/wallets.mjs';
 import { CodeGuard } from '../apps/bots/core/auth.mjs';
 import { BotEngine } from '../apps/bots/core/engine.mjs';
-import { positionOf, positionLines, openTrades, detailLines, pnlText, LIVE_FOR_MS } from '../apps/bots/core/position.mjs';
+import { positionOf, positionLines, openTrades, detailLines, pnlText, LIVE_FOR_MS, LIVE_EVERY_MS, MAX_LIVE_PER_USER } from '../apps/bots/core/position.mjs';
 import { codexDetails, dexPaid, dexLookup, codexProbe } from '../apps/bots/core/any-token.mjs';
 import { sourceLanguage, toEnglish } from '../apps/bots/core/translate.mjs';
 import { positionsOf, figuresOf, justClosed } from '../apps/bots/core/trades.mjs';
-import { TelegramBot } from '../apps/bots/telegram/bot.mjs';
+import { TelegramBot, toEvent } from '../apps/bots/telegram/bot.mjs';
 
 const KEY = Buffer.alloc(32, 6), E18 = 10n ** 18n, TOKEN = '0x04f23F6510664a154a54dB920C910f9116C37777', OTHER = '0x14f23F6510664a154a54dB920C910f9116C37777';
 const NET = { key: 'bnb-mainnet', name: 'BNB Chain', kind: 'evm', mainnet: true, explorer: 'https://bscscan.com', nativeCurrency: { symbol: 'BNB', decimals: 18 }, v2: { shared: { treasury: '0x' + 'f'.repeat(40) } } };
@@ -51,20 +51,25 @@ test('details: unknown figures are left out, a zero tax is shown', () => {
   const text = detailLines({ dexPaid: false, top10: 21.37, volume24: 96_850, buyTax: 0, sellTax: 5, fees24: 320, poolFees24: 250 }).join('\n');
   assert.match(text, /\{e:no\} DEX: \*\*NOT PAID/); assert.match(text, /Top 10: \*\*21\.4%/); assert.match(text, /24h vol: \*\*\$96\.8K|24h vol: \*\*\$96\.9K/);
   // Without the pool's measured fee, a contract's tax is shown as the token's own, never as the pool tax.
-  assert.match(text, /Token tax: \*\*0% buy \/ 5% sell/); assert.match(text, /DEX: \*\*NOT PAID\*\* · \{e:fee\} Fees paid 24h: \*\*\$320\.00\*\*/);
+  assert.match(text, /Token tax: \*\*0% buy \/ 5% sell/); assert.match(text, /DEX: \*\*NOT PAID\*\*\n\{e:fee\} Fees paid 24h: \*\*\$320\.00\*\*\n/);
+  // One field to a line (Malik, 26 Dec 2026), and the last day's fees in the coin too when it is known.
+  assert.equal(text.split('\n').length, 5); assert.ok(text.split('\n').every(l => !l.includes(' · ')));
+  assert.match(detailLines({ fees24: 320, fees24Native: 2.5, nativeSymbol: 'SOL' })[0], /Fees paid 24h: \*\*\$320\.00\*\* \(2\.5 SOL\)/);
   assert.match(detailLines({ buyTax: 0, sellTax: 0 })[0], /Token tax: \*\*0%\*\*/);
 });
 
 test('Codex details: read in one request; a refused part does not take the others with it', async () => {
-  const full = { stats: { results: [{ volume24: '1000.5', totalFees24: '12', poolFees24: '10' }] }, holders: { results: [{ top10HoldersPercent: 18.5 }] }, risk: { risk: { buyTax: 0, sellTax: 0.05 } } };
+  const full = { stats: { results: [{ volume24: '1000.5', totalFees24: '12', poolFees24: '10' }] }, holders: { results: [{ top10HoldersPercent: 18.5 }] }, risk: { risk: { buyTax: 0, sellTax: 0.05 } },
+    life: { t: [1], totalFees: ['3'], volume: ['100'], volumeNativeToken: ['1'] }, recent: { t: [1], volume: ['100'], volumeNativeToken: ['0.5'], poolFees: ['1'], feeBreakdown: [{ pool: '1', tokenTax: '0' }] } };
   let calls = 0;
   const ok = async (url, o) => { calls++; assert.match(JSON.parse(o.body).query, /filterTokens.*top10HoldersPercent.*sellTax/); return { ok: true, json: async () => ({ data: full }) }; };
-  assert.deepEqual(await codexDetails(TOKEN, { chain: 'bnb-mainnet', apiKey: 'k', fetchImpl: ok }), { volume24: 1000.5, fees24: 12, poolFees24: 10, top10: 18.5, buyTax: 0, sellTax: 5, feesTotal: null, feesTotalNative: null, poolFeePct: null, tokenTaxPct: null });
+  assert.deepEqual(await codexDetails(TOKEN, { chain: 'bnb-mainnet', apiKey: 'k', fetchImpl: ok }), { volume24: 1000.5, fees24: 12, fees24Native: 0.06, poolFees24: 10, top10: 18.5, buyTax: 0, sellTax: 5, feesTotal: 3, feesTotalNative: 0.03, poolFeePct: 1, tokenTaxPct: 0 });
   assert.equal(calls, 1);
   const logs = [], picky = async (url, o) => { const q = JSON.parse(o.body).query; return { ok: true, json: async () => (/risk/.test(q) ? { errors: [{ message: 'plan' }] } : { data: /stats/.test(q) ? { stats: full.stats } : { holders: full.holders } }) }; };
   const d = await codexDetails(TOKEN, { chain: 'bnb-mainnet', apiKey: 'k', fetchImpl: picky, log: x => logs.push(x) });
   assert.equal(d.volume24, 1000.5); assert.equal(d.top10, 18.5); assert.equal(d.sellTax, null, 'unknown, not zero');
-  assert.deepEqual(logs, [{ event: 'bot_codex_details_missing', parts: 'risk' }]);
+  assert.deepEqual(logs.find(l => l.event === 'bot_codex_details_missing'), { event: 'bot_codex_details_missing', parts: 'risk,life,recent' });
+  assert.ok(logs.some(l => l.event === 'bot_codex_details_error' && l.parts === 'risk' && l.why === 'plan'), 'Codex\'s reason is logged');
   assert.deepEqual(await codexDetails(TOKEN, { chain: 'bnb-mainnet', apiKey: null }), {});
 });
 
@@ -73,13 +78,13 @@ test('pool tax and fees paid: measured from what traders paid, exact to the cent
   // Coin prices: $150 a SOL on day one, $120 on day three (volume in dollars over volume in SOL).
   const bars = { life: { t: [1, 2, 3], totalFees: ['500.25', null, '312.15'], volume: ['15000', '0', '1200'], volumeNativeToken: ['100', '0', '10'] }, recent: { t: [1, 2], volume: ['3000', '1000'], poolFees: ['37.5', '12.5'], feeBreakdown: [{ pool: '37.5', tokenTax: '0' }, { pool: '12.5', tokenTax: '0' }] } };
   let body = null;
-  const f = async (url, o) => { body = JSON.parse(o.body); return { ok: true, json: async () => ({ data: { ...bars, risk: { risk: { buyTax: 0, sellTax: 0 } } } }) }; };
+  const f = async (url, o) => { body ??= JSON.parse(o.body); return { ok: true, json: async () => ({ data: { ...bars, risk: { risk: { buyTax: 0, sellTax: 0 } } } }) }; };
   const d = await codexDetails('G8GPqV87VZBTTSueNFujM9BKcHUPr1zPJbjpTuUhpump', { chain: 'solana', apiKey: 'k', fetchImpl: f, now: 1_800_000_000_000 });
   near(d.feesTotal, 812.4); near(d.feesTotalNative, 500.25 / 150 + 312.15 / 120); near(d.poolFeePct, 1.25); assert.equal(d.tokenTaxPct, 0);
   assert.match(body.query, /life:getTokenBars\(symbol:\$symbol,from:0.*resolution:"1D"/); assert.match(body.query, /recent:getTokenBars.*resolution:"60"/);
   assert.deepEqual([body.variables.symbol, body.variables.now, body.variables.day], ['G8GPqV87VZBTTSueNFujM9BKcHUPr1zPJbjpTuUhpump:1399811149', 1_800_000_000, 1_800_000_000 - 86_400]);
   const text = detailLines({ ...d, dexPaid: false, volume24: 4000, nativeSymbol: 'SOL' }).join('\n');
-  assert.match(text, /DEX: \*\*NOT PAID\*\* · \{e:fee\} Fees paid: \*\*\$812\.40\*\* \(5\.936\d SOL\)/);
+  assert.match(text, /DEX: \*\*NOT PAID\*\*\n\{e:fee\} Fees paid: \*\*\$812\.40\*\* \(5\.936\d SOL\)/);
   assert.match(detailLines({ feesTotal: 812.4 })[0], /Fees paid: \*\*\$812\.40\*\*/, 'dollars alone without a coin figure');
   const unpriced = await codexDetails('G8GPqV87VZBTTSueNFujM9BKcHUPr1zPJbjpTuUhpump', { chain: 'solana', apiKey: 'k', fetchImpl: async () => ({ ok: true, json: async () => ({ data: { life: { totalFees: ['5'], volume: ['0'], volumeNativeToken: ['0'] } } }) }) });
   assert.equal(unpriced.feesTotal, 5); assert.equal(unpriced.feesTotalNative, null, 'no price that day: unknown, not guessed'); assert.match(text, /Pool tax: \*\*1\.25%\*\*/);
@@ -112,7 +117,8 @@ function harness({ live = false } = {}) {
   engine.anyTokenTools = { lookup: async () => row(), price: async () => row(), details: async () => ({ dexPaid: true, top10: 20 }), evmToken: async (p, a) => ({ address: a, symbol: 'PEPE', name: 'Pepe', decimals: 18 }),
     evmQuote: async () => ({ out: 100n * E18 }), evmTrade: async ({ side }) => { held = side === 'buy' ? 100n * E18 : 0n; return { hash: '0x' + 'a'.repeat(64), out: side === 'buy' ? 100n * E18 : E18 / 2n }; } };
   engine.creditRewards = () => {};
-  const io = { send: async m => { sent.push(m); return {}; }, deleteIncoming: async () => {}, ...(live ? { live: async m => { edits.push(m); return true; } } : {}) };
+  let at = 0;
+  const io = { send: async m => { sent.push(m); at++; return {}; }, deleteIncoming: async () => {}, ...(live ? { live: async m => { edits.push(m); return true; }, screenId: () => at } : {}) };
   const say = async (type, extra) => { await engine.handle({ userId: 'tg:1', platform: 'telegram', account: '@m', type, ...extra }, io); return sent.at(-1); };
   const hold = () => { wallets.ensureDefaults('tg:1', 'telegram'); held = 100n * E18; store.recordTrade({ userId: 'tg:1', network: 'bnb-mainnet', token: TOKEN, wallet: 'w', side: 'buy', native: E18 / 5n, tokens: 100n * E18, tx: '0x1', usd: 100 }); };
   return { engine, store, sent, edits, say, hold, price: v => { price = v; }, held: v => { held = v; }, advance: ms => { t += ms; } };
@@ -149,27 +155,54 @@ test('a wallet that does not answer is not shown as a sold position', async () =
   assert.match((await h.say('text', { text: TOKEN })).text, /position could not be read/);
 });
 
-test('live: the open card follows the price, and stops at the next action, after five minutes, or when it cannot be edited', async () => {
+test('live: every card updates itself every 15 seconds for 2 hours after it was opened, without a time stamp; Refresh shows one', async () => {
   const h = harness({ live: true }); h.hold();
   let m = await h.say('text', { text: TOKEN });
-  assert.match(m.text, /\{e:live\} live, updated/);
-  const job = h.engine.liveCards.get('tg:1');
-  h.price(4); h.advance(20_000);
-  assert.equal(await h.engine.liveTick('tg:1'), true);
+  assert.equal(LIVE_EVERY_MS, 15_000); assert.equal(LIVE_FOR_MS, 2 * 60 * 60_000);
+  assert.doesNotMatch(m.text, /updated|\{e:live\}/, 'no time stamp on a pasted card');
+  const job = [...h.engine.liveCards.values()][0];
+  h.price(4); h.advance(15_000);
+  assert.equal(await h.engine.liveTick(job), true);
   assert.match(h.edits.at(-1).text, /PnL: \*\*\+0\.6 BNB \(\+\$300\.00\)/); assert.match(h.edits.at(-1).text, /Current MC: \*\*\$4\.00M/);
+  assert.doesNotMatch(h.edits.at(-1).text, /updated/);
   assert.deepEqual(data(h.edits.at(-1)), data(m), 'the same buttons, Back included');
   await h.say('command', { command: 'help' });
-  assert.equal(h.engine.liveCards.size, 0);
-  const n = h.edits.length;
-  assert.equal(await h.engine.liveTick('tg:1', job), false); assert.equal(h.edits.length, n, 'nothing is drawn over the next screen');
-  await h.say('text', { text: TOKEN });
+  assert.equal(h.engine.liveCards.size, 1, 'the card stays in the chat and keeps updating');
+  // Refresh: the read time shows on that edit only.
+  m = await h.say('button', { data: data(m).find(d => /^xr:\w+:r$/.test(d)), messageId: job.at });
+  assert.match(m.text, /\{e:clock\} updated \d\d:\d\d:\d\d UTC$/);
+  const again = [...h.engine.liveCards.values()][0]; h.advance(15_000);
+  assert.equal(await h.engine.liveTick(again), true); assert.doesNotMatch(h.edits.at(-1).text, /updated/, 'gone on the next update');
+  // A card opened more than two hours ago no longer updates; a user keeps their last five cards live.
   h.advance(LIVE_FOR_MS);
-  assert.equal(await h.engine.liveTick('tg:1'), false); assert.doesNotMatch(h.edits.at(-1).text, /\{e:live\}/, 'the last update no longer says live');
-  await h.engine.stopLive('tg:1');
+  assert.equal(await h.engine.liveTick(again), false);
+  for (let i = 0; i < 7; i++) await h.say('text', { text: TOKEN });
+  assert.equal(h.engine.liveJobs('tg:1').length, MAX_LIVE_PER_USER);
+  await h.engine.stopLive('tg:1'); assert.equal(h.engine.liveCards.size, 0);
+});
+
+test('a buy from a live card shows its position on the card\'s next update', async () => {
+  const h = harness({ live: true });
+  const m = await h.say('text', { text: TOKEN }), job = [...h.engine.liveCards.values()][0];
+  assert.doesNotMatch(m.text, /Your position/);
+  const r = await h.say('button', { data: data(m).find(d => /^xb:\w+:0\.1$/.test(d)) });
+  await h.say('button', { data: data(r).find(d => d.startsWith('ok:')) });
+  h.advance(15_000);
+  assert.equal(await h.engine.liveTick(job), true); assert.match(h.edits.at(-1).text, /Your position/);
+});
+
+test('the balance line: the wallet count, the coin across every wallet and cash, without the wallet name', async () => {
+  const h = harness();
+  let m = await h.say('text', { text: TOKEN });
+  assert.match(m.text, /^\{e:bnb\} 10(\.0+)?( · \{e:usdc\} [\d.]+)?$/m); assert.doesNotMatch(m.text, /Main EVM|Main Solana|\{e:wallets\}/);
+  h.engine.wallets.generate('tg:1', 'evm', 'Second');
+  m = await h.say('text', { text: TOKEN });
+  assert.match(m.text, /^\{e:wallets\}\(2\) · \{e:bnb\} 20(\.0+)?( · \{e:usdc\} [\d.]+)?$/m);
 });
 
 test('Telegram: a live update edits only the card on screen, never a new message', async () => {
-  const calls = [], api = { call: async (method, body) => { calls.push(method); if (method === 'editMessageText' && body.message_id === 9) throw Object.assign(new Error('message to edit not found'), { code: 400 }); return { message_id: 5 }; } };
+  let next = 5;
+  const calls = [], api = { call: async (method, body) => { calls.push(method); if (method === 'editMessageText' && body.message_id === 9) throw Object.assign(new Error('message to edit not found'), { code: 400 }); return { message_id: method === 'sendMessage' ? next++ : body.message_id ?? 5 }; } };
   const bot = new TelegramBot({ api, engine: null, emoji: {} }), io = bot.io({ type: 'text', chatId: 1, messageId: 4 });
   assert.equal(await io.live({ text: 'x' }), false, 'nothing on screen yet');
   await io.send({ text: 'card' }); io.close();
@@ -177,6 +210,26 @@ test('Telegram: a live update edits only the card on screen, never a new message
   bot.screens.set(1, 6);
   const n = calls.length;
   assert.equal(await io.live({ text: 'z' }), false, 'the user is on another screen'); assert.equal(calls.length, n);
+  // A token card stays in the chat: it is edited wherever it is, and nothing but a card is drawn over it.
+  const io2 = bot.io({ type: 'text', chatId: 1, messageId: 10 });
+  await io2.send({ text: 'card', card: true }); io2.close();
+  const at = io2.screenId(); bot.screens.set(1, 6);
+  assert.equal(await io2.live({ text: 'card 2' }, at), true);
+  const deletes = calls.filter(c => c === 'deleteMessage').length;
+  const io3 = bot.io({ type: 'button', chatId: 1, messageId: at, data: 'xb:c1:0.1' });
+  await io3.send({ text: 'review' });
+  assert.notEqual(io3.screenId(), at, 'a card\'s button opens its screen below the card');
+  bot.screens.set(1, at); const io5 = bot.io({ type: 'command', chatId: 1, messageId: 90 }); await io5.send({ text: 'help' });
+  assert.equal(calls.filter(c => c === 'deleteMessage').length, deletes + 1, 'only the typed command is tidied away, never the card');
+  const io4 = bot.io({ type: 'button', chatId: 1, messageId: 77, data: 'xr:c1:r', onCard: true });
+  await io4.send({ text: 'card', card: true });
+  assert.equal(io4.screenId(), 77, 'Refresh edits a card in place, also one sent before a restart');
+});
+
+test('Telegram: a button on a card is known from the card\'s own Refresh button', () => {
+  const ev = toEvent({ callback_query: { id: 'q', data: 'xb:c1:0.1', from: { id: 5 }, message: { message_id: 3, chat: { id: 5, type: 'private' }, reply_markup: { inline_keyboard: [[{ text: 'Refresh', callback_data: 'xr:c1:r' }]] } } } });
+  assert.equal(ev.onCard, true);
+  assert.equal(toEvent({ callback_query: { id: 'q', data: 'menu', from: { id: 5 }, message: { message_id: 3, chat: { id: 5, type: 'private' } } } }).onCard, false);
 });
 
 test('sell to cash: 25%, 50%, all, or any percent typed after X, on one row like the sells', async () => {
@@ -228,12 +281,15 @@ test('tickers and names in other scripts get their English; Latin ones are left 
   assert.equal(sourceLanguage('我要一杯'), 'zh-CN'); assert.equal(sourceLanguage('ポチ'), 'ja'); assert.equal(sourceLanguage('김치'), 'ko'); assert.equal(sourceLanguage('ПЕПЕ'), 'ru');
   assert.equal(sourceLanguage('PEPE'), null); assert.equal(sourceLanguage('🐸 2.0'), null);
   let asked = null;
-  const api = async url => { asked = new URL(url); return { ok: true, json: async () => ({ responseStatus: 200, responseData: { translatedText: 'I want a cup' } }) }; };
+  const api = async url => { const u = new URL(url); if (u.hostname !== 'api.mymemory.translated.net') throw new Error('down'); asked = u; return { ok: true, json: async () => ({ responseStatus: 200, responseData: { translatedText: 'I want a cup' } }) }; };
   assert.equal(await toEnglish('我要一杯', { fetchImpl: api }), 'I want a cup');
   assert.equal(asked.searchParams.get('langpair'), 'zh-CN|en'); assert.equal(asked.searchParams.get('q'), '我要一杯');
   assert.equal(await toEnglish('PEPE', { fetchImpl: api }), null, 'nothing to translate');
   assert.equal(await toEnglish('我要一杯', { fetchImpl: async () => ({ ok: true, json: async () => ({ responseStatus: 429, responseData: { translatedText: 'MYMEMORY WARNING: YOU USED ALL AVAILABLE FREE TRANSLATIONS' } }) }) }), null);
   assert.equal(await toEnglish('我要一杯', { fetchImpl: async () => { throw new Error('down'); } }), null);
+  // Google's public endpoint answers when MyMemory does not (26 Dec 2026: no English showed live).
+  const google = async url => { const u = new URL(url); if (u.hostname !== 'translate.googleapis.com') return { ok: false, status: 403, json: async () => ({}) }; assert.equal(u.searchParams.get('tl'), 'en'); return { ok: true, json: async () => [[['I want a cup', '我要一杯', null]], null, 'zh-CN'] }; };
+  assert.equal(await toEnglish('我要一杯', { fetchImpl: google }), 'I want a cup');
   // On the card: the ticker and the name each with their English.
   const h = harness();
   h.engine.anyTokenTools.lookup = async () => [{ chain: 'bnb-mainnet', symbol: '我要一杯', name: '咖啡我喝', priceUsd: 2, mcap: 2e6, liquidityUsd: 5e4, volume24Usd: 1, url: null }];
@@ -291,6 +347,6 @@ test('admin data check: what Codex answers with this server\'s key, part by part
   assert.ok(none.every(r => !r.ok && /not set/.test(r.why)));
   const f = async (url, o) => { const q = JSON.parse(o.body).query; return { ok: true, json: async () => (/getTokenBars/.test(q) ? { errors: [{ message: 'Field "feeBreakdown" requires a higher plan' }] } : { data: { x: 1 } }) }; };
   const rows = await codexProbe({ apiKey: 'k', fetchImpl: f });
-  assert.deepEqual(rows.filter(r => !r.ok).map(r => r.part), ['life', 'recent']);
+  assert.deepEqual(rows.filter(r => !r.ok).map(r => r.part), ['life', 'recent', 'lifeAlt']);
   assert.match(rows.find(r => r.part === 'life').why, /higher plan/);
 });

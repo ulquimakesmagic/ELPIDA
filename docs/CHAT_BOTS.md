@@ -396,8 +396,9 @@ Code: `apps/bots/core/position.mjs`; data in `any-token.mjs` (`tokenDetails`, `c
   "could not be read", never a vanished position.
 - Average entry market cap is the average price paid times today's supply. Buys with cash have no amount in the coin, so
   their coin PnL is the dollar PnL at today's coin price.
-- On Telegram the open card updates itself every 20 seconds for 5 minutes, or until the user does anything else (at most 50
-  cards at once per server). A pass reads the price from DexScreener only, so it uses no Codex requests. Discord has Refresh.
+- On Telegram every card updates itself every 15 seconds for 2 hours after it was opened (a user's last 5 cards, at most
+  300 at once per server, about 20 edits a second, under Telegram's limit). A pass reads the price from DexScreener only,
+  so it uses no Codex requests, and reads the wallets again only after a trade in that token. Discord has Refresh.
 - Buys and sells of any token, Elpida's own included, end with the same receipt: what was traded, the transaction link, then
   Token, Positions and Home. `/positions` shows live PnL and a button per token that opens its card.
 - Details: DEX paid or not (DexScreener orders: an approved profile or community takeover) beside fees paid since launch,
@@ -440,6 +441,26 @@ Code: `apps/bots/core/position.mjs`; data in `any-token.mjs` (`tokenDetails`, `c
   newest first, six to a page: bought, sold, and for closed ones the PnL in the coin and in dollars. A closed one opens
   its PnL card, an open one its token card.
 - Trade replay: 14 seconds of trade instead of 8, then 4 seconds on the result (about 19 seconds in all).
+
+### Third round from live testing (26 December 2026)
+
+- Every field after the quote is on its own line: DEX, Fees paid, 24h vol, Pool tax, Top 10.
+- Fees paid: when the whole-history bars come back empty or refused, each Codex part is asked again alone (the history
+  with 15 seconds), then the last three years of daily bars without `countback`. Codex's own error is logged as
+  `bot_codex_details_error` with the part. The 24-hour fallback also shows the coin in brackets.
+- Translation: MyMemory and Google's public endpoint (`translate.googleapis.com`, `client=gtx`, no key) are asked side by
+  side; the first English wins. A card drawn before the English arrives gets it on its next update.
+- Balance line: `{wallets}(N)` when the user has more than one wallet on that network, then the network's coin summed
+  across those wallets, then cash (USDC in the default Solana wallet). No wallet name.
+- Cards stay in the chat (Telegram): a card is only ever edited into a card (its Refresh). Anything else its buttons open
+  comes below it, and opening another screen never removes a card. A button on a card is known from the card's own
+  Refresh button, so this holds for cards sent before a restart. Cards are kept in `bot_cards`, the last 2,000 per user;
+  until this round the oldest were counted across all users, so cards a few days old could stop working.
+- The "updated HH:MM:SS UTC" line shows only on the edit a Refresh makes; the 15-second updates leave it out.
+- Trade replay: the grid's market caps sit in a gutter left of the chart, so the line never runs over them.
+- `/stats` shows one window at a time with one figure to a line and a button per window. The stats card carries the
+  user's Telegram profile photo beside their @username, uses their own background when it is on, has 24H, 7D, 30D and All
+  buttons that redraw it in place, and draws a window with no trades with its zeros.
 
 ## Risks to keep in mind
 

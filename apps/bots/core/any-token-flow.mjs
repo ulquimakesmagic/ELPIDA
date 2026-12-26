@@ -8,6 +8,7 @@ import { SolanaMover } from './transfers.mjs';
 import { SolanaTokenMover, solanaTokenInfo } from './token-movers.mjs';
 import { shareOf, parsePercent } from './tokens.mjs';
 import { positionLines, detailLines, DETAILS_WAIT_MS } from './position.mjs';
+import { usdcMover, USDC_DECIMALS } from './cash.mjs';
 
 const esc = s => String(s ?? '').replace(/[*`{}]/g, '');
 /** A balance read that gives up (null, shown as ?) after BALANCE_WAIT_MS, so one slow node cannot hold a card. */
@@ -74,6 +75,8 @@ export function installAnyToken(Engine) {
   // Cards are saved, so their buttons keep working after the session ends or the bot restarts (ids start with "c";
   // older in-session ids are still read from the session while it lasts). BigInts never reach a card.
   P.keepCard = function (userId, card) {
+    // When the card was opened: it refreshes itself for LIVE_FOR_MS from then (position.mjs).
+    card = { ...card, openedAt: card.openedAt ?? this.now() };
     const plain = JSON.parse(JSON.stringify(card, (k, v) => (typeof v === 'bigint' ? v.toString() : v))), id = `c${this.store.saveCard(userId, plain).toString(36)}`;
     const s = this.session(userId); s.cards ??= new Map(); s.cards.set(id, plain);
     while (s.cards.size > MAX_CARDS) s.cards.delete(s.cards.keys().next().value);
@@ -112,16 +115,19 @@ export function installAnyToken(Engine) {
     return this.showCard(userId, io, id);
   };
 
+  /**
+   * What the card's balance line shows (Malik, 26 Dec 2026: "the wallet emoji(number of wallets) ... then sol/evm emoji
+   * (then balance) then usdc emoji (then usdc balance)"): the network's coin across all the user's wallets there, and
+   * cash (USDC on Solana in the default wallet, which the blue buttons spend). `coin` and `held` stay the default
+   * wallet's, which the cash sale checks. Each read is capped in time; one that did not answer is null.
+   */
   P.cardBalances = async function (userId, card) {
     const kind = card.chain === SOLANA ? 'solana' : 'evm', w = this.wallets.defaultWallet(userId, kind), nat = this.nativeOf(card.chain);
-    if (card.chain === SOLANA) {
-      const conn = this.solanaConnection(), m = new SolanaTokenMover(conn, { address: card.address, program: card.program, decimals: card.decimals, symbol: card.symbol });
-      const [coin, held] = await Promise.all([capped(new SolanaMover(conn).balance(w.address)), capped(m.balance(w.address))]);
-      return { w, coin, held, nat };
-    }
-    const provider = this.providerFor(this.netByKey(card.chain));
-    const [coin, held] = await Promise.all([capped(provider.getBalance(w.address)), capped(this.tools().tokenBalance(provider, card.address, w.address))]);
-    return { w, coin, held, nat };
+    const all = [w, ...this.store.wallets(userId, kind).filter(x => x.id !== w.id)].slice(0, 20), coinOf = this.balanceReader(card, 'buy'), heldOf = this.balanceReader(card, 'sell');
+    const sol = this.cashOn?.() ? this.wallets.defaultWallet(userId, 'solana') : null, conn = sol ? this.solanaConnection?.() : null;
+    const [coins, held, usdc] = await Promise.all([Promise.all(all.map(coinOf)), heldOf(w), conn ? capped(usdcMover(conn).balance(sol.address)).then(b => (b == null ? null : BigInt(b))) : null]);
+    const coinAll = coins.some(c => c == null) ? null : coins.reduce((a, b) => a + b, 0n);
+    return { w, coin: coins[0], held, nat, coinAll, count: all.length, usdc };
   };
 
   /** The market row for a card's token, shared by refreshes within MARKET_CACHE_MS; null when there is none. */
@@ -134,7 +140,7 @@ export function installAnyToken(Engine) {
     this.marketCache.set(key, { at: this.now(), row });
     return row;
   };
-  P.showCard = async function (userId, io, id, { replace = false, fresh = null } = {}) {
+  P.showCard = async function (userId, io, id, { replace = false, fresh = null, stamp = false } = {}) {
     let card = this.cardOf(userId, id);
     const waited = fresh ? Promise.race([fresh, new Promise(r => { const t = setTimeout(() => r(undefined), REFRESH_WAIT_MS); t.unref?.(); })]) : Promise.resolve(undefined);
     const details = card.pending ? null : Promise.race([this.detailsOf(card), new Promise(r => { const t = setTimeout(r, DETAILS_WAIT_MS); t.unref?.(); })]);
@@ -145,13 +151,12 @@ export function installAnyToken(Engine) {
     if (dex) keep(dex); else if (fresh) fresh.then(keep).catch(() => {});
     // The position stays on the card for as long as it is held, however often the address is pasted (26 Dec 2026).
     const position = await this.positionFor(userId, card, { known: balances.held == null ? {} : { [balances.w.id]: balances.held } }).catch(() => null);
-    const live = !!position && !position.unknown && !!io.live;
-    const out = await this.show(io, this.cardMessage(userId, id, card, { ...balances, position, live }), replace);
-    if (live) this.goLive(userId, io, { id, balances, held: position.heldUnits });
+    const out = await this.show(io, this.cardMessage(userId, id, card, { ...balances, position, stamp }), replace);
+    this.goLive?.(userId, io, { id, balances, held: position && !position.unknown ? position.heldUnits : undefined });
     return out;
   };
   /** The card as a message, from what was read. */
-  P.cardMessage = function (userId, id, card, { w, coin, held, nat, position = null, live = false }) {
+  P.cardMessage = function (userId, id, card, { coin, coinAll = coin, count = 1, usdc = null, nat, position = null, stamp = false }) {
     const d = card.dex;
     const liq = d?.liquidityUsd ?? null;
     const warn = liq == null ? null : liq < VERY_LOW_LIQUIDITY_USD ? '{e:warning} **VERY LOW LIQUIDITY**' : liq < LOW_LIQUIDITY_USD ? '{e:warning} **Low liquidity**' : null;
@@ -162,11 +167,14 @@ export function installAnyToken(Engine) {
       ...this.quoteLine(card, nat),
       ...details, '',
       ...(position?.unknown ? ['{e:warning} Your position could not be read right now. Tap Refresh.', ''] : position ? [...positionLines(position, { symbol: card.symbol, native: nat.symbol }), ''] : []),
-      `{e:wallets} ${esc(w.label)}: ${coin == null ? '?' : fmt(coin, nat.decimals, 4)} ${nat.symbol} · ${held == null ? '?' : fmt(held, card.decimals, 2)} ${esc(card.symbol)}`, '',
+      // One line for the balances, no wallet name (Malik, 26 Dec 2026: "the main EVM/ SOLANA TEXT should be removed").
+      [count > 1 && `{e:wallets}(${count})`, `{e:${chainIcon(card.chain)}} ${coinAll == null ? '?' : fmt(coinAll, nat.decimals, 4)}`, usdc != null && `{e:usdc} ${fmt(usdc, USDC_DECIMALS, 2)}`].filter(Boolean).join(' · '), '',
       // Fees, slippage and what the blue (cash) buttons do are in /help and the docs (Malik, 22 Dec 2026: "don't put too
       // much info"); the card keeps the token, its numbers, the wallet and when it was read.
       ...(card.elpida ? ['{e:verified} Launched on Elpida'] : []),
-      `{e:${live ? 'live' : 'clock'}} ${live ? 'live, ' : ''}updated ${new Date(this.now()).toISOString().slice(11, 19)} UTC`].join('\n');
+      // When it was read, only on the edit a Refresh makes; the card's own updates every 15 seconds leave it out (Malik,
+      // 26 Dec 2026: "the updated text should only show after a refresh and disappear after").
+      ...(stamp ? [`{e:clock} updated ${new Date(this.now()).toISOString().slice(11, 19)} UTC`] : [])].join('\n').replace(/\n+$/, '');
     const amounts = BUY_AMOUNTS[nat.symbol] ?? ['1', '5', '10', '50'];
     const buttons = [amounts.slice(0, 3).map(a => ({ label: `${a} ${nat.symbol}`, data: `xb:${id}:${a}`, style: 'success' })), [{ label: `${amounts[3]} ${nat.symbol}`, data: `xb:${id}:${amounts[3]}`, style: 'success' }, { label: `X ${nat.symbol}`, data: `xx:${id}:buy`, style: 'success' }],
       // The four sells on one row (Malik, 22 Dec 2026), red like the sales below: "Sell" on the first only, to fit a phone.
@@ -176,7 +184,7 @@ export function installAnyToken(Engine) {
       // Shares a link that opens this card for others, with the user's referral code in it (Malik, 26 Dec 2026).
       [{ label: `Share $${esc(card.symbol)}`.slice(0, 24), url: this.shareUrl(userId, card), icon: 'link' }],
       [{ label: 'Refresh', data: `xr:${id}:r`, icon: 'refresh' }, ...(d?.url ? [{ label: 'Chart', url: d.url, icon: 'chart' }] : []), { label: 'Home', data: 'menu', icon: 'home' }]];
-    return { text, buttons };
+    return { text, buttons, card: true };
   };
 
   /**
@@ -298,7 +306,7 @@ export function installAnyToken(Engine) {
       // market and the balances at the same time, and waits at most REFRESH_WAIT_MS for the market (Malik, 22 Dec 2026:
       // "refresh is quite slow/jerky"): a slower answer is kept for the next refresh.
       const card = this.cardOf(userId, id);
-      return this.showCard(userId, io, id, { replace: value === 'r', fresh: card.pending ? null : this.marketOf(card) });
+      return this.showCard(userId, io, id, { replace: value === 'r', stamp: value === 'r', fresh: card.pending ? null : this.marketOf(card) });
     }
     if (key === 'xb') return this.cardReview(userId, io, id, 'buy', parseNative(value, this.nativeOf(this.cardOf(userId, id).chain).decimals));
     if (key === 'xs') {
