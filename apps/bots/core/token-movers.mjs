@@ -4,8 +4,8 @@
 // Token-2022). Every transfer still pays its network fee in the native coin, so each plan checks the sending wallet's
 // native balance as well as its token balance, and a consolidation skips (and names) wallets with nothing to pay it.
 import { Contract, getAddress } from 'ethers';
-import { PublicKey, SystemProgram, Transaction, TransactionInstruction, sendAndConfirmTransaction } from '@solana/web3.js';
-import { EvmMover, SolanaMover, MAX_SPLIT_TARGETS, SOL_FEE } from './transfers.mjs';
+import { PublicKey, SystemProgram, Transaction, TransactionInstruction } from '@solana/web3.js';
+import { EvmMover, SolanaMover, MAX_SPLIT_TARGETS, SOL_FEE, confirmed, sendSolana } from './transfers.mjs';
 
 export const ERC20_TRANSFER_GAS = 90_000n;   // a transfer to a new holder costs about 50,000 to 65,000; this leaves room
 export const TOKEN_PROGRAM = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
@@ -77,8 +77,8 @@ export class EvmTokenMover {
   balance(address) { return new Contract(this.token.address, ERC20, this.provider).balanceOf(address); }
   gas(address) { return this.native.balance(address); }
   async feeTo() { const f = await this.provider.getFeeData(); return (f.maxFeePerGas ?? f.gasPrice ?? 0n) * ERC20_TRANSFER_GAS; }
-  async send(signer, to, value) {
-    const tx = await new Contract(this.token.address, ERC20, signer).transfer(to, value), r = await tx.wait();
+  async send(signer, to, value, { waitMs } = {}) {
+    const tx = await new Contract(this.token.address, ERC20, signer).transfer(to, value), r = await confirmed(tx, waitMs);
     if (!r || r.status !== 1) throw Object.assign(new Error('The transfer failed on chain.'), { hash: tx.hash });
     return tx.hash;
   }
@@ -97,7 +97,7 @@ export class SolanaTokenMover {
     return SOL_FEE + BigInt(await this.connection.getMinimumBalanceForRentExemption(size));
   }
   async send(keypair, to, value) {
-    return sendAndConfirmTransaction(this.connection, new Transaction().add(...this.instructions(keypair.publicKey, to, value)), [keypair], { commitment: 'confirmed' });
+    return sendSolana(this.connection, new Transaction().add(...this.instructions(keypair.publicKey, to, value)), [keypair]);
   }
   /** Create the receiver's token account if it has none (idempotent), then TransferChecked. */
   instructions(owner, to, value) {

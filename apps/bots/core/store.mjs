@@ -70,6 +70,13 @@ CREATE TABLE IF NOT EXISTS bot_claims (
   state TEXT NOT NULL CHECK (state IN ('sending','sent','failed')), tx TEXT, at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS bot_claims_user ON bot_claims (user_id, chain);
+-- Sends between bot users (26 Dec 2026). kind: 'token' is one Elpida knows, which the receiver's positions list.
+CREATE TABLE IF NOT EXISTS bot_transfers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, from_user TEXT NOT NULL, to_user TEXT NOT NULL, network TEXT NOT NULL, token TEXT,
+  kind TEXT NOT NULL CHECK (kind IN ('native','token','other')), amount TEXT NOT NULL, tx TEXT NOT NULL, at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS bot_transfers_from ON bot_transfers (from_user, id);
+CREATE INDEX IF NOT EXISTS bot_transfers_to ON bot_transfers (to_user, network);
 `;
 
 export const MAX_CARDS_KEPT = 2000;
@@ -83,6 +90,7 @@ export class BotStore {
     if (!this.db.prepare('PRAGMA table_info(bot_trades)').all().some(c => c.name === 'usd')) this.db.exec('ALTER TABLE bot_trades ADD COLUMN usd REAL');
     // The user's @username, kept as they last used the bot (referral links and the people you referred, 22 Dec 2026).
     if (!this.db.prepare('PRAGMA table_info(bot_users)').all().some(c => c.name === 'username')) this.db.exec('ALTER TABLE bot_users ADD COLUMN username TEXT');
+    this.db.exec('CREATE INDEX IF NOT EXISTS bot_users_username ON bot_users (lower(username))');
   }
   close() { try { this.db.close(); } catch {} }
 
@@ -130,9 +138,9 @@ export class BotStore {
   }
   // Solana mints are case-sensitive and stored as given; EVM addresses are stored lower-case.
   trades(userId, network, token) { return this.db.prepare('SELECT * FROM bot_trades WHERE user_id = ? AND network = ? AND token = ? ORDER BY id').all(userId, network, network === 'solana' ? token : token.toLowerCase()); }
-  /** Every token this user launched or traded here, as { network, token }. */
+  /** Every token this user launched, traded or was sent here (tokens Elpida knows), as { network, token }. */
   knownTokens(userId) {
-    return this.db.prepare("SELECT DISTINCT network, CASE WHEN network = 'solana' THEN token ELSE lower(token) END AS token FROM (SELECT network, token FROM bot_trades WHERE user_id = ? UNION SELECT network, token FROM bot_launches WHERE user_id = ? AND token IS NOT NULL)").all(userId, userId);
+    return this.db.prepare("SELECT DISTINCT network, CASE WHEN network = 'solana' THEN token ELSE lower(token) END AS token FROM (SELECT network, token FROM bot_trades WHERE user_id = ? UNION SELECT network, token FROM bot_launches WHERE user_id = ? AND token IS NOT NULL UNION SELECT network, token FROM bot_transfers WHERE to_user = ? AND kind = 'token')").all(userId, userId, userId);
   }
   launches(userId, limit = 10) { return this.db.prepare('SELECT * FROM bot_launches WHERE user_id = ? ORDER BY id DESC LIMIT ?').all(userId, limit); }
 
@@ -210,8 +218,20 @@ export class BotStore {
   }
   setUsername(userId, name) {
     const u = /^@?([A-Za-z0-9_]{3,32})$/.exec(String(name ?? ''))?.[1] ?? null;
-    if (u) this.db.prepare('UPDATE bot_users SET username = ? WHERE id = ? AND (username IS NULL OR username != ?)').run(u, userId, u);
+    if ((this.username(userId) ?? null) === u) return;
+    // A username belongs to one person at a time: whoever had it before no longer does.
+    if (u) this.db.prepare('UPDATE bot_users SET username = NULL WHERE lower(username) = lower(?) AND id != ?').run(u, userId);
+    this.db.prepare('UPDATE bot_users SET username = ? WHERE id = ?').run(u, userId);
   }
+  /** Telegram users last seen with this username, newest first. Only a candidate: names change hands (send-user.mjs). */
+  usersByUsername(name) { return this.db.prepare("SELECT id FROM bot_users WHERE lower(username) = lower(?) AND platform = 'telegram' ORDER BY created_at DESC LIMIT 5").all(String(name)).map(r => r.id); }
+  recordTransfer({ from, to, network, token = null, kind, amount, tx }) {
+    this.db.prepare('INSERT INTO bot_transfers (from_user, to_user, network, token, kind, amount, tx, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(from, to, network, token, kind, String(amount), tx, this.now());
+  }
+  /** Tokens other users sent this user on a network, newest first: contract addresses. */
+  receivedTokens(userId, network, limit = 40) { return this.db.prepare('SELECT token FROM bot_transfers WHERE to_user = ? AND network = ? AND token IS NOT NULL GROUP BY token ORDER BY MAX(id) DESC LIMIT ?').all(userId, network, limit).map(r => r.token); }
+  /** The people this user sent to last: [{ id, username }]. */
+  recentRecipients(userId, limit = 4) { return this.db.prepare('SELECT t.to_user AS id, u.username FROM bot_transfers t JOIN bot_users u ON u.id = t.to_user WHERE t.from_user = ? GROUP BY t.to_user ORDER BY MAX(t.id) DESC LIMIT ?').all(userId, limit).map(r => ({ id: r.id, username: r.username ?? null })); }
   userByUsername(name) { return this.db.prepare('SELECT id FROM bot_users WHERE lower(username) = lower(?) ORDER BY created_at LIMIT 1').get(String(name))?.id ?? null; }
   username(userId) { return this.db.prepare('SELECT username FROM bot_users WHERE id = ?').get(userId)?.username ?? null; }
   /** The people a user referred, newest first: [{ userId, at, username }], `limit` from `offset`. */

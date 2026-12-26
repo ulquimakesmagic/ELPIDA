@@ -28,6 +28,7 @@ import { installNav } from './nav.mjs';
 import { installPnl } from './pnl-card.mjs';
 import { installRewards } from './rewards.mjs';
 import { installStats } from './stats.mjs';
+import { installSendUser } from './send-user.mjs';
 import { feeAddress } from './relay.mjs';
 import { addressKind } from './any-token.mjs';
 import { chainIcon } from './icons.mjs';
@@ -91,10 +92,12 @@ export class BotEngine {
   }
   /** Token names Elpida knows (its own tokens from the market list), by address, for Solana mints with no symbol here. */
   async tokenNames(chain) { const out = {}; for (const r of await this.market?.rows().catch(() => []) ?? []) if (r.chain === chain && r.symbol) out[r.address] = r.symbol; return out; }
-  /** Tokens an EVM wallet may hold: those the user launched or traded here, and the chain's tokenized stocks. */
+  /** The addresses of a chain's tokenized stocks. */
+  chainStocks(chain) { try { return (JSON.parse(readFileSync(new URL(`../../../config/stocks/${chain}.json`, import.meta.url), 'utf8')).stocks ?? []).map(x => x.address); } catch { return []; } }
+  /** Tokens an EVM wallet may hold: the chain's dollar, those the user launched, traded or was sent here, and the chain's tokenized stocks. */
   evmCandidates(userId, chain) {
-    let stocks = []; try { stocks = JSON.parse(readFileSync(new URL(`../../../config/stocks/${chain}.json`, import.meta.url), 'utf8')).stocks ?? []; } catch {}
-    return [...this.store.knownTokens(userId).filter(k => k.network === chain).map(k => k.token), ...stocks.map(x => x.address)];
+    const dollar = this.netByKey(chain)?.payoutStable?.address;
+    return [...(dollar ? [dollar] : []), ...this.store.knownTokens(userId).filter(k => k.network === chain).map(k => k.token), ...this.store.receivedTokens(userId, chain), ...this.chainStocks(chain)];
   }
   /** What the asset step offers: tokens the wallets hold, summed. */
   async holdings(userId, chain, owners) {
@@ -237,7 +240,8 @@ export class BotEngine {
       case 'consolidate': return this.startTransfer(userId, io, 'consolidate');
       case 'launch': return this.startLaunch(userId, io);
       case 'launches': return this.showLaunches(userId, io);
-      case 'buy': case 'sell': case 'send': case 'burn': case 'lock': return this.startTokenFlow(userId, io, name, event.args?.[0]);
+      case 'send': return this.startSend(userId, io, event.args?.[0]);
+      case 'buy': case 'sell': case 'burn': case 'lock': return this.startTokenFlow(userId, io, name, event.args?.[0]);
       case 'tokens': case 'holdings': case 'pnl': case 'positions': return this.showTokens(userId, io);
       case 'deposit': return this.showDeposit(userId, io);
       case 'cash': return this.showCash(userId, io);
@@ -810,7 +814,8 @@ export class BotEngine {
         return this.transferStep(userId, io);
       }
       case 'cd': { if (s.flow !== 'consolidate' || s.step !== 'dest') return undefined; const w = this.store.wallet(userId, arg); if (!w) throw new Error('Wallet not found.'); d.dest = w.id; s.step = 'review'; return this.transferStep(userId, io); }
-      case 'kc': case 'kt': case 'kw': case 'ka': case 'kto': case 'kd': return this.tokenButton(key, arg, event, io);
+      case 'kc': case 'kt': case 'kw': case 'ka': case 'kd': return this.tokenButton(key, arg, event, io);
+      case 'sn': return this.sendButton(arg, event, io);
       case 'xc': case 'xb': case 'xs': case 'xr': case 'xx': return this.cardButton(key, arg, event, io);
       case 'ad': return this.adminButton(arg, event, io);
       case 'rw': return this.rewardsButton(arg, event, io);
@@ -872,6 +877,7 @@ export class BotEngine {
     if (s.flow === 'cash' && s.step === 'amount') return this.cashInput(userId, io, text);
     if (s.flow === 'admin') return this.adminInput(userId, io, text);
     if (s.flow === 'launch') return this.launchInput(event, io);
+    if (s.flow === 'send') return this.sendInput(userId, io, text);
     if (TOKEN_FLOWS.has(s.flow)) return this.tokenInput(event, io);
     if (['split', 'consolidate'].includes(s.flow) && s.step === 'assetAddress') {
       d.asset = await this.tokenInfo(d.chain, text);
@@ -945,6 +951,7 @@ export class BotEngine {
       if (p.action === 'withdraw') return await this.runWithdraw(userId, io, p.payload);
       if (p.action === 'split') return await this.runSplit(userId, io, p.payload);
       if (p.action === 'consolidate') return await this.runConsolidate(userId, io, p.payload);
+      if (p.action === 'send') return await this.runSend(userId, io, p.payload);
       if (TOKEN_FLOWS.has(p.action)) return await this.runTokenAction(userId, io, p.action, p.payload);
       if (p.action === 'remove') { const w = this.store.wallet(userId, p.payload.wallet); this.wallets.remove(userId, p.payload.wallet); this.store.audit(userId, 'wallet_removed', { address: w?.address }); return io.send({ text: 'Removed from your list.', buttons: MENU }); }
       if (p.action === 'export') {
@@ -1019,7 +1026,7 @@ const withTimeout = (p, ms) => Promise.race([p, new Promise((_, reject) => setTi
 export const shortName = name => String(name ?? '').replace(/ Chain$/, '');
 /** $3K, $20K, $1.5M. */
 export const usdShort = n => { const v = Number(n); return v >= 1e6 ? `$${+(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `$${+(v / 1e3).toFixed(1)}K` : `$${v}`; };
-export const ONE_TAP = /^(ok|no|xc|lc|lt|lf|lw|lb|lskip|tc|tw|tmax|tp|ss|st|cd|ta|kc|kt|kw|ka|kto|kd|setdef|gen|imp):/;
+export const ONE_TAP = /^(ok|no|xc|lc|lt|lf|lw|lb|lskip|tc|tw|tmax|tp|ss|st|cd|ta|kc|kt|kw|ka|kd|sn|setdef|gen|imp):/;
 const CANCEL = Object.freeze({ label: 'Cancel', data: 'cancel', icon: 'cancel' });
 // Screens opened from inside another screen, and the screen their Back button returns to (22 Dec 2026).
 const NAV_PARENTS = [
@@ -1031,7 +1038,8 @@ export const MENU = [
   [{ label: 'Launch', data: 'go:launch', icon: 'launch', style: 'success' }, { label: 'Rewards', data: 'rw', icon: 'gem', style: 'primary' }],
   [{ label: 'Buy', data: 'go:buy', icon: 'buy', style: 'success' }, { label: 'Sell', data: 'go:sell', icon: 'sell', style: 'danger' }, { label: 'Positions', data: 'go:positions', icon: 'positions' }],
   [{ label: 'Trending', data: 'mk:t:1h:all', icon: 'trending' }, { label: 'Runners', data: 'mk:r:1h:all', icon: 'runners' }, { label: 'Search', data: 'go:search', icon: 'search' }],
-  [{ label: 'Cash', data: 'cash', icon: 'usdc', style: 'primary' }, { label: 'Deposit', data: 'go:deposit', icon: 'deposit' }, { label: 'Withdraw', data: 'go:withdraw', icon: 'withdraw' }],
+  [{ label: 'Cash', data: 'cash', icon: 'usdc', style: 'primary' }, { label: 'Send', data: 'go:send', icon: 'send', style: 'primary' }],
+  [{ label: 'Deposit', data: 'go:deposit', icon: 'deposit' }, { label: 'Withdraw', data: 'go:withdraw', icon: 'withdraw' }],
   [{ label: 'Split', data: 'go:split', icon: 'split' }, { label: 'Consolidate', data: 'go:consolidate', icon: 'consolidate' }],
   [{ label: 'Wallets', data: 'wal', icon: 'wallets' }, { label: 'Settings', data: 'go:settings', icon: 'settings' }],
 ];
@@ -1057,7 +1065,8 @@ export const HELP = ['{e:docs} **What I can do**', '',
   '/balance: balances across every network',
   '/split: send the same amount of a coin or any token (launched tokens, stocks, stablecoins) from one wallet to several of yours',
   '/consolidate: gather a coin or any token from your other wallets into one',
-  '/send, /burn, /lock: send a token, burn it for good, or lock it until a date',
+  '/send: send any coin or token you hold to someone by their Telegram @username, or to an address',
+  '/burn and /lock: burn a token for good, or lock it until a date',
   '/launches: tokens you launched here',
   '/chains: the networks and what each one supports',
   '/settings: trade slippage and your authenticator code',
@@ -1082,3 +1091,4 @@ installNav(BotEngine);
 installPnl(BotEngine);
 installRewards(BotEngine);
 installStats(BotEngine);
+installSendUser(BotEngine);
