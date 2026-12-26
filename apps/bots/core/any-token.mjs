@@ -109,22 +109,38 @@ export async function dexPaid(address, { chain, fetchImpl = fetch } = {}) {
     return Array.isArray(orders) ? orders.some(o => ['tokenProfile', 'communityTakeover'].includes(o?.type) && o.status === 'approved') : null;
   } catch { return null; }
 }
-// Codex (docs.codex.io, checked 26 Dec 2026): filterTokens has volume24, totalFees24, poolFees24 (dollars, 24 hours at the
-// longest) and top10HoldersPercent (pools, exchanges and burn addresses left out); token.risk has the measured buy and sell
-// tax as fractions, null when it was not measured. It has no DexScreener paid status and no all-time fees.
+// Codex (docs.codex.io, checked 26 Dec 2026): filterTokens has volume24 and top10HoldersPercent (pools, exchanges and
+// burn addresses left out); token.risk has the buy and sell tax its contract takes, measured, as fractions (null when not
+// measured; pool and launchpad fees are not in them). Its fee fields are whole dollars over 24 hours at the longest, so the
+// card reads fees from getTokenBars instead (schema of @codex-data/sdk 2.7, 26 Dec 2026), where they are exact:
+// - life: one bar a day from the token's first trade (1,500 days at most): totalFees is every fee its traders paid, the
+//   pool's own fee (the creator's share inside it), network fees, priority fees and tips. GMGN shows the same figure as
+//   "total fees": what real buyers paid, where a bundled launch pays next to nothing (Malik, 26 Dec 2026: "fee paid
+//   showing how much total fee was paid into the pool/earned by the creator").
+// - recent: hourly bars for the last 24 hours: the pool's fee (feeBreakdown.pool) and the token's own tax
+//   (feeBreakdown.tokenTax, Token-2022 transfer fees included) over the volume they were taken on, which is what a trade
+//   actually pays (Malik, 26 Dec 2026: "pool tax should be accurate"). Too little volume measures nothing.
+export const MIN_TAX_VOLUME_USD = 50;
 const DETAIL_PARTS = {
   stats: 'stats:filterTokens(tokens:$ids,useAggregatedStats:true){results{volume24 totalFees24 poolFees24}}',
   holders: 'holders:filterTokens(tokens:$ids,useAggregatedStats:true){results{top10HoldersPercent}}',
   risk: 'risk:token(input:{address:$address,networkId:$network}){risk{buyTax sellTax}}',
+  life: 'life:getTokenBars(symbol:$symbol,from:0,to:$now,resolution:"1D",removeLeadingNullValues:true,countback:1500){t totalFees}',
+  recent: 'recent:getTokenBars(symbol:$symbol,from:$day,to:$now,resolution:"60",removeEmptyBars:true){t volume poolFees feeBreakdown{pool tokenTax}}',
 };
-/** Codex's figures for a token's card: { volume24, fees24, poolFees24, top10, buyTax, sellTax }, null where unknown; taxes and top10 in percent. */
-export async function codexDetails(address, { chain, apiKey, fetchImpl = fetch, log = () => {} } = {}) {
+const PART_VARS = { stats: ['ids'], holders: ['ids'], risk: ['address', 'network'], life: ['symbol', 'now'], recent: ['symbol', 'now', 'day'] };
+const VAR_TYPES = { ids: '[String]', address: 'String!', network: 'Int!', symbol: 'String!', now: 'Int!', day: 'Int!' };
+/**
+ * Codex's figures for a token's card, null where unknown: { volume24, fees24, poolFees24, top10, buyTax, sellTax,
+ * feesTotal, poolFeePct, tokenTaxPct }. Taxes, fee rates and top10 in percent; fees in dollars.
+ */
+export async function codexDetails(address, { chain, apiKey, fetchImpl = fetch, log = () => {}, now = Date.now() } = {}) {
   const network = CODEX_NETWORKS[chain]; if (!apiKey || !network) return {};
+  const t = Math.floor(now / 1000), values = { ids: [`${address}:${network}`], address, network, symbol: `${address}:${network}`, now: t, day: t - 86_400 };
   const ask = async parts => {
-    const ids = parts.some(p => p !== 'risk'), risk = parts.includes('risk');
-    const query = `query(${[ids && '$ids:[String]', risk && '$address:String!,$network:Int!'].filter(Boolean).join(',')}){${parts.map(p => DETAIL_PARTS[p]).join(' ')}}`;
-    const variables = { ...(ids ? { ids: [`${address}:${network}`] } : {}), ...(risk ? { address, network } : {}) };
-    const r = await fetchImpl(CODEX_API, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8_000), headers: { 'content-type': 'application/json', accept: 'application/json', Authorization: apiKey }, body: JSON.stringify({ query, variables }) });
+    const vars = [...new Set(parts.flatMap(p => PART_VARS[p]))];
+    const query = `query(${vars.map(v => `$${v}:${VAR_TYPES[v]}`).join(',')}){${parts.map(p => DETAIL_PARTS[p]).join(' ')}}`;
+    const r = await fetchImpl(CODEX_API, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8_000), headers: { 'content-type': 'application/json', accept: 'application/json', Authorization: apiKey }, body: JSON.stringify({ query, variables: Object.fromEntries(vars.map(v => [v, values[v]])) }) });
     return (await r.json().catch(() => null))?.data ?? null;
   };
   const all = Object.keys(DETAIL_PARTS);
@@ -136,8 +152,13 @@ export async function codexDetails(address, { chain, apiKey, fetchImpl = fetch, 
     const missing = all.filter((p, i) => !each[i]); if (missing.length) log({ event: 'bot_codex_details_missing', parts: missing.join(',') });
   }
   const num = v => { if (v == null || v === '') return null; const n = Number(v); return Number.isFinite(n) && n >= 0 && n < BIG ? n : null; };
+  const sum = list => { const ns = (list ?? []).map(num).filter(n => n != null); return ns.length ? ns.reduce((a, b) => a + b, 0) : null; };
   const s = data.stats?.results?.[0], top = num(data.holders?.results?.[0]?.top10HoldersPercent), tax = v => { const n = num(v); return n == null || n > 1 ? null : n * 100; };
-  return { volume24: num(s?.volume24), fees24: num(s?.totalFees24), poolFees24: num(s?.poolFees24), top10: top != null && top <= 100 ? top : null, buyTax: tax(data.risk?.risk?.buyTax), sellTax: tax(data.risk?.risk?.sellTax) };
+  const rc = data.recent, vol = sum(rc?.volume), parts = rc?.feeBreakdown ?? [];
+  const pool = parts.some(f => f) ? sum(parts.map((f, i) => f?.pool ?? rc?.poolFees?.[i])) : sum(rc?.poolFees), tokenTax = sum(parts.map(f => f?.tokenTax));
+  const rate = v => (v != null && vol != null && vol >= MIN_TAX_VOLUME_USD ? Math.min(100, v / vol * 100) : null);
+  return { volume24: num(s?.volume24), fees24: num(s?.totalFees24), poolFees24: num(s?.poolFees24), top10: top != null && top <= 100 ? top : null,
+    buyTax: tax(data.risk?.risk?.buyTax), sellTax: tax(data.risk?.risk?.sellTax), feesTotal: sum(data.life?.totalFees), poolFeePct: rate(pool), tokenTaxPct: rate(tokenTax) };
 }
 /** Everything a card shows beyond price: Codex's figures and DexScreener's paid status. */
 export async function tokenDetails(address, { chain, fetchImpl = fetch, codexKey = null, log } = {}) {

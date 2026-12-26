@@ -65,19 +65,40 @@ export function positionLines(p, { symbol, native }) {
   const size = p.held >= 1000 ? Math.round(p.held).toLocaleString('en-US') : coins(p.held), pnl = pnlText(p, native);
   const worth = [p.valueNative != null && `${coins(p.valueNative)} ${native}`, p.valueUsd != null && money(p.valueUsd)].filter(Boolean);
   return ['{e:positions} **Your position**', `${size} $${esc(symbol)}${worth.length ? ` · worth ${worth[0]}${worth[1] ? ` (${worth[1]})` : ''}` : ''}`,
-    ...(p.entryMcap ? [`{e:pin} Avg entry MC: **${money(p.entryMcap)}** · now **${money(p.mcap)}**`] : []),
+    // Entry and now on lines of their own (Malik, 26 Dec 2026: "the card should show average entry and current MC on
+    // different lines").
+    ...(p.entryMcap ? [`{e:pin} Avg entry MC: **${money(p.entryMcap)}**`] : []), ...(p.mcap ? [`{e:mcap} Current MC: **${money(p.mcap)}**`] : []),
     pnl ? `{e:${isUp(p) ? 'up' : 'down'}} PnL: **${pnl}**` : '{e:info} PnL: no price for this token right now'];
 }
 
-const pctText = n => `${+Number(n).toFixed(Number(n) < 1 ? 2 : 1)}%`;
+/** A position on /positions, under its holding line: average entry, market cap now and profit, each on its own line. */
+export function holdingLines(p, native) {
+  const pnl = pnlText(p, native);
+  return [...(p.entryMcap ? [`  {e:pin} Avg entry MC: **${money(p.entryMcap)}**`] : []), ...(p.mcap ? [`  {e:mcap} Current MC: **${money(p.mcap)}**`] : []),
+    ...(pnl ? [`  {e:${isUp(p) ? 'up' : 'down'}} PnL: **${pnl}**`] : [])];
+}
+
+const pctText = n => { const v = Number(n); return `${+v.toFixed(v >= 10 ? 1 : 2)}%`; };
+/**
+ * The pool tax a trade pays: the pool's fee as measured on the last day's trades plus the token's own tax, or the token's
+ * tax alone, labelled as such, when the pool's fee could not be measured (a 0% token tax is not a 0% pool tax).
+ */
+export function taxText(x) {
+  const pool = x.poolFeePct, own = side => x[`${side}Tax`] ?? x.tokenTaxPct ?? null;
+  const pair = (b, s) => (b == null && s == null ? null : b === s ? pctText(b) : s == null ? `${pctText(b)} buy` : b == null ? `${pctText(s)} sell` : `${pctText(b)} buy / ${pctText(s)} sell`);
+  if (pool != null) return { label: 'Pool tax', text: pair(pool + (own('buy') ?? 0), pool + (own('sell') ?? 0)) };
+  const t = pair(x.buyTax ?? null, x.sellTax ?? null);
+  return t && { label: 'Token tax', text: t };
+}
 /** The market details a card shows. What the data sources do not know is left out, never shown as zero. */
 export function detailLines(x) {
-  const tax = x.buyTax == null && x.sellTax == null ? null : x.buyTax === x.sellTax ? pctText(x.buyTax) : [x.buyTax != null && `${pctText(x.buyTax)} buy`, x.sellTax != null && `${pctText(x.sellTax)} sell`].filter(Boolean).join(' / ');
-  const row = (...v) => v.filter(Boolean).join(' · ');
+  const tax = taxText(x), row = (...v) => v.filter(Boolean).join(' · ');
+  // Fees paid since launch beside the DEX status (Malik, 26 Dec 2026: "in the DEX part aswell add a field fee paid").
+  const fees = x.feesTotal != null ? `{e:fee} Fees paid: **${money(x.feesTotal)}**` : x.fees24 != null ? `{e:fee} Fees paid 24h: **${money(x.fees24)}**` : null;
   return [
-    row(x.dexPaid != null && `{e:${x.dexPaid ? 'yes' : 'no'}} DEX: **${x.dexPaid ? 'PAID' : 'NOT PAID'}**`, x.top10 != null && `{e:holders} Top 10: **${pctText(x.top10)}**`),
-    row(x.volume24 != null && `{e:volume} 24h vol: **${money(x.volume24)}**`, tax && `{e:shield} Pool tax: **${tax}**`),
-    row(x.fees24 != null && `{e:fee} Fees paid 24h: **${money(x.fees24)}**${x.poolFees24 != null ? ` (pool ${money(x.poolFees24)})` : ''}`),
+    row(x.dexPaid != null && `{e:${x.dexPaid ? 'yes' : 'no'}} DEX: **${x.dexPaid ? 'PAID' : 'NOT PAID'}**`, fees),
+    row(x.volume24 != null && `{e:volume} 24h vol: **${money(x.volume24)}**`, tax && `{e:shield} ${tax.label}: **${tax.text}**`),
+    row(x.top10 != null && `{e:holders} Top 10: **${pctText(x.top10)}**`),
   ].filter(Boolean);
 }
 
@@ -144,8 +165,9 @@ export function installPosition(Engine) {
   /** The details known now, with what the card itself says: an Elpida token's own fee, a Solana mint's transfer fee. */
   P.detailsNow = function (card) {
     const x = this.detailsCache?.get(`${card.chain}:${card.address}`)?.value ?? {}, own = card.elpida?.feeBps != null ? card.elpida.feeBps / 100 : null;
-    const mint = card.chain !== SOLANA ? null : card.taxBps != null ? card.taxBps / 100 : card.program === TOKEN_PROGRAM ? 0 : null, tax = own ?? mint;
-    return { ...x, volume24: x.volume24 ?? card.dex?.volume24Usd ?? null, ...(tax != null ? { buyTax: tax, sellTax: tax } : {}) };
+    const mint = card.chain !== SOLANA ? null : card.taxBps != null ? card.taxBps / 100 : card.program === TOKEN_PROGRAM ? 0 : null;
+    // An Elpida curve's fee is the pool's own fee, known exactly; a Solana mint's transfer fee is the token's own tax.
+    return { ...x, volume24: x.volume24 ?? card.dex?.volume24Usd ?? null, ...(own != null ? { poolFeePct: own, buyTax: 0, sellTax: 0 } : mint != null ? { buyTax: mint, sellTax: mint } : {}) };
   };
 
   /** Keeps the card just shown up to date: edits it on a timer until the user does something else. Telegram only. */

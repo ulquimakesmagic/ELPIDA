@@ -168,6 +168,8 @@ export function installAnyToken(Engine) {
       [...this.sellPresetsOf(userId).map((p, i) => ({ label: i ? `${p}%` : `Sell ${p}%`, data: `xs:${id}:${p}`, style: 'danger' })), { label: 'X%', data: `xx:${id}:pct`, style: 'danger' }],
       ...this.cashCardRows(card, id),
       [{ label: 'TP / SL', data: `xo:${id}`, icon: 'chart' }, { label: 'Alert', data: `xa:${id}`, icon: 'bell' }, { label: 'PnL card', data: `xp:${id}`, icon: 'pnl' }],
+      // Shares a link that opens this card for others, with the user's referral code in it (Malik, 26 Dec 2026).
+      [{ label: `Share $${esc(card.symbol)}`.slice(0, 24), url: this.shareUrl(userId, card), icon: 'link' }],
       [{ label: 'Refresh', data: `xr:${id}:r`, icon: 'refresh' }, ...(d?.url ? [{ label: 'Chart', url: d.url, icon: 'chart' }] : []), { label: 'Home', data: 'menu', icon: 'home' }]];
     return { text, buttons };
   };

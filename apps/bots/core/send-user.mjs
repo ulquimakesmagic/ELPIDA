@@ -155,7 +155,8 @@ export function installSendUser(Engine) {
     if (s.step === 'amount') {
       const w = this.store.wallet(userId, d.wallet), m = this.assetMover(d.chain, d.asset), b = await m.balance(w.address);
       return io.send({ text: `{e:send} **${esc(w.label)}** holds ${amt(b, m.decimals)} ${esc(m.symbol)}. How much do you want to send? Tap a share, or type an amount like 0.5 or a share like 37%.`,
-        buttons: [[25, 50, 100].map(p => ({ label: `${p}%`, data: `sn:p:${p}` })), [CANCEL]], input: { label: `Amount in ${m.symbol}, or a %`, max: 40 } });
+        // A custom amount beside the shares (Malik, 26 Dec 2026: "send should also have custom or be able to let user type in amounts").
+        buttons: [[...[25, 50, 100].map(p => ({ label: `${p}%`, data: `sn:p:${p}` })), { label: 'Custom', data: 'sn:x', icon: 'edit' }], [CANCEL]], input: { label: `Amount in ${m.symbol}, or a %`, max: 40 } });
     }
     if (s.step === 'to') {
       if (d.toArg) { const arg = d.toArg; delete d.toArg; return this.sendInput(userId, io, arg); }
@@ -197,6 +198,10 @@ export function installSendUser(Engine) {
     }
     if (op === 'w' && s.step === 'wallet') { const w = this.store.wallet(userId, v); if (w?.kind !== this.kindOf(d.chain)) throw new Error('Choose a wallet from the list.'); d.wallet = w.id; s.step = 'amount'; return this.sendStep(userId, io); }
     if (op === 'p' && s.step === 'amount') return this.sendInput(userId, io, `${v}%`);
+    if (op === 'x' && s.step === 'amount') {
+      const m = this.assetMover(d.chain, d.asset);
+      return io.send({ text: `{e:edit} Type how much ${esc(m.symbol)} to send, like 0.5, or a share like 37%.`, buttons: [[CANCEL]], input: { label: `Amount in ${m.symbol}, or a %`, max: 40 } });
+    }
     if (op === 'u' && s.step === 'to') {
       if (!this.store.recentRecipients(userId, 4).some(r => r.id === v)) return undefined;
       const p = await this.liveProfile(v);

@@ -158,7 +158,7 @@ bot sends it again with plain emoji and keeps plain emoji for an hour before try
 One dollar balance for every chain: USDC in the user's default Solana wallet (Malik: "I thought sol was the base
 chain?", then "Users keep SOL"). `/cash` (and the Cash button) shows it, the SOL kept for fees and USDC sitting on other
 networks, with a button to move each into cash. Token cards get $10/$25/$50/$100/$X buttons that buy with cash and
-"50% to cash"/"All to cash" buttons that sell into it.
+one row of Cash 25%/50%/100%/X% buttons that sell into it.
 - Solana tokens: Jupiter, USDC in or out; Elpida's 1% on outside tokens goes in USDC to the Solana treasury.
 - EVM tokens and USDC on EVM networks: Relay (`apps/bots/core/relay.mjs`), with Elpida's 1% as a Relay app fee paid
   to `ELPIDA_RELAY_FEE_ADDRESS`. Buys go to the user's own EVM wallet, with a gas top-up from Relay when that wallet
@@ -400,13 +400,29 @@ Code: `apps/bots/core/position.mjs`; data in `any-token.mjs` (`tokenDetails`, `c
   cards at once per server). A pass reads the price from DexScreener only, so it uses no Codex requests. Discord has Refresh.
 - Buys and sells of any token, Elpida's own included, end with the same receipt: what was traded, the transaction link, then
   Token, Positions and Home. `/positions` shows live PnL and a button per token that opens its card.
-- Details: DEX paid or not (DexScreener orders: an approved profile or community takeover), top 10 holders, 24h volume and
-  fees paid in 24h (Codex), and pool tax (Codex on EVM; the mint itself on Solana; an Elpida token's own trading fee).
-  Anything a source does not know is left out, never shown as zero. Kept for two minutes per token.
-- Codex has no DEX-paid status, no all-time fees (24 hours is its longest window) and no tax for a token it has not
-  measured. Its docs say holder data needs a Growth plan. If a plan refuses one part, the others still show and the log
-  has `bot_codex_details_missing` with the part's name.
-- Sell to cash: 25%, 50%, X% and all.
+- Details: DEX paid or not (DexScreener orders: an approved profile or community takeover) beside fees paid since launch,
+  24h volume and pool tax, then top 10 holders. Anything a source does not know is left out, never shown as zero. Kept for
+  two minutes per token.
+- Fees paid: every fee the token's traders paid since its first trade (the pool's fee with the creator's share in it,
+  network fees, priority fees and tips), summed from Codex's daily `getTokenBars` (`totalFees`, exact dollars, up to 1,500
+  days). The same figure GMGN calls total fees: a token pushed up by bundled wallets shows very little of it for its market
+  cap. When the bars do not answer, the 24-hour figure from `filterTokens` is shown and labelled 24h.
+- Pool tax: what a trade actually pays, measured on the last 24 hours of hourly bars: the pool's fee (`feeBreakdown.pool`,
+  bonding curves included) over the volume it was taken on, plus the token's own tax (Codex's measured buy and sell tax,
+  else `feeBreakdown.tokenTax`). Under $50 of volume measures nothing. Without a measured pool fee the card says "Token
+  tax", never "Pool tax: 0%". An Elpida token's own curve fee is known exactly and used as is.
+- If a Codex plan refuses one part, the others still show and the log has `bot_codex_details_missing` with the part's name.
+  Codex's docs say holder data needs a Growth plan.
+- Average entry and current market cap are on lines of their own, on the card and on `/positions`.
+- Sell to cash: one row, Cash 25%, 50%, 100% and X%, like the sells above it.
+- `/positions` names each token by its ticker (from the market's data when the chain has no metadata, as on many Solana
+  tokens) and shows its worth, average entry and current market cap, and PnL.
+- Share: every token card has a Share button that opens Telegram's share sheet with
+  `t.me/<bot>?start=ref_<code>-<token>`. It opens that token's card for whoever taps it and links a new user to the sharer
+  as a referral. The token is a 10-character code kept in `bot_settings` under `sys:shares` (Telegram allows 64 characters
+  there, too few for an address).
+- Trade replay: the chart's title shows the market cap at that moment of the replay, and each grid line its value.
+- Send: the amount step has a Custom button beside 25%, 50% and 100%.
 
 ## Risks to keep in mind
 

@@ -69,7 +69,7 @@ the bot shows it and warns under 0.005 SOL. Cash buys any token on any network a
 4. Relay does not document how it builds Solana transactions; the bot checks each one (only your wallet signs, known
    or Relay-listed programs only, no more USDC or SOL than shown) and simulates it before sending. After deploying,
    test once with $5 of cash: buy an outside token on BNB or Base from a token card, then sell it back with
-   "All to cash". Then start a small launch with an empty wallet and tap "Pay from cash" on its review. If anything is
+   "Cash 100%". Then start a small launch with an empty wallet and tap "Pay from cash" on its review. If anything is
    refused, send me the bot's message.
 
 ## Bot balances: "networks did not answer" (21 December 2026)
