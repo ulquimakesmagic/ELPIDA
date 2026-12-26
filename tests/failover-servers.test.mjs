@@ -116,3 +116,25 @@ test('the failover wiring is in place: Worker routing, every signer gated', asyn
   assert.match(keeper, /new LaunchLabKeeper\(\{[^)]*metadataDocument, canSign \}\)/);
   assert.match(read('apps/api/launchlab-holder-swap.mjs'), /if \(keeper\.canSign && !keeper\.canSign\(\)\) throw/);
 });
+
+test('a takeover that cannot finish says why once per reason, and names the step', async () => {
+  const c = cluster();
+  let code = 'ECONNREFUSED';
+  const s = new ActiveLease({ host: 'altare', secret: 's'.repeat(40), fetchImpl: c.altare.fetchImpl, now: c.altare.now, log: e => c.log.push(e), prepare: async () => { if (code) throw Object.assign(new Error('secret detail'), { code }); } });
+  await s.tick(); await s.tick();
+  const blocked = () => c.log.filter(e => e.event === 'failover_blocked');
+  assert.deepEqual(blocked().map(e => [e.step, e.code]), [['prepare', 'ECONNREFUSED']]);
+  assert.equal(JSON.stringify(blocked()).includes('secret detail'), false);
+  code = null; c.down.add('altare'); await s.tick();
+  assert.deepEqual(blocked().map(e => e.step), ['prepare', 'lock']);
+  c.down.clear(); await s.tick(); assert.equal(s.isActive(), true);
+});
+
+test('preparation is told whether this server was the last to hold the lock, also after it expired', async () => {
+  const c = cluster(), seen = [];
+  const make = host => new ActiveLease({ host, secret: 's'.repeat(40), fetchImpl: c[host].fetchImpl, now: c.altare.now, prepare: async o => { seen.push([host, o.lastHolder]); } });
+  await make('altare').tick(); c.advance(LEASE_TTL + 1);
+  await make('altare').tick(); c.advance(LEASE_TTL + 1);
+  await make('oracle').tick();
+  assert.deepEqual(seen, [['altare', false], ['altare', true], ['oracle', false]]);
+});

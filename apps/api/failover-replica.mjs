@@ -128,6 +128,18 @@ export class FailoverReplica {
       return manifest;
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }
+  /**
+   * Before taking the lock. When this server was the last to hold it, its own databases are the newest there are, so an
+   * unreachable bucket must not keep the site down; after another server was active, the copy is required.
+   */
+  async prepare({ lastHolder = false } = {}) {
+    try { return await this.pull(); }
+    catch (error) {
+      if (!lastHolder) throw error;
+      this.log({ event: 'failover_replica_skipped', code: String(error.code ?? error.name ?? 'REPLICA_FAILED').slice(0, 40) });
+      return null;
+    }
+  }
   start() { this.timer = setInterval(() => this.push(), this.intervalMs); this.timer.unref?.(); }
   stop() { clearInterval(this.timer); }
   status() { return { ...this.state }; }

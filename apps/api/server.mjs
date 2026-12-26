@@ -392,9 +392,9 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   // Before taking over: load the latest data copy (failover-replica.mjs) and check the Solana claim wallet on chain.
   // The EVM keeper checks its rounds against the chain itself (state_behind_chain) before posting.
   const activeLease = configuredLease({ env: port === 0 ? {} : process.env, log: e => console.log(JSON.stringify(e)),
-    prepare: async () => { await failoverPrepare?.(); if (launchlabKeeper) await launchlabKeeper.reconcile(); } });
+    prepare: async ({ lastHolder } = {}) => { await failoverPrepare?.({ lastHolder }); if (launchlabKeeper) await launchlabKeeper.reconcile(); } });
   const failoverReplica = port === 0 ? null : configuredReplica({ env: process.env, dataDir, host: activeLease.host, canRun: () => activeLease.isActive(), log: e => console.log(JSON.stringify(e)) });
-  let failoverPrepare = failoverReplica ? () => failoverReplica.pull() : null;
+  let failoverPrepare = failoverReplica ? options => failoverReplica.prepare(options) : null;
   KeeperLease.external = () => activeLease.isActive();
   const canSign = () => activeLease.isActive();
   const elysiumRelay = createElysiumRelay({ env: process.env.ELPIDA_STAGING === '1' && !activeLease.secret ? {} : process.env, canSign,

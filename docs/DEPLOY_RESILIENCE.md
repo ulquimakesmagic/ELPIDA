@@ -159,6 +159,11 @@ to Oracle, without having both instances at the same time."
 `GET /ready` → `failover: { host, active, holder, token, error, replica }`. `GET /health` → `active`. Responses served
 from Altare in full carry `X-Elpida-Origin: standby-active`.
 
+If the site answers `standby-partial` while Altare runs, Altare does not hold the lock. The console names the reason:
+`failover_active` (it holds it) or `failover_blocked` with the step (`lock`: Cloudflare; `prepare`: the data copy or the
+Solana wallet check) and a code. The last holder may retake the lock without the backup bucket (`failover_replica_skipped`).
+Without a holder, the Worker serves Altare partially when `/ready` says the lock is required and not held.
+
 ### Rollback
 Remove the `LEASE_DB` binding (or deploy the previous Worker version): routing returns to the health-based rules. Remove
 `ELPIDA_FAILOVER_SECRET` from a server to keep it on standby for good.

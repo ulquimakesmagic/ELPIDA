@@ -42,6 +42,7 @@ export class ActiveLease {
     const until = held ? sentAt + (Number(data.expires) - Number(data.now) - SAFETY_SECONDS) * 1000 : 0;
     const was = this.state.active;
     this.state = { holder: data.active ? data.holder : null, token: Number(data.token ?? 0), active: held && until > this.now(), until, error: null, checkedAt: new Date(this.now()).toISOString() };
+    if (this.state.active) this.blocked = null;
     if (was !== this.state.active) this.log({ event: this.state.active ? 'failover_active' : 'failover_standby', host: this.host, holder: this.state.holder, token: this.state.token });
   }
 
@@ -50,6 +51,7 @@ export class ActiveLease {
     if (!this.required) return;
     if (!this.secret) { if (this.state.error !== 'no_secret') { this.state.error = 'no_secret'; this.log({ event: 'failover_no_secret', host: this.host }); } return; }
     const sentAt = this.now();
+    let step = 'lock';
     try {
       if (this.state.active) {
         const data = await this.#call('renew');
@@ -59,11 +61,18 @@ export class ActiveLease {
       const status = await this.#call('status');
       this.#record(status, sentAt);
       if (status.active) return; // someone holds it (maybe us after a restart: then acquire below on the next tick is not needed)
-      await this.prepare();
+      // The lock keeps its last holder after it expires: if that is this server, no other one has been active since.
+      step = 'prepare';
+      await this.prepare({ lastHolder: status.holder === this.host });
+      step = 'lock';
       const at = this.now();
       this.#record(await this.#call('acquire'), at);
     } catch (error) {
-      this.state.error = String(error.code ?? 'lease_error');
+      const code = String(error.code ?? 'lease_error');
+      this.state.error = code;
+      // Said once per reason: without the lock the site is down, and the console is where that is looked up (26 Dec 2026).
+      if (this.blocked !== step + code) this.log({ event: 'failover_blocked', host: this.host, step, code: code.slice(0, 40), name: String(error.name ?? 'Error').slice(0, 40), ...(step === 'lock' && error.code === 'lease_unreachable' ? { message: String(error.message).slice(0, 80) } : {}) });
+      this.blocked = step + code;
       if (this.state.active && this.now() >= this.state.until) { this.state.active = false; this.log({ event: 'failover_standby', host: this.host, reason: this.state.error }); }
     }
   }
