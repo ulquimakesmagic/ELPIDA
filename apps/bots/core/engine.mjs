@@ -21,6 +21,7 @@ import { installTokenTools, TOKEN_FLOWS, DEFAULT_SELL_PRESETS, parseSellPresets,
 import { installSolanaLaunch, SOLANA_CHAIN, GAS_RESERVE as SOL_LAUNCH_RESERVE } from './solana-flow.mjs';
 import { installMarketTools, MarketFeed, WINDOWS } from './market.mjs';
 import { installAnyToken } from './any-token-flow.mjs';
+import { installPosition } from './position.mjs';
 import { installAdmin } from './admin.mjs';
 import { installCash } from './cash-flow.mjs';
 import { installOrders } from './orders.mjs';
@@ -198,6 +199,7 @@ export class BotEngine {
   async handle(event, raw) {
     const { userId } = event;
     if (this.limited(userId)) return;
+    await this.stopLive(userId);
     // Back (24 Dec 2026): the screen before, with its flow put back as it was (nav.mjs). Gone from the history: Home.
     if (event.type === 'button' && /^back:\d+$/.test(String(event.data ?? ''))) {
       const back = this.navBack(userId, Number(String(event.data).slice(5)));
@@ -210,6 +212,7 @@ export class BotEngine {
     // Remember what typed input the engine last asked for, so an error can ask for it again (Discord's form button).
     const io = { ...raw, send: m => { if (m.input) this.session(userId).lastInput = m.input; return raw.send(seen(m)); },
       ...(raw.replace ? { replace: m => raw.replace(seen(m)) } : {}),
+      ...(raw.live ? { live: m => raw.live(this.withNav(userId, m, event, nav.target)) } : {}),
       ...(event.replay ? { deleteIncoming: async () => {} } : {}) };
     try {
       // A banned user gets one line and nothing else (admins cannot be banned).
@@ -955,7 +958,7 @@ export class BotEngine {
       await io.send({ text: `{e:check} Sell buttons set to ${list.map(p => `${p}%`).join(', ')}. Sell X% still sells any other share.` });
       return this.showSettings(userId, io);
     }
-    if (s.flow === 'cash' && s.step === 'amount') return this.cashInput(userId, io, text);
+    if (s.flow === 'cash' && ['amount', 'percent'].includes(s.step)) return this.cashInput(userId, io, text);
     if (s.flow === 'admin') return this.adminInput(userId, io, text);
     if (s.flow === 'launch') return this.launchInput(event, io);
     if (s.flow === 'send') return this.sendInput(userId, io, text);
@@ -1174,6 +1177,7 @@ installTokenTools(BotEngine);
 installSolanaLaunch(BotEngine);
 installMarketTools(BotEngine);
 installAnyToken(BotEngine);
+installPosition(BotEngine);
 installAdmin(BotEngine);
 installCash(BotEngine);
 installOrders(BotEngine);

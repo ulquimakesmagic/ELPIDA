@@ -12,6 +12,7 @@ import { fmt, parseNative } from './evm-launch.mjs';
 import { addressKind } from './any-token.mjs';
 import { SolanaTokenMover, solanaTokenInfo } from './token-movers.mjs';
 import { pairRows } from './engine.mjs';
+import { pnlText, isUp } from './position.mjs';
 
 export const TOKEN_FLOWS = new Set(['buy', 'sell', 'burn', 'lock']);
 export const SLIPPAGES = Object.freeze([100, 300, 500, 1000]);
@@ -209,7 +210,9 @@ export function installTokenTools(Engine) {
       }
       this.store.recordTrade({ userId, network: net.key, token: p.token.address, wallet: w.address, side: action, native: action === 'buy' ? amount : got, tokens: action === 'buy' ? got : amount, tx: r.hash, usd: await this.tradeUsd(net.key, action === 'buy' ? amount : got).catch(() => null) });
       this.store.audit(userId, action, { network: net.key, token: p.token.address, wallet: w.address, amount: p.amount, tx: r.hash });
-      return io.send({ text: `${action === 'buy' ? `Bought ${fmt(got, 18, 2)} ${tok} for ${fmt(amount, 18)} ${sym}` : `Sold ${fmt(amount, 18, 2)} ${tok} for about ${fmt(got, 18)} ${sym}`} on ${net.name}.\n${this.txLink(net.key, r.hash)}`, buttons: [[{ label: 'Positions', data: 'go:tokens', icon: 'positions' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
+      const elpida = { feeBps: p.token.feeBps, native: p.token.native }, id = this.keepCard(userId, { chain: net.key, address: p.token.address, symbol: p.token.symbol, name: p.token.name ?? '', decimals: 18, program: null, elpida, dex: null });
+      return io.send({ text: `{e:check} ${action === 'buy' ? `Bought about ${fmt(got, 18, 2)} $${tok} for ${fmt(amount, 18)} ${sym}` : `Sold ${fmt(amount, 18, 2)} $${tok} for about ${fmt(got, 18)} ${sym}`} on ${net.name}.\n${this.txLink(net.key, r.hash)}`,
+        buttons: [[{ label: 'Token', data: `xr:${id}`, icon: 'refresh' }, { label: 'Positions', data: 'go:positions', icon: 'positions' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
     }
     if (action === 'burn') {
       const hash = await t.sendToken({ signer, token: p.token.address, to: DEAD, amount });
@@ -225,37 +228,49 @@ export function installTokenTools(Engine) {
     return undefined;
   };
 
-  /** A line for a token Elpida did not launch, or undefined for an Elpida token (shown with profit and loss below). */
+  /** The live profit line for a held token bought here (the token card's figures), or null. */
+  P.holdingPnl = async function (userId, card, held) {
+    if (held <= 0n) return null;
+    const p = await this.positionFor(userId, { ...card, dex: await this.marketOf(card) }, { held }).catch(() => null), text = p && !p.unknown ? pnlText(p, this.nativeOf(card.chain).symbol) : null;
+    return text && `  {e:${isUp(p) ? 'up' : 'down'}} PnL: ${text}`;
+  };
+  /**
+   * A token Elpida did not launch: { line, card } for one held or traded, null when it cannot be read, or undefined for an
+   * Elpida token (shown with profit and loss below).
+   */
   P.outsideHolding = async function (userId, k) {
     if (k.network === 'solana') {
       const conn = this.solanaConnection(); if (!conn) return null;
       const info = await solanaTokenInfo(conn, k.token, await this.tokenNames('solana').catch(() => ({})));
       const m = new SolanaTokenMover(conn, info); let held = 0n;
       for (const w of this.store.wallets(userId, 'solana')) held += await m.balance(w.address).catch(() => 0n);
-      return `**$${esc(info.symbol)}** on Solana: ${fmt(held, info.decimals, 2)} held. Paste \`${k.token}\` for its price and to trade.`;
+      const card = { chain: 'solana', address: info.address, symbol: info.symbol, name: '', decimals: info.decimals, program: info.program, taxBps: info.taxBps ?? null, elpida: null, dex: null };
+      return { card, line: [`**$${esc(info.symbol)}** on Solana: ${fmt(held, info.decimals, 2)} held`, await this.holdingPnl(userId, card, held)].filter(Boolean).join('\n') };
     }
     const net = this.netByKey(k.network); if (!net) return null;
     const provider = this.providerFor(net);
     if (this.canTrade(net.key) && await this.tools().findToken(net, provider, k.token).then(() => true, () => false)) return undefined;
     const info = await this.anyTools().evmToken(provider, k.token); if (!info) return null;
     let held = 0n; for (const w of this.store.wallets(userId, 'evm')) held += await this.tools().tokenBalance(provider, info.address, w.address).catch(() => 0n);
-    return `**$${esc(info.symbol)}** on ${net.name}: ${fmt(held, info.decimals, 2)} held. Paste \`${info.address}\` for its price and to trade.`;
+    const card = { chain: net.key, address: info.address, symbol: info.symbol, name: info.name ?? '', decimals: info.decimals, program: null, taxBps: null, elpida: null, dex: null };
+    return { card, line: [`**$${esc(info.symbol)}** on ${net.name}: ${fmt(held, info.decimals, 2)} held`, await this.holdingPnl(userId, card, held)].filter(Boolean).join('\n') };
   };
 
   /** Holdings across the user's EVM wallets for every token they launched or traded here, with profit and loss. */
   P.showTokens = async function (userId, io) {
-    const known = this.store.knownTokens(userId), t = this.tools(), lines = [];
+    const known = this.store.knownTokens(userId), t = this.tools(), lines = [], cards = [];
     if (!known.length) return io.send({ text: 'You have not launched or traded a token here yet. Use /buy or /launch.', buttons: [[{ label: 'Home', data: 'menu', icon: 'home' }]] });
     await io.send({ text: 'Checking your tokens…' });
     for (const k of known.slice(0, 15)) {
       // Tokens Elpida did not launch (bought through the token card): what the wallets hold; the card has the price.
       const outside = await this.outsideHolding(userId, k).catch(() => undefined);
-      if (outside !== undefined) { if (outside) lines.push(outside); continue; }
+      if (outside !== undefined) { if (outside) { lines.push(outside.line); cards.push(outside.card); } continue; }
       const net = this.netByKey(k.network); if (!net) continue;
       const provider = this.providerFor(net);
       try {
         const token = await t.findToken(net, provider, k.token);
         let held = 0n; for (const w of this.store.wallets(userId, 'evm')) held += await t.tokenBalance(provider, token.address, w.address).catch(() => 0n);
+        cards.push({ chain: net.key, address: token.address, symbol: token.symbol, name: token.name ?? '', decimals: 18, program: null, taxBps: null, elpida: { feeBps: token.feeBps, native: token.native }, dex: null });
         const value = held > 0n && token.native ? (await t.quoteTrade({ provider, token, side: 'sell', amountIn: held }).catch(() => ({ out: 0n }))).out : 0n;
         const p = profitOf(this.store.trades(userId, net.key, token.address), held, value), sym = net.nativeCurrency.symbol;
         const sign = p.pnl >= 0n ? '+' : '-', abs = p.pnl >= 0n ? p.pnl : -p.pnl;
@@ -263,6 +278,9 @@ export function installTokenTools(Engine) {
           p.spent > 0n ? `  Profit and loss: ${sign}${fmt(abs, 18)} ${sym}${p.pnlPct === null ? '' : ` (${sign}${Math.abs(p.pnlPct).toFixed(1)}%)`}, spent ${fmt(p.spent, 18)} ${sym}, got back ${fmt(p.received, 18)} ${sym}` : '  No buys recorded here, so no profit figure.');
       } catch { lines.push(`${shortAddress(k.token)} on ${net.name}: could not read right now`); }
     }
-    await io.send({ text: ['{e:positions} **Your positions**', ...lines, '', 'Profit counts trades made here, at the price you would get selling everything now.'].join('\n'), buttons: [[{ label: 'Buy', data: 'go:buy', icon: 'buy', style: 'success' }, { label: 'Sell', data: 'go:sell', icon: 'sell', style: 'danger' }], [{ label: 'Home', data: 'menu', icon: 'home' }]] });
+    // A button per token opens its card, with the position and the buy and sell buttons.
+    const open = [];
+    cards.slice(0, 8).forEach((c, i) => { if (i % 2 === 0) open.push([]); open.at(-1).push({ label: `$${esc(c.symbol)}`.slice(0, 13), data: `xr:${this.keepCard(userId, c)}`, icon: chainIcon(c.chain) }); });
+    await io.send({ text: ['{e:positions} **Your positions**', ...lines, '', ...(open.length ? ['Tap a token to open its card.'] : []), 'Profit counts trades made here, at the price now.'].join('\n'), buttons: [...open, [{ label: 'Buy', data: 'go:buy', icon: 'buy', style: 'success' }, { label: 'Sell', data: 'go:sell', icon: 'sell', style: 'danger' }], [{ label: 'Home', data: 'menu', icon: 'home' }]] });
   };
 }

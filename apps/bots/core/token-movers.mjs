@@ -35,7 +35,9 @@ export async function solanaTokenInfo(connection, mint, names = {}) {
   const program = info?.value?.owner?.toBase58?.(), parsed = info?.value?.data?.parsed;
   if (![TOKEN_PROGRAM, TOKEN_2022_PROGRAM].includes(program) || parsed?.type !== 'mint') throw new Error('That address is not a Solana token.');
   const address = key.toBase58();
-  return { address, program, decimals: Number(parsed.info.decimals), symbol: SOLANA_KNOWN[address] ?? cleanSymbol(names[address]) ?? short(address) };
+  // A Token-2022 mint can take a fee on every transfer; a classic one cannot.
+  const fee = (parsed.info.extensions ?? []).find(x => x?.extension === 'transferFeeConfig')?.state?.newerTransferFee?.transferFeeBasisPoints;
+  return { address, program, taxBps: Number(fee ?? 0), decimals: Number(parsed.info.decimals), symbol: SOLANA_KNOWN[address] ?? cleanSymbol(names[address]) ?? short(address) };
 }
 
 /** The token holdings of some Solana wallets, summed per mint: [{ address, program, decimals, symbol, amount }]. */

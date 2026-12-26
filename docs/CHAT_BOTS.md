@@ -361,6 +361,28 @@ advised" but not stop anything when the user leaves it off.
   user to check before sending again. It never says "try again", which could pay twice.
 - `txLink` starts with the receipt icon; `txLinks` numbers several transactions (split, consolidate) on one line.
 
+## Position, live PnL and market details on the token card (26 December 2026)
+
+Code: `apps/bots/core/position.mjs`; data in `any-token.mjs` (`tokenDetails`, `codexDetails`, `dexPaid`).
+
+- While a token bought here is held, its card shows the position however often the address is pasted: size and worth, average
+  entry market cap and the current one, and PnL in the network's coin and in dollars. A new position starts after a
+  sell-out. Tokens that arrived or left by transfer are not counted as profit or loss. Wallets that do not answer show
+  "could not be read", never a vanished position.
+- Average entry market cap is the average price paid times today's supply. Buys with cash have no amount in the coin, so
+  their coin PnL is the dollar PnL at today's coin price.
+- On Telegram the open card updates itself every 20 seconds for 5 minutes, or until the user does anything else (at most 50
+  cards at once per server). A pass reads the price from DexScreener only, so it uses no Codex requests. Discord has Refresh.
+- Buys and sells of any token, Elpida's own included, end with the same receipt: what was traded, the transaction link, then
+  Token, Positions and Home. `/positions` shows live PnL and a button per token that opens its card.
+- Details: DEX paid or not (DexScreener orders: an approved profile or community takeover), top 10 holders, 24h volume and
+  fees paid in 24h (Codex), and pool tax (Codex on EVM; the mint itself on Solana; an Elpida token's own trading fee).
+  Anything a source does not know is left out, never shown as zero. Kept for two minutes per token.
+- Codex has no DEX-paid status, no all-time fees (24 hours is its longest window) and no tax for a token it has not
+  measured. Its docs say holder data needs a Growth plan. If a plan refuses one part, the others still show and the log
+  has `bot_codex_details_missing` with the part's name.
+- Sell to cash: 25%, 50%, X% and all.
+
 ## Risks to keep in mind
 
 - The bot holds users' keys. Anyone with both the database and `ELPIDA_BOT_WALLET_KEY` can take every bot wallet's
