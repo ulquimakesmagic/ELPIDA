@@ -28,7 +28,10 @@ export async function confirmed(tx, waitMs) {
 /** Sends a Solana transaction and waits for it. An error after it was signed carries its signature, as `confirmed` does. */
 export async function sendSolana(connection, tx, signers) {
   try { return await sendAndConfirmTransaction(connection, tx, signers, { commitment: 'confirmed' }); }
-  catch (error) { throw tx.signature && error?.name !== 'SendTransactionError' ? Object.assign(error, { hash: base58Encode(tx.signature) }) : error; }
+  catch (error) {
+    if (/^Transaction \S+ failed \(/.test(String(error?.message ?? ''))) throw Object.assign(new Error('The transfer failed on chain.'), { hash: base58Encode(tx.signature) });
+    throw tx.signature && error?.name !== 'SendTransactionError' ? Object.assign(error, { hash: base58Encode(tx.signature) }) : error;
+  }
 }
 
 /** EVM chain adapter: `provider` is an ethers provider for `net`. */

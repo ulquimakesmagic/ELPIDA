@@ -72,7 +72,7 @@ test('the native coin goes to a username: the review names the person and addres
   m = await a.say('text', { text: '@bob_b' });
   assert.match(m.text, /0\.5 ETH/); assert.match(m.text, /@Bob_B\*\* \(Name 2\)/);
   assert.ok(m.text.includes(b.wallet('evm')), 'the address that receives'); assert.match(m.text, /cannot be reversed/);
-  assert.match(m.text, /strongly recommend.*\/2fa/, '2FA is advised, not required');
+  assert.match(m.text, /2FA is off/, '2FA is advised, not required'); assert.ok(data(m).includes('go:2fa'));
   assert.equal(h.moves.length, 0, 'nothing before Confirm');
   const confirm = ok(m);
   m = await a.say('button', { data: confirm });
@@ -80,6 +80,7 @@ test('the native coin goes to a username: the review names the person and addres
   assert.deepEqual({ ...h.moves[0] }, { from: a.wallet('evm'), to: b.wallet('evm'), value: E18 / 2n, token: null, opts: { waitMs: SEND_WAIT_MS } });
   assert.match(m.text, /Sent/); assert.match(m.text, /basescan\.org\/tx\//);
   assert.equal(h.delivered.length, 1); assert.equal(h.delivered[0].to, 'tg:2');
+  assert.match(m.text, /\{e:receipt\}/); assert.match(h.delivered[0].text, /\{e:receipt\}/);
   assert.match(h.delivered[0].text, /0\.5 ETH/); assert.match(h.delivered[0].text, /@alice/); assert.match(h.delivered[0].text, /basescan\.org\/tx\//);
   await a.say('button', { data: confirm });
   assert.equal(h.moves.length, 1, 'a review works once');
@@ -250,7 +251,7 @@ test('when the receiver cannot be messaged, the sender is told; addresses and yo
   const own = h.wallets.generate(a.id, 'evm');
   await toWhom(a, { amount: '0.1' });
   m = await a.say('button', { data: `sn:o:${own.id}` });
-  assert.match(m.text, /your wallet EVM 2/); assert.ok(!/2fa/.test(m.text));
+  assert.match(m.text, /your wallet EVM 2/); assert.ok(!/2FA/.test(m.text));
 });
 
 test('the running bot asks Telegram who a user is, and keeps a delivered receipt in the chat', async () => {

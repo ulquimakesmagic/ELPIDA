@@ -9,9 +9,9 @@ can generate more and import their own; the bot holds the keys. Built in four PR
 2. **Discord** on the same core (PR 2): slash commands, private replies only, Discord forms for typed steps, `/logo`
    with an attached picture. Same users' flows, wallets and checks as Telegram; a Discord user is `dc:<id>`.
 3. **Trading and token tools** (PR 3): `/buy` and `/sell` Elpida V2 tokens paired with the native coin through the
-   launchpad's own router (one wallet per trade, 3% price protection), `/send`, `/burn` (to the dead address), `/lock`
+   launchpad's own router (one wallet per trade, 3% price protection), `/send` (since 26 Dec 2026 any coin, see below), `/burn` (to the dead address), `/lock`
    (the chain's Elpida token-lock contract) and `/tokens` (holdings, value and profit or loss from trades made here).
-   A send outside the user's own wallets needs the authenticator code.
+   A send outside the user's own wallets asks for the authenticator code when it is on.
 4. **Solana launches** (PR 4) through Raydium LaunchLab with Elpida as the platform, using the launch page's own
    LaunchLab code (`apps/bots/solana/launch.mjs`): SOL pair, $3K or $20K start, the $10 launch fee in SOL, optional first
    buy. Offered wherever the server's Solana network has a LaunchLab record; on mainnet that is
@@ -27,7 +27,7 @@ meant to fake volume or hide one holder behind many wallets.
   render its messages (`**bold**`, `` `code` ``, rows of buttons).
 - `apps/bots/core/keystore.mjs`: AES-256-GCM, master key `ELPIDA_BOT_WALLET_KEY` (server environment only), each key
   bound to its user and address. `wallets.mjs` opens a key only to sign or for a confirmed export.
-- `apps/bots/core/auth.mjs` + `totp.mjs`: authenticator codes (RFC 6238). Required before a withdrawal or key export;
+- `apps/bots/core/auth.mjs` + `totp.mjs`: authenticator codes (RFC 6238). Optional and advised; once on, required before a withdrawal or key export;
   one code cannot be used twice; five wrong codes lock the check for 15 minutes.
 - `apps/bots/core/evm-launch.mjs`: the launch page's V2 factory call (same checks, fee, 3% first-buy cap, slippage),
   native pair. Token details are pinned by the server's own metadata store and their IPFS URI goes into the launch.
@@ -55,7 +55,7 @@ meant to fake volume or hide one holder behind many wallets.
   (on Solana, plus the rent of each receiver's new token account); a consolidation skips, and names, wallets with no
   coin for the fee.
 - Wallets: up to 10 made in one tap (`/generate sol 5`), 25 of each kind; `/export` also offers every key of one kind
-  at once, behind the authenticator code, deleted after a minute and sent in parts that fit Discord.
+  at once, behind the authenticator code when it is on, deleted after a minute and sent in parts that fit Discord.
 - `apps/bots/discord/bot.mjs`: Discord's HTTP interactions at `POST /api/discord/interactions`, verified with the
   application's Ed25519 public key (no gateway connection). Every reply is ephemeral. Answers only while this server
   holds the failover lock; while Elpida is in partial service (Cloudflare's standby), Discord shows the command as failed.
@@ -326,7 +326,7 @@ Code: `apps/bots/core/nav.mjs`.
   split, consolidate, buy, sell, send, burn, lock, cash, orders, alerts, admin steps) Back is the step before, with the
   earlier answers kept. On a flow's first step, Back goes Home and closes the flow.
 - Each user has a short history (15 screens) of what opened each screen and how the flow stood just before. Back puts
-  the flow back and opens that screen again. A typed command starts a new history; Home, Cancel and a confirmed or
+  the flow back and opens that screen again. A typed command adds to it (25 Dec 2026); Home, Cancel and a confirmed or
   cancelled review end it.
 - Never opened again by Back: anything that changes something (slippage, default wallet, new wallets, alerts, orders
   removed, sell buttons reset), a review with Confirm, a secret, a picture or video. Back from such a screen goes to the
@@ -343,8 +343,23 @@ Code: `apps/bots/core/nav.mjs`.
   from its own servers; Discord's signed interactions), never from a button. Every wallet lookup, signer, key export,
   default and removal is by owner and id together (`store.wallet(userId, id)`), so a button or review naming another
   user's wallet id finds nothing. Each key is also sealed with its owner, kind and address as associated data, so a
-  sealed key copied to another user's row cannot be opened. Exports need the authenticator code every time, show once
+  sealed key copied to another user's row cannot be opened. With 2FA on, exports need the authenticator code every time. Keys show once
   with Telegram's content protection and delete themselves after a minute. The bot answers in private chats only.
+
+## Withdrawals and optional 2FA (26 December 2026)
+
+Malik: withdrawals should show the SOL and USDC balances to pick from, take any percent or amount, and 2FA "should always be
+advised" but not stop anything when the user leaves it off.
+
+- `/withdraw`: network, wallet, then the coin or the network's dollar (USDC on Solana; `payoutStable` on an EVM network,
+  skipped where there is none), then 25%, 50%, 100%, X% or an exact amount (typed directly, or after X), the address and
+  the review. `BotEngine.withdrawPlan` checks the balance, the fee (with the rent of a new token account on Solana) and
+  Solana's 0.00089 SOL minimum on both sides. A wallet's own address, the token contract and burn addresses are refused.
+- `ask({ guarded: true })` marks withdrawals and key exports. With 2FA on, Confirm asks for the code, read again at
+  Confirm so a code turned on after the review counts. With it off, the review advises 2FA with a button and goes ahead.
+- A transfer that went out but was not confirmed says so, links the transaction when its hash is known, and tells the
+  user to check before sending again. It never says "try again", which could pay twice.
+- `txLink` starts with the receipt icon; `txLinks` numbers several transactions (split, consolidate) on one line.
 
 ## Risks to keep in mind
 
@@ -352,3 +367,22 @@ Code: `apps/bots/core/nav.mjs`.
   funds. Keep the key out of the repository, logs, screenshots and chat; rotate the server's access if it may have
   leaked. The bot tells users to keep only what they need in these wallets.
 - Not audited. Start with small amounts.
+
+## Send to a username (26 December 2026)
+
+Ulquiorra: "a feature called send in which you can transfer native chain token, usdc, or any token on any chain in holding
+to another user from just knowing their username". `/send` (`apps/bots/core/send-user.mjs`) asks network → coin or token →
+wallet → amount (a share or a typed amount) → who → review → Confirm. "Who" is a Telegram @username, a recent recipient, one
+of the user's own wallets or any address. `/send @name` and `/send <token address>` skip a question.
+
+- **Who holds the name now.** Usernames change hands. The name the bot last saw only finds a candidate; Telegram's `getChat`
+  must then say that this user id still holds it, on the review and again on Confirm. If Telegram does not answer, nothing
+  is sent. Money goes to the receiver's default wallet of that kind, whose address is on the review.
+- **Not a bot user yet:** the sender gets an invite (their referral link). Nothing is held for anyone. Only Telegram users
+  can receive by username; Discord users can send to them.
+- **2FA** works as for withdrawals: asked for when it is on, advised when it is off, skipped between own wallets.
+- **Receipts:** the sender's has the transaction link; the receiver gets a message with the amount, sender and link. A token
+  Elpida does not know is shown with its address and a warning, since anyone can name a token USDC.
+- **Unclear results:** when the network goes quiet after a transfer went out (2 minutes), the bot links the transaction and
+  says not to send again until it is checked.
+- `bot_transfers` records sends between users. Tokens Elpida knows join the receiver's positions, without a profit figure.

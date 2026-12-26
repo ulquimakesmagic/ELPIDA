@@ -40,7 +40,7 @@ export const cleanName = s => String(s ?? '').replace(/[*`{}[\]()<>./\\:@\p{C}]/
 export function surelyFailed(error) {
   const text = String(error?.shortMessage ?? error?.message ?? '');
   return ['CALL_EXCEPTION', 'INSUFFICIENT_FUNDS', 'REPLACEMENT_UNDERPRICED', 'INVALID_ARGUMENT'].includes(error?.code)
-    || error?.name === 'SendTransactionError' || /failed on chain|insufficient funds/i.test(text) || /^Transaction \S+ failed \(/.test(text);
+    || error?.name === 'SendTransactionError' || /failed on chain|insufficient funds/i.test(text);
 }
 
 export function installSendUser(Engine) {
@@ -97,7 +97,7 @@ export function installSendUser(Engine) {
     if (!asset) return true;
     const a = String(asset.address);
     if (chain === SOLANA) { if (Object.hasOwn(SOLANA_KNOWN, a)) return true; }
-    else if ([this.netByKey(chain)?.payoutStable?.address, ...this.chainStocks(chain)].some(x => x && String(x).toLowerCase() === a.toLowerCase())) return true;
+    else if ([this.dollarOf(chain)?.address, ...this.chainStocks(chain)].some(x => x && String(x).toLowerCase() === a.toLowerCase())) return true;
     const rows = await this.market?.rows().catch(() => []) ?? [];
     return rows.some(r => r.chain === chain && (chain === SOLANA ? r.address === a : String(r.address).toLowerCase() === a.toLowerCase()));
   };
@@ -114,7 +114,9 @@ export function installSendUser(Engine) {
       return { m, value, fee: plan.fees, feeSymbol: m.native.symbol, feeDecimals: m.native.decimals };
     }
     const [balance, fee] = [await m.balance(from), await m.feePerTransfer()];
-    const value = d.max ? await m.sweepable(from) : BigInt(d.amount);
+    const most = d.max || d.percent ? await m.sweepable(from) : 0n;
+    // A share leaves room for its own network fee, so 99% works as well as 100%.
+    const value = d.max || (d.percent && BigInt(d.amount) > most) ? most : BigInt(d.amount);
     if (value <= 0n) throw new Error(`${where} has nothing to send after the network fee.`);
     if (balance < value + fee) throw new Error(`${where} holds ${amt(balance, m.decimals)} ${m.symbol}, not enough for that amount plus the network fee. Nothing was sent.`);
     if (m instanceof SolanaMover) {
@@ -136,8 +138,7 @@ export function installSendUser(Engine) {
   P.sendStep = async function (userId, io) {
     const s = this.session(userId), d = s.draft, kind = this.kindOf(d.chain), list = this.store.wallets(userId, kind);
     if (s.step === 'asset') {
-      const native = this.mover(d.chain), stable = String(d.chain === SOLANA ? '' : this.netByKey(d.chain).payoutStable?.address ?? '').toLowerCase();
-      const isCash = t => (d.chain === SOLANA ? SOLANA_KNOWN[t.address] === 'USDC' : t.address.toLowerCase() === stable);
+      const native = this.mover(d.chain), dollar = this.dollarOf(d.chain)?.address.toLowerCase(), isCash = t => t.address.toLowerCase() === dollar;
       const [held, coins] = await Promise.all([this.holdings(userId, d.chain, list.map(w => w.address)).catch(() => []), Promise.all(list.map(w => withTimeout(native.balance(w.address), 8000).catch(() => 0n)))]);
       const found = [...held.filter(isCash), ...held.filter(t => !isCash(t))].slice(0, MAX_ASSETS_SHOWN);
       const items = [{ label: native.symbol, data: 'sn:t:native', icon: chainIcon(d.chain) }, ...found.map(t => ({ label: String(t.symbol).slice(0, 12), data: `sn:t:${t.address}`, ...(isCash(t) ? { icon: quoteIcon(t.symbol) ?? 'usdc' } : {}) }))];
@@ -174,16 +175,13 @@ export function installSendUser(Engine) {
     // An amount that cannot be sent goes back to the amount question, so the next message is read as a new amount.
     try { plan = await this.sendPlan(d, w.address, w.label); }
     catch (e) { const s = this.session(userId); s.step = 'amount'; s.lastInput = { label: 'Another amount, or a %', max: 40 }; throw Object.assign(e, { message: `${friendly(e)} Type another amount, or go back.` }); }
-    const { m, value, fee, feeSymbol, feeDecimals } = plan, own = !d.user && this.store.wallets(userId, kind).find(x => x.address === d.to), coded = this.codes.enabled(userId);
+    const { m, value, fee, feeSymbol, feeDecimals } = plan, own = !d.user && this.store.wallets(userId, kind).find(x => x.address === d.to), guarded = !own;
     const known = await this.knownAsset(d.chain, d.asset);
     const to = d.user ? [`{e:user} To: **@${d.user.username}**${d.user.name ? ` (${d.user.name})` : ''}`, `Their ${KINDS[kind]} wallet: \`${d.to}\``] : [`To: \`${d.to}\`${own ? ` (your wallet ${esc(own.label)})` : ''}`];
     const lines = ['{e:send} **Review your send**', '', `**${amt(value, m.decimals)} ${esc(m.symbol)}** on ${this.chainName(d.chain)}`, ...(d.asset && !known ? [`Token: \`${d.asset.address}\``] : []),
       ...to, `From: ${esc(w.label)} \`${w.address}\``, `Network fee: about ${amt(fee, feeDecimals)} ${feeSymbol}`];
-    if (!own) {
-      lines.push('', `{e:warning} ${d.user ? 'Check that this is the right person' : 'Check the address carefully'}: a transfer cannot be reversed.`);
-      lines.push(coded ? '{e:shield} After you confirm, I will ask for your authenticator code.' : '{e:shield} Your account has no authenticator code. We strongly recommend turning it on with /2fa: without it, anyone holding your phone can send your funds.');
-    }
-    return this.ask(io, userId, { action: 'send', needsCode: coded && !own, payload: { chain: d.chain, wallet: w.id, asset: d.asset ?? null, amount: value.toString(), to: d.to, user: d.user ?? null, known }, text: lines.join('\n') });
+    if (guarded) lines.push('', `{e:warning} ${d.user ? 'Check that this is the right person' : 'Check the address carefully'}: a transfer cannot be reversed.`);
+    return this.ask(io, userId, { action: 'send', guarded, payload: { chain: d.chain, wallet: w.id, asset: d.asset ?? null, amount: value.toString(), to: d.to, user: d.user ?? null, known }, text: lines.join('\n') });
   };
 
   P.sendButton = async function (arg, event, io) {
@@ -222,8 +220,8 @@ export function installSendUser(Engine) {
     if (s.step === 'assetAddress') return this.setSendAsset(userId, io, text);
     if (s.step === 'amount') {
       const w = this.store.wallet(userId, d.wallet), m = this.assetMover(d.chain, d.asset), b = BigInt(await m.balance(w.address));
-      let value; d.max = false;
-      if (/%$/.test(text)) { const p = parsePercent(text); d.max = p === 100 && !d.asset; value = p === 100 ? b : shareOf(b, p); }
+      let value; d.max = false; delete d.percent;
+      if (/%$/.test(text)) { const p = parsePercent(text); d.percent = p; d.max = p === 100 && !d.asset; value = p === 100 ? b : shareOf(b, p); }
       else { try { value = parseNative(text, m.decimals); } catch (e) { throw /decimals/i.test(e.message) ? new Error(`${esc(m.symbol)} has at most ${m.decimals} decimals.`) : e; } }
       if (value <= 0n) throw new Error('Enter an amount above zero.');
       if (value > b) throw new Error(`That is more than this wallet holds (${amt(b, m.decimals)} ${esc(m.symbol)}).`);
@@ -280,7 +278,7 @@ export function installSendUser(Engine) {
     if (await safely('receipt', async () => { await io.send(receipt); return true; })) return undefined;
     return safely('receipt', () => this.deliver?.(userId, receipt));
   };
-  P.isDollar = function (chain, asset) { return chain === SOLANA ? Object.hasOwn(SOLANA_KNOWN, asset.address) : String(this.netByKey(chain)?.payoutStable?.address ?? '').toLowerCase() === asset.address.toLowerCase(); };
+  P.isDollar = function (chain, asset) { return chain === SOLANA ? Object.hasOwn(SOLANA_KNOWN, asset.address) : this.dollarOf(chain)?.address.toLowerCase() === asset.address.toLowerCase(); };
   /** Tells the recipient, in their own chat. True when Telegram took the message. */
   P.notifyReceived = async function (userId, p, what, hash) {
     if (!this.deliver) return false;

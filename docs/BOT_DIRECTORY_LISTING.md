@@ -38,7 +38,7 @@ Launch tokens on Elpida on Base, BNB Chain, Ethereum, Robinhood Chain, HyperEVM,
 Wallets
 - A default EVM wallet and a default Solana wallet are created for you.
 - Generate more wallets, or import one you already have through a private form.
-- Export any wallet's private key at any time, after your authenticator code.
+- Export any wallet's private key at any time. Turn on 2FA and the bot asks for your code first.
 
 Actions
 - Buy and sell tokens.
