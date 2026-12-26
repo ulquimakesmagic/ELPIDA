@@ -216,8 +216,10 @@ networks, with a button to move each into cash. Token cards get $10/$25/$50/$100
     they bought. Prices come from Codex's `getBars`, then GeckoTerminal's public API (about 5 calls a minute, credited
     in the caption). With neither, the bot says so and makes no replay.
   - **Video edit:** nine seconds of cuts between Elpida's artworks: ticker, bought, holding or sold, return, the card.
+    Over the user's own clip there are no cuts: it is the picture card's exact layout while their clip plays, for the
+    clip's own length up to 30 seconds.
   - **Upload art:** the user's own photo or clip, up to 15 MB (`MAX_BACKGROUND_BYTES`; a bot can download at most 20 MB
-    from Telegram), behind the card and both videos. The card uses a clip's first frame; a clip loops with its sound.
+    from Telegram), behind the card and both videos. The card uses a clip's first frame; a clip keeps its sound, and loops behind a replay.
     It is kept as Telegram's file id. ffmpeg only opens local files for it.
   - Videos are 1080p MP4, one at a time on the server and one per user every 30 seconds, with ffmpeg at low priority on
     two threads. They need `ffmpeg` on the server (`ELPIDA_FFMPEG_PATH` if it is not on the PATH).

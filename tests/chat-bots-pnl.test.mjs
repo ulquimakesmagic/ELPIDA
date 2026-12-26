@@ -308,7 +308,7 @@ test('Telegram: an oversized background is refused before it is downloaded, and 
 });
 
 test('a real video over a real clip with sound, and over a photo, where ffmpeg is installed', async t => {
-  const { clipFormat } = await import('../apps/bots/core/pnl-card.mjs');
+  const { clipFormat, clipSeconds } = await import('../apps/bots/core/pnl-card.mjs');
   assert.equal(clipFormat(Buffer.from('GIF89a......')), 'gif'); assert.equal(clipFormat(Buffer.from('#EXTM3U\nfile:///etc/passwd')), null);
   if (!(await ffmpegReady()) || spawnSync('ffmpeg', ['-hide_banner', '-encoders']).stdout?.toString().indexOf('libx264') < 0) { t.skip('ffmpeg with libx264 is not installed here'); return; }
   const { mkdtempSync, readFileSync: read } = await import('node:fs'), { join } = await import('node:path'), { tmpdir } = await import('node:os');
@@ -317,10 +317,19 @@ test('a real video over a real clip with sound, and over a photo, where ffmpeg i
   const card = { symbol: 'FOMO', name: 'Fomo', chain: 'Base', chainKey: 'base-mainnet', pnlUsd: 10, pnlPct: 5, boughtUsd: 200, soldUsd: 0, holdUsd: 210, user: '@a' };
   const clip = { bytes: read(path), kind: 'video' }, probe = b => spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type:format=duration', '-of', 'csv=p=0', '-i', 'pipe:0'], { input: b }).stdout.toString();
   const v = await renderVideo(card, {}, { edge: 640, clip });
-  assert.equal(v.bytes.subarray(4, 8).toString(), 'ftyp'); assert.equal(v.seconds, 9);
+  assert.equal(v.bytes.subarray(4, 8).toString(), 'ftyp'); assert.equal(v.seconds, 4, 'a 2 second clip plays twice');
+  assert.deepEqual([null, 1, 2, 12.5, 90].map(clipSeconds), [9, 3, 4, 12.5, 30]);
   assert.match(probe(v.bytes), /video/); assert.match(probe(v.bytes), /audio/, 'the clip\'s sound is kept');
   const sharp = (await import('sharp')).default, photo = await sharp({ create: { width: 300, height: 200, channels: 3, background: '#335' } }).jpeg().toBuffer();
   assert.equal((await sharp(await clipPoster(clip.bytes)).metadata()).width, 320);
+  // Over the user's own clip, the video is the picture card itself: same layout from the first frame to the last.
+  const plain = join(dir, 'p.mp4'); spawnSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=0x333355:size=640x360:rate=30:duration=3', '-c:v', 'libx264', plain]);
+  const own = { bytes: read(plain), kind: 'video' }, made = join(dir, 'm.mp4'), want = await sharp(await renderCard(card, { glow: true, overlay: true }, { edge: 640, backdrop: await clipPoster(own.bytes) })).removeAlpha().raw().toBuffer();
+  (await import('node:fs')).writeFileSync(made, (await renderVideo(card, { glow: true, overlay: true }, { edge: 640, clip: own })).bytes);
+  for (const at of ['0', '2.5']) {
+    const got = spawnSync('ffmpeg', ['-loglevel', 'error', '-ss', at, '-i', made, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'], { maxBuffer: 4e6 }).stdout;
+    assert.equal(got.length, want.length); let off = 0; for (let i = 0; i < got.length; i++) off += Math.abs(got[i] - want[i]); assert.ok(off / got.length < 6, `frame at ${at}s differs from the card by ${off / got.length}`);
+  }
   const bars = Array.from({ length: 30 }, (_, i) => ({ t: i * 10, o: 1 + i, h: 2 + i, l: 1 + i, c: 2 + i }));
   const p = await renderVideo(card, { portrait: true }, { edge: 640, clip: { bytes: photo, kind: 'photo' }, replay: buildReplay({ bars, seconds: 10, from: 0, to: 300, trades: [{ t: 20, side: 'buy', usd: 5, tokens: 1 }] }) });
   assert.deepEqual([p.width, p.height, p.seconds], [360, 640, 12]);

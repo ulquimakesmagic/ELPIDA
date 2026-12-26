@@ -98,6 +98,20 @@ export function clipFormat(bytes) {
   return null;
 }
 
+/** How long a video over the user's own clip runs: the clip's own length, up to 30 seconds; a very short one repeats to at least 3. */
+export function clipSeconds(length) {
+  if (!(length > 0)) return 9;
+  return length >= 3 ? Math.min(length, 30) : length * Math.ceil(3 / length);
+}
+/** A clip file's length in seconds, from what ffmpeg prints about it; null when the file does not say. */
+function clipLength(ffmpeg, format, input, spawnImpl) {
+  return new Promise(resolve => {
+    const proc = spawnImpl(ffmpeg, ['-hide_banner', '-protocol_whitelist', 'file,pipe', '-f', format, '-i', input], { stdio: ['ignore', 'ignore', 'pipe'] }); let said = '';
+    const kill = setTimeout(() => proc.kill('SIGKILL'), 15_000), end = () => { clearTimeout(kill); const m = /Duration: (\d+):(\d+):([\d.]+)/.exec(said); resolve(m ? m[1] * 3600 + m[2] * 60 + Number(m[3]) : null); };
+    proc.stderr.on('data', d => { if (said.length < 20_000) said += d; }); proc.on('error', end); proc.on('close', end);
+  });
+}
+
 /** The first frame of a clip as a JPEG, for the still card. */
 export async function clipPoster(bytes, { ffmpeg = 'ffmpeg', spawnImpl = spawn } = {}) {
   const format = clipFormat(bytes); if (!format) throw Object.assign(new Error('Send the clip as an MP4, MOV, WebM or GIF.'), { code: 'clip_format' });
@@ -118,8 +132,10 @@ function finished(proc, timeoutMs) {
 }
 
 /**
- * A PnL video as an MP4: a trade replay when `replay` (buildReplay()) is given, else a video edit. Behind it plays
- * Elpida's artwork, the user's photo or their clip (which loops, with its sound). ffmpeg lays three layers over each
+ * A PnL video as an MP4: a trade replay when `replay` (buildReplay()) is given; over the user's own clip, the picture
+ * card's exact layout while the clip plays (Ulquiorra, 26 Dec 2026: "exactly like photo in layout terms but as a video");
+ * else a video edit. Behind a replay plays Elpida's artwork, the user's photo or their clip (which loops). A clip keeps
+ * its sound. ffmpeg lays three layers over each
  * other: the background, what stands still (drawn once) and the moving frames, which keeps the server's work small.
  * clip: { bytes, kind: 'video' | 'photo' } or null.
  */
@@ -127,13 +143,14 @@ export async function renderVideo(card, look, { icon = null, images = icon ? { i
   const sharp = await loadSharp(), L = lookOf(look), { width, height } = sceneSize(L.portrait, edge);
   const format = clip?.kind === 'video' ? clipFormat(clip.bytes) : null;
   if (clip?.kind === 'video' && !format) throw Object.assign(new Error('Send the clip as an MP4, MOV, WebM or GIF.'), { code: 'clip_format' });
-  const scene = replay ? replayScene(card, L, replay) : editScene(card, L, sceneOps(card, L, 10).ops), { fps, seconds } = scene;
-  const dir = await mkdtemp(join(tmpdir(), 'elpida-pnl-')), out = join(dir, 'pnl.mp4');
+  const dir = await mkdtemp(join(tmpdir(), 'elpida-pnl-')), out = join(dir, 'pnl.mp4'), input = join(dir, 'clip');
   try {
+    if (format) await writeFile(input, clip.bytes);
+    const cardOver = async () => { const fps = 30, frames = Math.max(1, Math.floor(clipSeconds(await clipLength(ffmpeg, format, input, spawnImpl)) * fps)); return { fps, frames, seconds: frames / fps, still: sceneOps(card, L), frame: null }; };
+    const scene = replay ? replayScene(card, L, replay) : format ? await cardOver() : editScene(card, L, sceneOps(card, L, 10).ops), { fps, seconds } = scene;
     const args = ['-hide_banner', '-loglevel', 'error', '-y', '-filter_complex_threads', '2'], filters = []; let n = 0;
     if (format) {
       // Only local files and the pipe may be opened, so a crafted file cannot make ffmpeg fetch anything.
-      const input = join(dir, 'clip'); await writeFile(input, clip.bytes);
       args.push('-protocol_whitelist', 'file,pipe', '-threads', '2', '-stream_loop', '-1', '-f', format, '-i', input); n = 1;
       filters.push(`[0:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},fps=${fps},setsar=1,format=yuv420p[bg]`);
     } else {
@@ -152,17 +169,17 @@ export async function renderVideo(card, look, { icon = null, images = icon ? { i
     }
     const size = { width, height, images }, still = join(dir, 'still.png');
     await writeFile(still, await sharp(Buffer.from(opsToSvg(scene.still, size))).png({ compressionLevel: 1 }).toBuffer());
-    args.push('-framerate', String(fps), '-i', still, '-thread_queue_size', '2', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${width}x${height}`, '-r', String(fps), '-i', 'pipe:0');
-    filters.push(`[${n}:v]format=yuva420p,loop=loop=-1:size=1[st]`, `[bg][st]overlay=format=auto${scene.stillFrom ? `:enable='gte(t,${(scene.stillFrom - .5 / fps).toFixed(4)})'` : ''}[a]`, `[a][${n + 1}:v]overlay=format=auto,format=yuv420p[v]`);
+    args.push('-framerate', String(fps), '-i', still, ...(scene.frame ? ['-thread_queue_size', '2', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${width}x${height}`, '-r', String(fps), '-i', 'pipe:0'] : []));
+    filters.push(`[${n}:v]format=yuva420p,loop=loop=-1:size=1[st]`, `[bg][st]overlay=format=auto${scene.stillFrom ? `:enable='gte(t,${(scene.stillFrom - .5 / fps).toFixed(4)})'` : ''}[a]`, scene.frame ? `[a][${n + 1}:v]overlay=format=auto,format=yuv420p[v]` : '[a]format=yuv420p[v]');
     args.push('-filter_complex', filters.join(';'), '-map', '[v]', ...(format ? ['-map', '0:a?', '-c:a', 'aac', '-b:a', '128k'] : []), '-frames:v', String(scene.frames), '-t', seconds.toFixed(3),
-      '-c:v', 'libx264', '-threads', '2', '-preset', 'veryfast', '-crf', '19', '-x264-params', 'rc-lookahead=8:sync-lookahead=0', '-movflags', '+faststart', out);
+      '-c:v', 'libx264', '-threads', '2', '-preset', 'veryfast', '-crf', '19', '-maxrate', '10M', '-bufsize', '20M', '-x264-params', 'rc-lookahead=8:sync-lookahead=0', '-movflags', '+faststart', out);
     const proc = spawnImpl(ffmpeg, args, { stdio: ['pipe', 'ignore', 'pipe'] });
     // ffmpeg may stop reading once the video is long enough; that is not an error.
     proc.stdin.on('error', () => {});
     let ended = false; const done = finished(proc, 240_000).finally(() => { ended = true; }); done.catch(() => {});
     const write = buf => new Promise(resolve => { proc.stdin.write(buf, resolve); });
     let last = null, raw = null;
-    for (let i = 0; i < scene.frames && !ended; i++) {
+    for (let i = 0; scene.frame && i < scene.frames && !ended; i++) {
       // A frame like the one before it is not drawn again.
       const markup = opsToSvg(scene.frame(i), size);
       if (markup !== last) { last = markup; raw = await sharp(Buffer.from(markup)).ensureAlpha().raw().toBuffer(); }
