@@ -7,7 +7,9 @@ import { WalletService } from '../apps/bots/core/wallets.mjs';
 import { CodeGuard } from '../apps/bots/core/auth.mjs';
 import { BotEngine } from '../apps/bots/core/engine.mjs';
 import { positionOf, positionLines, openTrades, detailLines, pnlText, LIVE_FOR_MS } from '../apps/bots/core/position.mjs';
-import { codexDetails, dexPaid, dexLookup } from '../apps/bots/core/any-token.mjs';
+import { codexDetails, dexPaid, dexLookup, codexProbe } from '../apps/bots/core/any-token.mjs';
+import { sourceLanguage, toEnglish } from '../apps/bots/core/translate.mjs';
+import { positionsOf, figuresOf, justClosed } from '../apps/bots/core/trades.mjs';
 import { TelegramBot } from '../apps/bots/telegram/bot.mjs';
 
 const KEY = Buffer.alloc(32, 6), E18 = 10n ** 18n, TOKEN = '0x04f23F6510664a154a54dB920C910f9116C37777', OTHER = '0x14f23F6510664a154a54dB920C910f9116C37777';
@@ -220,4 +222,75 @@ test('the token card shares a buy link with the user\'s referral code; it opens 
   // An unknown token code falls back to the home card.
   await h.engine.handle({ userId: 'tg:3', platform: 'telegram', account: '@other', type: 'command', command: 'start', args: [start.replace(/-.{10}$/, '-ZZZZZZZZZZ')] }, io);
   assert.doesNotMatch(seen.at(-1).text, /BNB Chain\n/);
+});
+
+test('tickers and names in other scripts get their English; Latin ones are left alone (Malik, 26 Dec 2026)', async () => {
+  assert.equal(sourceLanguage('我要一杯'), 'zh-CN'); assert.equal(sourceLanguage('ポチ'), 'ja'); assert.equal(sourceLanguage('김치'), 'ko'); assert.equal(sourceLanguage('ПЕПЕ'), 'ru');
+  assert.equal(sourceLanguage('PEPE'), null); assert.equal(sourceLanguage('🐸 2.0'), null);
+  let asked = null;
+  const api = async url => { asked = new URL(url); return { ok: true, json: async () => ({ responseStatus: 200, responseData: { translatedText: 'I want a cup' } }) }; };
+  assert.equal(await toEnglish('我要一杯', { fetchImpl: api }), 'I want a cup');
+  assert.equal(asked.searchParams.get('langpair'), 'zh-CN|en'); assert.equal(asked.searchParams.get('q'), '我要一杯');
+  assert.equal(await toEnglish('PEPE', { fetchImpl: api }), null, 'nothing to translate');
+  assert.equal(await toEnglish('我要一杯', { fetchImpl: async () => ({ ok: true, json: async () => ({ responseStatus: 429, responseData: { translatedText: 'MYMEMORY WARNING: YOU USED ALL AVAILABLE FREE TRANSLATIONS' } }) }) }), null);
+  assert.equal(await toEnglish('我要一杯', { fetchImpl: async () => { throw new Error('down'); } }), null);
+  // On the card: the ticker and the name each with their English.
+  const h = harness();
+  h.engine.anyTokenTools.lookup = async () => [{ chain: 'bnb-mainnet', symbol: '我要一杯', name: '咖啡我喝', priceUsd: 2, mcap: 2e6, liquidityUsd: 5e4, volume24Usd: 1, url: null }];
+  h.engine.translator = async t => ({ 我要一杯: 'I want a cup', 咖啡我喝: 'I drink coffee' })[t] ?? null;
+  const m = await h.say('text', { text: TOKEN });
+  assert.match(m.text, /\*\*\$我要一杯 \(I want a cup\)\*\* · BNB Chain\n咖啡我喝 \(I drink coffee\)/);
+});
+
+test('the card quotes what one coin buys at the market price', async () => {
+  const h = harness();
+  // BNB at $500 and the token at $2: 1 BNB buys 250.
+  let m = await h.say('text', { text: TOKEN });
+  assert.match(m.text, /\{e:swap\} 1 BNB ≈ \*\*250\*\* \$PEPE/);
+  h.price(0.0000173); h.advance(60_000);
+  m = await h.say('text', { text: TOKEN });
+  assert.match(m.text, /1 BNB ≈ \*\*28\.90M\*\* \$PEPE|1 BNB ≈ \*\*28\.9M\*\* \$PEPE/);
+});
+
+test('positions: a trade history splits into positions; figures in the coin and in dollars', () => {
+  const t = (side, tokens, native, usd, at) => ({ side, tokens: String(tokens), native: String(native), usd, at });
+  const list = [t('buy', 100, 10n ** 17n, 50, 1), t('sell', 99, 2n * 10n ** 17n, 100, 2), t('sell', 1, 0, 0, 3), t('buy', 10, 10n ** 16n, 5, 4)];
+  const ps = positionsOf(list);
+  assert.deepEqual(ps.map(p => [p.closed, p.trades.length, p.from, p.to]), [[true, 2, 1, 2], [false, 1, 4, 4]], 'dust left after a sell-out does not hold the position open');
+  const f = figuresOf(ps[0], 18); near(f.native.pnl, 0.1); near(f.usd.pnl, 50); near(f.usd.pct, 100);
+  assert.equal(figuresOf({ trades: [t('buy', 1, 0, null, 1), t('sell', 1, 0, 3, 2)] }, 18).usd, null, 'a trade with no dollar value: no dollar figure');
+  assert.equal(justClosed(list.slice(0, 2)), true); assert.equal(justClosed(list.slice(0, 1)), false); assert.equal(justClosed([t('buy', 100, 1, 1, 1), t('sell', 40, 1, 1, 2)]), false, 'a partial sale');
+});
+
+test('selling out brings the PnL card by itself, a partial sale does not; /positions drops it and /trades keeps it', async () => {
+  const h = harness(); h.hold(); h.engine.botUsername = 'ElpidaLaunchBot';
+  const media = [];
+  h.engine.showPnl = async (u, io, id) => { media.push(id); return io.send({ text: 'pnl card' }); };
+  let left = 100n * E18; h.engine.anyTokenTools.evmTrade = async ({ side, amountIn }) => { left -= BigInt(amountIn); h.held(left); return { hash: '0x' + 'b'.repeat(64), out: E18 / 10n }; };
+  const io = { send: async m => { h.sent.push(m); return {}; }, sendMedia: async () => ({}), deleteIncoming: async () => {} };
+  const say = async (type, extra) => { await h.engine.handle({ userId: 'tg:1', platform: 'telegram', account: '@m', type, ...extra }, io); return h.sent.at(-1); };
+  let m = await say('text', { text: TOKEN });
+  m = await say('button', { data: data(m).find(d => /^xs:\w+:25$/.test(d)) });
+  await say('button', { data: data(m).find(d => d.startsWith('ok:')) });
+  assert.equal(media.length, 0, 'a partial sale shows no PnL card');
+  m = await say('text', { text: TOKEN });
+  m = await say('button', { data: data(m).find(d => /^xs:\w+:100$/.test(d)) });
+  await say('button', { data: data(m).find(d => d.startsWith('ok:')) });
+  assert.equal(media.length, 1, 'selling out does');
+  assert.ok(h.sent.some(x => /position is closed\. Here is its PnL card/.test(x.text ?? '')));
+  m = await h.say('command', { command: 'positions' });
+  assert.match(m.text, /no open positions/); assert.ok(data(m).includes('go:trades'));
+  m = await h.say('command', { command: 'trades' });
+  assert.match(m.text, /Your trades/); assert.match(m.text, /\*\*\$PEPE\*\* · BNB Chain · closed/);
+  assert.match(m.text, /Bought \$100\.00 · Sold \$/); assert.match(m.text, /PnL: \*\*/);
+  assert.ok(data(m).some(d => d.startsWith('xp:')), 'a closed trade opens its PnL card');
+});
+
+test('admin data check: what Codex answers with this server\'s key, part by part', async () => {
+  const none = await codexProbe({ apiKey: null });
+  assert.ok(none.every(r => !r.ok && /not set/.test(r.why)));
+  const f = async (url, o) => { const q = JSON.parse(o.body).query; return { ok: true, json: async () => (/getTokenBars/.test(q) ? { errors: [{ message: 'Field "feeBreakdown" requires a higher plan' }] } : { data: { x: 1 } }) }; };
+  const rows = await codexProbe({ apiKey: 'k', fetchImpl: f });
+  assert.deepEqual(rows.filter(r => !r.ok).map(r => r.part), ['life', 'recent']);
+  assert.match(rows.find(r => r.part === 'life').why, /higher plan/);
 });

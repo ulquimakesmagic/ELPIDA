@@ -6,7 +6,9 @@
 // Each video is layers: the background, `still` (drawn once) and `frame(i)` (what moves).
 import { brandOps, userOps, pctText, formatUsd, formatPct, glyphWidth, designSize, themeOf, lookOf, nextTheme, GAIN, LOSS, INK } from '../../web/pnl-scene.mjs';
 
-export const REPLAY = Object.freeze({ fps: 30, intro: .6, play: 8, outro: 3.4 });
+// Slower than the first cut (Malik, 26 Dec 2026: "pnl trade replay seems too fast compared to other apps"): 14 seconds of
+// trade instead of 8, and a longer rest on the result.
+export const REPLAY = Object.freeze({ fps: 30, intro: .8, play: 14, outro: 4 });
 export const EDIT = Object.freeze({ fps: 30, shots: [.9, 1.2, 1.2, 1.2, 1.7, 3.2] });
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), ease = x => 1 - (1 - clamp(x)) ** 3, f1 = n => Math.round(n * 10) / 10;
 const clip = (s, n) => { const t = [...String(s ?? '')]; return t.length > n ? `${t.slice(0, n - 1).join('')}…` : t.join(''); };

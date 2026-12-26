@@ -30,6 +30,8 @@ import { installNav, navKind, fitsRow } from './nav.mjs';
 import { installPnl } from './pnl-card.mjs';
 import { installRewards } from './rewards.mjs';
 import { installStats } from './stats.mjs';
+import { installTranslate } from './translate.mjs';
+import { installTrades } from './trades.mjs';
 import { installSendUser } from './send-user.mjs';
 import { feeAddress } from './relay.mjs';
 import { addressKind } from './any-token.mjs';
@@ -271,6 +273,7 @@ export class BotEngine {
       case 'send': return this.startSend(userId, io, event.args?.[0]);
       case 'buy': case 'sell': case 'burn': case 'lock': return this.startTokenFlow(userId, io, name, event.args?.[0]);
       case 'tokens': case 'holdings': case 'pnl': case 'positions': return this.showTokens(userId, io);
+      case 'trades': case 'history': return this.showTrades(userId, io, 0);
       case 'deposit': return this.showDeposit(userId, io);
       case 'cash': return this.showCash(userId, io);
       case 'orders': return this.showOrders(userId, io);
@@ -935,6 +938,7 @@ export class BotEngine {
       case 'ad': return this.adminButton(arg, event, io);
       case 'rw': return this.rewardsButton(arg, event, io);
       case 'stt': case 'stc': case 'rwl': return this.statsButton(key, arg, event, io);
+      case 'trd': return this.tradesButton(key, arg, event, io);
       case 'cash': case 'cb': case 'cx': case 'cs': case 'cm': return this.cashButton(key, arg, event, io);
       case 'cf': return this.fundLaunchFromCash(userId, io);
       case 'orders': case 'xo': case 'oc': case 'os': case 'ox': return this.orderButton(key, arg, event, io);
@@ -1068,8 +1072,9 @@ export class BotEngine {
     this.busy.add(userId);
     try {
       if (p.action === 'launch') return await this.runLaunch(userId, io, p.payload);
-      if (p.action === 'xtrade') return await this.runCardTrade(userId, io, p.payload);
-      if (p.action === 'cash') return await this.runCash(userId, io, p.payload);
+      // A sale that closes the position brings its PnL card (26 Dec 2026).
+      if (p.action === 'xtrade') { const out = await this.runCardTrade(userId, io, p.payload); if (p.payload.side === 'sell') await this.afterSale(userId, io, p.payload.card); return out; }
+      if (p.action === 'cash') { const out = await this.runCash(userId, io, p.payload); if (p.payload.kind === 'sell') await this.afterSale(userId, io, p.payload.card); return out; }
       if (p.action === 'order') return await this.runOrder(userId, io, p.payload);
       if (p.action === 'rclaim') return await this.runClaim(userId, io, p.payload);
       if (['broadcast', 'admindm', 'adminban', 'adminunban'].includes(p.action)) return await this.runAdmin(userId, io, p.action, p.payload);
@@ -1077,7 +1082,11 @@ export class BotEngine {
       if (p.action === 'split') return await this.runSplit(userId, io, p.payload);
       if (p.action === 'consolidate') return await this.runConsolidate(userId, io, p.payload);
       if (p.action === 'send') return await this.runSend(userId, io, p.payload);
-      if (TOKEN_FLOWS.has(p.action)) return await this.runTokenAction(userId, io, p.action, p.payload);
+      if (TOKEN_FLOWS.has(p.action)) {
+        const out = await this.runTokenAction(userId, io, p.action, p.payload);
+        if (p.action === 'sell' && p.payload?.token?.address) { const net = this.netByKey(p.payload.chain); if (net) await this.afterSale(userId, io, { chain: net.key, address: p.payload.token.address, symbol: p.payload.token.symbol, name: p.payload.token.name ?? '', decimals: 18, program: null, elpida: { feeBps: p.payload.token.feeBps, native: p.payload.token.native }, dex: null }); }
+        return out;
+      }
       if (p.action === 'remove') { const w = this.store.wallet(userId, p.payload.wallet); this.wallets.remove(userId, p.payload.wallet); this.store.audit(userId, 'wallet_removed', { address: w?.address }); return io.send({ text: 'Removed from your list.', buttons: MENU }); }
       // Again here, whatever led to it: 2FA may have been moved since the review.
       if (['export', 'exportAll'].includes(p.action) && await this.exportRefused(userId, io)) return undefined;
@@ -1180,6 +1189,7 @@ export const HELP = ['{e:docs} **What I can do**', '',
   '/launch: launch a token (network, name, ticker, logo, links, fee, first buy, then review)',
   '/buy and /sell: trade an Elpida token with one of your wallets',
   '/positions: what you hold, its value and your profit or loss',
+  '/trades: your past trades and what each made or lost',
   '/trending and /runners: the most traded and fastest-rising Elpida tokens, 5m to 24h, by chain',
   '/s or /search: find an Elpida token by ticker, name or address',
   'Paste any token address (EVM or Solana) to see its card and buy or sell it. Tokens not launched on Elpida carry a 1% Elpida fee.',
@@ -1223,4 +1233,6 @@ installNav(BotEngine);
 installPnl(BotEngine);
 installRewards(BotEngine);
 installStats(BotEngine);
+installTranslate(BotEngine);
+installTrades(BotEngine);
 installSendUser(BotEngine);

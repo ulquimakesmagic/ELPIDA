@@ -19,6 +19,8 @@ export const LOW_LIQUIDITY_USD = 10_000, VERY_LOW_LIQUIDITY_USD = 1_000, MAX_CAR
 /** Coin kept back for network fees when choosing a wallet for a buy. */
 export const EVM_FEE_RESERVE = 3n * 10n ** 14n, SOL_FEE_RESERVE = 5_000_000n;
 export const REFRESH_WAIT_MS = 2_500, MARKET_CACHE_MS = 10_000, BALANCE_WAIT_MS = 4_000;
+/** A token count, short: 300K, 1.25M, 4.2B; small counts keep their digits. */
+export const compactCount = n => (n >= 1e12 ? `${+(n / 1e12).toFixed(2)}T` : n >= 1e9 ? `${+(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `${+(n / 1e6).toFixed(2)}M` : n >= 1e3 ? `${+(n / 1e3).toFixed(n >= 1e5 ? 0 : 1)}K` : n >= 1 ? `${+n.toFixed(2)}` : `${+n.toPrecision(3)}`);
 const SOLANA = 'solana';
 
 export function installAnyToken(Engine) {
@@ -136,7 +138,9 @@ export function installAnyToken(Engine) {
     let card = this.cardOf(userId, id);
     const waited = fresh ? Promise.race([fresh, new Promise(r => { const t = setTimeout(() => r(undefined), REFRESH_WAIT_MS); t.unref?.(); })]) : Promise.resolve(undefined);
     const details = card.pending ? null : Promise.race([this.detailsOf(card), new Promise(r => { const t = setTimeout(r, DETAILS_WAIT_MS); t.unref?.(); })]);
-    const [balances, dex] = await Promise.all([this.cardBalances(userId, card), waited, details]);
+    // The coin's price for the card's quote line, and English for a ticker or name in another script (both cached).
+    const [balances, dex, , coinUsd] = await Promise.all([this.cardBalances(userId, card), waited, details, this.nativeUsd?.(card.chain).catch(() => null), this.translate?.([card.symbol, card.name])]);
+    if (coinUsd > 0) { card = { ...card, coinUsd }; this.saveCardAs(userId, id, card); }
     const keep = row => { if (row) { card = { ...this.cardOf(userId, id), dex: row, symbol: row.symbol || card.symbol, name: row.name || card.name }; this.saveCardAs(userId, id, card); } };
     if (dex) keep(dex); else if (fresh) fresh.then(keep).catch(() => {});
     // The position stays on the card for as long as it is held, however often the address is pasted (26 Dec 2026).
@@ -152,9 +156,10 @@ export function installAnyToken(Engine) {
     const liq = d?.liquidityUsd ?? null;
     const warn = liq == null ? null : liq < VERY_LOW_LIQUIDITY_USD ? '{e:warning} **VERY LOW LIQUIDITY**' : liq < LOW_LIQUIDITY_USD ? '{e:warning} **Low liquidity**' : null;
     const details = detailLines(this.detailsNow(card));
-    const text = [`{e:${chainIcon(card.chain)}} **$${esc(card.symbol)}** · ${this.chainName(card.chain)}${card.name ? `\n${esc(card.name)}` : ''}`, `\`${card.address}\``, '',
+    const text = [`{e:${chainIcon(card.chain)}} **${esc(this.tickerText(card.symbol))}** · ${this.chainName(card.chain)}${card.name ? `\n${esc(this.nameText(card.name))}` : ''}`, `\`${card.address}\``, '',
       ...(warn ? [warn, ''] : []),
       `{e:mcap} MC: ${usd(d?.mcap)} · {e:liquidity} Liq: ${usd(liq)}${d?.priceUsd ? ` · Price: ${usd(d.priceUsd)}` : ''}`,
+      ...this.quoteLine(card, nat),
       ...details, '',
       ...(position?.unknown ? ['{e:warning} Your position could not be read right now. Tap Refresh.', ''] : position ? [...positionLines(position, { symbol: card.symbol, native: nat.symbol }), ''] : []),
       `{e:wallets} ${esc(w.label)}: ${coin == null ? '?' : fmt(coin, nat.decimals, 4)} ${nat.symbol} · ${held == null ? '?' : fmt(held, card.decimals, 2)} ${esc(card.symbol)}`, '',
@@ -174,6 +179,15 @@ export function installAnyToken(Engine) {
     return { text, buttons };
   };
 
+  /**
+   * What one of the network's coins buys at the market price (Malik, 26 Dec 2026: "the token/trade card should show a
+   * standard quote depending on the chain e.g. 1 $SOL -> 300k (ticker)"). Before fees and price impact; none without prices.
+   */
+  P.quoteLine = function (card, nat) {
+    const coin = card.coinUsd ?? this.nativePrices?.get(nat.symbol)?.usd, price = card.dex?.priceUsd;
+    if (!(coin > 0) || !(price > 0)) return [];
+    return [`{e:swap} 1 ${nat.symbol} ≈ **${compactCount(coin / price)}** $${esc(card.symbol)}`];
+  };
   /** The review: amounts, the expected result, Elpida's fee (outside tokens) and slippage. Confirm runs it. */
   /** Reads one balance per wallet for a card's token (sale) or coin (buy), each capped in time. */
   P.balanceReader = function (card, side) {

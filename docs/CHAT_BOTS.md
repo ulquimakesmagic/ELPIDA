@@ -426,6 +426,21 @@ Code: `apps/bots/core/position.mjs`; data in `any-token.mjs` (`tokenDetails`, `c
 - Trade replay: the chart's title shows the market cap at that moment of the replay, and each grid line its value.
 - Send: the amount step has a Custom button beside 25%, 50% and 100%.
 
+### Second round from live testing (26 December 2026)
+
+- Fees paid, pool tax and top 10 come from Codex and need `CODEX_API_KEY` on the server. `/admin` → Data sources asks Codex
+  each part with the server's key and shows which answer, with Codex's own reason for any that do not.
+- Tickers and names in another script get their English beside them: `$我要一杯 (I want a cup)`, on the card, `/positions`
+  and `/trades`. From MyMemory's public API (`apps/bots/core/translate.mjs`), the language read from the script; asked once
+  per text per server. With no answer the original shows alone.
+- The card quotes what one coin buys at the market price: `1 SOL ≈ 300K $PEPE` (before fees and price impact).
+- A sale that closes a position (1% or less left, as on the card) brings that position's PnL card by itself. A partial
+  sale does not. Card sales, cash sales and Elpida token sales all do this.
+- `/positions` shows only what is still held. `/trades` (`apps/bots/core/trades.mjs`) lists every position taken here,
+  newest first, six to a page: bought, sold, and for closed ones the PnL in the coin and in dollars. A closed one opens
+  its PnL card, an open one its token card.
+- Trade replay: 14 seconds of trade instead of 8, then 4 seconds on the result (about 19 seconds in all).
+
 ## Risks to keep in mind
 
 - The bot holds users' keys. Anyone with both the database and `ELPIDA_BOT_WALLET_KEY` can take every bot wallet's

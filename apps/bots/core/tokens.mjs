@@ -235,9 +235,10 @@ export function installTokenTools(Engine) {
    */
   P.holdingEntry = async function (userId, card, held, chainName) {
     const dex = await this.marketOf(card), named = { ...card, symbol: dex?.symbol || card.symbol, name: dex?.name || card.name, dex };
+    await this.translate?.([named.symbol]);
     const p = held > 0n ? await this.positionFor(userId, named, { held }).catch(() => null) : null, ok = p && !p.unknown;
     const worth = ok && p.valueUsd != null ? ` · worth $${p.valueUsd >= 1 ? p.valueUsd.toFixed(2) : p.valueUsd.toPrecision(2)}` : '';
-    return { card: named, line: [`**$${esc(named.symbol)}** on ${chainName}: ${fmt(held, card.decimals, 2)} held${worth}`, ...(ok ? holdingLines(p, this.nativeOf(card.chain).symbol) : [])].join('\n') };
+    return { card: named, held, line: [`**${esc(this.tickerText(named.symbol))}** on ${chainName}: ${fmt(held, card.decimals, 2)} held${worth}`, ...(ok ? holdingLines(p, this.nativeOf(card.chain).symbol) : [])].join('\n') };
   };
   /**
    * A token Elpida did not launch: { line, card } for one held or traded, null when it cannot be read, or undefined for an
@@ -269,12 +270,15 @@ export function installTokenTools(Engine) {
     for (const k of known.slice(0, 15)) {
       // Tokens Elpida did not launch (bought through the token card): what the wallets hold; the card has the price.
       const outside = await this.outsideHolding(userId, k).catch(() => undefined);
-      if (outside !== undefined) { if (outside) { lines.push(outside.line); cards.push(outside.card); } continue; }
+      // Only what is still held (Malik, 26 Dec 2026: "a closed position shouldn't be in the position menu anymore"); past
+      // positions are on /trades.
+      if (outside !== undefined) { if (outside && outside.held > 0n) { lines.push(outside.line); cards.push(outside.card); } continue; }
       const net = this.netByKey(k.network); if (!net) continue;
       const provider = this.providerFor(net);
       try {
         const token = await t.findToken(net, provider, k.token);
         let held = 0n; for (const w of this.store.wallets(userId, 'evm')) held += await t.tokenBalance(provider, token.address, w.address).catch(() => 0n);
+        if (held === 0n) continue;
         cards.push({ chain: net.key, address: token.address, symbol: token.symbol, name: token.name ?? '', decimals: 18, program: null, taxBps: null, elpida: { feeBps: token.feeBps, native: token.native }, dex: null });
         const value = held > 0n && token.native ? (await t.quoteTrade({ provider, token, side: 'sell', amountIn: held }).catch(() => ({ out: 0n }))).out : 0n;
         const p = profitOf(this.store.trades(userId, net.key, token.address), held, value), sym = net.nativeCurrency.symbol;
@@ -286,6 +290,7 @@ export function installTokenTools(Engine) {
     // A button per token opens its card, with the position and the buy and sell buttons.
     const open = [];
     cards.slice(0, 8).forEach((c, i) => { if (i % 2 === 0) open.push([]); open.at(-1).push({ label: `$${esc(c.symbol)}`.slice(0, 13), data: `xr:${this.keepCard(userId, c)}`, icon: chainIcon(c.chain) }); });
-    await io.send({ text: ['{e:positions} **Your positions**', ...lines, '', ...(open.length ? ['Tap a token to open its card.'] : []), 'Profit counts trades made here, at the price now.'].join('\n'), buttons: [...open, [{ label: 'Buy', data: 'go:buy', icon: 'buy', style: 'success' }, { label: 'Sell', data: 'go:sell', icon: 'sell', style: 'danger' }], [{ label: 'Home', data: 'menu', icon: 'home' }]] });
+    if (!lines.length) return io.send({ text: '{e:positions} You have no open positions. Your past trades and their PnL are on /trades.', buttons: [[{ label: 'Trades', data: 'go:trades', icon: 'history' }, { label: 'Buy', data: 'go:buy', icon: 'buy', style: 'success' }], [{ label: 'Home', data: 'menu', icon: 'home' }]] });
+    await io.send({ text: ['{e:positions} **Your positions**', ...lines, '', ...(open.length ? ['Tap a token to open its card.'] : []), 'Profit counts trades made here, at the price now. Closed positions are on /trades.'].join('\n'), buttons: [...open, [{ label: 'Buy', data: 'go:buy', icon: 'buy', style: 'success' }, { label: 'Sell', data: 'go:sell', icon: 'sell', style: 'danger' }], [{ label: 'Trades', data: 'go:trades', icon: 'history' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
   };
 }

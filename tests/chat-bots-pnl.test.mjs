@@ -362,7 +362,7 @@ test('a real video over a real clip with sound, and over a photo, where ffmpeg i
   }
   const bars = Array.from({ length: 30 }, (_, i) => ({ t: i * 10, o: 1 + i, h: 2 + i, l: 1 + i, c: 2 + i }));
   const p = await renderVideo(card, { portrait: true }, { edge: 640, clip: { bytes: photo, kind: 'photo' }, replay: buildReplay({ bars, seconds: 10, from: 0, to: 300, trades: [{ t: 20, side: 'buy', usd: 5, tokens: 1 }] }) });
-  assert.deepEqual([p.width, p.height, p.seconds], [360, 640, 12]);
+  assert.deepEqual([p.width, p.height, p.seconds], [360, 640, 19], "the replay plays for 14 seconds, between a short start and a rest on the result");
   const framed = await sharp(await renderCard(card, {}, { edge: 640, backdrop: photo })).metadata(); assert.deepEqual([framed.width, framed.height], [640, 360]);
 });
 

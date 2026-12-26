@@ -52,6 +52,7 @@ For more reliable market cap and liquidity on the bot's token cards, get an API 
 `CODEX_API_KEY=` to `.env` on both servers, then restart. Without it the bot uses DexScreener, as before.
 Since 26 December 2026 the same key also fills top 10 holders, fees paid and EVM pool tax on the token card. Without it those
 lines are left out. Codex's docs say holder data needs its Growth plan; check the log for `bot_codex_details_missing`.
+To see what your key gets, open `/admin` → Data sources in the bot: each part shows whether Codex answers, and why not.
 
 ## Bot cash: one USDC balance on Solana (21 December 2026)
 
