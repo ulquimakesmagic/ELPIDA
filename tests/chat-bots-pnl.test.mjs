@@ -191,6 +191,11 @@ test('price history: Codex first, then GeckoTerminal, and nothing rather than a 
   assert.equal(JSON.parse(asked[0][1].body).variables.symbol, `${OUTSIDE}:56`);
   const gecko = await priceHistory({ ...base, fetchImpl: async u => reply(/\/pools\?/.test(u) ? { data: [{ attributes: { address: '0x' + 'c'.repeat(40) } }] } : { data: { attributes: { ohlcv_list: t.map(x => [x, 1, 1, 1, 1, 5]).reverse() } } }) });
   assert.equal(gecko.source, 'geckoterminal'); assert.equal(gecko.bars[0].t, 1000, 'oldest first');
+  // Too many calls: it waits and asks again, and gives up after two waits.
+  const waits = [], wait = async ms => { waits.push(ms); }; let n = 0;
+  const later = await priceHistory({ ...base, wait, fetchImpl: async u => (n++ ? reply(/\/pools\?/.test(u) ? { data: [{ attributes: { address: '0x' + 'c'.repeat(40) } }] } : { data: { attributes: { ohlcv_list: t.map(x => [x, 1, 1, 1, 1, 5]) } } }) : { ok: false, status: 429 }) });
+  assert.equal(later.bars.length, 10); assert.deepEqual(waits, [4000]);
+  assert.equal(await priceHistory({ ...base, wait, fetchImpl: async () => ({ ok: false, status: 429 }) }), null); assert.equal(waits.length, 3);
   assert.equal(await priceHistory({ ...base, codexKey: 'k', fetchImpl: async () => { throw new Error('down'); } }), null);
 });
 
