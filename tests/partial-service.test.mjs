@@ -7,6 +7,7 @@ test('standby isolates networks, checks each submission and never replays writes
   t.after(()=>{globalThis.fetch=old;});
   const now=new Date().toISOString(), net={lag:0,stale:false,lastSuccess:now,indexedThrough:now};
   const legacy={...net}, keeper={enabled:false};
+  let failover;
   let primary=false, calls=0, last;
   globalThis.fetch=async (url,opts)=>{
     if(url instanceof Request){calls++;return new Response('Oracle');}
@@ -14,7 +15,7 @@ test('standby isolates networks, checks each submission and never replays writes
     assert.equal(new URL(url).hostname,'elpida-staging.go.altare.global');
     switch(new URL(url).pathname){
       case '/health':return Response.json({status:'ok',mode:'mainnet'});
-      case '/ready':return Response.json({keeper,networks:[{network,enabled:true,fresh:true}]},{status:503});
+      case '/ready':return Response.json({keeper,failover,networks:[{network,enabled:true,fresh:true}]},{status:503});
       case '/api/public/status':return Response.json({networks:{[network]:{...net,legacy:[legacy]}}});
       case '/api/config':return Response.json({siteMode:'mainnet',testnets:[network,'bnb-mainnet'].map(key=>({key,enabled:true,mainnet:true,chainId:8453,v2:{shared:{factory:'factory'}}})),solana:{enabled:true}});
       default:calls++;last=opts;return Response.json({});
@@ -44,7 +45,14 @@ test('standby isolates networks, checks each submission and never replays writes
   net.indexedThrough=now;
   keeper.enabled=true;
   assert.equal((await post('swap/build')).status,503);
-  keeper.enabled=false;
+  // With its keeper on, Altare is used only while it says the lock is required and not held: it can pay no one (26 Dec 2026).
+  failover={required:true,active:true};
+  assert.equal((await post('swap/build')).status,503);
+  failover={required:false,active:false};
+  assert.equal((await post('swap/build')).status,503);
+  failover={required:true,active:false};
+  assert.deepEqual((await (await get('config')).json()).testnets.map(n=>n.key),[network]);
+  failover=undefined;keeper.enabled=false;
   assert.equal(calls,0);
   assert.equal((await post('metadata/stage')).status,200);
   assert.equal(last.headers.get('cookie'),'elpida_upload='+'a'.repeat(64));

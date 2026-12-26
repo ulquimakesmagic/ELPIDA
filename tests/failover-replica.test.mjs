@@ -81,3 +81,13 @@ test('a standby refuses a copy that does not match its manifest, and takes over 
   assert.equal(existsSync(join(b, 'public-holder-chat.sqlite')), false);
   await assert.rejects(new FailoverReplica({ dataDir: b, store, key: randomBytes(32) }).pull(), 'wrong key: refused');
 });
+
+test('an unreachable bucket blocks a takeover from another server, but not the last holder coming back', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'p-')), logs = [];
+  const store = { download: async () => { throw Object.assign(new Error('down'), { code: 'ECONNREFUSED' }); } };
+  const r = new FailoverReplica({ dataDir: dir, store, key: randomBytes(32), host: 'altare', log: e => logs.push(e) });
+  await assert.rejects(r.prepare(), /down/);
+  await assert.rejects(r.prepare({ lastHolder: false }), /down/);
+  assert.equal(await r.prepare({ lastHolder: true }), null);
+  assert.deepEqual(logs, [{ event: 'failover_replica_skipped', code: 'ECONNREFUSED' }]);
+});

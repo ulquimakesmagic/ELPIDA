@@ -26,6 +26,8 @@ const scoped = /^\/api\/public\/(tokens(\/0x[0-9a-fA-F]{40}(\/(trades|holders|ca
 const marker = {'Cache-Control':'no-store','X-Elpida-Origin':'standby-partial'};
 const paused = (error='This network is syncing. Refresh Elpida to see available chains.') =>
   Response.json({error},{status:503,headers:{...marker,'Retry-After':'30'}});
+// Altare may serve partially when it cannot pay anyone: its keeper is off, or it says it does not hold the lock.
+const signsNothing = ready => ready?.keeper?.enabled===false || (ready?.keeper?.enabled===true && ready.failover?.required===true && ready.failover.active===false);
 async function read(url, busy=false) {
   try {
     const r=await fetch(url,{cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(4000)});
@@ -59,7 +61,7 @@ async function route(force){
   const primary=await read(site+'/ready');
   if(primary?.ready===true)return recent={primary:true,until:Date.now()+8000};
   const [health,ready,status]=await Promise.all([read(standby+'/health'),read(standby+'/ready',true),read(standby+'/api/public/status')]);
-  if(health?.mode!=='mainnet'||health.status!=='ok'||ready?.keeper?.enabled!==false||!Array.isArray(ready.networks))return recent=null;
+  if(health?.mode!=='mainnet'||health.status!=='ok'||!signsNothing(ready)||!Array.isArray(ready.networks))return recent=null;
   return recent={keys:eligible(ready,status),until:Date.now()+8000};
 }
 async function proxy(request,url,keys){
@@ -160,7 +162,7 @@ function unavailable() {
 }
 async function directory(request) {
   const [health, ready] = await Promise.all([read(standby+'/health'),read(standby+'/ready',true)]);
-  if (health?.mode !== 'mainnet' || health.status !== 'ok' || ready?.keeper?.enabled !== false) return unavailable();
+  if (health?.mode !== 'mainnet' || health.status !== 'ok' || !signsNothing(ready)) return unavailable();
   const [status, ...lists] = await Promise.all([read(standby+'/api/public/status'),
     ...directoryChains.map(([key]) => read(standby+'/api/public/tokens?network='+key+'-mainnet'))]);
   if (!lists.some(Array.isArray)) return unavailable();
