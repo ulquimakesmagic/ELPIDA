@@ -2,6 +2,7 @@
 // chats only. Only the server holding the failover lock polls (apps/api/active-lease.mjs), so Oracle and Altare never
 // answer the same update. The bot token never appears in logs or errors.
 
+import { MAX_BACKGROUND_BYTES } from '../core/pnl-card.mjs';
 import { ICONS, drawIcons, loadCustomEmoji } from '../core/icons.mjs';
 import { ONE_TAP } from '../core/engine.mjs';
 import { BUTTON_CHARS, buttonWidth, fitsRow } from '../core/nav.mjs';
@@ -10,7 +11,7 @@ const API = 'https://api.telegram.org';
 /** How long custom emoji stay off after Telegram refuses them (for example when the owner's Premium lapses). */
 export const CUSTOM_EMOJI_OFF_MS = 60 * 60_000;
 export const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
-export const MAX_CLIP_BYTES = 20 * 1024 * 1024;
+export const MAX_CLIP_BYTES = MAX_BACKGROUND_BYTES;
 /** How long an error note under a pressed button stays before it clears itself. */
 export const NOTICE_MS = 60_000;   // the most a bot can download from Telegram
 
@@ -119,6 +120,13 @@ export class TelegramApi {
     if (bytes.length > maxBytes) throw new Error(tooBig);
     return bytes;
   }
+  /** The user's current profile photo as bytes, or null when they have none or hide it from bots. */
+  async profilePhoto(userId) {
+    const id = Number(String(userId).match(/^tg:(\d{1,20})$/)?.[1]); if (!id) return null;
+    const sizes = (await this.call('getUserProfilePhotos', { user_id: id, limit: 1 }))?.photos?.[0] ?? [];
+    const pick = [...sizes].sort((a, b) => a.width - b.width).find(p => p.width >= 300) ?? sizes.at(-1);
+    return pick ? this.downloadFile(pick.file_id, MAX_PHOTO_BYTES, 'That photo is too large.') : null;
+  }
   /** A photo the user sent, as a data URL, or throws when it is too large or not an image. */
   async downloadImage(fileId) {
     const file = await this.call('getFile', { file_id: fileId });
@@ -151,7 +159,8 @@ export class TelegramBot {
     // The chat's current screen (one message id per chat), receipts that stay, and media messages that cannot be edited as text.
     this.screens = new Map(); this.kept = new Set(); this.media = new Set();
     // A clip a user saved for PnL videos is downloaded again by its Telegram file id.
-    if (engine && !engine.fetchClip) engine.fetchClip = fileId => this.api.downloadFile(fileId, MAX_CLIP_BYTES, 'That clip is too large now. Send a new one.');
+    if (engine && !engine.fetchClip) engine.fetchClip = fileId => this.api.downloadFile(fileId, MAX_CLIP_BYTES, 'That background is too large now. Send a new one.');
+    if (engine && !engine.fetchAvatar) engine.fetchAvatar = userId => this.api.profilePhoto(userId);
   }
   /** Custom emoji ids to use now: none while Telegram is refusing them. */
   customEmoji() { return this.now() < this.customOffUntil ? {} : this.emoji; }
@@ -179,12 +188,12 @@ export class TelegramBot {
    * A picture, video or file with a caption and buttons (PnL cards, 21 Dec 2026). With messageId it replaces the media
    * of that message in place (editMessageMedia), so switching a card's background does not post it again.
    */
-  async sendMedia(chatId, { kind = 'photo', bytes, filename, type, caption = '', buttons, width, height, messageId = null }) {
+  async sendMedia(chatId, { kind = 'photo', bytes, filename, type, caption = '', buttons, width, height, messageId = null, silent = false }) {
     const field = kind === 'video' ? 'video' : kind === 'document' ? 'document' : 'photo';
     const fields = emoji => {
       const markup = keyboard(buttons, emoji), text = toHtml(String(caption ?? '').slice(0, 1000), emoji);
       if (messageId) return { chat_id: chatId, message_id: messageId, media: { type: field, media: 'attach://file', caption: text, parse_mode: 'HTML', ...(kind === 'video' ? { width, height, supports_streaming: true } : {}) }, reply_markup: markup ?? { inline_keyboard: [] } };
-      return { chat_id: chatId, caption: text, parse_mode: 'HTML', ...(markup ? { reply_markup: markup } : {}), ...(kind === 'video' ? { width, height, supports_streaming: true } : {}) };
+      return { chat_id: chatId, caption: text, parse_mode: 'HTML', ...(markup ? { reply_markup: markup } : {}), ...(silent ? { disable_notification: true } : {}), ...(kind === 'video' ? { width, height, supports_streaming: true } : {}) };
     };
     const files = { [messageId ? 'file' : field]: { bytes, filename, type } };
     const method = messageId ? 'editMessageMedia' : kind === 'video' ? 'sendVideo' : kind === 'document' ? 'sendDocument' : 'sendPhoto';
@@ -250,8 +259,12 @@ export class TelegramBot {
   io(event) {
     const turn = { screen: null, cleaned: false, closed: false, chain: Promise.resolve() };
     return {
-      // Pictures and videos. replace: true swaps the media of the message whose button was pressed.
-      sendMedia: async ({ replace = false, ...media }) => {
+      // Pictures and videos. replace: true swaps the media of the message whose button was pressed; editId: of that message.
+      sendMedia: async ({ replace = false, editId = null, ...media }) => {
+        if (editId) {
+          try { return await this.sendMedia(event.chatId, { ...media, messageId: editId }); }
+          catch (error) { if (/not modified/i.test(String(error.message ?? ''))) return { message_id: editId }; }
+        }
         if (replace && event.type === 'button' && event.messageId) {
           try { return await this.sendMedia(event.chatId, { ...media, messageId: event.messageId }); }
           catch (error) { if (/not modified/i.test(String(error.message ?? ''))) return null; }
@@ -293,7 +306,9 @@ export class TelegramBot {
     }
     // A clip or picture for a PnL video goes to the engine as bytes, only while it is waiting for one.
     if ((event.type === 'video' || event.type === 'photo') && this.engine.wantsClip?.(event.userId)) {
-      try { event.clip = { bytes: await this.api.downloadFile(event.fileId, MAX_CLIP_BYTES, 'Send a clip up to 20 MB.'), kind: event.type, fileId: event.fileId }; }
+      const tooBig = `That file is over ${MAX_CLIP_BYTES / 1024 / 1024} MB. Send a smaller photo or a shorter clip.`;
+      if (event.fileSize > MAX_CLIP_BYTES) { await io.send({ text: tooBig }); return; }
+      try { event.clip = { bytes: await this.api.downloadFile(event.fileId, MAX_CLIP_BYTES, tooBig), kind: event.type, fileId: event.fileId }; }
       catch (error) { await io.send({ text: error.message }); return; }
       event.type = 'clip';
       await this.engine.handle(event, io); return;
