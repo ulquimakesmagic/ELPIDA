@@ -46,8 +46,13 @@ export async function startBots({ env = process.env, dbPath, networks, providerF
   // Admin broadcasts and messages reach Telegram users through the Telegram bot (Discord bots cannot message a user first).
   engine.deliver = async (userId, message) => {
     if (!telegram || !String(userId).startsWith('tg:')) throw Object.assign(new Error('Only Telegram users can be messaged.'), { code: 'unsupported' });
-    return telegram.sendMessage(String(userId).slice(3), message);
+    const chatId = String(userId).slice(3), sent = await telegram.sendMessage(chatId, message);
+    // A receipt (a transfer someone sent them) stays in the chat: its buttons open a new screen below it.
+    if (TelegramBot.isReceipt(message.text)) telegram.remember(telegram.kept, chatId, sent?.message_id);
+    return sent;
   };
+  // Who a Telegram user is now, asked before a send to a username (core/send-user.mjs).
+  if (telegram) engine.telegramProfile = id => telegram.api.call('getChat', { chat_id: id }, { timeoutMs: 8000 });
   const discord = config.discord ? await new DiscordBot({ api: new DiscordApi({ ...config.discord, fetchImpl }), engine, publicKey: config.discord.publicKey, canRun, log }).start() : null;
   // Take profit, stop loss and trailing stops: checked only on the server holding the failover lock.
   const stopOrders = engine.startOrders({ canRun });

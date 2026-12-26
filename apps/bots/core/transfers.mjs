@@ -3,6 +3,7 @@
 // `execute` runs; each transfer is sent one after another and reported, so a failure part-way says what already went.
 import { getAddress, isAddress, Wallet } from 'ethers';
 import { PublicKey, Keypair, SystemProgram, Transaction, sendAndConfirmTransaction, LAMPORTS_PER_SOL } from '@solana/web3.js';
+import { base58Encode } from './base58.mjs';
 
 export const EVM_TRANSFER_GAS = 21_000n;
 export const SOL_FEE = 5_000n;               // lamports per signature
@@ -20,6 +21,19 @@ export function checkSolanaAddress(text) {
   catch { throw new Error('That is not a Solana wallet address.'); }
 }
 
+/** Waits for a sent EVM transaction, at most `waitMs` when given. An error carries its hash: it may still go through. */
+export async function confirmed(tx, waitMs) {
+  try { return await (waitMs ? tx.wait(1, waitMs) : tx.wait()); } catch (error) { throw Object.assign(error, { hash: tx.hash }); }
+}
+/** Sends a Solana transaction and waits for it. An error after it was signed carries its signature, as `confirmed` does. */
+export async function sendSolana(connection, tx, signers) {
+  try { return await sendAndConfirmTransaction(connection, tx, signers, { commitment: 'confirmed' }); }
+  catch (error) {
+    if (/^Transaction \S+ failed \(/.test(String(error?.message ?? ''))) throw Object.assign(new Error('The transfer failed on chain.'), { hash: base58Encode(tx.signature) });
+    throw tx.signature && error?.name !== 'SendTransactionError' ? Object.assign(error, { hash: base58Encode(tx.signature) }) : error;
+  }
+}
+
 /** EVM chain adapter: `provider` is an ethers provider for `net`. */
 export class EvmMover {
   /** A random address that holds nothing, standing in for a wallet not made yet. */
@@ -28,9 +42,9 @@ export class EvmMover {
   balance(address) { return this.provider.getBalance(address); }
   async feePerTransfer() { const f = await this.provider.getFeeData(); return (f.maxFeePerGas ?? f.gasPrice ?? 0n) * EVM_TRANSFER_GAS; }
   /** Sends `value` from `signer` (connected to this provider) to `to`. Returns the transaction hash once confirmed. */
-  async send(signer, to, value) {
+  async send(signer, to, value, { waitMs } = {}) {
     const tx = await signer.sendTransaction({ to, value, gasLimit: EVM_TRANSFER_GAS });
-    const r = await tx.wait();
+    const r = await confirmed(tx, waitMs);
     if (!r || r.status !== 1) throw Object.assign(new Error('The transfer failed on chain.'), { hash: tx.hash });
     return tx.hash;
   }
@@ -46,7 +60,7 @@ export class SolanaMover {
   async feePerTransfer() { return SOL_FEE; }
   async send(keypair, to, value) {
     const tx = new Transaction().add(SystemProgram.transfer({ fromPubkey: keypair.publicKey, toPubkey: new PublicKey(to), lamports: value }));
-    return sendAndConfirmTransaction(this.connection, tx, [keypair], { commitment: 'confirmed' });
+    return sendSolana(this.connection, tx, [keypair]);
   }
   /** Several payments from one wallet in one transaction (one network fee): rows of { to, lamports }. */
   async sendMany(keypair, rows) {

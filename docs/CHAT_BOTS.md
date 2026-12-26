@@ -9,9 +9,9 @@ can generate more and import their own; the bot holds the keys. Built in four PR
 2. **Discord** on the same core (PR 2): slash commands, private replies only, Discord forms for typed steps, `/logo`
    with an attached picture. Same users' flows, wallets and checks as Telegram; a Discord user is `dc:<id>`.
 3. **Trading and token tools** (PR 3): `/buy` and `/sell` Elpida V2 tokens paired with the native coin through the
-   launchpad's own router (one wallet per trade, 3% price protection), `/send`, `/burn` (to the dead address), `/lock`
+   launchpad's own router (one wallet per trade, 3% price protection), `/send` (since 26 Dec 2026 any coin, see below), `/burn` (to the dead address), `/lock`
    (the chain's Elpida token-lock contract) and `/tokens` (holdings, value and profit or loss from trades made here).
-   A send outside the user's own wallets needs the authenticator code.
+   A send outside the user's own wallets asks for the authenticator code when it is on.
 4. **Solana launches** (PR 4) through Raydium LaunchLab with Elpida as the platform, using the launch page's own
    LaunchLab code (`apps/bots/solana/launch.mjs`): SOL pair, $3K or $20K start, the $10 launch fee in SOL, optional first
    buy. Offered wherever the server's Solana network has a LaunchLab record; on mainnet that is
@@ -390,3 +390,24 @@ Code: `apps/bots/core/position.mjs`; data in `any-token.mjs` (`tokenDetails`, `c
   funds. Keep the key out of the repository, logs, screenshots and chat; rotate the server's access if it may have
   leaked. The bot tells users to keep only what they need in these wallets.
 - Not audited. Start with small amounts.
+
+## Send to a username (26 December 2026)
+
+Ulquiorra: "a feature called send in which you can transfer native chain token, usdc, or any token on any chain in holding
+to another user from just knowing their username". `/send` (`apps/bots/core/send-user.mjs`) asks network → coin or token →
+wallet → amount (a share or a typed amount) → who → review → Confirm. "Who" is a Telegram @username or
+a recent recipient, never an address: "preferably hide it, should be purely username to username". `/send @name` and `/send <token address>` skip a question.
+
+- **Who holds the name now.** Usernames change hands. The name the bot last saw only finds a candidate; Telegram's `getChat`
+  must then say that this user id still holds it, on the review and again on Confirm. If Telegram does not answer, nothing
+  is sent. Money goes to the receiver's default wallet of that kind.
+- **No wallet addresses** on any Send screen, receipt, alert or error, for either side. The review shows the receiver's
+  display name and @username. The transaction link still opens a block explorer, which shows both wallets.
+- **Not a bot user yet:** the sender gets an invite (their referral link). Nothing is held for anyone. Only Telegram users
+  can receive by username; Discord users can send to them.
+- **2FA** works as for withdrawals: asked for when it is on, advised when it is off.
+- **Receipts:** the sender's has the transaction link; the receiver gets a message with the amount, sender and link. A token
+  Elpida does not know is shown with its address and a warning, since anyone can name a token USDC.
+- **Unclear results:** when the network goes quiet after a transfer went out (2 minutes), the bot links the transaction and
+  says not to send again until it is checked.
+- `bot_transfers` records sends between users. Tokens Elpida knows join the receiver's positions, without a profit figure.

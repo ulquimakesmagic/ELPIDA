@@ -405,7 +405,7 @@ test('profit and loss counts what was spent, got back and is still held', () => 
   assert.equal(profitOf([], 5n, 1n).pnlPct, null);
 });
 
-test('token tools: a send outside your wallets needs the code, one between your wallets does not; trades check the pair', async () => {
+test('token tools: trades check the pair, amounts stay within the balance, and a burn goes to the dead address', async () => {
   const h = harness();
   const TOKEN = '0x' + 'c'.repeat(40), sent = [];
   h.engine.tokenTools = {
@@ -427,33 +427,15 @@ test('token tools: a send outside your wallets needs the code, one between your 
   await h.say('text', { text: TOKEN });
   m = await h.say('text', { text: '5000' });
   assert.match(m.text, /more than this wallet holds/);
-  // Send to an outside address: needs the authenticator code.
-  m = await h.say('command', { command: '2fa' });
-  const secret = m.text.match(/`([A-Z2-7]{32})`/)[1];
-  await h.say('text', { text: codeAt(secret, stepOf(h.now())) });
-  await h.say('command', { command: 'send' });
+  // Burn: to the dead address, after Confirm.
+  await h.say('command', { command: 'burn' });
   await h.say('button', { data: 'kc:base-mainnet' });
   await h.say('text', { text: TOKEN });
-  await h.say('button', { data: 'ka:50%' });
-  m = await h.say('text', { text: Wallet.createRandom().address });
-  assert.match(m.text, /authenticator code/);
+  m = await h.say('button', { data: 'ka:50%' });
+  assert.match(m.text, /Review your burn/);
   m = await h.say('button', { data: buttonData(m).find(d => d.startsWith('ok:')) });
-  assert.match(m.text, /6-digit/);
-  assert.equal(sent.length, 0);
-  h.advance(30_000);
-  await h.say('text', { text: codeAt(secret, stepOf(h.now())) });
   assert.equal(sent.length, 1);
   assert.equal(sent[0].amount, 500n * 10n ** 18n);
-  // Send to one of your own wallets: no code.
-  const other = h.engine.wallets.generate(h.user, 'evm');
-  await h.say('command', { command: 'send' });
-  await h.say('button', { data: 'kc:base-mainnet' });
-  await h.say('text', { text: TOKEN });
-  await h.say('button', { data: `kw:${h.engine.wallets.defaultWallet(h.user, 'evm').id}` });
-  await h.say('button', { data: 'ka:25%' });
-  m = await h.say('button', { data: `kto:${other.id}` });
-  assert.match(m.text, /one of your wallets/);
-  await h.say('button', { data: buttonData(m).find(d => d.startsWith('ok:')) });
-  assert.equal(sent.length, 2);
-  assert.equal(sent[1].to, other.address);
+  assert.match(sent[0].to, /dEaD$/i);
+  assert.match(m.text, /Burned 500 HOPE/);
 });

@@ -1,6 +1,6 @@
-// Trading and token tools in the chat bots (PR 3): /buy, /sell, /send, /burn, /lock and /tokens (holdings with profit
-// and loss). Installed onto BotEngine (engine.mjs). Each flow asks network → token → wallet → amount (→ address or lock
-// length) → review → Confirm. A send to an address outside the user's own wallets also needs the authenticator code.
+// Trading and token tools in the chat bots (PR 3): /buy, /sell, /burn, /lock and /tokens (holdings with profit
+// and loss). Installed onto BotEngine (engine.mjs). Each flow asks network → token → wallet → amount (→ lock
+// length) → review → Confirm. /send is in send-user.mjs.
 // Trades use one wallet at a time.
 import { formatUnits } from 'ethers';
 import { shortAddress } from './wallets.mjs';
@@ -9,15 +9,14 @@ import { findToken, quoteTrade, executeTrade, sendToken, lockToken, tokenBalance
 import { ELPIDA_BOT_FEE_BPS } from './any-token.mjs';
 import { EvmMover } from './transfers.mjs';
 import { fmt, parseNative } from './evm-launch.mjs';
-import { checkEvmAddress } from './transfers.mjs';
 import { addressKind } from './any-token.mjs';
 import { SolanaTokenMover, solanaTokenInfo } from './token-movers.mjs';
 import { pairRows } from './engine.mjs';
 import { pnlText, isUp } from './position.mjs';
 
-export const TOKEN_FLOWS = new Set(['buy', 'sell', 'send', 'burn', 'lock']);
+export const TOKEN_FLOWS = new Set(['buy', 'sell', 'burn', 'lock']);
 export const SLIPPAGES = Object.freeze([100, 300, 500, 1000]);
-const TITLES = { buy: 'Buy a token', sell: 'Sell a token', send: 'Send a token', burn: 'Burn a token', lock: 'Lock a token' };
+const TITLES = { buy: 'Buy a token', sell: 'Sell a token', burn: 'Burn a token', lock: 'Lock a token' };
 const LOCK_DAYS = [30, 90, 180, 365];
 const esc = s => String(s ?? '').replace(/[*`{}]/g, '');
 const pctOf = (v, p) => v * BigInt(p) / 100n;
@@ -112,7 +111,6 @@ export function installTokenTools(Engine) {
         return io.send({ text: `How much **${esc(d.token.symbol)}**? ${esc(w.label)} holds ${fmt(bal, 18, 2)}. Tap a share or type an amount.`,
           buttons: [(s.flow === 'sell' ? this.sellPresetsOf(userId) : [25, 50, 100]).map(p => ({ label: `${p}%`, data: `ka:${p}%` })), [{ label: 'Cancel', data: 'cancel', icon: 'cancel' }]], input: { label: `${d.token.symbol} amount`, max: 40 } });
       }
-      case 'to': return io.send({ text: 'Send it to which address? Paste it, or pick one of your own wallets.', buttons: this.store.wallets(userId, 'evm').filter(w => w.id !== d.wallet).slice(0, 4).map(w => [{ label: `${w.label} · ${shortAddress(w.address)}`, data: `kto:${w.id}` }]), input: { label: 'EVM address', max: 42 } });
       case 'days': return io.send({ text: 'Lock it for how long? It cannot be withdrawn before the date, and the date can only move later.', buttons: [LOCK_DAYS.slice(0, 2).map(n => ({ label: `${n} days`, data: `kd:${n}` })), LOCK_DAYS.slice(2).map(n => ({ label: n === 365 ? '1 year' : `${n} days`, data: `kd:${n}` })), [{ label: 'Cancel', data: 'cancel', icon: 'cancel' }]], input: { label: `Days (1 to ${MAX_LOCK_DAYS})`, max: 4 } });
       case 'review': return this.tokenReview(userId, io);
       default: return undefined;
@@ -132,11 +130,6 @@ export function installTokenTools(Engine) {
       lines.push(`{e:${op}} **Review your ${op}**`, '', op === 'buy' ? `Spend ${fmt(amount, 18)} ${sym} on ${tok} on ${net.name}` : `Sell ${fmt(amount, 18, 2)} ${tok} on ${net.name}`,
         op === 'buy' ? `You get about ${fmt(q.out, 18, 2)} ${tok}` : `You get about ${fmt(q.out - feeOut, 18)} ${sym}`, `Wallet: ${esc(w.label)} \`${w.address}\``);
       return this.ask(io, userId, { action: op, payload: { ...d, slippageBps, botFee }, text: lines.join('\n') });
-    }
-    if (op === 'send') {
-      const own = this.store.wallets(userId, 'evm').some(x => x.address.toLowerCase() === d.to.toLowerCase());
-      lines.push('{e:send} **Review your send**', '', `${fmt(amount, 18, 2)} ${tok} on ${net.name}`, `From: ${esc(w.label)} \`${w.address}\``, `To: \`${d.to}\`${own ? ' (one of your wallets)' : ''}`, '', own ? '' : 'Check the address carefully: a transfer cannot be reversed. After you confirm, I will ask for your authenticator code.');
-      return this.ask(io, userId, { action: 'send', needsCode: !own, payload: { ...d }, text: lines.join('\n').trim() });
     }
     if (op === 'burn') return this.ask(io, userId, { action: 'burn', payload: { ...d }, text: ['{e:burn} **Review your burn**', '', `Burn ${fmt(amount, 18, 2)} ${tok} on ${net.name} for good`, `From: ${esc(w.label)} \`${w.address}\``, '', 'Burned tokens are sent to the dead address and can never be recovered.'].join('\n') });
     if (op === 'lock') {
@@ -159,7 +152,6 @@ export function installTokenTools(Engine) {
     if (key === 'kt' && s.step === 'token') return this.tokenInput({ userId, type: 'text', text: arg }, io);
     if (key === 'kw') { if (s.step !== 'wallet') return undefined; const w = this.store.wallet(userId, arg); if (w?.kind !== 'evm') throw new Error('Choose an EVM wallet.'); d.wallet = w.id; s.step = 'amount'; return this.tokenStep(userId, io); }
     if (key === 'ka' && s.step === 'amount') return this.tokenInput({ userId, type: 'text', text: arg }, io);
-    if (key === 'kto' && s.step === 'to') { const w = this.store.wallet(userId, arg); if (!w) throw new Error('Wallet not found.'); d.to = w.address; s.step = 'review'; return this.tokenStep(userId, io); }
     if (key === 'kd' && s.step === 'days') return this.tokenInput({ userId, type: 'text', text: arg }, io);
     return undefined;
   };
@@ -187,10 +179,9 @@ export function installTokenTools(Engine) {
         if (amount <= 0n) throw new Error('Enter an amount above zero.');
         if (s.flow !== 'buy' && amount > BigInt(d.balance)) throw new Error('That is more than this wallet holds.');
         d.amount = amount.toString();
-        s.step = s.flow === 'send' ? 'to' : s.flow === 'lock' ? 'days' : 'review';
+        s.step = s.flow === 'lock' ? 'days' : 'review';
         return this.tokenStep(userId, io);
       }
-      case 'to': d.to = checkEvmAddress(text); if (d.to.toLowerCase() === DEAD.toLowerCase()) throw new Error('Use /burn to burn tokens.'); s.step = 'review'; return this.tokenStep(userId, io);
       case 'days': { const n = Number(text); if (!Number.isInteger(n) || n < 1 || n > MAX_LOCK_DAYS) throw new Error(`Choose 1 to ${MAX_LOCK_DAYS} days.`); d.days = n; s.step = 'review'; return this.tokenStep(userId, io); }
       default: return io.send({ text: 'Tap one of the buttons above, or send /cancel.' });
     }
@@ -223,10 +214,10 @@ export function installTokenTools(Engine) {
       return io.send({ text: `{e:check} ${action === 'buy' ? `Bought about ${fmt(got, 18, 2)} $${tok} for ${fmt(amount, 18)} ${sym}` : `Sold ${fmt(amount, 18, 2)} $${tok} for about ${fmt(got, 18)} ${sym}`} on ${net.name}.\n${this.txLink(net.key, r.hash)}`,
         buttons: [[{ label: 'Token', data: `xr:${id}`, icon: 'refresh' }, { label: 'Positions', data: 'go:positions', icon: 'positions' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
     }
-    if (action === 'send' || action === 'burn') {
-      const to = action === 'burn' ? DEAD : p.to, hash = await t.sendToken({ signer, token: p.token.address, to, amount });
-      this.store.audit(userId, action, { network: net.key, token: p.token.address, from: w.address, to, amount: p.amount, tx: hash });
-      return io.send({ text: `${action === 'burn' ? `Burned ${fmt(amount, 18, 2)} ${tok}` : `Sent ${fmt(amount, 18, 2)} ${tok} to \`${to}\``} on ${net.name}.\n${this.txLink(net.key, hash)}`, buttons: [[{ label: 'Home', data: 'menu', icon: 'home' }]] });
+    if (action === 'burn') {
+      const hash = await t.sendToken({ signer, token: p.token.address, to: DEAD, amount });
+      this.store.audit(userId, action, { network: net.key, token: p.token.address, from: w.address, to: DEAD, amount: p.amount, tx: hash });
+      return io.send({ text: `Burned ${fmt(amount, 18, 2)} ${tok} on ${net.name}.\n${this.txLink(net.key, hash)}`, buttons: [[{ label: 'Home', data: 'menu', icon: 'home' }]] });
     }
     if (action === 'lock') {
       const unlockAt = Math.floor((this.now() + p.days * 86_400_000) / 1000);
