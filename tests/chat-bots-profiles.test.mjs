@@ -110,3 +110,18 @@ test('profiles: make one, give it wallets, trade from it; Main holds every walle
   m = await h.say('button', { data: 'prf:new' });
   assert.match(m.text, /up to 10 profiles/);
 });
+
+test('positions are separate per profile: a profile shows what its wallets bought; Main shows them all', async () => {
+  const h = harness();
+  h.held.set(h.extra[0].address, 50n * E18);
+  h.store.recordTrade({ userId: 'tg:1', network: 'bnb-mainnet', token: TOKEN, wallet: h.extra[0].address, side: 'buy', native: E18 / 10n, tokens: 50n * E18, tx: '0x1', usd: 50 });
+  await h.say('button', { data: 'prf:new' }); let m = await h.say('text', { text: 'Clean' });
+  const id = data(m).find(d => d.startsWith('prf:use:')).split(':')[2];
+  await h.say('button', { data: `prf:w:${id}:${h.extra[1].id}` }); await h.say('button', { data: `prf:use:${id}` });
+  m = await h.say('text', { text: TOKEN });
+  assert.doesNotMatch(m.text, /Your position/, 'the Fomo wallet\'s buy is not this profile\'s');
+  assert.match((await h.say('command', { command: 'trades' })).text, /no trades here yet/);
+  await h.say('button', { data: 'prf:use:main' });
+  m = await h.say('text', { text: TOKEN });
+  assert.match(m.text, /Your position/); assert.match(m.text, /50 \$PEPE/);
+});

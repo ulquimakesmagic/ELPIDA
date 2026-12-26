@@ -3,7 +3,9 @@
 // on several wallets: "we do both but make it an option in multi wallet for user to choose either split amidst or same
 // amount on each").
 // - A profile is a named set of the user's wallets. Main holds every wallet and cannot be removed. The active profile
-//   decides which wallets the card counts and trades with. Positions, rewards and referrals cover the whole account.
+//   decides which wallets the card counts and trades with. Positions are the profile's own: the trades of its wallets and
+//   what they hold (Malik, 26 Dec 2026: "Separate per profile"); Main, which holds every wallet, shows them all. Stats,
+//   rewards and referrals cover the whole account.
 // - In each profile, the user picks the wallets a card trades with, per network kind (Solana, EVM). With nothing picked in
 //   Main, a trade runs as before: the default wallet, or the first wallet with enough. One picked wallet trades alone.
 // - Several picked wallets: a buy runs once per wallet, either splitting the amount between them (Split the total) or
@@ -46,6 +48,13 @@ export function installProfiles(Engine) {
     if (!profile.wallets) return all;
     const mine = all.filter(w => profile.wallets.includes(w.id));
     return mine.length ? mine : [def];
+  };
+  /** A token's trades made from the active profile's wallets (all of them in Main): its positions are the profile's own. */
+  P.profileTrades = function (userId, network, token, profile = this.activeProfile(userId)) {
+    const all = this.store.trades(userId, network, token);
+    if (!profile.wallets) return all;
+    const mine = new Set(['solana', 'evm'].flatMap(k => this.profileWallets(userId, k, profile)).map(w => String(w.address).toLowerCase()));
+    return all.filter(t => mine.has(String(t.wallet).toLowerCase()));
   };
   /**
    * The wallets a card trades with, first one first. `.chosen` is true when the user picked them (or uses a profile other
@@ -171,7 +180,7 @@ export function installProfiles(Engine) {
     const count = p => ['solana', 'evm'].reduce((a, k) => a + (p.wallets ? this.store.wallets(userId, k).filter(w => p.wallets.includes(w.id)).length : this.store.wallets(userId, k).length), 0);
     const text = [...(note ? [note, ''] : []), '{e:user} **Profiles**', '',
       ...list.map((p, i) => `${i + 1}. **${esc(p.name)}**${p.id === active.id ? ' {e:check}' : ''} · ${count(p)} wallet${count(p) === 1 ? '' : 's'} · ${SPEND[p.spend === 'each' ? 'each' : 'split']}`), '',
-      'A profile is its own set of wallets to trade with, with its own picked wallets and spend type. Main holds every wallet. Positions, rewards and referrals cover your whole account.'].join('\n');
+      'A profile is its own set of wallets to trade with, with its own positions, picked wallets and spend type. Main holds every wallet and shows every position. Stats, rewards and referrals cover your whole account.'].join('\n');
     return io.send({ text, buttons: [
       ...list.map(p => [{ label: `${p.name}${p.id === active.id ? ' ✓' : ''}`.slice(0, 24), data: `prf:use:${p.id}`, ...(p.id === active.id ? { style: 'primary' } : {}) }, { label: 'Edit', data: `prf:edit:${p.id}`, icon: 'settings' }]),
       [{ label: 'New profile', data: 'prf:new', icon: 'plus' }, { label: 'Home', data: 'menu', icon: 'home' }]] });

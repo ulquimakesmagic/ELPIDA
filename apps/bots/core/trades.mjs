@@ -69,7 +69,7 @@ export function installTrades(Engine) {
   P.showTrades = async function (userId, io, page = 0) {
     const all = [];
     for (const k of this.store.tradedTokens(userId)) {
-      const trades = this.store.trades(userId, k.network, k.token);
+      const trades = this.profileTrades(userId, k.network, k.token);
       for (const p of positionsOf(trades)) all.push({ ...p, network: k.network, token: k.token });
     }
     if (!all.length) return io.send({ text: 'You have no trades here yet. Paste a token address to open its card and buy.', buttons: [[{ label: 'Buy', data: 'go:buy', icon: 'buy', style: 'success' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
@@ -100,7 +100,7 @@ export function installTrades(Engine) {
    */
   P.afterSale = async function (userId, io, card) {
     try {
-      if (!card || !io.sendMedia || !justClosed(this.store.trades(userId, card.chain, card.address))) return;
+      if (!card || !io.sendMedia || !justClosed(this.profileTrades(userId, card.chain, card.address))) return;
       const id = this.keepCard(userId, card);
       await io.send({ text: `{e:pnl} Your ${esc(this.tickerText(card.symbol))} position is closed. Here is its PnL card.`, deleteAfterMs: 60_000 });
       await this.showPnl(userId, io, id, { platform: String(userId).startsWith('tg:') ? 'telegram' : 'discord' });

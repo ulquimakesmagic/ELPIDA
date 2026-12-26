@@ -114,7 +114,7 @@ export function installPosition(Engine) {
   /** What the user's wallets hold of a card's token, or null when one did not answer. `known`: balances already read, by wallet id. */
   P.heldNow = async function (userId, card, known = {}) {
     const read = this.balanceReader(card, 'sell');
-    const all = await Promise.all(this.store.wallets(userId, card.chain === SOLANA ? 'solana' : 'evm').map(w => (known[w.id] != null ? BigInt(known[w.id]) : read(w))));
+    const all = await Promise.all(this.profileWallets(userId, card.chain === SOLANA ? 'solana' : 'evm').map(w => (known[w.id] != null ? BigInt(known[w.id]) : read(w))));
     return all.some(b => b == null) ? null : all.reduce((a, b) => a + b, 0n);
   };
   /**
@@ -125,12 +125,12 @@ export function installPosition(Engine) {
     const conn = this.solanaConnection?.();
     if (card.chain !== SOLANA || !conn?.getAccountInfo) return true;
     const m = new SolanaTokenMover(conn, { address: card.address, program: card.program ?? TOKEN_PROGRAM, decimals: card.decimals, symbol: card.symbol });
-    const rows = await within(Promise.all(this.store.wallets(userId, 'solana').map(async w => { const a = await conn.getAccountInfo(m.ata(w.address), 'confirmed'); return a ? Buffer.from(a.data).readBigUInt64LE(64) : 0n; })), READ_MS);
+    const rows = await within(Promise.all(this.profileWallets(userId, 'solana').map(async w => { const a = await conn.getAccountInfo(m.ata(w.address), 'confirmed'); return a ? Buffer.from(a.data).readBigUInt64LE(64) : 0n; })), READ_MS);
     return !!rows && rows.every(v => v === 0n);
   };
   /** The user's open position in a card's token: null without one, { unknown: true } when the wallets could not be read. */
   P.positionFor = async function (userId, card, { known = {}, held = undefined } = {}) {
-    const trades = this.store.trades(userId, card.chain, card.address);
+    const trades = this.profileTrades(userId, card.chain, card.address);
     if (!openTrades(trades).some(t => t.side === 'buy')) return null;
     if (held === undefined) held = await this.heldNow(userId, card, known);
     if (held == null) return { unknown: true };
@@ -190,7 +190,7 @@ export function installPosition(Engine) {
     const mine = [...this.liveCards.values()].filter(j => j.userId === userId);
     while (mine.length >= MAX_LIVE_PER_USER) this.dropLive(mine.shift());
     while (this.liveCards.size >= MAX_LIVE) this.dropLive(this.liveCards.values().next().value);
-    const job = { ...state, key, at, userId, io, until: card.openedAt + LIVE_FOR_MS, trades: this.store.trades(userId, card.chain, card.address).length, stopped: false, paused: false, editing: null, timer: null };
+    const job = { ...state, key, at, userId, io, until: card.openedAt + LIVE_FOR_MS, trades: this.profileTrades(userId, card.chain, card.address).length, stopped: false, paused: false, editing: null, timer: null };
     this.liveCards.set(key, job);
     const next = () => { job.timer = setTimeout(() => this.liveTick(job).catch(() => true).then(on => { if (on && !job.stopped) next(); else this.dropLive(job); }), LIVE_EVERY_MS); job.timer.unref?.(); };
     next();
@@ -220,7 +220,7 @@ export function installPosition(Engine) {
     const now = row ? { ...card, dex: { ...card.dex, ...row } } : card;
     if (row) this.saveCardAs(job.userId, job.id, now);
     // The wallets are read again only after a trade in this token (a buy from the card shows its position on it).
-    const trades = this.store.trades(job.userId, card.chain, card.address).length;
+    const trades = this.profileTrades(job.userId, card.chain, card.address).length;
     if (trades !== job.trades) { job.trades = trades; job.held = undefined; job.balances = await within(this.cardBalances(job.userId, now), READ_MS, job.balances); }
     const position = await this.positionFor(job.userId, now, { held: job.held }).catch(() => ({ unknown: true }));
     if (position && !position.unknown) job.held = position.heldUnits;

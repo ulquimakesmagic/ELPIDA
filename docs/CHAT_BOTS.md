@@ -481,8 +481,10 @@ multi wallet for user to choose either split amidst or same amount on each". Cod
 - `/profiles`: Main holds every wallet and cannot be removed. New profile asks for a name (up to 20 characters, 10
   profiles at most), then wallets are ticked in or out. Use makes it active; Remove deletes the profile only, never a
   wallet. A profile with no wallet on a network trades there from the default wallet. The card's balance line counts the
-  active profile's wallets. Positions, rewards and referrals stay account-wide (unlike Cove, where each profile has its
-  own positions).
+  active profile's wallets.
+- Positions are separate per profile (Malik: "Separate per profile"): the card's position, `/positions`, `/trades` and
+  the PnL card count only trades made from the active profile's wallets and what those wallets hold. Main holds every
+  wallet, so it shows every position. Stats, rewards and referrals cover the whole account.
 - Stored in `bot_settings` under `profiles`.
 
 ## Risks to keep in mind

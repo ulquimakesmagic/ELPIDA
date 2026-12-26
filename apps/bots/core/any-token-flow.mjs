@@ -227,8 +227,8 @@ export function installAnyToken(Engine) {
   };
   /** For a share of a holding: the default wallet if it holds the token, otherwise the wallet that holds the most. */
   P.holdingWallet = async function (userId, card) {
-    const kind = card.chain === SOLANA ? 'solana' : 'evm', def = this.wallets.defaultWallet(userId, kind);
-    const all = [def, ...this.store.wallets(userId, kind).filter(w => w.id !== def.id)].slice(0, 20), read = this.balanceReader(card, 'sell');
+    // The active profile's wallets (profiles.mjs), its first wallet first.
+    const kind = card.chain === SOLANA ? 'solana' : 'evm', all = this.profileWallets(userId, kind).slice(0, 20), def = all[0], read = this.balanceReader(card, 'sell');
     const held = await Promise.all(all.map(read));
     if (held[0]) return { w: def, held: held[0] };
     let best = { w: def, held: 0n };
