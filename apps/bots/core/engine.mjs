@@ -416,10 +416,29 @@ export class BotEngine {
   }
   /** Keys are shown only with 2FA on (Malik, 26 Dec 2026): the one action that still requires it. */
   exportNeeds2fa(io) {
-    return io.send({ text: '{e:shield} **Turn on 2FA to export a key.** Anyone who sees a private key can take everything in that wallet, so I ask for your authenticator code first.', buttons: [[TWO_FA_BUTTON], [{ label: 'Home', data: 'menu', icon: 'home' }]] });
+    return io.send({ text: '{e:shield} **Turn on 2FA to export a key.** Anyone who sees a private key can take everything in that wallet, so I ask for your authenticator code first. For safety, keys unlock 24 hours after you turn it on.', buttons: [[TWO_FA_BUTTON], [{ label: 'Home', data: 'menu', icon: 'home' }]] });
+  }
+  /**
+   * True when an export was refused: 2FA is off, or was turned on less than 24 hours ago. The wait gives the owner time to
+   * act when someone else is in their chat account and turned on 2FA with their own phone; each refusal alerts them.
+   */
+  async exportRefused(userId, io) {
+    if (!this.codes.enabled(userId)) { await this.exportNeeds2fa(io); return true; }
+    const wait = this.codes.exportWait(userId);
+    if (!wait) return false;
+    this.store.audit(userId, 'export_refused', { waitMs: wait });
+    await io.send({ text: `{e:clock} **You can export keys in ${waitText(wait)}.** For safety, keys stay locked for 24 hours after 2FA is turned on.`, buttons: MENU });
+    await this.securityAlert(userId, io, `**Someone tried to export a wallet key** from your Elpida bot. No key was shown: keys stay locked for another ${waitText(wait)}.`);
+    return true;
+  }
+  /** A message of its own, so it notifies. Where the bot cannot message first (Discord), it follows as a reply. */
+  async securityAlert(userId, io, text) {
+    const m = { text: `{e:warning} ${text}\n\nIf this was you, there is nothing to do. If not, someone is using your ${userId.startsWith('dc:') ? 'Discord' : 'Telegram'} account: end its other sessions, change its password, then contact Elpida support.`, buttons: [[{ label: 'Support', url: this.links.support, icon: 'support' }]] };
+    try { if (!this.deliver) throw new Error('no delivery'); await this.deliver(userId, m); }
+    catch { await io.send(m); }
   }
   async startExport(userId, io) {
-    if (!this.codes.enabled(userId)) return this.exportNeeds2fa(io);
+    if (await this.exportRefused(userId, io)) return undefined;
     const rows = [...this.store.wallets(userId, 'evm'), ...this.store.wallets(userId, 'solana')].map(w => [{ label: `${KINDS[w.kind]} · ${w.label} · ${shortAddress(w.address)}`, data: `exp:${w.id}` }]);
     // Every key of one kind at once, for a backup (Malik, 21 Dec 2026: "Add both").
     const all = ['evm', 'solana'].filter(k => this.store.wallets(userId, k).length > 1).map(k => ({ label: `All ${KINDS[k]}`, data: `exp:all-${k}`, icon: 'key' }));
@@ -820,7 +839,7 @@ export class BotEngine {
       case 'imp': return this.startImport(userId, io, arg);
       case 'exp': {
         if (!arg) return this.startExport(userId, io);
-        if (!this.codes.enabled(userId)) return this.exportNeeds2fa(io);
+        if (await this.exportRefused(userId, io)) return undefined;
         const allKind = { 'all-evm': 'evm', 'all-solana': 'solana' }[arg];
         if (allKind) {
           const n = this.store.wallets(userId, allKind).length;
@@ -948,7 +967,8 @@ export class BotEngine {
       this.codes.check(userId, text);
       this.reset(userId);
       this.store.audit(userId, 'code_enabled', {});
-      return io.send({ text: 'Your authenticator code is on. I will ask for it before every withdrawal and key export.', buttons: MENU });
+      await io.send({ text: 'Your authenticator code is on. I will ask for it before every withdrawal and key export. For safety, you can export keys from 24 hours from now.', buttons: MENU });
+      return this.securityAlert(userId, io, '**2FA was just turned on** for your Elpida bot wallets.');
     }
     if (s.flow === 'code' && s.pending) {
       await io.deleteIncoming();
@@ -1056,6 +1076,8 @@ export class BotEngine {
       if (p.action === 'send') return await this.runSend(userId, io, p.payload);
       if (TOKEN_FLOWS.has(p.action)) return await this.runTokenAction(userId, io, p.action, p.payload);
       if (p.action === 'remove') { const w = this.store.wallet(userId, p.payload.wallet); this.wallets.remove(userId, p.payload.wallet); this.store.audit(userId, 'wallet_removed', { address: w?.address }); return io.send({ text: 'Removed from your list.', buttons: MENU }); }
+      // Again here, whatever led to it: 2FA may have been moved since the review.
+      if (['export', 'exportAll'].includes(p.action) && await this.exportRefused(userId, io)) return undefined;
       if (p.action === 'export') {
         const w = this.store.wallet(userId, p.payload.wallet), secret = this.wallets.secret(userId, w.id);
         this.store.audit(userId, 'key_exported', { kind: w.kind, address: w.address });
@@ -1129,6 +1151,8 @@ export const shortName = name => String(name ?? '').replace(/ Chain$/, '');
 /** $3K, $20K, $1.5M. */
 export const usdShort = n => { const v = Number(n); return v >= 1e6 ? `$${+(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `$${+(v / 1e3).toFixed(1)}K` : `$${v}`; };
 export const ONE_TAP = /^(ok|no|xc|lc|lt|lf|lw|lb|lskip|tc|tw|tmax|tp|tx|ss|st|cd|ta|kc|kt|kw|ka|kd|sn|setdef|gen|imp):/;
+/** A wait in words, rounded up: "24 hours", "1 hour", "12 minutes". */
+const waitText = ms => { const min = Math.ceil(ms / 60_000), n = min > 60 ? Math.ceil(min / 60) : min, unit = min > 60 ? 'hour' : 'minute'; return `${n} ${unit}${n === 1 ? '' : 's'}`; };
 export const TWO_FA_ADVICE = '{e:shield} 2FA is off. Turn it on so nobody can move your funds with your chat account alone.';
 const TWO_FA_BUTTON = Object.freeze({ label: 'Turn on 2FA', data: 'go:2fa', icon: 'shield', style: 'primary' });
 const CANCEL = Object.freeze({ label: 'Cancel', data: 'cancel', icon: 'cancel' });
@@ -1175,7 +1199,7 @@ export const HELP = ['{e:docs} **What I can do**', '',
   '/chains: the networks and what each one supports',
   '/settings: trade slippage and your authenticator code',
   '/export: show one wallet\'s private key, or all of one kind (2FA needed)',
-  '/2fa: set up an authenticator code. Recommended: I then ask for it before every withdrawal. Exporting a key needs it',
+  '/2fa: set up an authenticator code. Recommended: I then ask for it before every withdrawal. Exporting a key needs it, from 24 hours after you turn it on',
   '/docs and /support: the docs and how to reach Elpida',
   '/cancel: stop what you are doing', '',
   '{e:fee} **Fees:** 1% of each trade on tokens Elpida did not launch; on Elpida tokens their own trading fee plus a 0.45% bot fee. 30% or more of the fee comes back to you as cashback, more as your volume grows (/rewards).',

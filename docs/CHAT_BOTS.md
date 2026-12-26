@@ -375,6 +375,13 @@ advised" but not stop anything when the user leaves it off.
 - `ask({ guarded: true })` marks withdrawals. With 2FA on, Confirm asks for the code, read again at
   Confirm so a code turned on after the review counts. With it off, the review advises 2FA with a button and goes ahead.
 - Key exports always need 2FA (Malik, 26 Dec 2026). Without it the bot offers to turn it on and shows no key.
+- Keys stay locked for 24 hours after 2FA is turned on (Malik, 26 Dec 2026), in case an intruder in the chat account turned
+  it on with their own phone. `CodeGuard.exportWait` counts from `bot_users.totp_since`, set each time the code goes from
+  off to on, so turning it off and on, or moving it, starts the wait again. Users who had 2FA on before this have no date
+  and no wait. It is checked at the picker, at the review and again before a key is read (`exportRefused`).
+- `securityAlert` messages the user when 2FA is turned on and at each export refused during the wait. On Discord, where the bot
+  cannot message first, the alert follows as a reply. **Moving 2FA for a user:** always through `CodeGuard.begin` (or set
+  `totp_enabled` to 0) so the new code starts the wait; never edit `totp_since`.
 - A transfer that went out but was not confirmed says so, links the transaction when its hash is known, and tells the
   user to check before sending again. It never says "try again", which could pay twice.
 - `txLink` starts with the receipt icon; `txLinks` numbers several transactions (split, consolidate) on one line.

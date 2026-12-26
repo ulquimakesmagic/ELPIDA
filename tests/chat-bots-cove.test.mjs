@@ -495,6 +495,7 @@ test('all keys of one kind at once, with the authenticator code when it is on, d
   let m = await h.say('command', { command: '2fa' });
   const secret = m.text.match(/`([A-Z2-7]{32})`/)[1];
   await h.say('text', { text: codeAt(secret, stepOf(h.now())) });
+  h.advance(24 * 60 * 60_000); // keys unlock a day after 2FA is turned on
   m = await h.say('command', { command: 'export' });
   assert.ok(data(m).includes('exp:all-solana'));
   assert.ok(!data(m).includes('exp:all-evm'), 'one EVM wallet: no "All EVM" button');

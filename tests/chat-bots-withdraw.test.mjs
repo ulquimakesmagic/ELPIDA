@@ -32,6 +32,7 @@ function harness({ sol = 2_800_000n, usdc = 12_500_000n, to = 1_000_000_000n, se
   engine.holdings = async (u, chain) => (chain === 'solana' ? held.map(t => ({ ...t, amount: usdc })) : []);
   engine.tokenInfo = async (chain, address) => { const t = held.find(x => x.address === address); if (!t) throw new Error('That address is not a token on this network.'); return t; };
   const io = { send: async m => { sent.push(m); return {}; }, deleteIncoming: async () => {} };
+  engine.deliver = async () => {};
   const say = async (type, extra) => { await engine.handle({ userId: user, platform: 'telegram', account: '@m', type, ...extra }, io); return sent.at(-1); };
   const tap = d => say('button', { data: d }), type = text => say('text', { text });
   const open = async (chain = 'solana', asset = 'native') => { await say('command', { command: 'withdraw' }); await tap(`tc:${chain}`); return asset ? tap(`ta:${asset}`) : sent.at(-1); };
@@ -102,6 +103,69 @@ test('keys are never exported without 2FA: the command and its buttons ask to tu
   await h.say('command', { command: '2fa' });
   offer(await h.say('command', { command: 'export' }));
   for (const w of h.store.wallets(h.user)) assert.ok(!h.sent.some(m => m.text.includes(h.engine.wallets.secret(h.user, w.id))));
+});
+
+const DAY = 24 * 60 * 60_000;
+/** Turns 2FA on through the bot; returns the secret. */
+async function turnOn(h) {
+  const m = await h.say('command', { command: '2fa' }), secret = m.text.match(/`([A-Z2-7]{32})`/)[1];
+  await h.type(codeAt(secret, stepOf(h.now())));
+  return secret;
+}
+const hasKey = (h, list) => h.store.wallets(h.user).some(w => list.some(m => m.text.includes(h.engine.wallets.secret(h.user, w.id))));
+
+test('keys stay locked for 24 hours after 2FA is turned on, with an alert then and at each refused export', async () => {
+  const h = harness(), alerts = []; h.engine.deliver = async (id, m) => { alerts.push({ id, ...m }); };
+  const secret = await turnOn(h);
+  assert.equal(alerts.length, 1); assert.equal(alerts[0].id, h.user);
+  assert.match(alerts[0].text, /2FA was just turned on/); assert.match(alerts[0].text, /If not, someone is using your Telegram account/);
+  const w = h.store.wallets(h.user)[0];
+  for (const [i, go] of [() => h.say('command', { command: 'export' }), () => h.tap(`exp:${w.id}`), () => h.tap('exp:all-evm')].entries()) {
+    const m = await go();
+    assert.match(m.text, /You can export keys in 24 hours/); assert.equal(confirm(m), undefined);
+    assert.equal(alerts.length, i + 2); assert.match(alerts.at(-1).text, /tried to export a wallet key/);
+  }
+  h.advance(DAY - 60_000);
+  assert.match((await h.tap(`exp:${w.id}`)).text, /in 1 minute\./);
+  assert.ok(!hasKey(h, h.sent));
+  h.advance(60_000);
+  const m = await h.tap(`exp:${w.id}`), told = alerts.length;
+  await h.tap(confirm(m));
+  assert.ok((await h.type(codeAt(secret, stepOf(h.now())))).text.includes(h.engine.wallets.secret(h.user, w.id)));
+  assert.equal(alerts.length, told, 'no alert once the wait is over');
+});
+
+test('someone who already had 2FA on does not wait; ordinary codes never restart the wait', async () => {
+  const h = harness(), secret = await turnOn(h), w = h.store.wallets(h.user)[0];
+  h.store.updateUser(h.user, { totp_since: null }); // as every row from before this change
+  h.advance(30_000);
+  await h.tap(confirm(await h.tap(`exp:${w.id}`)));
+  assert.equal((await h.type(codeAt(secret, stepOf(h.now())))).secret, true);
+  assert.equal(h.engine.codes.exportWait(h.user), 0);
+});
+
+test('turning 2FA off and on, or moving it, starts the wait again, even with a review already open', async () => {
+  const h = harness(); await turnOn(h); h.advance(DAY);
+  const w = h.store.wallets(h.user)[0];
+  // Off (as support would) and on again.
+  h.store.updateUser(h.user, { totp_enabled: 0, totp_sealed: null });
+  await turnOn(h);
+  assert.match((await h.tap(`exp:${w.id}`)).text, /in 24 hours/);
+  h.advance(DAY);
+  // Moved to a new phone while an export review waits for Confirm.
+  const ok = confirm(await h.tap(`exp:${w.id}`)), { secret } = h.engine.codes.begin(h.user, 'x'), before = h.sent.length;
+  await h.tap(ok);
+  await h.type(codeAt(secret, stepOf(h.now())));
+  assert.ok(h.sent.slice(before).some(m => /in 24 hours/.test(m.text)));
+  assert.ok(!hasKey(h, h.sent));
+});
+
+test('where the bot cannot message first, the alert follows as a reply', async () => {
+  const h = harness(); h.engine.deliver = async () => { throw new Error('Only Telegram users can be messaged.'); };
+  await turnOn(h);
+  assert.match(h.sent.at(-1).text, /2FA was just turned on/);
+  await h.say('command', { command: 'export' });
+  assert.match(h.sent.at(-1).text, /tried to export/);
 });
 
 test('custom amounts and percents: typed at the amount step or after X, and refused when they cannot work', async () => {
