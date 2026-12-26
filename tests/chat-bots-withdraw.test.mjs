@@ -94,14 +94,14 @@ test('with 2FA on, the code is always asked, also when it was turned on after th
   assert.match(m.text, /I will ask for your authenticator code/); assert.ok(!data(m).includes('go:2fa'));
 });
 
-test('keys can be exported without 2FA, after Confirm and with the advice', async () => {
-  const h = harness();
-  await h.say('command', { command: 'export' });
-  const evm = h.engine.wallets.defaultWallet(h.user, 'evm');
-  let m = await h.tap(`exp:${evm.id}`);
-  assert.match(m.text, /2FA is off/); assert.ok(!m.secret);
-  m = await h.tap(confirm(m));
-  assert.equal(m.secret, true); assert.ok(m.text.includes(h.engine.wallets.secret(h.user, evm.id)));
+test('keys are never exported without 2FA: the command and its buttons ask to turn it on', async () => {
+  const h = harness(), offer = m => { assert.match(m.text, /Turn on 2FA to export a key/); assert.ok(data(m).includes('go:2fa')); assert.equal(confirm(m), undefined); };
+  offer(await h.say('command', { command: 'export' }));
+  for (const w of h.store.wallets(h.user)) offer(await h.tap(`exp:${w.id}`));
+  for (const kind of ['evm', 'solana']) offer(await h.tap(`exp:all-${kind}`));
+  await h.say('command', { command: '2fa' });
+  offer(await h.say('command', { command: 'export' }));
+  for (const w of h.store.wallets(h.user)) assert.ok(!h.sent.some(m => m.text.includes(h.engine.wallets.secret(h.user, w.id))));
 });
 
 test('custom amounts and percents: typed at the amount step or after X, and refused when they cannot work', async () => {

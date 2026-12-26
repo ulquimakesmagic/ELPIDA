@@ -149,7 +149,7 @@ export class BotEngine {
   show(io, m, replace = false) { return replace && io.replace ? io.replace(m) : io.send(m); }
   /** A review card waiting for Confirm: one per user, single use, two minutes. */
   /**
-   * guarded: withdrawals, key exports and the like (Malik, 26 Dec 2026: 2FA "should be advised and suggested but doesn't
+   * guarded: withdrawals and the like, not key exports, which always need 2FA (Malik, 26 Dec 2026: 2FA "should be advised and suggested but doesn't
    * mean the function shouldn't work without it"). With an authenticator code on, Confirm still asks for it; without
    * one the review advises turning it on and Confirm goes ahead.
    */
@@ -286,7 +286,7 @@ export class BotEngine {
     const [balances, cash] = await Promise.all([this.defaultBalances(userId), this.cashLines(userId).catch(() => [])]), positions = this.store.knownTokens(userId).length;
     const funded = balances.rows.length ? balances.rows.map(r => `{e:${chainIcon(r.chain)}} ${r.text}`) : ['Nothing yet. Tap **Deposit** to fund a wallet.'];
     if (balances.failed) funded.push(`{e:warning} ${esc(nameList(balances.failedNames))} did not answer; tap Balances to try again.`);
-    const code = this.codes.enabled(userId) ? '{e:shield} 2FA: on' : '{e:shield} 2FA: off. Turn it on with /2fa to protect your withdrawals and keys.';
+    const code = this.codes.enabled(userId) ? '{e:shield} 2FA: on' : '{e:shield} 2FA: off. Turn it on with /2fa to protect your withdrawals. Exporting a key needs it.';
     await io.send({ text: ['{e:home} **Elpida**', (nets => (nets.length ? `Launch and trade on ${nets.join(', ')}.` : 'Your wallets, balances and tokens.'))([...this.launchNets().map(n => n.name), ...(this.solanaLaunchOn() ? ['Solana'] : [])]), '',
       `{e:wallets} **EVM** \`${evm.address}\``, `{e:solana} **Solana** \`${sol.address}\``, '',
       ...cash, ...(cash.length ? [''] : []),
@@ -341,7 +341,7 @@ export class BotEngine {
     const slip = this.slippageOf(userId), code = this.codes.enabled(userId), sells = this.sellPresetsOf(userId);
     await io.send({ text: ['{e:settings} **Settings**', '', `{e:chart} Trade slippage: **${slip / 100}%** (how far the price may move before a buy or sell stops)`,
       `{e:sell} Sell buttons on token cards: **${sells.map(p => `${p}%`).join(', ')}**, plus Sell X% for any other share`,
-      `{e:${code ? 'on' : 'off'}} 2FA (authenticator code): ${code ? 'on' : 'off. Recommended: it protects your withdrawals and keys'}`, '{e:wallets} Default wallets: set them in /wallets'].join('\n'),
+      `{e:${code ? 'on' : 'off'}} 2FA (authenticator code): ${code ? 'on' : 'off. Recommended: it protects your withdrawals, and exporting a key needs it'}`, '{e:wallets} Default wallets: set them in /wallets'].join('\n'),
       buttons: [[100, 300, 500, 1000].map(b => ({ label: `${b === slip ? '• ' : ''}${b / 100}%`, data: `slip:${b}`, style: b === slip ? 'primary' : undefined })),
         [{ label: 'Sell buttons', data: 'sellset', icon: 'sell' }, { label: 'PnL cards', data: 'pnlset', icon: 'pnl' }],
         [...(code ? [] : [{ label: '2FA', data: 'go:2fa', icon: 'shield', style: 'primary' }]), { label: 'Wallets', data: 'wal', icon: 'wallets' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
@@ -410,7 +410,12 @@ export class BotEngine {
     await io.send({ text: [`Paste the ${KINDS[kind]} private key${kind === 'evm' ? ' or recovery phrase' : ''} as your next message.`, '',
       'I delete your message as soon as I read it, and the key is stored encrypted. Only import a wallet you are happy for Elpida to hold, and never share this key with anyone else. Send /cancel to stop.'].join('\n'), input: { label: kind === 'evm' ? 'Private key or recovery phrase' : 'Private key', max: 400, long: true, secret: true } });
   }
+  /** Keys are shown only with 2FA on (Malik, 26 Dec 2026): the one action that still requires it. */
+  exportNeeds2fa(io) {
+    return io.send({ text: '{e:shield} **Turn on 2FA to export a key.** Anyone who sees a private key can take everything in that wallet, so I ask for your authenticator code first.', buttons: [[TWO_FA_BUTTON], [{ label: 'Home', data: 'menu', icon: 'home' }]] });
+  }
   async startExport(userId, io) {
+    if (!this.codes.enabled(userId)) return this.exportNeeds2fa(io);
     const rows = [...this.store.wallets(userId, 'evm'), ...this.store.wallets(userId, 'solana')].map(w => [{ label: `${KINDS[w.kind]} · ${w.label} · ${shortAddress(w.address)}`, data: `exp:${w.id}` }]);
     // Every key of one kind at once, for a backup (Malik, 21 Dec 2026: "Add both").
     const all = ['evm', 'solana'].filter(k => this.store.wallets(userId, k).length > 1).map(k => ({ label: `All ${KINDS[k]}`, data: `exp:all-${k}`, icon: 'key' }));
@@ -811,14 +816,15 @@ export class BotEngine {
       case 'imp': return this.startImport(userId, io, arg);
       case 'exp': {
         if (!arg) return this.startExport(userId, io);
+        if (!this.codes.enabled(userId)) return this.exportNeeds2fa(io);
         const allKind = { 'all-evm': 'evm', 'all-solana': 'solana' }[arg];
         if (allKind) {
           const n = this.store.wallets(userId, allKind).length;
           if (!n) throw new Error('Wallet not found.');
-          return this.ask(io, userId, { action: 'exportAll', guarded: true, payload: { kind: allKind }, text: `**Show the private keys of all ${n} ${KINDS[allKind]} wallets?**\n\nAnyone who sees them can take everything in these wallets. Make sure nobody is looking at your screen. The keys are shown once and deleted after a minute.` });
+          return this.ask(io, userId, { action: 'exportAll', needsCode: true, payload: { kind: allKind }, text: `**Show the private keys of all ${n} ${KINDS[allKind]} wallets?**\n\nAnyone who sees them can take everything in these wallets. Make sure nobody is looking at your screen. The keys are shown once and deleted after a minute. After you confirm, I will ask for your authenticator code.` });
         }
         const w = this.store.wallet(userId, arg); if (!w) throw new Error('Wallet not found.');
-        return this.ask(io, userId, { action: 'export', guarded: true, payload: { wallet: w.id }, text: `**Show the private key of ${esc(w.label)}?**\n\`${w.address}\`\n\nAnyone who sees it can take everything in this wallet. Make sure nobody is looking at your screen. The key is shown once and deleted after a minute.` });
+        return this.ask(io, userId, { action: 'export', needsCode: true, payload: { wallet: w.id }, text: `**Show the private key of ${esc(w.label)}?**\n\`${w.address}\`\n\nAnyone who sees it can take everything in this wallet. Make sure nobody is looking at your screen. The key is shown once and deleted after a minute. After you confirm, I will ask for your authenticator code.` });
       }
       case 'def': {
         const rows = [...this.store.wallets(userId, 'evm'), ...this.store.wallets(userId, 'solana')].map(w => [{ label: `${KINDS[w.kind]} · ${w.label} · ${shortAddress(w.address)}`, data: `setdef:${w.id}` }]);
@@ -1159,8 +1165,8 @@ export const HELP = ['{e:docs} **What I can do**', '',
   '/launches: tokens you launched here',
   '/chains: the networks and what each one supports',
   '/settings: trade slippage and your authenticator code',
-  '/export: show one wallet\'s private key, or all of one kind',
-  '/2fa: set up an authenticator code. Recommended: I then ask for it before every withdrawal and key export',
+  '/export: show one wallet\'s private key, or all of one kind (2FA needed)',
+  '/2fa: set up an authenticator code. Recommended: I then ask for it before every withdrawal. Exporting a key needs it',
   '/docs and /support: the docs and how to reach Elpida',
   '/cancel: stop what you are doing', '',
   '{e:fee} **Fees:** 1% of each trade on tokens Elpida did not launch; on Elpida tokens their own trading fee plus a 0.45% bot fee. 30% or more of the fee comes back to you as cashback, more as your volume grows (/rewards).',
