@@ -42,6 +42,7 @@ import { SolanaIndexer } from '../../packages/indexer/solana-indexer.mjs';
 import { configuredLaunchLabKeeper } from './launchlab-keeper.mjs';
 import { configuredLease } from './active-lease.mjs';
 import { configuredReplica } from './failover-replica.mjs';
+import { configuredWeeklyCopy } from './weekly-copy.mjs';
 import { startBots, BOT_DB } from '../bots/index.mjs';
 import { solanaLaunchTiers, executeSolanaLaunch } from '../bots/solana/launch.mjs';
 import { RotatingRpcProvider as BotRpcProvider } from './rotating-provider.mjs';
@@ -394,6 +395,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   const activeLease = configuredLease({ env: port === 0 ? {} : process.env, log: e => console.log(JSON.stringify(e)),
     prepare: async ({ lastHolder } = {}) => { await failoverPrepare?.({ lastHolder }); if (launchlabKeeper) await launchlabKeeper.reconcile(); } });
   const failoverReplica = port === 0 ? null : configuredReplica({ env: process.env, dataDir, host: activeLease.host, canRun: () => activeLease.isActive(), log: e => console.log(JSON.stringify(e)) });
+  const weeklyCopy = port === 0 ? null : configuredWeeklyCopy({ env: process.env, dataDir, lease: activeLease, log: e => console.log(JSON.stringify(e)) });
   let failoverPrepare = failoverReplica ? options => failoverReplica.prepare(options) : null;
   KeeperLease.external = () => activeLease.isActive();
   const canSign = () => activeLease.isActive();
@@ -616,7 +618,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   const memoryTimer=port===0?null:setInterval(()=>console.log(JSON.stringify({event:'memory',...memoryNow()})),15*60000);memoryTimer?.unref();
   // Backups come only from the active server: a standby's data is older and would replace newer copies.
   backupRunner.canRun=canSign;
-  if(port!==0){activeLease.start();failoverReplica?.start();backupRunner.start();monitor.tick();}
+  if(port!==0){activeLease.start();failoverReplica?.start();weeklyCopy?.start();backupRunner.start();monitor.tick();}
   // Chat bots (Telegram and Discord; Malik, 21 December 2026): launch and manage tokens from chat with Elpida-held wallets.
   // Off unless ELPIDA_BOT_WALLET_KEY and a bot's settings are set; they act only while this server holds the failover lock.
   const botProviders=new Map();
@@ -1159,7 +1161,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   const rewardTimer=port===0?null:setInterval(()=>runtime.transact('reward-process',{}).catch(()=>{}),30000);rewardTimer?.unref();
   await new Promise((done, reject) => { server.once('error', reject); server.listen(port, host, done); });
   bootPhase('listening');
-  return { url: `http://localhost:${server.address().port}`, runtime, publicIndex, tradeFeed, vanity, async close() {await chatBots?.close();await activeLease.stop();solanaTick=null;clearInterval(solanaTimer);clearInterval(launchlabTimer);launchlabKeeper?.db?.close?.();v2Rewards.stop();coinbaseStocks.stop?.();ondoStatus.stop?.();await elysiumRelay.close();await v2Keeper.close();solanaRewards?.stop();await solanaV2Keeper.close();await buybackKeeper.close();await flywheelKeeper.close();stockCatalog.close?.();tradeFeed.close();vanity.stop();clearInterval(priceTimer);clearInterval(rewardTimer);clearInterval(operationsTimer);clearInterval(memoryTimer);clearTimeout(priceHistoryStart);clearInterval(priceHistoryTimer);clearTimeout(homeCardsStart);clearInterval(homeCardsTimer);try{priceHistory.close();}catch{};try{solanaIndex?.close();}catch{} await new Promise(done => server.close(done));await backupRunner.close();await creatorFeeTotals.close(); await graduationKeeper.close(); await feedRelay.close(); await publicIndex.close();uploadAdmission.close();theses.close();chat.close();profiles.close();siteAnalytics.close();await runtime.close(); } };
+  return { url: `http://localhost:${server.address().port}`, runtime, publicIndex, tradeFeed, vanity, async close() {await chatBots?.close();await activeLease.stop();weeklyCopy?.stop();solanaTick=null;clearInterval(solanaTimer);clearInterval(launchlabTimer);launchlabKeeper?.db?.close?.();v2Rewards.stop();coinbaseStocks.stop?.();ondoStatus.stop?.();await elysiumRelay.close();await v2Keeper.close();solanaRewards?.stop();await solanaV2Keeper.close();await buybackKeeper.close();await flywheelKeeper.close();stockCatalog.close?.();tradeFeed.close();vanity.stop();clearInterval(priceTimer);clearInterval(rewardTimer);clearInterval(operationsTimer);clearInterval(memoryTimer);clearTimeout(priceHistoryStart);clearInterval(priceHistoryTimer);clearTimeout(homeCardsStart);clearInterval(homeCardsTimer);try{priceHistory.close();}catch{};try{solanaIndex?.close();}catch{} await new Promise(done => server.close(done));await backupRunner.close();await creatorFeeTotals.close(); await graduationKeeper.close(); await feedRelay.close(); await publicIndex.close();uploadAdmission.close();theses.close();chat.close();profiles.close();siteAnalytics.close();await runtime.close(); } };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

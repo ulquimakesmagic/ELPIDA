@@ -199,3 +199,18 @@ device (the Altare console works on a phone) is the whole deploy.
    `eval "$(node /home/container/elpida-update.mjs)" && cd "${ELPIDA_REL:?elpida-update failed}"`, and replace
    `ELPIDA_BUILD=<12 characters>` with `ELPIDA_BUILD=$ELPIDA_BUILD`. Leave the rest of the command as it is. Save.
 3. Restart. The console shows `elpida-update: starting <sha>`; `/health` reports that build.
+
+## Weekly copy to download (26 December 2026)
+
+Every Monday at 04:00 UTC (05:00 in Lagos) the active server at Altare copies its data to
+`elpida-weekly-copies/elpida-copy-<date>T<time>Z/`, beside the data folder, while the site stays up
+(`apps/api/weekly-copy.mjs`). If the server was down at that hour, it makes the copy about five minutes after it starts.
+The newest three are kept. The console logs `weekly_copy_made` or `weekly_copy_failed` (it tries again after an hour).
+
+- **Download:** Altare console, Files, `elpida-weekly-copies`, the menu of the newest folder, Download as .zip. The
+  copies share the server's disk, so they only survive the loss of the server once downloaded. Keep them private.
+- **Left out:** chain indexes and thumbnails (they rebuild), the Circle test wallets and the pool of unused vanity mint
+  keys (plain keys), and the settings file. Restoring bot wallets also needs `ELPIDA_BOT_WALLET_KEY` from that file.
+- **Restore:** stop the server, replace the files in the data folder with those of the copy, delete any `-wal` and
+  `-shm` files of the replaced databases, then start it.
+- This does not replace the automatic off-site backup: the failover lock reads that one.
