@@ -2,7 +2,8 @@
 // capable of making pnl unto short videos … both live site and bot"). One scene for the site and the bot: this module is
 // pure (no DOM, no Node APIs). It returns the artwork as SVG and the card's text and figures as drawing operations, which
 // the bot turns into SVG for sharp (apps/bots/core/pnl-card.mjs) and the site draws on a canvas (pnl-share.mjs).
-// The artwork is Elpida's own, drawn from code: lanterns, aurora, dawn, nebula, tide, neon city, bloom and crystal.
+// The artwork is Elpida's own, drawn from code: lanterns, aurora, dawn, nebula, tide, neon city, bloom, crystal, and
+// since 26 Dec 2026 candles, comet, summit, fireflies, dunes and gold.
 // The big figure uses Elpida's own line numerals (GLYPHS), so it looks the same on every server and browser.
 
 // Adding an artwork: one row here (key: lower-case letters, name of at most 12 characters, accent: a light colour that
@@ -21,6 +22,13 @@ export const SCENE_THEMES = Object.freeze([
   { key: 'city', name: 'Neon city', accent: '#ff4fd8' },
   { key: 'bloom', name: 'Bloom', accent: '#ff86b0' },
   { key: 'crystal', name: 'Crystal', accent: '#8ab4ff' },
+  // 26 Dec 2026: "add more 4k pnl card templates".
+  { key: 'candles', name: 'Candles', accent: '#3dffa2' },
+  { key: 'comet', name: 'Comet', accent: '#7fe7ff' },
+  { key: 'summit', name: 'Summit', accent: '#ffd166' },
+  { key: 'fireflies', name: 'Fireflies', accent: '#d4ff5a' },
+  { key: 'dunes', name: 'Dunes', accent: '#ffb26b' },
+  { key: 'gold', name: 'Gold', accent: '#f5c542' },
 ]);
 export const themeOf = key => SCENE_THEMES.find(t => t.key === key) ?? SCENE_THEMES[0];
 export const nextTheme = (key, step = 1) => SCENE_THEMES[(SCENE_THEMES.indexOf(themeOf(key)) + step + SCENE_THEMES.length) % SCENE_THEMES.length].key;
@@ -113,6 +121,7 @@ export function glyphRun(text, x, y, h, align = 'start') {
 
 /* ---------- artwork ---------- */
 
+const EMBLEM_PATH = 'M0 -1 C.12 -.3 .3 -.12 1 0 C.3 .12 .12 .3 0 1 C-.12 .3 -.3 .12 -1 0 C-.3 -.12 -.12 -.3 0 -1 Z';
 function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 const f1 = n => Math.round(n * 10) / 10;
 const stars = (r, W, H, n, maxY = 1, color = '#ffffff') => Array.from({ length: n }, () => {
@@ -227,6 +236,85 @@ ${ridge(r, W, H, cy + R * .25, H * .06, '#7a2a55')}${ridge(r, W, H, cy + R * .5,
     }).join('');
     return `<defs>${radial('bg', [[0, '#16204a'], [1, '#03040d']])}${radial('core', [[0, '#cfe0ff', .6], [1, '#5a7dff', 0]])}</defs>
 <rect width="${W}" height="${H}" fill="url(#bg)"/>${stars(r, W, H, 180)}<circle cx="${f1(fx)}" cy="${f1(fy)}" r="${f1(R * .8)}" fill="url(#core)"/>${shards}`;
+  },
+  // Six more artworks (Malik, 26 Dec 2026: "add more 4k pnl card templates"), drawn from code like the first eight:
+  // a glowing candle chart, a comet, a summit at sunrise, fireflies in a forest, dunes under the moon, and gold coins.
+  candles(W, H, P, r) {
+    const x0 = P ? W * .08 : W * .57, x1 = P ? W * .92 : W * .95, yTop = P ? H * .13 : H * .22, yBot = P ? H * .37 : H * .84;
+    const n = P ? 22 : 24, step = (x1 - x0) / n, bw = step * .56;
+    let grid = '', candles = '', line = '', price = yBot - (yBot - yTop) * .08;
+    for (let i = 0; i <= 6; i++) { const y = yTop + (yBot - yTop) * i / 6; grid += `<line x1="${f1(x0 - step)}" y1="${f1(y)}" x2="${f1(x1 + step)}" y2="${f1(y)}" stroke="#3dffa2" stroke-width="1.4" opacity=".08"/>`; }
+    for (let i = 0; i <= n; i += 3) grid += `<line x1="${f1(x0 + i * step)}" y1="${f1(yTop - 20)}" x2="${f1(x0 + i * step)}" y2="${f1(yBot + 20)}" stroke="#3dffa2" stroke-width="1.4" opacity=".05"/>`;
+    for (let i = 0; i < n; i++) {
+      const trend = (yBot - yTop) * .86 / n, up = r() < .72, move = trend * (.6 + r() * 1.6) * (up ? 1 : -.7);
+      const open = price, close = Math.min(yBot - 4, Math.max(yTop + 4, price - move));
+      const hi = Math.min(open, close) - r() * trend * 1.4 - 4, lo = Math.max(open, close) + r() * trend * 1.2 + 4;
+      const x = x0 + i * step + step / 2, c = close < open ? '#3dffa2' : '#ff4d6d', depth = .45 + .55 * i / n;
+      candles += `<g opacity="${depth.toFixed(2)}"><line x1="${f1(x)}" y1="${f1(hi)}" x2="${f1(x)}" y2="${f1(lo)}" stroke="${c}" stroke-width="3"/>` +
+        `<rect x="${f1(x - bw / 2)}" y="${f1(Math.min(open, close))}" width="${f1(bw)}" height="${f1(Math.max(4, Math.abs(close - open)))}" rx="3" fill="${c}"/></g>`;
+      line += `${i ? ' L' : 'M'}${f1(x)} ${f1(close)}`;
+      price = close;
+    }
+    return `<defs>${radial('bg', [[0, '#062a1c'], [1, '#010604']])}${blur('cg', Math.min(W, H) * .012)}${radial('pk', [[0, '#3dffa2', .35], [1, '#3dffa2', 0]])}</defs>
+<rect width="${W}" height="${H}" fill="url(#bg)"/>${stars(r, W, H, 90, 1, '#bfffe0')}${grid}<circle cx="${f1(x1 - step * 2)}" cy="${f1(price)}" r="${f1(Math.min(W, H) * .32)}" fill="url(#pk)"/>
+<g filter="url(#cg)" opacity=".9">${candles}</g>${candles}<path d="${line}" fill="none" stroke="#c9ffe6" stroke-width="3" stroke-linejoin="round" opacity=".55"/>
+<circle cx="${f1(x0 + (n - .5) * step)}" cy="${f1(price)}" r="10" fill="#eafff4"/><circle cx="${f1(x0 + (n - .5) * step)}" cy="${f1(price)}" r="26" fill="none" stroke="#3dffa2" stroke-width="3" opacity=".7"/>`;
+  },
+  comet(W, H, P, r) {
+    // The head low in the open side of the card, its tail streaming up and away past the top right corner.
+    const hx = P ? W * .4 : W * .66, hy = P ? H * .34 : H * .58, ang = P ? -1.05 : -.55, len = Math.max(W, H) * (P ? .6 : .7);
+    const tx = hx + Math.cos(ang) * len, ty = hy + Math.sin(ang) * len;
+    const nx = -Math.sin(ang), ny = Math.cos(ang), wide = Math.min(W, H) * .07;
+    const tail = `M${f1(hx + nx * 14)} ${f1(hy + ny * 14)} L${f1(tx + nx * wide)} ${f1(ty + ny * wide)} L${f1(tx - nx * wide)} ${f1(ty - ny * wide)} L${f1(hx - nx * 14)} ${f1(hy - ny * 14)} Z`;
+    const dust = Array.from({ length: 70 }, () => { const k = r(), s = (r() - .5) * wide * 2 * k; return `<circle cx="${f1(hx + (tx - hx) * k + nx * s)}" cy="${f1(hy + (ty - hy) * k + ny * s)}" r="${f1(1 + r() * 3)}" fill="#bff3ff" opacity="${(.15 + (1 - k) * .6).toFixed(2)}"/>`; }).join('');
+    const pr = W * (P ? 1.4 : 1.1), py = H + pr * (P ? .82 : .86);
+    return `<defs>${linear('sky', [[0, '#030418'], [.6, '#0d1240'], [1, '#1b1b5a']])}<linearGradient id="tl" gradientUnits="userSpaceOnUse" x1="${f1(hx)}" y1="${f1(hy)}" x2="${f1(hx + (tx - hx) * .8)}" y2="${f1(hy + (ty - hy) * .8)}"><stop offset="0" stop-color="#ffffff" stop-opacity=".95"/><stop offset=".3" stop-color="#7fe7ff" stop-opacity=".45"/><stop offset="1" stop-color="#7f8cff" stop-opacity="0"/></linearGradient>${radial('hd', [[0, '#ffffff'], [.25, '#d6f8ff', .8], [1, '#7fe7ff', 0]])}${blur('tb', Math.min(W, H) * .01)}${radial('pl', [[.9, '#2a3a9a', .0], [.97, '#7fe7ff', .55], [1, '#7fe7ff', 0]])}</defs>
+<rect width="${W}" height="${H}" fill="url(#sky)"/>${stars(r, W, H, 380)}<path d="${tail}" fill="url(#tl)" filter="url(#tb)"/>${dust}
+<circle cx="${f1(hx)}" cy="${f1(hy)}" r="${f1(Math.min(W, H) * .09)}" fill="url(#hd)"/><circle cx="${f1(hx)}" cy="${f1(hy)}" r="9" fill="#ffffff"/>
+<circle cx="${f1(W * .5)}" cy="${f1(py)}" r="${f1(pr)}" fill="#070a24"/><circle cx="${f1(W * .5)}" cy="${f1(py)}" r="${f1(pr * 1.03)}" fill="url(#pl)"/>`;
+  },
+  summit(W, H, P, r) {
+    const px = P ? W * .55 : W * .72, py = H * (P ? .2 : .26), base = H * (P ? .52 : .78);
+    const peak = `M${f1(px - W * (P ? .7 : .38))} ${f1(base)} L${f1(px - W * .06)} ${f1(py + H * .08)} L${f1(px - W * .02)} ${f1(py + H * .05)} L${f1(px)} ${f1(py)} L${f1(px + W * .03)} ${f1(py + H * .06)} L${f1(px + W * .08)} ${f1(py + H * .1)} L${f1(px + W * (P ? .7 : .4))} ${f1(base)} Z`;
+    const snow = `M${f1(px - W * .045)} ${f1(py + H * .075)} L${f1(px - W * .02)} ${f1(py + H * .05)} L${f1(px)} ${f1(py)} L${f1(px + W * .03)} ${f1(py + H * .06)} L${f1(px + W * .05)} ${f1(py + H * .085)} L${f1(px + W * .02)} ${f1(py + H * .07)} L${f1(px)} ${f1(py + H * .09)} L${f1(px - W * .02)} ${f1(py + H * .07)} Z`;
+    const pole = H * .07, flag = `<line x1="${f1(px)}" y1="${f1(py)}" x2="${f1(px)}" y2="${f1(py - pole)}" stroke="#fff3cf" stroke-width="4"/><path d="M${f1(px)} ${f1(py - pole)} L${f1(px + pole * .7)} ${f1(py - pole * .82)} L${f1(px)} ${f1(py - pole * .62)} Z" fill="#ffd166"/>`;
+    return `<defs>${linear('sky', [[0, '#081430'], [.5, '#28407a'], [.8, '#d9867a'], [1, '#ffd1a1']])}${radial('sun', [[0, '#fff1c9', .9], [.2, '#ffd166', .5], [1, '#ff9a5a', 0]])}${linear('rock', [[0, '#3a4a7a'], [1, '#141c38']], 1, 1)}${radial('fg', [[0, '#ffd166', .9], [1, '#ffd166', 0]])}</defs>
+<rect width="${W}" height="${H}" fill="url(#sky)"/>${stars(r, W, H, 120, .35)}<circle cx="${f1(px + W * .05)}" cy="${f1(py + H * .12)}" r="${f1(Math.min(W, H) * .45)}" fill="url(#sun)"/>
+${ridge(r, W, H, base - H * .06, H * .06, '#4a5d92')}<path d="${peak}" fill="url(#rock)"/><path d="${snow}" fill="#eef3ff" opacity=".9"/><circle cx="${f1(px + pole * .3)}" cy="${f1(py - pole * .8)}" r="${f1(pole * 1.2)}" fill="url(#fg)" opacity=".5"/>${flag}
+${ridge(r, W, H, base + H * .02, H * .05, '#26315c')}${ridge(r, W, H, H * .9, H * .05, '#141a36')}${ridge(r, W, H, H * .97, H * .03, '#0a0e20')}`;
+  },
+  fireflies(W, H, P, r) {
+    const tree = (x, base, h, fill) => { let d = `M${f1(x)} ${f1(base - h)}`; const tiers = 6; for (let i = 1; i <= tiers; i++) { const y = base - h + h * i / tiers, w = h * .09 * i; d += ` L${f1(x + w)} ${f1(y)} L${f1(x + w * .45)} ${f1(y)}`; } for (let i = tiers; i >= 1; i--) { const y = base - h + h * i / tiers, w = h * .09 * i; d += ` L${f1(x - w * .45)} ${f1(y)} L${f1(x - w)} ${f1(y)}`; } return `<path d="${d} Z" fill="${fill}"/>`; };
+    const row = (n, base, hMin, hMax, fill, from = 0) => Array.from({ length: n }, () => tree(from + r() * (W - from), base + r() * H * .03, hMin + r() * (hMax - hMin), fill)).join('');
+    const fx = P ? 0 : W * .55;
+    const flies = Array.from({ length: P ? 70 : 90 }, () => { const x = fx + r() * (W - fx), y = H * (.25 + r() * .7), s = 2 + r() * 4; return `<circle cx="${f1(x)}" cy="${f1(y)}" r="${f1(s * 7)}" fill="url(#ff)" opacity="${(.3 + r() * .5).toFixed(2)}"/><circle cx="${f1(x)}" cy="${f1(y)}" r="${f1(s)}" fill="#f4ffb0"/>`; }).join('');
+    return `<defs>${linear('sky', [[0, '#020a10'], [.6, '#08261f'], [1, '#0f3a2a']])}${radial('ff', [[0, '#d4ff5a', .8], [1, '#d4ff5a', 0]])}${radial('mn', [[0, '#e9ffd8', .7], [1, '#9cffb0', 0]])}${linear('mist', [[0, '#9cffc8', 0], [.5, '#9cffc8', .12], [1, '#9cffc8', 0]])}</defs>
+<rect width="${W}" height="${H}" fill="url(#sky)"/>${stars(r, W, H, 160, .5)}<circle cx="${f1(P ? W * .5 : W * .74)}" cy="${f1(H * (P ? .16 : .24))}" r="${f1(Math.min(W, H) * .3)}" fill="url(#mn)"/>
+${row(P ? 14 : 22, H * .74, H * .28, H * .42, '#0d2d23')}<rect y="${f1(H * .62)}" width="${W}" height="${f1(H * .16)}" fill="url(#mist)"/>${row(P ? 10 : 16, H * .86, H * .32, H * .5, '#071b15')}${flies}${row(P ? 6 : 9, H * 1.02, H * .45, H * .7, '#020b08')}`;
+  },
+  dunes(W, H, P, r) {
+    const mx = P ? W * .55 : W * .74, my = H * (P ? .2 : .3), R = Math.min(W, H) * (P ? .2 : .19);
+    const dune = (y0, amp, fill, lift) => { const a = r() * 6; let d = `M0 ${H} L0 ${f1(y0)}`; for (let i = 0; i <= 40; i++) { const x = W * i / 40, u = i / 40; d += ` Q${f1(x - W / 80)} ${f1(y0 - amp * Math.sin(u * Math.PI * 1.6 + a) - lift)} ${f1(x)} ${f1(y0 - amp * Math.sin(u * Math.PI * 1.6 + a))}`; } return `<path d="${d} L${W} ${H} Z" fill="${fill}"/>`; };
+    return `<defs>${linear('sky', [[0, '#0a0620'], [.55, '#2a1450'], [1, '#7a3a5a']])}${radial('mh', [[0, '#fff1d6', .7], [.3, '#ffb26b', .25], [1, '#ff7a3d', 0]])}${linear('moon', [[0, '#fff6e6'], [1, '#ffcf99']], 1, 1)}${linear('d1', [[0, '#c46a52'], [1, '#5a2440']])}${linear('d2', [[0, '#8a3e4e'], [1, '#2e1230']])}${linear('d3', [[0, '#4a1c3a'], [1, '#120615']])}</defs>
+<rect width="${W}" height="${H}" fill="url(#sky)"/>${stars(r, W, H, 300, .7)}<circle cx="${f1(mx)}" cy="${f1(my)}" r="${f1(R * 3.2)}" fill="url(#mh)"/><circle cx="${f1(mx)}" cy="${f1(my)}" r="${f1(R)}" fill="url(#moon)"/>
+<circle cx="${f1(mx - R * .3)}" cy="${f1(my - R * .2)}" r="${f1(R * .16)}" fill="#e8c9a0" opacity=".45"/><circle cx="${f1(mx + R * .35)}" cy="${f1(my + R * .25)}" r="${f1(R * .1)}" fill="#e8c9a0" opacity=".4"/>
+${dune(H * (P ? .58 : .7), H * .08, 'url(#d1)', 14)}${dune(H * (P ? .7 : .8), H * .09, 'url(#d2)', 16)}${dune(H * .92, H * .07, 'url(#d3)', 18)}`;
+  },
+  gold(W, H, P, r) {
+    const fx = P ? W * .5 : W * .74, fy = P ? H * .24 : H * .44, R = Math.min(W, H);
+    const coin = (x, y, s, tilt, o) => {
+      const ry = s * (.25 + .75 * Math.abs(Math.cos(tilt))), mark = s * .42;
+      return `<g opacity="${o.toFixed(2)}" transform="rotate(${f1(tilt * 40)} ${f1(x)} ${f1(y)})"><ellipse cx="${f1(x)}" cy="${f1(y + s * .08)}" rx="${f1(s)}" ry="${f1(ry)}" fill="#8a5a12"/>` +
+        `<ellipse cx="${f1(x)}" cy="${f1(y)}" rx="${f1(s)}" ry="${f1(ry)}" fill="url(#cn)" stroke="#fff0b3" stroke-opacity=".6" stroke-width="${f1(s * .05)}"/>` +
+        `<ellipse cx="${f1(x)}" cy="${f1(y)}" rx="${f1(s * .74)}" ry="${f1(ry * .74)}" fill="none" stroke="#a8741c" stroke-width="${f1(s * .06)}" opacity=".7"/>` +
+        `<path d="${EMBLEM_PATH}" transform="translate(${f1(x)} ${f1(y)}) scale(${f1(mark)} ${f1(mark * ry / s)})" fill="#fff4c4" opacity=".85"/></g>`;
+    };
+    const coins = Array.from({ length: P ? 16 : 22 }, () => { const depth = r(), a = r() * Math.PI * 2, d = R * (.1 + r() * .55); return [depth, fx + Math.cos(a) * d * 1.2, fy + Math.sin(a) * d * .8, R * (.025 + depth * .07), r() * Math.PI]; })
+      .map(([depth, x, y, s, t]) => [depth, P ? x : Math.max(W * .6 + s, x), y, s, t])   // clear of the text on the left
+      .sort((a, b) => a[0] - b[0]).map(([depth, x, y, s, t]) => coin(x, y, s, t, .35 + depth * .65)).join('');
+    const bokeh = Array.from({ length: 40 }, () => `<circle cx="${f1(r() * W)}" cy="${f1(r() * H)}" r="${f1(R * (.01 + r() * .05))}" fill="#ffd27a" opacity="${(.04 + r() * .12).toFixed(2)}"/>`).join('');
+    return `<defs>${radial('bg', [[0, '#2a1a05'], [1, '#050302']])}${radial('gl', [[0, '#ffd27a', .55], [1, '#ff9a2a', 0]])}${linear('cn', [[0, '#fff2b0'], [.45, '#f5c542'], [1, '#b8791a']], 1, 1)}</defs>
+<rect width="${W}" height="${H}" fill="url(#bg)"/>${bokeh}<circle cx="${f1(fx)}" cy="${f1(fy)}" r="${f1(R * .55)}" fill="url(#gl)"/>${stars(r, W, H, 80, 1, '#ffe7a8')}${coins}`;
   },
 };
 
