@@ -272,13 +272,12 @@ export function userOps(user, m, y, accent, { o = 1, size = 60, s = 32 } = {}) {
     { t: 'text', x: m + size + 18, y, s, w: 700, fill: INK, o, text: clip(user, 24) }];
 }
 
-/** The return in a solid pill at x, y (top left), h high. */
-export function pctPill(text, { x, y, h, color, neg = false, o = 1 }) {
-  const gh = h * .54, pad = h * .36, arrow = h * .34, w = pad * 2 + arrow + h * .2 + glyphWidth(text.replace(/^[+-]/, '')) * gh / 100, ax = x + pad, ay = y + h / 2;
+/** The return as plain bold text at x, y (top left of a row h high): an arrow and the number, in a softer gain or loss colour. */
+export function pctText(text, { x, y, h, neg = false, o = 1 }) {
+  const s = h * .6, cap = s * .727, arrow = cap * .8, fill = neg ? '#f39aaa' : '#9be8c4', ay = y + h / 2;
   const tri = neg ? 'M0 -.4 L1 -.4 L.5 .45 Z' : 'M0 .4 L1 .4 L.5 -.45 Z';
-  return [{ t: 'rect', x, y, w, h, r: h / 2, fill: color, o },
-    { t: 'path', d: tri, x: ax, y: ay, k: arrow, fill: '#04120b', o },
-    { t: 'glyphs', text: text.replace(/^[+-]/, ''), x: ax + arrow + h * .2, y: y + (h - gh) / 2, h: gh, stroke: '#04120b', sw: 15, o }];
+  return [{ t: 'path', d: tri, x, y: ay, k: arrow, fill, o },
+    { t: 'text', x: x + arrow + s * .3, y: ay + cap / 2, s, w: 800, fill, o, text: text.replace(/^[+-]/, '') }];
 }
 
 /**
@@ -314,10 +313,10 @@ export function sceneOps(card, look = DEFAULT_LOOK, time = null) {
   const big = v == null ? '-' : formatUsd(v, true), maxW = P ? W - 2 * m : 1080, top = hy2 + 32;
   let h = P ? 210 : 178; const wAt = glyphWidth(big) * h / 100; if (wAt > maxW) h *= maxW / wAt;
   ops.push({ t: 'glyphs', text: big, x: m, y: top, h, stroke: color, sw: 10.5, core: true, o: time == null ? 1 : Math.min(1, hero * 4), glow: glow ? 18 : 0, glowColor: color });
-  // Return, in a solid pill under the figure (Ulquiorra, 26 Dec 2026: "the pnl percentage should be made properly
-  // visible"): dark numerals on the gain or loss colour, with an arrow, readable at the size of a chat thumbnail.
-  const pct = card.pnlPct == null ? null : formatPct(Number(card.pnlPct) * (time == null ? 1 : hero)), pill = fade(1.6, 2.4);
-  if (pct) ops.push(...pctPill(pct, { x: m, y: P ? 1290 : 668, h: P ? 122 : 108, color, neg, o: pill }));
+  // Return, under the figure (Ulquiorra, 26 Dec 2026: "properly visible", then "subtle but bold and not too flashy"):
+  // plain bold text, with no pill and no glow, so the dollar figure stays the loudest thing on the card.
+  const pct = card.pnlPct == null ? null : formatPct(Number(card.pnlPct) * (time == null ? 1 : hero)), ret = fade(1.6, 2.4);
+  if (pct) ops.push(...pctText(pct, { x: m, y: P ? 1290 : 668, h: P ? 122 : 108, neg, o: ret }));
   // Bought, sold and holding.
   const stats = [['BOUGHT', card.boughtUsd], ['SOLD', card.soldUsd], ['HOLDING', card.holdUsd]];
   const sy = P ? 1480 : 830, colW = P ? (W - 2 * m) / 3 : 330;

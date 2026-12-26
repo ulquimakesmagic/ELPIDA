@@ -207,7 +207,7 @@ networks, with a button to move each into cash. Token cards get $10/$25/$50/$100
   swap the picture in place and are saved per user.
 - **Reworked on 26 December 2026** (Ulquiorra's list before the Telegram ads):
   - The card has Elpida's icon at the top left, the token's image and the user's Telegram profile photo in the circles
-    (initials when there is none, or when the photo is hidden from bots), a solid return pill, and no date. Glow and
+    (initials when there is none, or when the photo is hidden from bots), the return in plain bold text, and no date. Glow and
     shade are always on in the bot.
   - Every card is drawn at 4K. Telegram makes all photos smaller, whatever a bot sends, so the same card also arrives as
     a file under the picture. That file is replaced when the card changes (after 2.5 seconds without another tap).

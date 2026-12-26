@@ -4,7 +4,7 @@
 //   something is held), with each of the user's trades on it and the PnL running as it did.
 // - Video edit: fast cuts between Elpida's artworks, with the ticker, what went in, the return, then the card.
 // Each video is layers: the background, `still` (drawn once) and `frame(i)` (what moves).
-import { brandOps, userOps, pctPill, formatUsd, formatPct, glyphWidth, designSize, themeOf, lookOf, nextTheme, GAIN, LOSS, INK } from '../../web/pnl-scene.mjs';
+import { brandOps, userOps, pctText, formatUsd, formatPct, glyphWidth, designSize, themeOf, lookOf, nextTheme, GAIN, LOSS, INK } from '../../web/pnl-scene.mjs';
 
 export const REPLAY = Object.freeze({ fps: 30, intro: .6, play: 8, outro: 3.4 });
 export const EDIT = Object.freeze({ fps: 30, shots: [.9, 1.2, 1.2, 1.2, 1.7, 3.2] });
@@ -91,7 +91,7 @@ export function replayScene(card, look, r) {
     const hTop = P ? 392 : 420, hMax = P ? 136 : 130, h = Math.min(hMax, maxW / glyphWidth(big) * 100), punch = 1 + .06 * Math.sin(Math.PI * clamp((time - intro - play) / .35));
     ops.push(text(m, hTop - 14, 26, done > 0 && !hold ? 'REALIZED PNL' : 'PNL', { ls: 9, o: .75 }));
     ops.push({ t: 'glyphs', text: big, x: m, y: hTop + 12 + (hMax - h) / 2, h: h * punch, stroke: color, sw: 11, core: true, o: 1, halo: true });
-    ops.push(...pctPill(formatPct(pct), { x: m, y: hTop + (P ? 166 : 170), h: 88, color, neg }));
+    ops.push(...pctText(formatPct(pct), { x: m, y: hTop + (P ? 166 : 170), h: 88, neg }));
     // Price grid, line and the area under it.
     let grid = ''; for (let g = 0; g <= 3; g++) { const p = lo + (hi - lo) * (g + .5) / 4, y = Y(p); grid += `<line x1="${plot.x}" x2="${plot.x + plot.w}" y1="${f1(y)}" y2="${f1(y)}" stroke="#fff" stroke-opacity=".07" stroke-width="2"/>`; }
     const pts = r.line.filter(q => q.t < t); pts.push({ t, p: r.at(t) });
