@@ -203,7 +203,9 @@ networks, with a button to move each into cash. Token cards get $10/$25/$50/$100
   on or off (and on the site, glow and dark shade). Pictures are 3840 × 2160 (or 2160 × 3840).
 - **Bot (`apps/bots/core/pnl-card.mjs`):** PnL card on any token card. Figures are in dollars from the bot's own trades:
   each trade records its dollar value (cash trades exactly, coin trades at the coin's price then; older trades are
-  valued at today's coin price). Holdings across all the user's wallets are valued at the market price. The switches
+  valued at today's coin price). Holdings across all the user's wallets are valued at the market price. Tokens
+  received or sent by transfer are left out: only what is held of the tokens bought here counts, against their cost,
+  and the caption says so. It covers every trade of the token; the token card starts again after a sell-out. The switches
   swap the picture in place and are saved per user.
 - **Reworked on 26 December 2026** (Ulquiorra's list before the Telegram ads):
   - The card has Elpida's icon at the top left, the token's image and the user's Telegram profile photo in the circles

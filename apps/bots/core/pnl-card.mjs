@@ -11,7 +11,7 @@ import { backgroundSvg, sceneOps, opsToSvg, sceneSize, lookOf, nextTheme, themeO
 import { buildReplay, replayScene, editScene } from './pnl-video-scenes.mjs';
 import { priceHistory } from './price-history.mjs';
 import { pictureUrls, publicGet } from './pictures.mjs';
-import { SolanaTokenMover } from './token-movers.mjs';
+import { openTrades } from './position.mjs';
 import { SOL_MINT } from './any-token.mjs';
 
 const SOLANA = 'solana';
@@ -38,19 +38,26 @@ const units = (v, d) => Number(BigInt(v)) / 10 ** Number(d);
 /**
  * Dollar profit and loss from the bot's trades. A trade has usd when its dollar value was known when it ran (cash
  * trades, and trades recorded after this change); others are valued in the network's coin at today's coin price.
+ * Tokens that came in or went out by transfer have no cost here, so they are left out, as on the token card
+ * (positionOf): only what is held of the tokens bought here counts, against what those cost, and only sales of as many
+ * tokens as were bought. buyPart and sellPart: the shares of the buys and sales that count; moved: whether over 1% was left out.
  */
 export function pnlInUsd(trades, { held = 0n, decimals = 18, priceUsd = null, nativeUsd = null, nativeDecimals = 18 }) {
-  let bought = 0, sold = 0, buys = 0, unknown = false;
+  let bought = 0, sold = 0, buys = 0, unknown = false; const tokens = { buy: 0n, sell: 0n };
   for (const t of trades) {
+    tokens[t.side === 'buy' ? 'buy' : 'sell'] += BigInt(t.tokens ?? 0);
     let usd = t.usd == null ? null : Number(t.usd);
     if (usd == null) usd = BigInt(t.native) > 0n && nativeUsd ? units(t.native, nativeDecimals) * nativeUsd : null;
     if (usd == null) { unknown = true; continue; }
     if (t.side === 'buy') { bought += usd; buys++; } else sold += usd;
   }
-  const holdUsd = priceUsd == null ? (BigInt(held) > 0n ? null : 0) : units(held, decimals) * priceUsd;
+  const less = (a, b) => (a < b ? a : b), have = BigInt(held ?? 0), sales = less(tokens.sell, tokens.buy), kept = less(have, tokens.buy - sales);
+  const part = (a, b) => (b > 0n ? Number(a) / Number(b) : 0), buyPart = part(kept + sales, tokens.buy), sellPart = part(sales, tokens.sell);
+  const holdUsd = priceUsd == null ? (kept > 0n ? null : 0) : units(kept, decimals) * priceUsd;
   if (!buys || unknown || holdUsd == null) return { known: false, boughtUsd: buys ? bought : null, soldUsd: sold, holdUsd };
-  const pnlUsd = sold + holdUsd - bought;
-  return { known: true, boughtUsd: bought, soldUsd: sold, holdUsd, pnlUsd, pnlPct: bought > 0 ? pnlUsd / bought * 100 : null };
+  bought *= buyPart; sold *= sellPart;
+  const pnlUsd = sold + holdUsd - bought, off = (tokens.buy - kept - sales) + (tokens.sell - sales) + (have - kept);
+  return { known: true, boughtUsd: bought, soldUsd: sold, holdUsd, pnlUsd, pnlPct: bought > 0 ? pnlUsd / bought * 100 : null, held: kept, buyPart, sellPart, moved: off * 100n > tokens.buy };
 }
 /* ---------- drawing ---------- */
 
@@ -231,18 +238,11 @@ export function installPnl(Engine) {
     return usd ? units(nativeAmount, this.nativeOf(chain).decimals) * usd : null;
   };
 
-  /** What all of the user's wallets hold of a token. */
-  P.heldEverywhere = async function (userId, card) {
-    let held = 0n;
-    if (card.chain === SOLANA) {
-      const conn = this.solanaConnection(); if (!conn) return null;
-      const m = new SolanaTokenMover(conn, { address: card.address, program: card.program, decimals: card.decimals, symbol: card.symbol });
-      for (const w of this.store.wallets(userId, 'solana')) held += await m.balance(w.address).catch(() => 0n);
-      return held;
-    }
-    const provider = this.providerFor(this.netByKey(card.chain));
-    for (const w of this.store.wallets(userId, 'evm')) held += BigInt(await this.tools().tokenBalance(provider, card.address, w.address).catch(() => 0n));
-    return held;
+  /** What all of the user's wallets hold of a token, or null when one could not be read: a failed read must not look like tokens moved out. */
+  P.heldEverywhere = async function (userId, card, trades) {
+    if (card.chain === SOLANA && !this.solanaConnection()) return null;
+    const held = await this.heldNow(userId, card).catch(() => null);
+    return held === 0n && openTrades(trades).some(t => t.side === 'buy') && !(await this.reallyZero(userId, card)) ? null : held;
   };
 
   /** The figures for a card, or throws a plain reason when they cannot be worked out. */
@@ -251,7 +251,8 @@ export function installPnl(Engine) {
     if (!trades.some(t => t.side === 'buy')) throw new Error(`I have no buys of $${esc(card.symbol)} from this bot on record, so there is no PnL to show yet. PnL cards cover tokens you buy or launch here.`);
     const fresh = (await this.anyTools().lookup(card.address, { fetchImpl: this.fetchImpl, codexKey: this.codexKey }).catch(() => [])).find(d => d.chain === card.chain);
     const dex = fresh ?? card.dex ?? null, nat = this.nativeOf(card.chain);
-    const [held, nativeUsd] = await Promise.all([this.heldEverywhere(userId, card), this.nativeUsd(card.chain).catch(() => null)]);
+    const [held, nativeUsd] = await Promise.all([this.heldEverywhere(userId, card, trades), this.nativeUsd(card.chain).catch(() => null)]);
+    if (held == null) throw new Error(`I could not read your $${esc(card.symbol)} balance right now, so the PnL card would be wrong. Try again in a minute.`);
     let priceUsd = dex?.priceUsd ?? null;
     // No market price: value the holding by what selling it would return now.
     if (priceUsd == null && held > 0n && nativeUsd) {
@@ -259,13 +260,14 @@ export function installPnl(Engine) {
       const q = await this.positionQuote(userId, card, w.id).catch(() => null);
       if (q?.price) priceUsd = units(q.price, nat.decimals) * nativeUsd;
     }
-    const f = pnlInUsd(trades, { held: held ?? 0n, decimals: card.decimals, priceUsd, nativeUsd, nativeDecimals: nat.decimals });
+    const f = pnlInUsd(trades, { held, decimals: card.decimals, priceUsd, nativeUsd, nativeDecimals: nat.decimals });
     if (!f.known) throw new Error(`I could not price $${esc(card.symbol)} or ${nat.symbol} in dollars right now, so the PnL card would be wrong. Try again in a minute.`);
+    if (!f.buyPart) throw new Error(`The $${esc(card.symbol)} you bought here has left your wallets without being sold, so there is no PnL to show.`);
     const net = card.chain === SOLANA ? this.solanaLauncher?.net ?? null : this.netByKey(card.chain);
     return { symbol: card.symbol, name: card.name, chain: this.chainName(card.chain), chainKey: card.chain, test: net ? net.mainnet === false || /sepolia|testnet|devnet/i.test(`${net.key} ${net.name}`) : false,
       pnlUsd: f.pnlUsd, pnlPct: f.pnlPct, boughtUsd: f.boughtUsd, soldUsd: f.soldUsd, holdUsd: f.holdUsd,
       user: /^@[A-Za-z0-9_]{3,32}$/.test(String(event.account ?? '')) ? event.account : null, iconUrl: dex?.icon ?? null,
-      priceUsd, supply: dex?.mcap && dex?.priceUsd ? dex.mcap / dex.priceUsd : null, nativeUsd, held: held ?? 0n };
+      priceUsd, supply: dex?.mcap && dex?.priceUsd ? dex.mcap / dex.priceUsd : null, nativeUsd, held: f.held, buyPart: f.buyPart, sellPart: f.sellPart, moved: f.moved };
   };
 
   /** Image bytes as a small PNG data URL for the card's circles, or null. */
@@ -310,6 +312,7 @@ export function installPnl(Engine) {
   const isOn = bg => !!bg?.fileId && bg.on !== false;
   const caption = (fig, look, bg) => [`{e:pnl} **$${esc(fig.symbol)} PnL: ${formatUsd(fig.pnlUsd, true)} (${formatPct(fig.pnlPct)})**`,
     `Bought ${formatUsd(fig.boughtUsd)} · Sold ${formatUsd(fig.soldUsd)} · Holding ${formatUsd(fig.holdUsd)}`,
+    ...(fig.moved ? ['Counts only what you bought here. Tokens you received or sent are left out.'] : []),
     `{e:image} ${isOn(bg) ? 'Your background' : themeOf(look.theme).name}${fig.test ? ' · test network, no real value' : ''}`].join('\n');
   const controls = (id, look, bg, uploads) => [
     [{ label: 'Prev art', data: `pv:${id}:art:-1`, icon: 'back' }, { label: 'Next art', data: `pv:${id}:art:1`, icon: 'next' }],
@@ -385,7 +388,7 @@ export function installPnl(Engine) {
   /** What a trade replay plays: the token's real price history around the user's own trades, or a plain reason there is none. */
   P.replayOf = async function (userId, card, fig) {
     const nat = this.nativeOf(card.chain), now = Math.floor(this.now() / 1000);
-    const trades = this.store.trades(userId, card.chain, card.address).map(t => ({ t: Math.floor(Number(t.at) / 1000), side: t.side, tokens: units(t.tokens, card.decimals), usd: t.usd != null ? Number(t.usd) : units(t.native, nat.decimals) * (fig.nativeUsd ?? 0) })).sort((a, b) => a.t - b.t);
+    const trades = this.store.trades(userId, card.chain, card.address).map(t => ({ t: Math.floor(Number(t.at) / 1000), side: t.side, tokens: units(t.tokens, card.decimals), usd: t.usd != null ? Number(t.usd) : units(t.native, nat.decimals) * (fig.nativeUsd ?? 0), part: (t.side === 'buy' ? fig.buyPart : fig.sellPart) ?? 1 })).sort((a, b) => a.t - b.t);
     const first = trades.find(t => t.side === 'buy').t, last = trades.at(-1).t, closed = fig.held === 0n && trades.at(-1).side === 'sell';
     const length = Math.max(60, (closed ? last : now) - first), from = Math.floor(first - length * .05), to = closed ? Math.min(now, Math.ceil(last + length * .04)) : now;
     const history = await this.pnl().priceHistory({ chain: card.chain, address: card.address, from, to, now, codexKey: this.codexKey, fetchImpl: this.fetchImpl });

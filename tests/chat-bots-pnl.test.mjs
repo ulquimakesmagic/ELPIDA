@@ -11,6 +11,7 @@ import { BotEngine } from '../apps/bots/core/engine.mjs';
 import { sellPresets, parseSellPresets, parsePercent, shareOf } from '../apps/bots/core/tokens.mjs';
 import { pnlInUsd, renderCard, renderVideo, ffmpegReady, clipPoster, MAX_BACKGROUND_BYTES } from '../apps/bots/core/pnl-card.mjs';
 import { buildReplay, replayScene, editScene, editThemes, EDIT } from '../apps/bots/core/pnl-video-scenes.mjs';
+import { positionOf } from '../apps/bots/core/position.mjs';
 import { candleSizes, priceHistory } from '../apps/bots/core/price-history.mjs';
 import { pictureUrls, publicAddress, publicLookup, publicGet } from '../apps/bots/core/pictures.mjs';
 import { TelegramBot } from '../apps/bots/telegram/bot.mjs';
@@ -92,7 +93,7 @@ test('each user sets their own sell buttons in /settings; the token card shows t
 });
 
 test('dollar PnL: bought, sold and holding, with old trades valued at today\'s coin price', () => {
-  const trades = [{ side: 'buy', native: String(E18), usd: null }, { side: 'buy', native: '0', usd: 400 }, { side: 'sell', native: String(E18 / 2n), usd: null }];
+  const trades = [{ side: 'buy', native: String(E18), usd: null, tokens: 2n * E18 }, { side: 'buy', native: '0', usd: 400, tokens: E18 }, { side: 'sell', native: String(E18 / 2n), usd: null, tokens: E18 }];
   const f = pnlInUsd(trades, { held: 2n * E18, decimals: 18, priceUsd: 250, nativeUsd: 600, nativeDecimals: 18 });
   assert.equal(f.boughtUsd, 1000); assert.equal(f.soldUsd, 300); assert.equal(f.holdUsd, 500);
   assert.equal(f.pnlUsd, -200); assert.equal(f.pnlPct, -20);
@@ -100,14 +101,43 @@ test('dollar PnL: bought, sold and holding, with old trades valued at today\'s c
   assert.equal(pnlInUsd([{ side: 'sell', native: '1', usd: 5 }], { held: 0n, priceUsd: 1, nativeUsd: 1 }).known, false, 'no buy: no card');
 });
 
+test('tokens received or sent by transfer are left out of the PnL, as on the token card', () => {
+  const buy = { side: 'buy', native: '0', usd: 100, tokens: 100n * E18 }, sell = { side: 'sell', native: '0', usd: 75, tokens: 50n * E18 }, at = { decimals: 18, priceUsd: 2, nativeUsd: 600, nativeDecimals: 18 };
+  const same = (trades, held) => { const f = pnlInUsd(trades, { ...at, held }), p = positionOf(trades, { ...at, held }); assert.ok(Math.abs(f.pnlUsd - p.usd.pnl) < 1e-6 && Math.abs(f.pnlPct - p.usd.pct) < 1e-6, `${f.pnlUsd} and ${p.usd.pnl}`); return f; };
+  let f = same([buy], 100n * E18); assert.deepEqual([f.pnlUsd, f.moved], [100, false]);
+  f = same([buy], 1100n * E18); assert.deepEqual([f.boughtUsd, f.holdUsd, f.pnlUsd, f.moved], [100, 200, 100, true], '1,000 received are no profit');
+  f = same([buy], 40n * E18); assert.deepEqual([f.boughtUsd, f.holdUsd, f.pnlUsd, f.moved], [40, 80, 40, true], '60 sent away are no loss');
+  f = same([buy, sell], 50n * E18); assert.deepEqual([f.boughtUsd, f.soldUsd, f.holdUsd, f.pnlUsd, f.moved], [100, 75, 100, 75, false]);
+  same([buy, sell], 20n * E18);
+  // Received tokens sold too: only as many as were bought count.
+  f = pnlInUsd([buy, { ...sell, usd: 400, tokens: 200n * E18 }], { ...at, held: 0n }); assert.deepEqual([f.boughtUsd, f.soldUsd, f.pnlUsd, f.held, f.moved], [100, 200, 100, 0n, true]);
+  assert.equal(pnlInUsd([buy], { ...at, held: 0n }).buyPart, 0, 'all of it sent away');
+  // The replay's running figure ends on the same number.
+  f = pnlInUsd([buy, sell], { ...at, held: 20n * E18 });
+  const r = buildReplay({ bars: [{ t: 0, o: 1, c: 1 }, { t: 10, o: 1, c: 2 }], seconds: 10, from: 0, to: 20, priceUsd: 2, trades: [{ t: 0, side: 'buy', usd: 100, tokens: 100, part: f.buyPart }, { t: 10, side: 'sell', usd: 75, tokens: 50, part: f.sellPart }] });
+  assert.ok(Math.abs(r.live(20).pnl - f.pnlUsd) < 1e-6);
+});
+
 /** A card for 2 BNB of FOMO, bought through the bot: returns its id. */
 async function bought(h) {
   const m = await h.say('text', { text: OUTSIDE }), card = data(m).find(d => d.startsWith('xp:')).split(':')[1];
+  const price = h.state.price; h.state.price = 2000n * E18; // 4,000 FOMO for the 2 BNB
   await h.say('button', { data: `xx:${card}:buy` }); await h.say('text', { text: '2' });
   await h.say('button', { data: data(h.sent.at(-1)).find(d => d.startsWith('ok:')) });
-  h.state.held = 4000n * E18; return card;
+  h.state.price = price; h.state.held = 4000n * E18; return card;
 }
 const photos = h => h.media.filter(m => m.kind === 'photo'), files = h => h.media.filter(m => m.kind === 'document'), drawn = h => h.calls.filter(c => c[0] === 'card').at(-1);
+
+test('the card says when received tokens are left out, and is not drawn when nothing bought is left or a wallet did not answer', async () => {
+  const h = harness(), card = await bought(h), pnl = () => h.say('button', { data: `xp:${card}` });
+  await pnl(); assert.doesNotMatch(photos(h).at(-1).caption, /left out/); const was = drawn(h)[1].pnlUsd;
+  h.state.held = 9000n * E18; await pnl();
+  assert.equal(drawn(h)[1].pnlUsd, was); assert.equal(drawn(h)[1].holdUsd, 2000); assert.match(photos(h).at(-1).caption, /received or sent are left out/);
+  const cards = photos(h).length;
+  h.state.held = 0n; await pnl(); assert.ok(h.sent.some(m => /left your wallets without being sold/.test(m.text)));
+  h.engine.tokenTools.tokenBalance = async () => { throw new Error('node down'); };
+  await pnl(); assert.ok(h.sent.some(m => /could not read your \$FOMO balance/.test(m.text))); assert.equal(photos(h).length, cards);
+});
 
 test('a PnL card: always 4K, sent as a picture and as the file Telegram leaves alone; its switches swap both in place', async () => {
   const h = harness();
