@@ -32,6 +32,7 @@ import { installRewards } from './rewards.mjs';
 import { installStats } from './stats.mjs';
 import { installTranslate } from './translate.mjs';
 import { installTrades } from './trades.mjs';
+import { installProfiles } from './profiles.mjs';
 import { installSendUser } from './send-user.mjs';
 import { feeAddress } from './relay.mjs';
 import { addressKind } from './any-token.mjs';
@@ -266,6 +267,7 @@ export class BotEngine {
       case 'admin': return this.showAdmin(userId, io);
       case 'cancel': this.reset(userId); return io.send({ text: '{e:cancel} Cancelled. Nothing was sent.', buttons: MENU });
       case 'wallets': case 'wallet': return this.showWallets(userId, io);
+      case 'profiles': case 'profile': return this.showProfiles(userId, io);
       case 'balance': case 'balances': return this.showBalances(userId, io);
       case 'generate': case 'new': return this.startGenerate(userId, io, event.args?.[0], event.args?.[1]);
       case 'import': return this.startImport(userId, io, event.args?.[0]);
@@ -941,6 +943,8 @@ export class BotEngine {
       case 'kc': case 'kt': case 'kw': case 'ka': case 'kd': return this.tokenButton(key, arg, event, io);
       case 'sn': return this.sendButton(arg, event, io);
       case 'xc': case 'xb': case 'xs': case 'xr': case 'xx': return this.cardButton(key, arg, event, io);
+      case 'wc': return this.walletChooser(userId, io, arg);
+      case 'prf': return this.profilesButton(arg, event, io);
       case 'ad': return this.adminButton(arg, event, io);
       case 'rw': return this.rewardsButton(arg, event, io);
       case 'stt': case 'stc': case 'rwl': return this.statsButton(key, arg, event, io);
@@ -993,6 +997,7 @@ export class BotEngine {
     }
     if (s.flow === 'search' && s.step === 'query') return this.searchTokens(userId, io, text);
     if (s.flow === 'card' && s.step === 'amount') return this.cardInput(userId, io, text);
+    if (s.flow === 'profile' && s.step === 'name') return this.profileInput(userId, io, text);
     if (s.flow === 'alert' && s.step === 'level') return this.alertInput(userId, io, text);
     if (s.flow === 'sellset') {
       const list = parseSellPresets(text); s.flow = null; s.step = null;
@@ -1080,6 +1085,7 @@ export class BotEngine {
       if (p.action === 'launch') return await this.runLaunch(userId, io, p.payload);
       // A sale that closes the position brings its PnL card (26 Dec 2026).
       if (p.action === 'xtrade') { const out = await this.runCardTrade(userId, io, p.payload); if (p.payload.side === 'sell') await this.afterSale(userId, io, p.payload.card); return out; }
+      if (p.action === 'xmulti') { const out = await this.runMultiTrade(userId, io, p.payload); if (p.payload.side === 'sell') await this.afterSale(userId, io, p.payload.card); return out; }
       if (p.action === 'cash') { const out = await this.runCash(userId, io, p.payload); if (p.payload.kind === 'sell') await this.afterSale(userId, io, p.payload.card); return out; }
       if (p.action === 'order') return await this.runOrder(userId, io, p.payload);
       if (p.action === 'rclaim') return await this.runClaim(userId, io, p.payload);
@@ -1196,6 +1202,7 @@ export const HELP = ['{e:docs} **What I can do**', '',
   '/buy and /sell: trade an Elpida token with one of your wallets',
   '/positions: what you hold, its value and your profit or loss',
   '/trades: your past trades and what each made or lost',
+  '/profiles: sets of wallets to trade with, and which one is active',
   '/trending and /runners: the most traded and fastest-rising Elpida tokens, 5m to 24h, by chain',
   '/s or /search: find an Elpida token by ticker, name or address',
   'Paste any token address (EVM or Solana) to see its card and buy or sell it. Tokens not launched on Elpida carry a 1% Elpida fee.',
@@ -1231,6 +1238,7 @@ installSolanaLaunch(BotEngine);
 installMarketTools(BotEngine);
 installAnyToken(BotEngine);
 installPosition(BotEngine);
+installProfiles(BotEngine);
 installAdmin(BotEngine);
 installCash(BotEngine);
 installOrders(BotEngine);

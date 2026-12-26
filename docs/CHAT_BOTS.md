@@ -462,6 +462,29 @@ Code: `apps/bots/core/position.mjs`; data in `any-token.mjs` (`tokenDetails`, `c
   user's Telegram profile photo beside their @username, uses their own background when it is on, has 24H, 7D, 30D and All
   buttons that redraw it in place, and draws a window with no trades with its zeros.
 
+### Wallets and profiles (26 December 2026)
+
+Malik: "token/trade card should have profile/wallet button for user to be able to choose one wallet or multi wallet to
+trade ... lets work on profiles aswell as shown in cove", and on several wallets: "we do both but make it an option in
+multi wallet for user to choose either split amidst or same amount on each". Code: `apps/bots/core/profiles.mjs`.
+
+- The card has a row with the active profile (opens `/profiles`) and its wallets (opens the wallet screen).
+- Wallet screen: tick the wallets the card trades with, Primary wallet only, All wallets, and the spend type: Split the
+  total (a 1 SOL buy on 4 wallets spends 0.25 SOL from each) or Same amount each (1 SOL from each, 4 SOL in all). It shows
+  how many are picked and what they hold. Picks are per profile and per kind (Solana, EVM).
+- With nothing picked in Main, a trade runs as before (the default wallet, or the first with enough). One picked wallet
+  trades alone. Several: one review lists each wallet and its amount, leaves out a wallet without enough (or, for a sale,
+  holding none) and says why; Confirm runs one transaction per wallet, one after the other. One that fails is listed and
+  the others still run. A sale sells the same share from each picked wallet that holds the token.
+- Elpida's own EVM tokens keep their launchpad review and trade from the first picked wallet. Cash buys and sells use the
+  default Solana wallet's USDC as before.
+- `/profiles`: Main holds every wallet and cannot be removed. New profile asks for a name (up to 20 characters, 10
+  profiles at most), then wallets are ticked in or out. Use makes it active; Remove deletes the profile only, never a
+  wallet. A profile with no wallet on a network trades there from the default wallet. The card's balance line counts the
+  active profile's wallets. Positions, rewards and referrals stay account-wide (unlike Cove, where each profile has its
+  own positions).
+- Stored in `bot_settings` under `profiles`.
+
 ## Risks to keep in mind
 
 - The bot holds users' keys. Anyone with both the database and `ELPIDA_BOT_WALLET_KEY` can take every bot wallet's
