@@ -183,6 +183,10 @@ device (the Altare console works on a phone) is the whole deploy.
 - **Pin and rollback.** In the file manager, create `elpida-pin.txt` in the home folder holding a full commit sha (runs
   that commit) or the word `hold` (keeps the last release), then restart. Delete the file to go back to automatic
   updates.
+- **If GitHub's API refuses** (26 Dec: `403`, most likely its hourly limit on anonymous calls from Altare's shared
+  address, and the restart came back on the old release) it reads `main`'s newest commit from github.com, as `git`
+  does, and runs it. That commit's checks cannot be read then; one this server already saw fail
+  (`elpida-failed.json`) is not run. The console says `reading main from github.com instead`.
 - **If GitHub is down** it starts the release that ran last (`elpida-release.json`), else the newest `ELPIDA-<sha>`
   folder. The server always starts.
 - **Downloads** are GitHub's public tarball for that commit, unpacked into a scratch folder and moved into place only

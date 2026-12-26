@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { execFileSync } from 'node:child_process';
-import { extractTar, latestDeployable, run, exportLines, prune, fallback } from '../scripts/altare-update.mjs';
+import { branchTip, extractTar, latestDeployable, run, exportLines, prune, fallback } from '../scripts/altare-update.mjs';
 
 const sha = c => c.repeat(40);
 const A = sha('a'), B = sha('b'), C = sha('c'), D = sha('d');
@@ -44,7 +44,7 @@ const release = (s, extra = []) => tar([
 ]);
 
 /** A fake GitHub: commits on main (newest first), each sha's check runs, and tarballs. */
-function github({ commits, checks, tarballs = {}, down = false, listed = null }) {
+function github({ commits, checks, tarballs = {}, down = false, listed = null, refused = () => false, tip = commits?.[0] }) {
   // By default `commits` is main's own line, newest first, each the first parent of the one before it.
   const list = listed ?? (commits ?? []).map((s, i) => ({ sha: s, parents: commits[i + 1] ? [{ sha: commits[i + 1] }] : [] }));
   const calls = [];
@@ -53,6 +53,11 @@ function github({ commits, checks, tarballs = {}, down = false, listed = null })
     if (down) throw new Error('getaddrinfo ENOTFOUND api.github.com');
     const json = body => ({ ok: true, status: 200, json: async () => body });
     let m;
+    if (url.startsWith('https://api.github.com/') && refused(url)) return { ok: false, status: 403 };
+    if (/\.git\/info\/refs\?service=git-upload-pack$/.test(url)) {
+      const pkt = l => (l.length + 5).toString(16).padStart(4, '0') + l + '\n';
+      return { ok: true, status: 200, text: async () => `001e# service=git-upload-pack\n0000${pkt(`${sha('7')} HEAD\0symref=HEAD:refs/heads/main`)}${pkt(`${sha('8')} refs/heads/main-old`)}${tip ? pkt(`${tip} refs/heads/main`) : ''}${pkt(`${sha('9')} refs/pull/1/head`)}0000` };
+    }
     if (/\/commits\?sha=main/.test(url)) return json(list);
     if ((m = /\/commits\/([0-9a-f]{40})\/check-runs/.exec(url))) return json({ check_runs: checks[m[1]] ?? [] });
     if ((m = /tar\.gz\/([0-9a-f]{40})$/.exec(url))) {
@@ -140,6 +145,39 @@ test('GitHub down: starts the release that ran last, else the newest on disk', a
   utimesSync(join(h2, `ELPIDA-${B}`), new Date(1000), new Date(1000));
   assert.equal(fallback(h2), C);
   await assert.rejects(run({ home: home(), fetchImpl: github({ down: true }).fetchImpl }), /no Elpida release to start/);
+});
+
+test('the API refuses (403, shared address): the newest main commit is read from github.com and installed', async () => {
+  const h = home();
+  onDisk(h, B);
+  writeFileSync(join(h, 'elpida-release.json'), JSON.stringify({ sha: B }));
+  const gh = github({ commits: [A, B], refused: () => true });
+  const logs = [];
+  assert.equal(await run({ home: h, fetchImpl: gh.fetchImpl, log: m => logs.push(m) }), A);
+  assert.equal(state(h).sha, A);
+  assert.ok(logs.some(m => /answered 403.*reading main from github\.com/.test(m)) && logs.some(m => /without reading its checks/.test(m)));
+  assert.equal(await run({ home: h, fetchImpl: gh.fetchImpl }), A, 'already on it');
+  assert.equal(await branchTip(gh.fetchImpl), A, 'not HEAD, a similar branch or a pull request');
+  await assert.rejects(branchTip(github({ tip: null }).fetchImpl), /did not list the main branch/);
+});
+
+test('the API refuses only the checks: the newest commit is taken, not the old release', async () => {
+  const { fetchImpl } = github({ commits: [A, B], refused: u => u.includes('/check-runs') });
+  assert.equal(await latestDeployable(fetchImpl, { current: B }), A);
+});
+
+test('a commit seen failing its checks is not taken while the API refuses, until it passes', async () => {
+  const h = home();
+  onDisk(h, B);
+  writeFileSync(join(h, 'elpida-release.json'), JSON.stringify({ sha: B }));
+  const at = opts => run({ home: h, fetchImpl: github({ commits: [A, B], ...opts }).fetchImpl });
+  assert.equal(await at({ checks: { [A]: red } }), B);
+  assert.equal(await at({ refused: () => true }), B, 'everything refused');
+  assert.equal(await at({ refused: u => u.includes('/check-runs') }), B, 'only the checks refused');
+  assert.equal(await at({ commits: [C, A, B], refused: () => true }), C, 'a newer commit is taken');
+  writeFileSync(join(h, 'elpida-release.json'), JSON.stringify({ sha: B }));
+  assert.equal(await at({ checks: { [A]: ok } }), A, 'its checks passed on a re-run');
+  assert.deepEqual(JSON.parse(readFileSync(join(h, 'elpida-failed.json'), 'utf8')), []);
 });
 
 test('a broken download leaves the running release in place', async () => {
