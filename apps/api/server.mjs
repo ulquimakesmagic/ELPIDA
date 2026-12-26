@@ -626,7 +626,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
     providerFor:net=>{if(!botProviders.has(net.key))botProviders.set(net.key,new BotRpcProvider(net,process.env,Network.from(net.chainId),{cacheTimeout:-1,batchMaxCount:1,staticNetwork:Network.from(net.chainId)}));return botProviders.get(net.key);},
     solanaConnection,
     // Trending, runners and search (apps/bots/core/market.mjs): every indexed Elpida token with its 5m to 24h activity.
-    market:()=>{const rows=[],row=(chain,chainName,t,index,sol,quote)=>{try{rows.push({chain,chainName,address:t.address,symbol:t.symbol,name:t.name,quoteSymbol:t.quoteSymbol??quote,spotPrice:t.spotPrice??null,supply:t.supply??null,market:marketActivity(index.db,t.address,{solana:sol})});}catch{}};
+    market:()=>{const rows=[],row=(chain,chainName,t,index,sol,quote)=>{try{rows.push({chain,chainName,address:t.address,symbol:t.symbol,name:t.name,quoteSymbol:t.quoteSymbol??quote,spotPrice:t.spotPrice??null,supply:t.supply??null,image:typeof t.metadata?.image==='string'?t.metadata.image:null,market:marketActivity(index.db,t.address,{solana:sol})});}catch{}};
       for(const net of evmNetworks.filter(n=>n.shared?.factory))for(const t of publicIndex.listings(net.key)){if(t.hidden)continue;let m;try{m=indexedMarket(net.key,t.address);}catch{continue;}row(net.key,net.name,t,m.index,false,net.nativeCurrency.symbol);}
       if(solanaIndex)for(const t of solanaIndex.listings()){let m;try{m=indexedMarket(solanaIndex.network.key,t.address);}catch{break;}row('solana','Solana',t,m.index,true,'SOL');}
       return rows;},

@@ -5,9 +5,12 @@
 // user's wallets hold now at the market price.
 import { spawn } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { tmpdir, setPriority } from 'node:os';
 import { join } from 'node:path';
-import { backgroundSvg, sceneOps, opsToSvg, sceneSize, lookOf, nextTheme, themeOf, drift, formatUsd, formatPct, VIDEO, chainIconFile } from '../../web/pnl-scene.mjs';
+import { backgroundSvg, sceneOps, opsToSvg, sceneSize, lookOf, nextTheme, themeOf, formatUsd, formatPct, chainIconFile } from '../../web/pnl-scene.mjs';
+import { buildReplay, replayScene, editScene } from './pnl-video-scenes.mjs';
+import { priceHistory } from './price-history.mjs';
+import { pictureUrls, publicGet } from './pictures.mjs';
 import { SolanaTokenMover } from './token-movers.mjs';
 import { SOL_MINT } from './any-token.mjs';
 
@@ -21,11 +24,15 @@ export const NATIVE_PRICE_REFS = Object.freeze({
   HYPE: ['hyperevm-mainnet', '0x5555555555555555555555555555555555555555'],
 });
 const NATIVE_PRICE_MS = 120_000;
-/** Pictures are fetched only from the data sources' own image hosts. */
-export const ICON_HOSTS = Object.freeze(['dexscreener.com', 'codex.io']);
-const ICON_MAX_BYTES = 2_000_000;
-export const VIDEO_EDGE = 1920, PREVIEW_EDGE = 2560, FILE_EDGE = 3840;
-const VIDEO_COOLDOWN_MS = 60_000;
+/** The data sources' own image hosts; pictures anywhere else go through pictures.mjs, which opens public addresses only. */
+export const ICON_HOSTS = Object.freeze(['dexscreener.com', 'codex.io', 'defined.fi']);
+const ICON_MAX_BYTES = 5_000_000;
+export const VIDEO_EDGE = 1920, FILE_EDGE = 3840;
+const VIDEO_COOLDOWN_MS = 30_000, AVATAR_MS = 60 * 60_000;
+/** How long the switches must rest before the 4K file under a card is replaced too. */
+export const FILE_WAIT_MS = 2_500;
+/** The largest photo or clip taken as a background (Ulquiorra, 26 Dec 2026: "12-15mb"). */
+export const MAX_BACKGROUND_BYTES = 15 * 1024 * 1024;
 
 const units = (v, d) => Number(BigInt(v)) / 10 ** Number(d);
 /**
@@ -45,20 +52,33 @@ export function pnlInUsd(trades, { held = 0n, decimals = 18, priceUsd = null, na
   const pnlUsd = sold + holdUsd - bought;
   return { known: true, boughtUsd: bought, soldUsd: sold, holdUsd, pnlUsd, pnlPct: bought > 0 ? pnlUsd / bought * 100 : null };
 }
-const stamp = ms => { const d = new Date(ms); return `${d.getUTCDate()} ${d.toLocaleString('en-GB', { month: 'short', timeZone: 'UTC' })} ${d.getUTCFullYear()}, ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} UTC`; };
-
 /* ---------- drawing ---------- */
 
 let sharpLib = null;
 const loadSharp = async () => { if (!sharpLib) { sharpLib = (await import('sharp')).default; try { sharpLib.cache(false); sharpLib.concurrency(1); } catch {} } return sharpLib; };
 
-/** The finished card as a picture: JPEG for a chat preview, PNG for the 4K file. */
-export async function renderCard(card, look, { edge = FILE_EDGE, format = 'png', icon = null, images = icon ? { icon } : {}, scene = sceneOps } = {}) {
+// The last few artworks at the last sizes, so a switch on a card does not draw a 4K background again (about 1 MB each).
+const artworks = new Map();
+async function artwork(theme, portrait, width, height) {
+  const key = [theme, portrait, width].join('|');
+  if (!artworks.has(key)) {
+    const sharp = await loadSharp();
+    while (artworks.size >= 8) artworks.delete(artworks.keys().next().value);
+    const made = sharp(Buffer.from(backgroundSvg(theme, { portrait, width, height })), { limitInputPixels: false }).flatten({ background: '#000' }).jpeg({ quality: 97, chromaSubsampling: '4:4:4' }).toBuffer();
+    artworks.set(key, made); made.catch(() => artworks.delete(key));
+  }
+  return artworks.get(key);
+}
+/** A user's photo cropped to fill the card. */
+const cover = async (bytes, width, height) => (await loadSharp())(bytes, { animated: false, limitInputPixels: 50_000_000 }).rotate().resize(width, height, { fit: 'cover' }).flatten({ background: '#000' }).jpeg({ quality: 95, chromaSubsampling: '4:4:4' }).toBuffer();
+
+/** The finished card as a 4K picture (JPEG at high quality, or PNG). backdrop: the user's own photo, as bytes, or null. */
+export async function renderCard(card, look, { edge = FILE_EDGE, format = 'png', icon = null, images = icon ? { icon } : {}, scene = sceneOps, backdrop = null } = {}) {
   const sharp = await loadSharp(), L = lookOf(look), size = sceneSize(L.portrait, edge);
-  const bg = await sharp(Buffer.from(backgroundSvg(L.theme, { portrait: L.portrait, ...size })), { limitInputPixels: false }).png().toBuffer();
+  const bg = backdrop ? await cover(backdrop, size.width, size.height) : await artwork(L.theme, L.portrait, size.width, size.height);
   const fg = Buffer.from(opsToSvg(scene(card, L), { ...size, images }));
   const out = sharp(bg).composite([{ input: fg }]);
-  return format === 'jpeg' ? out.jpeg({ quality: 90, chromaSubsampling: '4:4:4' }).toBuffer() : out.png({ compressionLevel: 8 }).toBuffer();
+  return format === 'jpeg' ? out.jpeg({ quality: 93, chromaSubsampling: '4:4:4' }).toBuffer() : out.png({ compressionLevel: 8 }).toBuffer();
 }
 
 /** Whether ffmpeg can be started on this server. */
@@ -77,78 +97,80 @@ export function clipFormat(bytes) {
   if (/^GIF8[79]a/.test(b.subarray(0, 6).toString('latin1'))) return 'gif';
   return null;
 }
-export const CLIP_SECONDS = Object.freeze({ min: VIDEO.seconds, max: 10 });
+
+/** The first frame of a clip as a JPEG, for the still card. */
+export async function clipPoster(bytes, { ffmpeg = 'ffmpeg', spawnImpl = spawn } = {}) {
+  const format = clipFormat(bytes); if (!format) throw Object.assign(new Error('Send the clip as an MP4, MOV, WebM or GIF.'), { code: 'clip_format' });
+  const dir = await mkdtemp(join(tmpdir(), 'elpida-pnl-')), input = join(dir, 'clip'), file = join(dir, 'poster.jpg');
+  try {
+    await writeFile(input, bytes);
+    const proc = spawnImpl(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-protocol_whitelist', 'file,pipe', '-threads', '2', '-f', format, '-i', input, '-frames:v', '1', '-vf', 'scale=w=min(iw\\,3840):h=-2', '-q:v', '2', file], { stdio: 'ignore' });
+    await finished(proc, 30_000);
+    return await readFile(file);
+  } finally { await rm(dir, { recursive: true, force: true }).catch(() => {}); }
+}
+/** Resolves when ffmpeg ends well; rejects with its last words otherwise. Trading comes first, so it runs at low priority. */
+function finished(proc, timeoutMs) {
+  try { if (proc.pid) setPriority(proc.pid, 10); } catch {}
+  let err = ''; proc.stderr?.on('data', d => { err = (err + d).slice(-400); });
+  const kill = setTimeout(() => proc.kill('SIGKILL'), timeoutMs);
+  return new Promise((resolve, reject) => { proc.on('error', reject); proc.on('exit', code => (code === 0 ? resolve() : reject(Object.assign(new Error(`ffmpeg stopped (${code}): ${err.trim().slice(0, 160)}`), { code: 'ffmpeg' })))); }).finally(() => clearTimeout(kill));
+}
 
 /**
- * A short MP4 of the card: the figure counts up, the rows come in and sparks rise. Behind it, Elpida's artwork drifts,
- * or the user's own clip plays (Malik, 22 Dec 2026: "just make it possible for users to add short videos"), or their
- * photo drifts like the artwork. clip: { bytes, kind: 'video' | 'photo', seconds }.
+ * A PnL video as an MP4: a trade replay when `replay` (buildReplay()) is given, else a video edit. Behind it plays
+ * Elpida's artwork, the user's photo or their clip (which loops, with its sound). ffmpeg lays three layers over each
+ * other: the background, what stands still (drawn once) and the moving frames, which keeps the server's work small.
+ * clip: { bytes, kind: 'video' | 'photo' } or null.
  */
-export async function renderVideo(card, look, { icon = null, images = icon ? { icon } : {}, clip = null, ffmpeg = 'ffmpeg', spawnImpl = spawn, edge = VIDEO_EDGE } = {}) {
-  const sharp = await loadSharp(), L = lookOf(look), { width, height } = sceneSize(L.portrait, edge), bleed = .05;
-  const video = clip?.kind === 'video';
-  const format = video ? clipFormat(clip.bytes) : null;
-  if (video && !format) throw Object.assign(new Error('Send the clip as an MP4, MOV, WebM or GIF.'), { code: 'clip_format' });
-  const seconds = video ? Math.min(CLIP_SECONDS.max, Math.max(CLIP_SECONDS.min, Math.round(Number(clip.seconds) || CLIP_SECONDS.min))) : VIDEO.seconds;
-  // A still background (artwork or the user's photo), larger than the card so it can drift.
-  let bg = null;
-  if (!video) {
-    const BW0 = Math.round(width * (1 + 2 * bleed)), BH0 = Math.round(height * (1 + 2 * bleed));
-    const source = clip?.kind === 'photo' ? sharp(clip.bytes, { animated: false, limitInputPixels: 50_000_000 }).rotate().resize(BW0, BH0, { fit: 'cover' })
-      : sharp(Buffer.from(backgroundSvg(L.theme, { portrait: L.portrait, width, height, bleed })), { limitInputPixels: false });
-    bg = await source.removeAlpha().raw().toBuffer({ resolveWithObject: true });
-  }
-  const dir = await mkdtemp(join(tmpdir(), 'elpida-pnl-')), file = join(dir, 'pnl.mp4'), input = join(dir, 'clip');
+export async function renderVideo(card, look, { icon = null, images = icon ? { icon } : {}, clip = null, replay = null, ffmpeg = 'ffmpeg', spawnImpl = spawn, edge = VIDEO_EDGE } = {}) {
+  const sharp = await loadSharp(), L = lookOf(look), { width, height } = sceneSize(L.portrait, edge);
+  const format = clip?.kind === 'video' ? clipFormat(clip.bytes) : null;
+  if (clip?.kind === 'video' && !format) throw Object.assign(new Error('Send the clip as an MP4, MOV, WebM or GIF.'), { code: 'clip_format' });
+  const scene = replay ? replayScene(card, L, replay) : editScene(card, L, sceneOps(card, L, 10).ops), { fps, seconds } = scene;
+  const dir = await mkdtemp(join(tmpdir(), 'elpida-pnl-')), out = join(dir, 'pnl.mp4');
   try {
-    let args;
-    if (video) {
-      await writeFile(input, clip.bytes);
-      // The user's clip loops if it is short; the card frames (with see-through gaps) go on top. Only local files and
-      // the pipe may be opened, so a crafted file cannot make ffmpeg fetch anything.
-      args = ['-hide_banner', '-loglevel', 'error', '-y', '-protocol_whitelist', 'file,pipe', '-stream_loop', '-1', '-f', format, '-i', input,
-        '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${width}x${height}`, '-r', String(VIDEO.fps), '-i', 'pipe:0',
-        '-filter_complex', `[0:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},fps=${VIDEO.fps},setsar=1[bg];[bg][1:v]overlay=format=auto,format=yuv420p[v]`,
-        '-map', '[v]', '-map', '0:a?', '-c:a', 'aac', '-b:a', '128k', '-t', String(seconds),
-        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-movflags', '+faststart', file];
+    const args = ['-hide_banner', '-loglevel', 'error', '-y', '-filter_complex_threads', '2'], filters = []; let n = 0;
+    if (format) {
+      // Only local files and the pipe may be opened, so a crafted file cannot make ffmpeg fetch anything.
+      const input = join(dir, 'clip'); await writeFile(input, clip.bytes);
+      args.push('-protocol_whitelist', 'file,pipe', '-threads', '2', '-stream_loop', '-1', '-f', format, '-i', input); n = 1;
+      filters.push(`[0:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},fps=${fps},setsar=1,format=yuv420p[bg]`);
     } else {
-      args = ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', `${width}x${height}`, '-r', String(VIDEO.fps), '-i', 'pipe:0',
-        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', file];
-    }
-    const proc = spawnImpl(ffmpeg, args, { stdio: ['pipe', 'ignore', 'pipe'] });
-    let err = ''; proc.stderr?.on('data', d => { err = (err + d).slice(-400); });
-    const done = new Promise((resolve, reject) => { proc.on('error', reject); proc.on('exit', code => (code === 0 ? resolve() : reject(Object.assign(new Error(`ffmpeg stopped (${code}): ${err.trim().slice(0, 160)}`), { code: 'ffmpeg' })))); });
-    const write = buf => new Promise((resolve, reject) => { proc.stdin.write(buf, e => (e ? reject(e) : resolve())); });
-    // ffmpeg stops reading once the video is long enough; that is not an error.
-    proc.stdin.on('error', () => {});
-    const kill = setTimeout(() => proc.kill('SIGKILL'), 180_000);
-    const frames = seconds * VIDEO.fps;
-    // The card itself only changes while it animates in; it is drawn once per change, and the sparks over it each frame.
-    let lastKey = null, lastCard = null;
-    try {
-      for (let i = 0; i < frames; i++) {
-        const time = i / VIDEO.fps;
-        // The card animates at 15 steps a second (half the frames), which keeps a video to well under a minute.
-        const scene = sceneOps(card, L, time), still = sceneOps(card, L, Math.floor(time * 15) / 15);
-        const main = opsToSvg({ ...still, ops: still.ops.filter(o => !o.fx) }, { width, height, images });
-        if (main !== lastKey) { lastKey = main; lastCard = await sharp(Buffer.from(main)).png({ compressionLevel: 0 }).toBuffer(); }
-        const sparks = { input: Buffer.from(opsToSvg({ ...scene, ops: scene.ops.filter(o => o.fx) }, { width, height })) };
-        let frame;
-        if (video) frame = await sharp(lastCard).composite([sparks]).ensureAlpha().raw().toBuffer();
-        else {
-          // The crop window: the card's size times the zoom, moved across the bleed.
-          const d = drift(time), BW = bg.info.width, BH = bg.info.height;
-          const cw = Math.min(BW, Math.round(width * d.scale)), ch = Math.min(BH, Math.round(height * d.scale));
-          const left = Math.round((BW - cw) / 2 * (1 + d.dx)), top = Math.round((BH - ch) / 2 * (1 + d.dy));
-          const base = await sharp(bg.data, { raw: { width: BW, height: BH, channels: 3 } }).extract({ left: Math.max(0, Math.min(BW - cw, left)), top: Math.max(0, Math.min(BH - ch, top)), width: cw, height: ch }).resize(width, height).png({ compressionLevel: 0 }).toBuffer();
-          frame = await sharp(base).composite([{ input: lastCard }, sparks]).removeAlpha().raw().toBuffer();
-        }
-        if (proc.exitCode != null) break;
-        await write(frame).catch(() => {});
+      // One picture per shot; an edit's pictures land with a quick zoom.
+      const shots = replay ? [{ s: seconds, theme: L.theme }] : scene.shots.map((s, i) => ({ s, theme: scene.themes[i] })), files = new Map();
+      for (const { s, theme } of shots) {
+        const key = clip ? 'photo' : theme;
+        if (!files.has(key)) { const f = join(dir, `${key}.jpg`), k = replay ? 1 : 1.12, w = Math.round(width * k), h = Math.round(height * k); await writeFile(f, clip ? await cover(clip.bytes, w, h) : await artwork(theme, L.portrait, w, h)); files.set(key, f); }
+        args.push('-framerate', String(fps), '-i', files.get(key));
+        const zoom = replay ? `scale=${width}:${height}` : `scale=w='2*trunc(${width / 2}*(1.03+0.16*exp(-7*t)+0.025*t))':h=-2:eval=frame,crop=${width}:${height}`;
+        // The picture is decoded once and repeated for the shot.
+        const repeat = `loop=loop=-1:size=1,trim=end_frame=${Math.round(s * fps)}`;
+        filters.push(`[${n}:v]${replay ? `${zoom},format=yuv420p,${repeat}` : `format=yuv420p,${repeat},${zoom}`},setsar=1[s${n}]`); n++;
       }
-      proc.stdin.end();
-      await done;
-    } finally { clearTimeout(kill); }
-    return { bytes: await readFile(file), width, height, seconds };
+      filters.push(`${shots.map((_, i) => `[s${i}]`).join('')}concat=n=${shots.length}:v=1:a=0[bg]`);
+    }
+    const size = { width, height, images }, still = join(dir, 'still.png');
+    await writeFile(still, await sharp(Buffer.from(opsToSvg(scene.still, size))).png({ compressionLevel: 1 }).toBuffer());
+    args.push('-framerate', String(fps), '-i', still, '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${width}x${height}`, '-r', String(fps), '-i', 'pipe:0');
+    filters.push(`[${n}:v]format=yuva420p,loop=loop=-1:size=1[st]`, `[bg][st]overlay=format=auto${scene.stillFrom ? `:enable='gte(t,${(scene.stillFrom - .5 / fps).toFixed(4)})'` : ''}[a]`, `[a][${n + 1}:v]overlay=format=auto,format=yuv420p[v]`);
+    args.push('-filter_complex', filters.join(';'), '-map', '[v]', ...(format ? ['-map', '0:a?', '-c:a', 'aac', '-b:a', '128k'] : []), '-frames:v', String(scene.frames), '-t', seconds.toFixed(3),
+      '-c:v', 'libx264', '-threads', '2', '-preset', 'veryfast', '-crf', '19', '-movflags', '+faststart', out);
+    const proc = spawnImpl(ffmpeg, args, { stdio: ['pipe', 'ignore', 'pipe'] });
+    // ffmpeg may stop reading once the video is long enough; that is not an error.
+    proc.stdin.on('error', () => {});
+    let ended = false; const done = finished(proc, 240_000).finally(() => { ended = true; }); done.catch(() => {});
+    const write = buf => new Promise(resolve => { proc.stdin.write(buf, resolve); });
+    let last = null, raw = null;
+    for (let i = 0; i < scene.frames && !ended; i++) {
+      // A frame like the one before it is not drawn again.
+      const markup = opsToSvg(scene.frame(i), size);
+      if (markup !== last) { last = markup; raw = await sharp(Buffer.from(markup)).ensureAlpha().raw().toBuffer(); }
+      await Promise.race([write(raw), done.catch(() => {})]);
+    }
+    proc.stdin.end();
+    await done;
+    return { bytes: await readFile(out), width, height, seconds: Math.round(seconds) };
   } finally { await rm(dir, { recursive: true, force: true }).catch(() => {}); }
 }
 
@@ -166,14 +188,15 @@ export async function chainIconData(key) {
 }
 
 /** The bot's default drawing tools. Tests replace them. */
-export const pnlTools = { renderCard, renderVideo, ffmpegReady };
+export const pnlTools = { renderCard, renderVideo, ffmpegReady, clipPoster, priceHistory };
 
 /* ---------- the bot ---------- */
 
 export function installPnl(Engine) {
   const P = Engine.prototype;
   P.pnl = function () { return this.pnlKit ?? pnlTools; };
-  P.pnlLook = function (userId) { return lookOf(this.store.settings(userId).pnl); };
+  // Glow and shade are always on (Ulquiorra, 26 Dec 2026: "glow on and shade on should be on by default so remove from menu").
+  P.pnlLook = function (userId) { return { ...lookOf(this.store.settings(userId).pnl), glow: true, overlay: true }; };
 
   /** Today's dollar price of a network's coin, cached for two minutes; null when unknown. */
   P.nativeUsd = async function (chain) {
@@ -224,141 +247,214 @@ export function installPnl(Engine) {
     const net = card.chain === SOLANA ? this.solanaLauncher?.net ?? null : this.netByKey(card.chain);
     return { symbol: card.symbol, name: card.name, chain: this.chainName(card.chain), chainKey: card.chain, test: net ? net.mainnet === false || /sepolia|testnet|devnet/i.test(`${net.key} ${net.name}`) : false,
       pnlUsd: f.pnlUsd, pnlPct: f.pnlPct, boughtUsd: f.boughtUsd, soldUsd: f.soldUsd, holdUsd: f.holdUsd,
-      user: /^@[A-Za-z0-9_]{3,32}$/.test(String(event.account ?? '')) ? event.account : null, date: stamp(this.now()), iconUrl: dex?.icon ?? null };
+      user: /^@[A-Za-z0-9_]{3,32}$/.test(String(event.account ?? '')) ? event.account : null, iconUrl: dex?.icon ?? null,
+      priceUsd, supply: dex?.mcap && dex?.priceUsd ? dex.mcap / dex.priceUsd : null, nativeUsd, held: held ?? 0n };
   };
 
-  /** The token's picture as a small PNG data URL, from the data sources' image hosts only; null otherwise. */
+  /** Image bytes as a small PNG data URL for the card's circles, or null. */
+  const circle = async (bytes, size = 512) => {
+    if (!bytes?.length || bytes.length > ICON_MAX_BYTES) return null;
+    try { return `data:image/png;base64,${(await (await loadSharp())(bytes, { animated: false, limitInputPixels: 50_000_000 }).rotate().resize(size, size, { fit: 'cover' }).png().toBuffer()).toString('base64')}`; } catch { return null; }
+  };
+  /** The token's picture as a PNG data URL from one address; null when it cannot be read. */
   P.pnlIcon = async function (url) {
-    if (!url) return null;
-    let u; try { u = new URL(url); } catch { return null; }
-    if (u.protocol !== 'https:' || !ICON_HOSTS.some(h => u.hostname === h || u.hostname.endsWith(`.${h}`))) return null;
-    this.pnlIcons ??= new Map(); if (this.pnlIcons.has(u.href)) return this.pnlIcons.get(u.href);
-    let out = null;
-    try {
-      const r = await this.fetchImpl(u.href, { redirect: 'error', signal: AbortSignal.timeout(6_000) });
-      const bytes = r.ok ? Buffer.from(await r.arrayBuffer()) : null;
-      if (bytes && bytes.length <= ICON_MAX_BYTES) {
-        const sharp = await loadSharp();
-        out = `data:image/png;base64,${(await sharp(bytes, { animated: false, limitInputPixels: 25_000_000 }).resize(256, 256, { fit: 'cover' }).png().toBuffer()).toString('base64')}`;
-      }
-    } catch { out = null; }
-    if (this.pnlIcons.size > 200) this.pnlIcons.clear();
-    this.pnlIcons.set(u.href, out);
+    const [first] = pictureUrls(url); if (!first) return null;
+    this.pnlIcons ??= new Map(); if (this.pnlIcons.has(first)) return this.pnlIcons.get(first);
+    let bytes = null; const host = new URL(first).hostname;
+    if (ICON_HOSTS.some(h => host === h || host.endsWith(`.${h}`))) {
+      try { const r = await this.fetchImpl(first, { redirect: 'error', signal: AbortSignal.timeout(6_000) }); bytes = r.ok ? Buffer.from(await r.arrayBuffer()) : null; } catch { bytes = null; }
+    }
+    // Any other host, or a data source's address that redirects.
+    bytes ??= await (this.publicGet ?? publicGet)(first).catch(() => null);
+    const out = await circle(bytes);
+    // Only a picture that loaded is remembered, so one failed read does not leave a token with initials for good.
+    if (out) { if (this.pnlIcons.size > 100) this.pnlIcons.clear(); this.pnlIcons.set(first, out); }
     return out;
   };
-
-  const caption = (fig, look) => [`{e:pnl} **$${esc(fig.symbol)} PnL: ${formatUsd(fig.pnlUsd, true)} (${formatPct(fig.pnlPct)})**`,
-    `Bought ${formatUsd(fig.boughtUsd)} · Sold ${formatUsd(fig.soldUsd)} · Holding ${formatUsd(fig.holdUsd)}`,
-    `${themeOf(look.theme).name} · glow ${look.glow ? 'on' : 'off'} · shade ${look.overlay ? 'on' : 'off'}${fig.test ? ' · test network, no real value' : ''}. Your choices are saved for next time.`].join('\n');
-  const controls = (id, look) => [
-    [{ label: '◀ Art', data: `pv:${id}:art:-1` }, { label: 'Art ▶', data: `pv:${id}:art:1` }],
-    [{ label: `Glow ${look.glow ? 'on' : 'off'}`, data: `pv:${id}:glow` }, { label: `Shade ${look.overlay ? 'on' : 'off'}`, data: `pv:${id}:overlay` }],
-    [{ label: look.portrait ? 'Portrait' : 'Landscape', data: `pv:${id}:portrait` }, { label: `Name ${look.name ? 'on' : 'off'}`, data: `pv:${id}:name` }],
-    [{ label: 'Video', data: `pm:${id}`, icon: 'chart', style: 'primary' }, { label: '4K file', data: `pf:${id}`, icon: 'receipt' }],
-    [{ label: 'Token', data: `xr:${id}`, icon: 'refresh' }, { label: 'Home', data: 'menu', icon: 'home' }]];
-
-  /** The pictures a card draws: the token's and the network's icon. Sets fig.chainIcon when the network icon loaded. */
-  P.pnlImages = async function (fig) {
-    const images = {}, icon = await this.pnlIcon(fig.iconUrl); if (icon) images.icon = icon;
-    const chain = await chainIconData(fig.chainKey); if (chain) { images.chain = chain; fig.chainIcon = true; }
-    return images;
+  /** A token's image from wherever it has one: the data sources, Elpida's own listing, then Jupiter for Solana. */
+  P.tokenPicture = async function (chain, address, known = null) {
+    for (const u of pictureUrls(known)) { const p = await this.pnlIcon(u); if (p) return p; }
+    const same = a => (chain === SOLANA ? a === address : String(a).toLowerCase() === String(address).toLowerCase());
+    const own = (await Promise.resolve(this.market?.rows?.()).catch(() => null) ?? []).find(r => r.chain === chain && same(r.address))?.image;
+    for (const u of pictureUrls(own, this.siteUrl)) { const p = await this.pnlIcon(u); if (p) return p; }
+    if (chain !== SOLANA || !this.jupiterKey) return null;
+    const list = await this.fetchImpl(`https://api.jup.ag/tokens/v2/search?query=${encodeURIComponent(address)}`, { redirect: 'error', signal: AbortSignal.timeout(6_000), headers: { accept: 'application/json', 'x-api-key': this.jupiterKey } }).then(r => (r.ok ? r.json() : null)).catch(() => null);
+    for (const u of pictureUrls(Array.isArray(list) ? list.find(t => t?.id === address)?.icon : null)) { const p = await this.pnlIcon(u); if (p) return p; }
+    return null;
+  };
+  /** The user's Telegram profile photo, kept for an hour; null when they have none or hide it from bots. */
+  P.avatarOf = async function (userId) {
+    this.avatars ??= new Map(); const hit = this.avatars.get(userId); if (hit && this.now() - hit.at < AVATAR_MS) return hit.src;
+    let src; try { src = this.fetchAvatar ? await circle(await this.fetchAvatar(userId), 256) : null; } catch { return null; }
+    if (this.avatars.size > 500) this.avatars.clear();
+    this.avatars.set(userId, { at: this.now(), src }); return src;
   };
 
-  /** The card as a picture with its switches. replace: swap the picture the user pressed under. */
-  P.showPnl = async function (userId, io, id, event = {}, { replace = false } = {}) {
+  const isOn = bg => !!bg?.fileId && bg.on !== false;
+  const caption = (fig, look, bg) => [`{e:pnl} **$${esc(fig.symbol)} PnL: ${formatUsd(fig.pnlUsd, true)} (${formatPct(fig.pnlPct)})**`,
+    `Bought ${formatUsd(fig.boughtUsd)} · Sold ${formatUsd(fig.soldUsd)} · Holding ${formatUsd(fig.holdUsd)}`,
+    `{e:image} ${isOn(bg) ? 'Your background' : themeOf(look.theme).name}${fig.test ? ' · test network, no real value' : ''}`].join('\n');
+  const controls = (id, look, bg, uploads) => [
+    [{ label: 'Prev art', data: `pv:${id}:art:-1`, icon: 'back' }, { label: 'Next art', data: `pv:${id}:art:1`, icon: 'next' }],
+    [{ label: 'Trade replay', data: `pm:${id}:replay`, icon: 'chart', style: 'primary' }, { label: 'Video edit', data: `pm:${id}:edit`, icon: 'live', style: 'primary' }],
+    ...(uploads ? [[{ label: 'Upload art', data: `pv:${id}:bg`, icon: 'image' }, ...(bg?.fileId ? [isOn(bg) ? { label: 'Elpida art', data: `pv:${id}:own`, icon: 'home' } : { label: 'My art', data: `pv:${id}:own`, icon: 'history' }] : [])]] : []),
+    [{ label: look.portrait ? 'Portrait' : 'Landscape', data: `pv:${id}:portrait`, icon: 'swap' }, { label: `Name ${look.name ? 'on' : 'off'}`, data: `pv:${id}:name`, icon: 'user' }],
+    [{ label: 'Token', data: `xr:${id}`, icon: 'refresh' }, { label: 'Home', data: 'menu', icon: 'home' }]];
+
+  /** The pictures a card draws: the token's, the network's and the user's. Sets fig.chainIcon when the network icon loaded. */
+  P.pnlImages = async function (fig, card = null, look = null, userId = null) {
+    const [icon, chain, user] = await Promise.all([card ? this.tokenPicture(card.chain, card.address, fig.iconUrl) : this.pnlIcon(fig.iconUrl), chainIconData(fig.chainKey), userId && fig.user && look?.name !== false ? this.avatarOf(userId) : null]);
+    if (chain) fig.chainIcon = true;
+    return { ...(icon ? { icon } : {}), ...(chain ? { chain } : {}), ...(user ? { user } : {}) };
+  };
+  /** The user's own background when it is switched on: { bytes, kind }, or null (also when Telegram no longer has it). */
+  P.pnlBackground = async function (userId) {
+    const bg = this.store.settings(userId).pnlBg; if (!isOn(bg) || !this.fetchClip) return null;
+    const bytes = await this.fetchClip(bg.fileId).catch(() => null);
+    return bytes ? { bytes, kind: bg.kind } : null;
+  };
+  /** The same background as a still picture: the photo, or a clip's first frame. The last few are kept. */
+  P.pnlBackdrop = async function (userId, given = null) {
+    const bg = this.store.settings(userId).pnlBg; if (!isOn(bg)) return null;
+    this.backdrops ??= new Map(); if (this.backdrops.has(bg.fileId)) return this.backdrops.get(bg.fileId);
+    const own = given ?? await this.pnlBackground(userId); if (!own) return null;
+    const still = own.kind === 'photo' ? own.bytes : await this.pnl().clipPoster(own.bytes, { ffmpeg: this.ffmpegPath ?? 'ffmpeg' }).catch(() => null);
+    if (still) { while (this.backdrops.size >= 4) this.backdrops.delete(this.backdrops.keys().next().value); this.backdrops.set(bg.fileId, still); }
+    return still;
+  };
+  /** Draws one 4K card at a time, so a burst of them cannot fill the server's memory. */
+  P.drawCard = function (fig, look, options) {
+    const run = (this.pnlDrawQueue ?? Promise.resolve()).then(() => this.pnl().renderCard(fig, look, { edge: FILE_EDGE, format: 'jpeg', ...options }));
+    this.pnlDrawQueue = run.catch(() => {}); return run;
+  };
+  const fileOf = (symbol, look, bytes) => {
+    const size = sceneSize(look.portrait, FILE_EDGE);
+    return { kind: 'document', bytes, filename: `elpida-pnl-${String(symbol).replace(/[^A-Za-z0-9]/g, '').slice(0, 12) || 'token'}-${size.width}x${size.height}.jpg`, type: 'image/jpeg', silent: true, caption: `{e:image} Full 4K, ${size.width} × ${size.height}. Telegram shrinks pictures, so share this file to keep every pixel.` };
+  };
+
+  /**
+   * The card as a 4K picture with its switches. replace: swap the picture the user pressed under. Telegram makes every
+   * photo smaller, whatever a bot sends, so the same 4K card follows as a file, and that file changes with the card.
+   */
+  P.showPnl = async function (userId, io, id, event = {}, { replace = false, given = null } = {}) {
     const card = this.cardOf(userId, id), look = this.pnlLook(userId);
     if (!io.sendMedia) return io.send({ text: 'PnL cards show in Telegram and Discord.' });
     if (!replace) await io.send({ text: `{e:pending} Drawing your $${esc(card.symbol)} PnL card…`, deleteAfterMs: 15_000 });
-    const fig = await this.pnlFigures(userId, card, event);
-    const bytes = await this.pnl().renderCard(fig, look, { edge: PREVIEW_EDGE, format: 'jpeg', images: await this.pnlImages(fig) });
-    this.store.audit(userId, 'pnl_card', { chain: card.chain, token: card.address, theme: look.theme });
-    return io.sendMedia({ kind: 'photo', bytes, filename: 'elpida-pnl.jpg', type: 'image/jpeg', caption: caption(fig, look), buttons: controls(id, look), replace });
+    const fig = await this.pnlFigures(userId, card, event), bg = this.store.settings(userId).pnlBg;
+    const [images, backdrop] = await Promise.all([this.pnlImages(fig, card, look, userId), this.pnlBackdrop(userId, given)]);
+    if (isOn(bg) && !backdrop) { this.store.setSetting(userId, 'pnlBg', { ...bg, on: false }); await io.send({ text: 'I could not load your background, so this card uses Elpida artwork. Tap Upload art to send it again.', deleteAfterMs: 30_000 }); }
+    const bytes = await this.drawCard(fig, look, { images, ...(backdrop ? { backdrop } : {}) }), now = this.store.settings(userId).pnlBg;
+    this.store.audit(userId, 'pnl_card', { chain: card.chain, token: card.address, theme: backdrop ? 'own' : look.theme });
+    const sent = await io.sendMedia({ kind: 'photo', bytes, filename: 'elpida-pnl.jpg', type: 'image/jpeg', caption: caption(fig, look, now), buttons: controls(id, look, now, event.platform === 'telegram'), replace });
+    if (event.platform === 'telegram') await this.sendPnlFile(userId, io, sent?.message_id ?? (replace ? event.messageId : null), fileOf(card.symbol, look, bytes));
+    return sent;
+  };
+  /** The 4K file under a card: sent with it, then replaced once the switches have rested for a moment. */
+  P.sendPnlFile = async function (userId, io, cardMessage, file) {
+    this.pnlFiles ??= new Map(); const key = `${userId}:${cardMessage}`, prior = cardMessage ? this.pnlFiles.get(key) : null;
+    const send = async editId => {
+      const sent = await io.sendMedia({ ...file, ...(editId ? { editId } : {}) });
+      if (cardMessage && sent?.message_id) { if (this.pnlFiles.size > 2000) this.pnlFiles.delete(this.pnlFiles.keys().next().value); this.pnlFiles.set(key, { ...this.pnlFiles.get(key), message: sent.message_id }); }
+    };
+    const failed = e => { this.log?.({ event: 'pnl_file_failed', code: String(e.code ?? e.name ?? 'Error').slice(0, 40) }); };
+    if (!prior?.message) return send(null).catch(failed);
+    clearTimeout(prior.timer);
+    prior.timer = setTimeout(() => { prior.timer = null; send(prior.message).catch(failed); }, FILE_WAIT_MS); prior.timer.unref?.();
   };
 
-  /** Waiting for the user's own clip or photo for a PnL video. */
+  /** Waiting for the user's own background photo or clip. */
   P.wantsClip = function (userId) { const s = this.sessions.get(userId); return !!s && s.expires > this.now() && s.flow === 'pnlclip'; };
 
-  /** Makes and sends the video. clip: { bytes, kind, seconds } or null for Elpida's artwork. */
-  P.sendPnlVideo = async function (userId, io, id, event, clip = null) {
-    const card = this.cardOf(userId, id), look = this.pnlLook(userId);
+  /** What a trade replay plays: the token's real price history around the user's own trades, or a plain reason there is none. */
+  P.replayOf = async function (userId, card, fig) {
+    const nat = this.nativeOf(card.chain), now = Math.floor(this.now() / 1000);
+    const trades = this.store.trades(userId, card.chain, card.address).map(t => ({ t: Math.floor(Number(t.at) / 1000), side: t.side, tokens: units(t.tokens, card.decimals), usd: t.usd != null ? Number(t.usd) : units(t.native, nat.decimals) * (fig.nativeUsd ?? 0) })).sort((a, b) => a.t - b.t);
+    const first = trades.find(t => t.side === 'buy').t, last = trades.at(-1).t, closed = fig.held === 0n && trades.at(-1).side === 'sell';
+    const length = Math.max(60, (closed ? last : now) - first), from = Math.floor(first - length * .05), to = closed ? Math.min(now, Math.ceil(last + length * .04)) : now;
+    const history = await this.pnl().priceHistory({ chain: card.chain, address: card.address, from, to, now, codexKey: this.codexKey, fetchImpl: this.fetchImpl });
+    if (!history) throw Object.assign(new Error(`I could not get the price history of $${esc(card.symbol)}, so there is nothing real to replay yet. ${now - first < 600 ? 'Your trade is only minutes old; try again a little later.' : 'The picture and the video edit still work.'}`), { code: 'no_history' });
+    return { source: history.source, replay: buildReplay({ ...history, trades, from, to, supply: fig.supply, priceUsd: closed ? null : fig.priceUsd }) };
+  };
+
+  /** Makes and sends a video: kind 'replay' or 'edit'. */
+  P.sendPnlVideo = async function (userId, io, id, event, kind) {
+    const card = this.cardOf(userId, id), look = this.pnlLook(userId), what = kind === 'replay' ? 'trade replay' : 'video edit';
     this.pnlVideoAt ??= new Map();
-    const last = this.pnlVideoAt.get(userId) ?? 0;
-    if (this.now() - last < VIDEO_COOLDOWN_MS) return io.send({ text: `You can make one video a minute. Try again in ${Math.ceil((VIDEO_COOLDOWN_MS - (this.now() - last)) / 1000)} seconds.` });
-    const fig = await this.pnlFigures(userId, card, event);
+    const last = this.pnlVideoAt.get(userId) ?? -Infinity;
+    if (this.now() - last < VIDEO_COOLDOWN_MS) return io.send({ text: `One video at a time. Try again in ${Math.ceil((VIDEO_COOLDOWN_MS - (this.now() - last)) / 1000)} seconds.`, deleteAfterMs: 15_000 });
     this.pnlVideoAt.set(userId, this.now());
-    await io.send({ text: `{e:pending} Making your $${esc(card.symbol)} PnL video${clip ? ` over your ${clip.kind === 'photo' ? 'photo' : 'clip'}` : ''}. It takes about half a minute.` });
+    const other = kind === 'replay' ? { label: 'Video edit', data: `pm:${id}:edit`, icon: 'live' } : { label: 'Trade replay', data: `pm:${id}:replay`, icon: 'chart' }, back = [[{ label: 'PnL card', data: `xp:${id}`, icon: 'pnl' }, other], [{ label: 'Token', data: `xr:${id}`, icon: 'refresh' }, { label: 'Home', data: 'menu', icon: 'home' }]];
+    let fig, played = null;
+    try { fig = await this.pnlFigures(userId, card, event); if (kind === 'replay') played = await this.replayOf(userId, card, fig); }
+    catch (e) { this.pnlVideoAt.delete(userId); if (e.code !== 'no_history') throw e; return io.send({ text: `{e:chart} ${e.message}`, buttons: back }); }
+    await io.send({ text: `{e:pending} Making your $${esc(card.symbol)} ${what}. It takes up to a minute.`, deleteAfterMs: 90_000 });
     // One video at a time on the server, so a queue of them cannot slow trading.
-    this.pnlVideoQueue = (this.pnlVideoQueue ?? Promise.resolve()).catch(() => {}).then(async () =>
-      this.pnl().renderVideo(fig, look, { images: await this.pnlImages(fig), clip, ffmpeg: this.ffmpegPath ?? 'ffmpeg' }));
+    this.pnlVideoQueue = (this.pnlVideoQueue ?? Promise.resolve()).catch(() => {}).then(async () => {
+      const [images, clip] = await Promise.all([this.pnlImages(fig, card, look, userId), this.pnlBackground(userId)]);
+      return this.pnl().renderVideo(fig, look, { images, clip, replay: played?.replay ?? null, ffmpeg: this.ffmpegPath ?? 'ffmpeg' });
+    });
     let v;
     try { v = await this.pnlVideoQueue; }
     catch (e) {
-      this.log?.({ event: 'pnl_video_failed', code: String(e.code ?? e.name ?? 'Error').slice(0, 40) });
-      if (e.code === 'clip_format') return io.send({ text: e.message });
-      return io.send({ text: clip ? 'I could not make a video from that clip. Try another clip (MP4 works best), or use Elpida artwork.' : 'I could not make that video just now. The picture still works; try the video again in a minute.',
-        buttons: [[{ label: 'Elpida artwork', data: `pm:${id}:art`, icon: 'pnl' }, { label: 'Card', data: `xp:${id}`, icon: 'pnl' }]] });
+      this.log?.({ event: 'pnl_video_failed', kind, code: String(e.code ?? e.name ?? 'Error').slice(0, 40) });
+      return io.send({ text: isOn(this.store.settings(userId).pnlBg) ? 'I could not make that video over your background. Switch to Elpida art on the card, or upload another one (MP4 works best).' : 'I could not make that video just now. The picture still works; try the video again in a minute.', buttons: back });
     }
-    this.store.audit(userId, 'pnl_video', { chain: card.chain, token: card.address, theme: look.theme, background: clip ? clip.kind : 'artwork' });
-    return io.sendMedia({ kind: 'video', bytes: v.bytes, filename: 'elpida-pnl.mp4', type: 'video/mp4', width: v.width, height: v.height,
-      caption: `{e:pnl} $${esc(card.symbol)} PnL: ${formatUsd(fig.pnlUsd, true)} (${formatPct(fig.pnlPct)})`, buttons: [[{ label: 'Card', data: `xp:${id}`, icon: 'pnl' }, { label: 'Token', data: `xr:${id}`, icon: 'refresh' }]] });
+    this.store.audit(userId, 'pnl_video', { kind, chain: card.chain, token: card.address, theme: look.theme });
+    return io.sendMedia({ kind: 'video', bytes: v.bytes, filename: `elpida-pnl-${kind}.mp4`, type: 'video/mp4', width: v.width, height: v.height,
+      caption: `{e:${kind === 'replay' ? 'chart' : 'live'}} $${esc(card.symbol)} ${what}: **${formatUsd(fig.pnlUsd, true)} (${formatPct(fig.pnlPct)})**${played?.source === 'geckoterminal' ? '\nPrice data: [GeckoTerminal](https://www.geckoterminal.com)' : ''}`, buttons: back });
   };
 
-  /** A clip or photo the user sent while a PnL video waited for one (Telegram only). */
+  /** A photo or clip the user sent as their background (Telegram only): saved, and the card shows it. */
   P.pnlClip = async function (event, io) {
     const { userId } = event, s = this.session(userId);
     if (s.flow !== 'pnlclip') return undefined;
-    const id = s.draft.card; s.flow = null; s.step = null;
-    const clip = { bytes: event.clip.bytes, kind: event.clip.kind === 'photo' ? 'photo' : 'video', seconds: event.duration ?? null };
-    if (clip.kind === 'video' && !clipFormat(clip.bytes)) return io.send({ text: 'Send the clip as an MP4, MOV, WebM or GIF.', buttons: [[{ label: 'Try again', data: `pm:${id}`, icon: 'refresh' }]] });
-    // Remember it, so the next video can use it again without sending it twice.
-    if (event.clip.fileId) this.store.setSetting(userId, 'pnlClip', { fileId: event.clip.fileId, kind: clip.kind, seconds: clip.seconds });
-    return this.sendPnlVideo(userId, io, id, event, clip);
+    const id = s.draft.card, kind = event.clip.kind === 'photo' ? 'photo' : 'video', bytes = event.clip.bytes, again = [[{ label: 'Try again', data: `pv:${id}:bg`, icon: 'image' }, { label: 'PnL card', data: `xp:${id}`, icon: 'pnl' }]];
+    s.flow = null; s.step = null;
+    if (bytes.length > MAX_BACKGROUND_BYTES) return io.send({ text: `That file is over ${MAX_BACKGROUND_BYTES / 1024 / 1024} MB. Send a smaller photo or a shorter clip.`, buttons: again });
+    if (kind === 'video' && !clipFormat(bytes)) return io.send({ text: 'Send the clip as an MP4, MOV, WebM or GIF.', buttons: again });
+    this.store.setSetting(userId, 'pnlBg', { fileId: event.clip.fileId, kind, on: true });
+    return this.showPnl(userId, io, id, event, { given: { bytes, kind } });
   };
 
-  /** PnL buttons: xp (open from a token card), pv (a switch), pf (the 4K file), pm (the video), pnlset (from /settings). */
+  /** PnL buttons: xp (open from a token card), pv (a switch), pm (a video), pf (the 4K file, on cards sent before 26 Dec 2026), pnlset (from /settings). */
   P.pnlButton = async function (key, arg, event, io) {
     const { userId } = event;
     if (key === 'pnlset') {
-      const look = this.pnlLook(userId);
-      return io.send({ text: ['{e:pnl} **PnL cards**', '', 'Open any token you bought here, then tap PnL card. The card uses your last choices:', `Artwork: ${themeOf(look.theme).name} · Glow ${look.glow ? 'on' : 'off'} · Shade ${look.overlay ? 'on' : 'off'} · ${look.portrait ? 'Portrait' : 'Landscape'} · Name ${look.name ? 'on' : 'off'}`, '', 'Switch them on the card itself; each change is saved. For a video you can send your own clip or photo to play behind it.'].join('\n'),
+      const look = this.pnlLook(userId), bg = this.store.settings(userId).pnlBg;
+      return io.send({ text: ['{e:pnl} **PnL cards**', '', 'Open any token you bought here, then tap PnL card. Every card is 4K and uses your last choices:', `Background: ${isOn(bg) ? 'your own' : themeOf(look.theme).name} · ${look.portrait ? 'Portrait' : 'Landscape'} · Name ${look.name ? 'on' : 'off'}`, '', '{e:chart} Trade replay plays your trade on the token\'s real price.', '{e:live} Video edit cuts your result to Elpida\'s artwork.', `{e:image} Upload art puts your own photo or clip behind them, up to ${MAX_BACKGROUND_BYTES / 1024 / 1024} MB.`].join('\n'),
         buttons: [[{ label: 'Positions', data: 'go:positions', icon: 'positions' }, { label: 'Settings', data: 'go:settings', icon: 'settings' }]] });
     }
-    const [id, what, dir] = arg.split(':');
+    const [id, what, dir] = arg.split(':'), s = this.session(userId);
+    if (s.flow === 'pnlclip') { s.flow = null; s.step = null; }
     if (key === 'xp') return this.showPnl(userId, io, id, event);
     if (key === 'pv') {
-      const look = this.pnlLook(userId);
-      if (what === 'art') look.theme = nextTheme(look.theme, dir === '-1' ? -1 : 1);
-      else if (['glow', 'overlay', 'portrait', 'name'].includes(what)) look[what] = !look[what];
-      else return undefined;
-      this.store.setSetting(userId, 'pnl', look);
+      const look = this.pnlLook(userId), bg = this.store.settings(userId).pnlBg;
+      if (what === 'bg') {
+        this.cardOf(userId, id);
+        if (event.platform !== 'telegram') return io.send({ text: 'You can upload your own background in Telegram.' });
+        s.flow = 'pnlclip'; s.step = 'clip'; s.draft = { card: id };
+        return io.send({ text: `{e:image} Send the photo or short clip to put behind your PnL card and videos, up to ${MAX_BACKGROUND_BYTES / 1024 / 1024} MB. For the sharpest result, send a photo as a file.\n\nA clip plays behind the videos and repeats if it is short. The picture uses its first frame.`, buttons: [[{ label: 'Cancel', data: 'cancel', icon: 'cancel' }]] });
+      }
+      if (what === 'own') { if (!bg?.fileId) return undefined; this.store.setSetting(userId, 'pnlBg', { ...bg, on: !isOn(bg) }); }
+      else {
+        if (what === 'art') { if (isOn(bg)) this.store.setSetting(userId, 'pnlBg', { ...bg, on: false }); look.theme = nextTheme(look.theme, dir === '-1' ? -1 : 1); }
+        else if (['portrait', 'name'].includes(what)) look[what] = !look[what];
+        else if (!['glow', 'overlay'].includes(what)) return undefined;   // switches on cards sent before these were always on
+        this.store.setSetting(userId, 'pnl', look);
+      }
       return this.showPnl(userId, io, id, event, { replace: true });
     }
     if (key === 'pf') {
-      const card = this.cardOf(userId, id), look = this.pnlLook(userId), fig = await this.pnlFigures(userId, card, event);
-      const bytes = await this.pnl().renderCard(fig, look, { edge: FILE_EDGE, format: 'png', images: await this.pnlImages(fig) });
-      const size = sceneSize(look.portrait, FILE_EDGE);
-      return io.sendMedia({ kind: 'document', bytes, filename: `elpida-pnl-${String(card.symbol).replace(/[^A-Za-z0-9]/g, '').slice(0, 12) || 'token'}-${size.width}x${size.height}.png`, type: 'image/png', caption: `$${esc(card.symbol)} PnL card, ${size.width} × ${size.height}.` });
+      const card = this.cardOf(userId, id), look = this.pnlLook(userId), fig = await this.pnlFigures(userId, card, event), backdrop = await this.pnlBackdrop(userId);
+      return io.sendMedia(fileOf(card.symbol, look, await this.drawCard(fig, look, { images: await this.pnlImages(fig, card, look, userId), ...(backdrop ? { backdrop } : {}) })));
     }
     if (key === 'pm') {
       this.cardOf(userId, id);
       if (!(await this.pnl().ffmpegReady(this.ffmpegPath ?? 'ffmpeg'))) {
         this.log?.({ event: 'pnl_video_unavailable' });
-        return io.send({ text: 'PnL videos are not switched on on this server yet. The picture and the 4K file work now.' });
+        return io.send({ text: 'PnL videos are not switched on on this server yet. The picture works now.' });
       }
-      if (what === 'art' || what === 'last') { const s = this.session(userId); if (s.flow === 'pnlclip') { s.flow = null; s.step = null; } }
-      if (what === 'art') return this.sendPnlVideo(userId, io, id, event, null);
-      const saved = this.store.settings(userId).pnlClip;
-      if (what === 'last') {
-        if (!saved?.fileId || !this.fetchClip) return io.send({ text: 'I no longer have your last clip. Send it again.' });
-        const bytes = await this.fetchClip(saved.fileId);
-        return this.sendPnlVideo(userId, io, id, event, { bytes, kind: saved.kind === 'photo' ? 'photo' : 'video', seconds: saved.seconds });
-      }
-      // Ask for the background: Elpida's artwork as it is, or the user's own clip or photo (Malik, 22 Dec 2026: "keep it
-      // as it is and just make it possible for users to add short videos").
-      const canUpload = event.platform === 'telegram';
-      if (canUpload) { const s = this.session(userId); s.flow = 'pnlclip'; s.step = 'clip'; s.draft = { card: id }; }
-      return io.send({ text: canUpload ? `What goes behind your PnL video? Send a short clip or a photo (up to 20 MB; ${CLIP_SECONDS.min} to ${CLIP_SECONDS.max} seconds are used, a shorter clip repeats), or use Elpida's artwork.` : 'Your PnL video uses Elpida\'s artwork here. In Telegram you can also send your own clip to play behind it.',
-        buttons: [[{ label: 'Elpida artwork', data: `pm:${id}:art`, icon: 'pnl', style: 'primary' }, ...(canUpload && saved?.fileId && this.fetchClip ? [{ label: 'My last clip', data: `pm:${id}:last`, icon: 'history' }] : [])], [{ label: 'Cancel', data: 'cancel', icon: 'cancel' }]] });
+      return this.sendPnlVideo(userId, io, id, event, what === 'replay' ? 'replay' : 'edit');
     }
     return undefined;
   };

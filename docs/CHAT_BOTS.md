@@ -199,19 +199,32 @@ networks, with a button to move each into cash. Token cards get $10/$25/$50/$100
 
 - **One design for the bot and the site (`apps/web/pnl-scene.mjs`):** eight original Elpida backgrounds drawn from code
   (Lanterns, Aurora, Dawn, Nebula, Tide, Neon city, Bloom, Crystal), the figure in Elpida's own line numerals with a
-  neon glow, and PnL, return, bought, sold, holding, the user's name and the date. Switches: artwork, glow, dark shade,
-  landscape or portrait, name on or off. Pictures are 3840 × 2160 (or 2160 × 3840).
+  neon glow, and PnL, return, bought, sold, holding and the user's name. Switches: artwork, landscape or portrait, name
+  on or off (and on the site, glow and dark shade). Pictures are 3840 × 2160 (or 2160 × 3840).
 - **Bot (`apps/bots/core/pnl-card.mjs`):** PnL card on any token card. Figures are in dollars from the bot's own trades:
-  each trade now records its dollar value (cash trades exactly, coin trades at the coin's price then; older trades are
+  each trade records its dollar value (cash trades exactly, coin trades at the coin's price then; older trades are
   valued at today's coin price). Holdings across all the user's wallets are valued at the market price. The switches
-  swap the picture in place and are saved per user. "4K file" sends the PNG uncompressed. "Video" makes a six-second
-  1080p MP4 (the figure counts up, the rows come in, sparks rise, the artwork drifts), one at a time on the server and
-  one a minute per user; it needs `ffmpeg` on the server (`ELPIDA_FFMPEG_PATH` if it is not on the PATH) and says so
-  when it is missing. Token pictures come only from DexScreener's and Codex's image hosts.
-- **Own clips:** for a video the bot asks what goes behind it: Elpida's artwork, a clip or photo the user sends (up to
-  20 MB, MP4, MOV, WebM or GIF; 6 to 10 seconds are used and a shorter clip repeats; its sound is kept), or their last
-  clip again (kept as Telegram's file id). ffmpeg only opens local files for it. On the site, "My clip or photo" does the
-  same in the browser (up to 50 MB); the page's policy now allows `blob:` for media so a picked clip can play.
+  swap the picture in place and are saved per user.
+- **Reworked on 26 December 2026** (Ulquiorra's list before the Telegram ads):
+  - The card has Elpida's icon at the top left, the token's image and the user's Telegram profile photo in the circles
+    (initials when there is none, or when the photo is hidden from bots), a solid return pill, and no date. Glow and
+    shade are always on in the bot.
+  - Every card is drawn at 4K. Telegram makes all photos smaller, whatever a bot sends, so the same card also arrives as
+    a file under the picture. That file is replaced when the card changes (after 2.5 seconds without another tap).
+  - **Trade replay** (`price-history.mjs`, `pnl-video-scenes.mjs`): the token's real price from the first buy to the
+    last sale, or to now while something is held, with each of the user's trades, the running PnL and the high since
+    they bought. Prices come from Codex's `getBars`, then GeckoTerminal's public API (about 5 calls a minute, credited
+    in the caption). With neither, the bot says so and makes no replay.
+  - **Video edit:** nine seconds of cuts between Elpida's artworks: ticker, bought, holding or sold, return, the card.
+  - **Upload art:** the user's own photo or clip, up to 15 MB (`MAX_BACKGROUND_BYTES`; a bot can download at most 20 MB
+    from Telegram), behind the card and both videos. The card uses a clip's first frame; a clip loops with its sound.
+    It is kept as Telegram's file id. ffmpeg only opens local files for it.
+  - Videos are 1080p MP4, one at a time on the server and one per user every 30 seconds, with ffmpeg at low priority on
+    two threads. They need `ffmpeg` on the server (`ELPIDA_FFMPEG_PATH` if it is not on the PATH).
+  - Token images come from DexScreener and Codex, Elpida's own listing, then Jupiter. `pictures.mjs` opens public
+    https addresses only, because a token's creator chooses where its image is hosted.
+- **Site clips:** "My clip or photo" does the same in the browser (up to 50 MB); the page's policy allows `blob:` for
+  media so a picked clip can play.
 - **Networks** show as their icons on the card (from `apps/web/assets/chains`), with a TEST tag on test networks.
 - **Site (`apps/web/pnl-share.mjs`):** "Share PnL" opens the same card with the same switches, saves a 4K PNG, copies
   it, and records the video in the browser (MP4 where the browser can, otherwise WebM). "Design my own" opens the

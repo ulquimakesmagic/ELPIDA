@@ -409,6 +409,8 @@ export function opsToSvg({ W, H, ops }, { width, height, images = {} } = {}) {
         if (!filters.has(id)) filters.set(id, radial(id, [[0, o.glowColor ?? o.fill, .55], [1, o.glowColor ?? o.fill, 0]]));
         body.push(`<g${op(o.o)}><circle cx="${f1(o.cx)}" cy="${f1(o.cy)}" r="${f1(o.r + o.glow * 2.2)}" fill="url(#${id})"/>${c}</g>`);
       } else body.push(`<g${op(o.o)}>${c}</g>`);
+    } else if (o.t === 'svg') {
+      body.push(o.svg);   // markup the bot's video scenes build themselves (numbers only; the site has no such operation)
     } else if (o.t === 'path') {
       const p = `<path d="${o.d}" transform="translate(${f1(o.x)} ${f1(o.y)}) scale(${o.k})" fill="${o.fill}"${o.rule ? ` fill-rule="${o.rule}"` : ''}/>`;
       body.push(`<g${op(o.o)}>${o.glow ? `<g filter="${glowFilter(o.glow)}">${p}</g>` : ''}${p}</g>`);
@@ -419,7 +421,7 @@ export function opsToSvg({ W, H, ops }, { width, height, images = {} } = {}) {
     } else if (o.t === 'glyphs') {
       const { glyphs } = glyphRun(o.text, o.x, o.y, o.h);
       const paths = (stroke, sw) => glyphs.map(g => `<path d="${g.d}" transform="translate(${f1(g.x)} ${f1(g.y)}) scale(${g.k.toFixed(4)})" fill="none" stroke="${stroke}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"/>`).join('');
-      body.push(`<g${op(o.o)}>${o.glow ? `<g filter="${glowFilter(o.glow)}" opacity=".95">${paths(o.glowColor, o.sw * 1.6)}</g>` : ''}${paths(o.stroke, o.sw)}${o.core ? `<g opacity=".7">${paths('#ffffff', o.sw * .32)}</g>` : ''}</g>`);
+      body.push(`<g${op(o.o)}>${o.glow ? `<g filter="${glowFilter(o.glow)}" opacity=".95">${paths(o.glowColor, o.sw * 1.6)}</g>` : ''}${o.halo ? `<g opacity=".16">${paths(o.stroke, o.sw * 2.6)}</g><g opacity=".2">${paths(o.stroke, o.sw * 1.8)}</g>` : ''}${paths(o.stroke, o.sw)}${o.core ? `<g opacity=".7">${paths('#ffffff', o.sw * .32)}</g>` : ''}</g>`);
     } else if (o.t === 'image') {
       const id = `c${clipN++}`, cx = o.x + o.w / 2, cy = o.y + o.h / 2, r = o.w / 2;
       defs.push(`<clipPath id="${id}"><circle cx="${f1(cx)}" cy="${f1(cy)}" r="${f1(r)}"/></clipPath>`);
