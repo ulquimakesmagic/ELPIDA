@@ -121,6 +121,7 @@ test('withdraw offers 25%, 50% and 100% of the wallet', async () => {
   h.engine.codes.enabled = () => true;
   await h.say('command', { command: 'withdraw' });
   await h.say('button', { data: 'tc:base-mainnet' });
+  await h.say('button', { data: 'ta:native' });
   const m = h.sent.at(-1);
   assert.deepEqual(data(m).slice(0, 3), ['tp:25', 'tp:50', 'tmax']);
   await h.say('button', { data: 'tp:25' });

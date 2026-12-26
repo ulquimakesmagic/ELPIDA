@@ -576,15 +576,18 @@ export class BotEngine {
         return io.send({ text: 'Withdraw from which wallet?', buttons: this.walletButtons(userId, kind, 'tw') });
       }
       // The coin or the network's dollar (Malik, 26 Dec 2026: "withdrawal should show sol and usdc balance in which users
-      // can click which they desire to withdraw"). A network without a dollar goes straight to the amount.
+      // can click which they desire to withdraw"), then the tokens the wallet holds: /send goes to usernames only, so
+      // this is the way out to an address for any token.
       const dollar = this.dollarOf(d.chain), w = this.store.wallet(userId, d.wallet);
       if (s.step === 'asset') {
-        if (!dollar) { d.asset = null; s.step = 'amount'; return this.transferStep(userId, io); }
-        const read = m => withTimeout(Promise.resolve(m.balance(w.address)), 8000).then(b => fmt(BigInt(b), m.decimals), () => null), dm = this.assetMover(d.chain, dollar);
-        const [coin, usd] = await Promise.all([read(mover), read(dm)]);
-        const line = (icon, v, sym) => `{e:${icon}} ${v === null ? `${esc(sym)}: could not read right now` : `${v} ${esc(sym)}`}`, coinIcon = chainIcon(d.chain), usdIcon = quoteIcon(dollar.symbol) ?? 'usdc';
-        return io.send({ text: [`{e:withdraw} **Withdraw from ${esc(w.label)}** on ${this.chainName(d.chain)}`, '', line(coinIcon, coin, mover.symbol), line(usdIcon, usd, dollar.symbol), '', 'Which one do you want to withdraw?'].join('\n'),
-          buttons: [[{ label: mover.symbol, data: 'ta:native', icon: coinIcon }, { label: dollar.symbol, data: 'ta:dollar', icon: usdIcon }], [CANCEL]] });
+        const read = m => withTimeout(Promise.resolve(m.balance(w.address)), 8000).then(b => fmt(BigInt(b), m.decimals), () => null);
+        const [coin, usd, held] = await Promise.all([read(mover), dollar ? read(this.assetMover(d.chain, dollar)) : null, withTimeout(this.holdings(userId, d.chain, [w.address]), 10_000).catch(() => null)]);
+        const same = a => String(a).toLowerCase() === String(dollar?.address).toLowerCase(), tokens = (held ?? []).filter(t => !same(t.address)), shown = tokens.slice(0, MAX_ASSETS_SHOWN);
+        const line = (icon, v, sym) => `{e:${icon}} ${v === null ? `${esc(sym)}: could not read right now` : `${v} ${esc(sym)}`}`, coinIcon = chainIcon(d.chain), usdIcon = quoteIcon(dollar?.symbol) ?? 'usdc', rows = [];
+        for (let i = 0; i < shown.length; i += 2) rows.push(shown.slice(i, i + 2).map(t => ({ label: `${t.symbol}`.slice(0, 12), data: `ta:${t.address}` })));
+        return io.send({ text: [`{e:withdraw} **Withdraw from ${esc(w.label)}** on ${this.chainName(d.chain)}`, '', line(coinIcon, coin, mover.symbol), ...(dollar ? [line(usdIcon, usd, dollar.symbol)] : []), ...shown.map(t => `${esc(t.symbol)}: ${fmt(t.amount, t.decimals, 4)}`),
+          ...(held === null ? ['{e:warning} Your other tokens could not be read right now.'] : tokens.length > shown.length ? [`And ${tokens.length - shown.length} more: tap Other token.`] : []), '', 'Which one do you want to withdraw? Tap Other token to paste the address of one that is not listed.'].join('\n'),
+          buttons: [[{ label: mover.symbol, data: 'ta:native', icon: coinIcon }, ...(dollar ? [{ label: dollar.symbol, data: 'ta:dollar', icon: usdIcon }] : [])], ...rows, [{ label: 'Other token', data: 'ta:other', icon: 'search' }, CANCEL]] });
       }
       const m = this.assetMover(d.chain, d.asset), sym = esc(m.symbol);
       if (s.step === 'amount') {
@@ -598,7 +601,7 @@ export class BotEngine {
       if (s.step === 'review') {
         const { value, fee } = await this.withdrawPlan(d, w);
         return this.ask(io, userId, { action: 'withdraw', guarded: true, payload: { chain: d.chain, wallet: w.id, to: d.to, value: value.toString(), asset: d.asset ?? null },
-          text: ['{e:withdraw} **Review your withdrawal**', '', `${fmt(value, m.decimals)} ${sym} on ${this.chainName(d.chain)}`, `From: ${esc(w.label)} \`${w.address}\``, `To: \`${d.to}\``, `Network fee: about ${fmt(fee, mover.decimals)} ${mover.symbol}`, '', 'Check the address carefully: a transfer cannot be reversed.'].join('\n') });
+          text: ['{e:withdraw} **Review your withdrawal**', '', `${fmt(value, m.decimals)} ${sym} on ${this.chainName(d.chain)}`, ...(d.asset ? [`Token: \`${d.asset.address}\``] : []), `From: ${esc(w.label)} \`${w.address}\``, `To: \`${d.to}\``, ...(d.asset?.taxBps ? [`{e:warning} This token takes ${pct(d.asset.taxBps)} of every transfer, so less arrives.`] : []), `Network fee: about ${fmt(fee, mover.decimals)} ${mover.symbol}`, '', 'Check the address carefully: a transfer cannot be reversed.'].join('\n') });
       }
     }
     if (['split', 'consolidate'].includes(s.flow) && s.step === 'asset') {
@@ -888,8 +891,8 @@ export class BotEngine {
       case 'st': { if (s.flow !== 'split' || s.step !== 'targets') return undefined; const [mode, n] = arg.split(':'); d.targets = mode === 'existing' ? 'existing' : 'new'; d.newCount = mode === 'new' ? Math.min(20, Math.max(1, Number(n) || 0)) : 0; s.step = 'amount'; return this.transferStep(userId, io); }
       case 'ta': {
         if (s.flow === 'withdraw' && s.step === 'asset') {
-          if (!['native', 'dollar'].includes(arg)) return undefined;
-          d.asset = arg === 'dollar' ? this.dollarOf(d.chain) : null; s.step = 'amount'; return this.transferStep(userId, io);
+          if (arg === 'other') { s.step = 'assetAddress'; return io.send({ text: `Paste the token's address on ${this.chainName(d.chain)}.`, input: { label: 'Token address', max: 64 } }); }
+          d.asset = arg === 'native' ? null : arg === 'dollar' ? this.dollarOf(d.chain) : await this.tokenInfo(d.chain, arg); s.step = 'amount'; return this.transferStep(userId, io);
         }
         if (!['split', 'consolidate'].includes(s.flow) || s.step !== 'asset') return undefined;
         if (arg === 'other') { s.step = 'assetAddress'; return io.send({ text: `Paste the token's address on ${this.chainName(d.chain)}.`, input: { label: 'Token address', max: 64 } }); }
@@ -969,6 +972,7 @@ export class BotEngine {
       return this.transferStep(userId, io);
     }
     if (s.flow === 'withdraw') {
+      if (s.step === 'assetAddress' || (s.step === 'asset' && addressKind(text))) { d.asset = await this.tokenInfo(d.chain, text); s.step = 'amount'; return this.transferStep(userId, io); }
       if (s.step === 'percent' || (s.step === 'amount' && /%$/.test(text))) { await this.withdrawShare(userId, d, parsePercent(text)); s.step = 'to'; return this.transferStep(userId, io); }
       if (s.step === 'amount' || s.step === 'typed') {
         const m = this.assetMover(d.chain, d.asset), value = parseNative(text, m.decimals), held = BigInt(await m.balance(this.store.wallet(userId, d.wallet).address));
@@ -1153,7 +1157,7 @@ export const HELP = ['{e:docs} **What I can do**', '',
   'PnL card: on any token you bought here, a 4K picture or a short video to share (switch artwork, glow, shade and shape on the card)',
   '/cash: one USDC balance (in your Solana wallet) that buys any token on any network, and takes sales back in',
   '/deposit: where to send coins on each network',
-  '/withdraw: send a network\'s coin or its dollar (SOL, USDC) to an outside address, any share or amount',
+  '/withdraw: send a network\'s coin or its dollar (SOL, USDC) or any token you hold to an outside address, any share or amount',
   '/wallets: your wallets, new ones, imports, default, remove',
   '/generate evm 5 or /generate sol 5: make up to 10 new wallets at once (25 of each kind at most)',
   '/balance: balances across every network',
