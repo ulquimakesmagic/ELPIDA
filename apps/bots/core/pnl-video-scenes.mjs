@@ -21,7 +21,8 @@ export const unitPrice = n => (n == null ? '-' : formatUsd(n));
 
 /**
  * The replay's timeline. bars: priceHistory() candles; trades: [{ t (s), side, usd, tokens }], oldest first; from, to:
- * seconds; supply: tokens in circulation, or null (prices are then shown instead of market caps); priceUsd: the price at `to`, or null.
+ * seconds; supply: tokens in circulation, or null (prices are then shown instead of market caps); priceUsd: the price at
+ * `to`, or null. A trade's `part` is the share of it that counts in the running PnL (all of it without one).
  */
 export function buildReplay({ bars, seconds, trades, from, to, supply = null, priceUsd = null }) {
   // Each candle's close, at the end of that candle; the first candle's open starts the line.
@@ -38,7 +39,7 @@ export function buildReplay({ bars, seconds, trades, from, to, supply = null, pr
   const marks = trades.map(x => ({ ...x, t: clamp(x.t, start, end) }));
   const live = t => {
     let inUsd = 0, outUsd = 0, tokens = 0;
-    for (const x of marks) if (x.t <= t) { if (x.side === 'buy') { inUsd += x.usd; tokens += x.tokens; } else { outUsd += x.usd; tokens = Math.max(0, tokens - x.tokens); } }
+    for (const x of marks) if (x.t <= t) { const n = x.part ?? 1; if (x.side === 'buy') { inUsd += x.usd * n; tokens += x.tokens * n; } else { outUsd += x.usd * n; tokens = Math.max(0, tokens - x.tokens * n); } }
     const pnl = outUsd + tokens * at(t) - inUsd;
     return { inUsd, pnl: inUsd ? pnl : 0, pct: inUsd ? pnl / inUsd * 100 : 0 };
   };
