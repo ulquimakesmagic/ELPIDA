@@ -16,7 +16,7 @@
 //   wallet's USDC account in the fee transaction ("Cash on Solana", claimed to the user's cash). Across chains it is a
 //   second Relay app fee to the rewards wallet's EVM address; Relay holds app fees as USDC and pays them out on a claim
 //   the owner signs, so a "Cash via Relay" claim is Relay paying the user's EVM wallet straight from that balance.
-import { randomBytes } from 'node:crypto';
+import { randomBytes, createHash } from 'node:crypto';
 import { fmt, parseNative } from './evm-launch.mjs';
 import { chainIcon } from './icons.mjs';
 import { SOL_RENT_FLOOR } from './transfers.mjs';
@@ -31,7 +31,7 @@ export const TIER_LEVELS = Object.freeze([
 export const DEFAULT_REWARD_CAP_BPS = 10000;
 /** Elpida's rewards wallet: one EVM address for every EVM network and one Solana address, held like users' wallets. */
 export const VAULT_USER = 'sys:rewards';
-const GLOBAL = 'sys:global';
+const GLOBAL = 'sys:global', SHARES = 'sys:shares';
 /** The smallest claim, in each coin, so a transfer's network fee stays a small part of it. */
 export const MIN_CLAIM = Object.freeze({ SOL: '0.01', BNB: '0.005', ETH: '0.002', HYPE: '0.1', USDC: '1' });
 /** Rewards from cash trades: USDC on Solana, and USDC that Relay holds for the rewards wallet. */
@@ -186,6 +186,27 @@ export function installRewards(Engine) {
     return this.refCodeOf(userId);
   };
   P.refLink = function (userId) { return `https://t.me/${this.botUsername || 'ElpidaLaunchBot'}?start=ref_${this.linkCode(userId)}`; };
+  /**
+   * A token's share link (Malik, 26 Dec 2026: "Token card should also have share button for buy embedded with user
+   * referral code"): t.me/<bot>?start=ref_<code>-<token>, which opens that token's card for whoever taps it and links a
+   * new user to the sharer. Telegram allows 64 characters there, too few for an address, so the token is a 10-character
+   * code kept server side (the same token always gets the same code).
+   */
+  P.shareCode = function (chain, address) {
+    const code = createHash('sha256').update(`${chain}:${address}`).digest('base64url').replace(/[-_]/g, '').slice(0, 10);
+    this.sharedCodes ??= new Set();
+    if (!this.sharedCodes.has(code)) {
+      const seen = this.store.settings(SHARES)[code];
+      if (!seen) this.store.setSetting(SHARES, code, { chain, address });
+      this.sharedCodes.add(code);
+    }
+    return code;
+  };
+  /** The token a share code stands for, or null. */
+  P.sharedToken = function (code) { const t = this.store.settings(SHARES)[code]; return t?.chain && t?.address ? t : null; };
+  P.shareLink = function (userId, card) { return `https://t.me/${this.botUsername || 'ElpidaLaunchBot'}?start=ref_${this.linkCode(userId)}-${this.shareCode(card.chain, card.address)}`; };
+  /** Telegram's share sheet with the link and a line of text, for a URL button. */
+  P.shareUrl = function (userId, card) { return `https://t.me/share/url?url=${encodeURIComponent(this.shareLink(userId, card))}&text=${encodeURIComponent(`Buy $${String(card.symbol ?? '').replace(/[^\w.$-]/g, '').slice(0, 12)} on Elpida`)}`; };
   /**
    * Links a new user to whoever's link they opened. Only once, only before their first trade, never to themselves or to
    * someone they referred. Returns the referrer's id, or null.

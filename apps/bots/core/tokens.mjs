@@ -12,7 +12,7 @@ import { fmt, parseNative } from './evm-launch.mjs';
 import { addressKind } from './any-token.mjs';
 import { SolanaTokenMover, solanaTokenInfo } from './token-movers.mjs';
 import { pairRows } from './engine.mjs';
-import { pnlText, isUp } from './position.mjs';
+import { holdingLines } from './position.mjs';
 
 export const TOKEN_FLOWS = new Set(['buy', 'sell', 'burn', 'lock']);
 export const SLIPPAGES = Object.freeze([100, 300, 500, 1000]);
@@ -228,11 +228,16 @@ export function installTokenTools(Engine) {
     return undefined;
   };
 
-  /** The live profit line for a held token bought here (the token card's figures), or null. */
-  P.holdingPnl = async function (userId, card, held) {
-    if (held <= 0n) return null;
-    const p = await this.positionFor(userId, { ...card, dex: await this.marketOf(card) }, { held }).catch(() => null), text = p && !p.unknown ? pnlText(p, this.nativeOf(card.chain).symbol) : null;
-    return text && `  {e:${isUp(p) ? 'up' : 'down'}} PnL: ${text}`;
+  /**
+   * A held token bought here, by its ticker (Malik, 26 Dec 2026: "Positions or holding should be shown by ticker and not by
+   * contract addresses and the positions should also average entry mc and current mc and pnl"): { card, line }. The ticker
+   * comes from the market's data when the chain's own metadata has none.
+   */
+  P.holdingEntry = async function (userId, card, held, chainName) {
+    const dex = await this.marketOf(card), named = { ...card, symbol: dex?.symbol || card.symbol, name: dex?.name || card.name, dex };
+    const p = held > 0n ? await this.positionFor(userId, named, { held }).catch(() => null) : null, ok = p && !p.unknown;
+    const worth = ok && p.valueUsd != null ? ` · worth $${p.valueUsd >= 1 ? p.valueUsd.toFixed(2) : p.valueUsd.toPrecision(2)}` : '';
+    return { card: named, line: [`**$${esc(named.symbol)}** on ${chainName}: ${fmt(held, card.decimals, 2)} held${worth}`, ...(ok ? holdingLines(p, this.nativeOf(card.chain).symbol) : [])].join('\n') };
   };
   /**
    * A token Elpida did not launch: { line, card } for one held or traded, null when it cannot be read, or undefined for an
@@ -245,7 +250,7 @@ export function installTokenTools(Engine) {
       const m = new SolanaTokenMover(conn, info); let held = 0n;
       for (const w of this.store.wallets(userId, 'solana')) held += await m.balance(w.address).catch(() => 0n);
       const card = { chain: 'solana', address: info.address, symbol: info.symbol, name: '', decimals: info.decimals, program: info.program, taxBps: info.taxBps ?? null, elpida: null, dex: null };
-      return { card, line: [`**$${esc(info.symbol)}** on Solana: ${fmt(held, info.decimals, 2)} held`, await this.holdingPnl(userId, card, held)].filter(Boolean).join('\n') };
+      return this.holdingEntry(userId, card, held, 'Solana');
     }
     const net = this.netByKey(k.network); if (!net) return null;
     const provider = this.providerFor(net);
@@ -253,7 +258,7 @@ export function installTokenTools(Engine) {
     const info = await this.anyTools().evmToken(provider, k.token); if (!info) return null;
     let held = 0n; for (const w of this.store.wallets(userId, 'evm')) held += await this.tools().tokenBalance(provider, info.address, w.address).catch(() => 0n);
     const card = { chain: net.key, address: info.address, symbol: info.symbol, name: info.name ?? '', decimals: info.decimals, program: null, taxBps: null, elpida: null, dex: null };
-    return { card, line: [`**$${esc(info.symbol)}** on ${net.name}: ${fmt(held, info.decimals, 2)} held`, await this.holdingPnl(userId, card, held)].filter(Boolean).join('\n') };
+    return this.holdingEntry(userId, card, held, net.name);
   };
 
   /** Holdings across the user's EVM wallets for every token they launched or traded here, with profit and loss. */

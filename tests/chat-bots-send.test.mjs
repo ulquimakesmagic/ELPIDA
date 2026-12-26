@@ -198,6 +198,17 @@ test('amounts are checked against the balance and the network fee', async () => 
   assert.match((await a.say('text', { text: '@bob_b' })).text, /ETH for the network fee/);
 });
 
+test('the amount step has a Custom button that asks for a typed amount (Malik, 26 Dec 2026)', async () => {
+  const { a } = await pair();
+  await a.say('command', { command: 'send' });
+  await a.say('button', { data: 'sn:c:base-mainnet' });
+  let m = await a.say('button', { data: 'sn:t:native' });
+  assert.deepEqual(m.buttons[0].map(b => b.label), ['25%', '50%', '100%', 'Custom']);
+  m = await a.say('button', { data: 'sn:x' });
+  assert.match(m.text, /Type how much ETH to send, like 0\.5/); assert.equal(m.input?.max, 40);
+  assert.match((await a.say('text', { text: '0.25' })).text, /@username/, 'the typed amount is taken');
+});
+
 test('Solana: SOL goes to their Solana wallet, and Solana\'s minimum balance is explained first', async () => {
   const { h, a, b } = await pair({ solana: true });
   await toWhom(a, { chain: 'solana', amount: '0.0001' });

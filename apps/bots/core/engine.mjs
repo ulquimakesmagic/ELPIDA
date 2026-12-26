@@ -241,8 +241,11 @@ export class BotEngine {
     switch (name) {
       case 'start': {
         // A referral link (t.me/<bot>?start=ref_<code>) links a new user to whoever shared it.
-        const code = String(event.args?.[0] ?? '').match(/^ref_([a-z0-9_]{3,32})$/i)?.[1];
+        // A token's share link adds -<token code>: the card of that token opens after the referral is linked.
+        const [, code, token] = String(event.args?.[0] ?? '').match(/^ref_([a-z0-9_]{3,32})(?:-([A-Za-z0-9]{10}))?$/i) ?? [];
         if (code && this.bindReferral(userId, code)) await io.send({ text: '{e:gift} You joined through a friend\'s link. You get cashback on every trade; see /rewards.', deleteAfterMs: 120_000 });
+        const shared = token ? this.sharedToken(token) : null;
+        if (shared) { try { return await this.openCard(userId, io, shared); } catch { /* the home card instead */ } }
         return this.welcome(event, io);
       }
       case 'menu': case 'home': return this.welcome(event, io);
