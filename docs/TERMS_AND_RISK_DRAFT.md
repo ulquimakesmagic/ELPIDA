@@ -40,7 +40,7 @@ the Privacy Policy (`apps/web/wallet-policy.mjs`, shown at `#/docs/privacy`). Te
 - Elpida generates a default EVM and Solana wallet per user, can generate more, and accepts imported keys.
 - Keys are sealed with `ELPIDA_BOT_WALLET_KEY` (AES-256-GCM, `apps/bots/core/keystore.mjs`), which is never stored with
   the data. The bot database is copied to the standby server and to encrypted backups (7 daily, 4 weekly, 3 monthly).
-- Every action is previewed and confirmed. Key exports always need the authenticator code (2FA). It is otherwise optional and
+- Every action is previewed and confirmed. Key exports always need the authenticator code (2FA), from 24 hours after it is turned on. It is otherwise optional and
   advised; while it is on, withdrawals need it (26 Dec 2026).
 - Users can export keys. Lost access to the Telegram or Discord account, or to the authenticator, is not recovered.
 - Removing a wallet in the bot hides it and keeps its sealed key; deletion is by request.

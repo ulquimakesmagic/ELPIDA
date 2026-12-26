@@ -38,7 +38,7 @@ Launch tokens on Elpida on Base, BNB Chain, Ethereum, Robinhood Chain, HyperEVM,
 Wallets
 - A default EVM wallet and a default Solana wallet are created for you.
 - Generate more wallets, or import one you already have through a private form.
-- Export any wallet's private key at any time, with 2FA on.
+- Export any wallet's private key with 2FA on, from 24 hours after you turn it on.
 
 Actions
 - Buy and sell tokens.
@@ -104,7 +104,7 @@ Launch and trade tokens on Elpida from Telegram: Base, BNB Chain, Ethereum, Robi
 
 You get a default EVM and Solana wallet, can generate or import more, and can split, consolidate, buy, sell, send, burn and lock. Every action is shown for review before it is sent.
 
-Elpida holds bot wallet keys, encrypted on its servers; you can export them at any time. Trading tokens is high risk. Not investment advice.
+Elpida holds bot wallet keys, encrypted on its servers; you can export them, from 24 hours after turning on 2FA. Trading tokens is high risk. Not investment advice.
 ```
 
 ### /setabouttext (120 characters max)

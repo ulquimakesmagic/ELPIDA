@@ -7,7 +7,7 @@
 import { h } from './ui.mjs';
 import { inEnglish, lang } from './i18n.mjs';
 
-export const TERMS_VERSION = 7;
+export const TERMS_VERSION = 8;
 export const TERMS_UPDATED = '26 December 2026';
 export const CONTACT = { x: '@elpidadotfun', xUrl: 'https://x.com/elpidadotfun', telegram: 't.me/elpidadotfun', telegramUrl: 'https://t.me/elpidadotfun' };
 // Not decided yet (21 Dec 2026, the Telegram and Discord bots): shown as written until the operator fills them in. Nothing
@@ -105,9 +105,9 @@ export function termsDocument({ mainnet = false, restricted = [] } = {}) {
       { sub: 'Every action is shown before it is sent' },
       'The Bots show each launch, trade, transfer, burn and lock for review, and send it only after you confirm. Read the review before you confirm: once a transaction is sent, nobody, including Elpida, can cancel or reverse it. Launches and trades through the Bots pay the same fees as on the website (see “Fees”), and network fees are paid from your Bot Wallet.',
       { sub: 'Exporting your keys' },
-      'You can show the private key of any of your Bot Wallets at any time with the export command, after turning on an authenticator code (2FA) and entering it, and use it in another wallet. Anyone who sees an exported key can take everything in that wallet, so keep it private.',
+      'You can show the private key of any of your Bot Wallets with the export command, after turning on an authenticator code (2FA) and entering it, and use it in another wallet. For safety, exports start 24 hours after 2FA is turned on, and that wait starts again each time it is turned on or moved. Anyone who sees an exported key can take everything in that wallet, so keep it private.',
       { sub: 'Lost access cannot be recovered' },
-      'Your Bot Wallets are tied to your Telegram or Discord account. Exporting a key always needs an authenticator code (2FA). For everything else 2FA is optional and strongly recommended: while it is on, withdrawals need it; while it is off, anyone who can use your account there can withdraw what your Bot Wallets hold, or turn on 2FA themselves and export the keys. If you lose access to that account or to your authenticator, Elpida does not restore your access and does not move funds for you or to anyone else. Export your keys and keep them safe while you still have access.',
+      'Your Bot Wallets are tied to your Telegram or Discord account. Exporting a key always needs an authenticator code (2FA). For everything else 2FA is optional and strongly recommended: while it is on, withdrawals need it; while it is off, anyone who can use your account there can withdraw what your Bot Wallets hold, or turn on 2FA themselves and, 24 hours later, export the keys. If you lose access to that account or to your authenticator, Elpida does not restore your access and does not move funds for you or to anyone else. Export your keys and keep them safe while you still have access.',
       { sub: 'High risk, no advice, your responsibility' },
       'Trading memecoins is extremely risky: most lose most or all of their value, and you can lose everything you put in. Nothing the Bots show, including prices, balances, profit figures and token lists, is investment, financial, legal or tax advice. You alone decide what to launch, buy, sell, send, burn or lock, and you are responsible for those actions, for the tokens you launch and for complying with the law that applies to you. The sections “Who may use Elpida”, “Tokens and what you submit” and “What you must not do” apply to the Bots as they do to the website.',
       { sub: 'Changes and availability' },
@@ -183,7 +183,7 @@ export function termsDocument({ mainnet = false, restricted = [] } = {}) {
   const notice = [
     `Elpida is experimental software. ${mainnet ? 'Networks marked mainnet use real funds; every other network is a test network whose tokens have no monetary value.' : 'Elpida runs on public test networks and a local simulation, where tokens have no monetary value.'}${mainnet ? ' You can lose everything you put in.' : ''} Please read sections ${n('Test networks and the mainnet beta')} and ${n('Risks you accept')} carefully.`,
     `Elpida is not registered, licensed or approved by any financial regulator. Nothing on the website is an offer to sell or a solicitation to buy any security, derivative or other financial product, and nothing on it is investment, financial, legal or tax advice. Please read section ${n('Not advice, not an offer')} carefully.`,
-    `In the Telegram and Discord bots, Elpida holds your wallets’ keys (encrypted on its servers). You can export them at any time, but lost access to your account or authenticator cannot be recovered. Please read section ${n('Telegram and Discord bots')} before using the Bots.`,
+    `In the Telegram and Discord bots, Elpida holds your wallets’ keys (encrypted on its servers). You can export them, starting 24 hours after you turn on 2FA, but lost access to your account or authenticator cannot be recovered. Please read section ${n('Telegram and Discord bots')} before using the Bots.`,
     `Tokenized stock pairs are not available to US Persons, and Elpida is not affiliated with Ondo or any other issuer. Please read section ${n('Tokenized stock pairs')} before using them.`,
     `These Terms limit Elpida’s liability and require disputes to be raised individually, not as a class or group. Please read sections ${n('No warranties')} to ${n('Disputes')} carefully.`,
   ];

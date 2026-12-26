@@ -91,6 +91,8 @@ export class BotStore {
     // The user's @username, kept as they last used the bot (referral links and the people you referred, 22 Dec 2026).
     if (!this.db.prepare('PRAGMA table_info(bot_users)').all().some(c => c.name === 'username')) this.db.exec('ALTER TABLE bot_users ADD COLUMN username TEXT');
     this.db.exec('CREATE INDEX IF NOT EXISTS bot_users_username ON bot_users (lower(username))');
+    // When the authenticator code was last turned on (26 Dec 2026). Empty for those who had it on before this: no wait.
+    if (!this.db.prepare('PRAGMA table_info(bot_users)').all().some(c => c.name === 'totp_since')) this.db.exec('ALTER TABLE bot_users ADD COLUMN totp_since INTEGER');
   }
   close() { try { this.db.close(); } catch {} }
 
@@ -100,7 +102,7 @@ export class BotStore {
     return this.user(id);
   }
   updateUser(id, fields) {
-    const keys = Object.keys(fields).filter(k => ['totp_sealed', 'totp_enabled', 'totp_last_step', 'totp_failures', 'totp_locked_until', 'default_evm', 'default_sol', 'terms_at'].includes(k));
+    const keys = Object.keys(fields).filter(k => ['totp_sealed', 'totp_enabled', 'totp_last_step', 'totp_failures', 'totp_locked_until', 'totp_since', 'default_evm', 'default_sol', 'terms_at'].includes(k));
     if (!keys.length) return;
     this.db.prepare(`UPDATE bot_users SET ${keys.map(k => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map(k => fields[k] ?? null), id);
   }

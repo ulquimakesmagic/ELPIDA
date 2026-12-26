@@ -249,7 +249,7 @@ test('importing deletes the message holding the key; a stray key is deleted too'
 });
 
 test('with an authenticator code on, withdrawals and exports ask for it; the key shows once and deletes itself', async () => {
-  const h = harness();
+  const h = harness(); h.engine.deliver = async () => {};
   let m = await h.say('command', { command: '2fa' });
   assert.equal(m.secret, true); assert.ok(m.deleteAfterMs > 0);
   const secret = m.text.match(/`([A-Z2-7]{32})`/)[1];
@@ -275,6 +275,7 @@ test('with an authenticator code on, withdrawals and exports ask for it; the key
   assert.equal(h.transfers[0].to, to); assert.equal(h.transfers[0].value, 10n ** 17n);
   assert.match(m.text, /Sent 0\.1 ETH/);
   // Export.
+  h.advance(24 * 60 * 60_000); // keys unlock a day after 2FA is turned on
   const evm = h.engine.wallets.defaultWallet(h.user, 'evm');
   m = await h.say('button', { data: `exp:${evm.id}` });
   await h.say('button', { data: buttonData(m).find(d => d.startsWith('ok:')) });
