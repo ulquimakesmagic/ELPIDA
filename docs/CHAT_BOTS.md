@@ -351,8 +351,8 @@ Code: `apps/bots/core/nav.mjs`.
 Malik: withdrawals should show the SOL and USDC balances to pick from, take any percent or amount, and 2FA "should always be
 advised" but not stop anything when the user leaves it off.
 
-- `/withdraw`: network, wallet, then the coin or the network's dollar (USDC on Solana; `payoutStable` on an EVM network,
-  skipped where there is none), then 25%, 50%, 100%, X% or an exact amount (typed directly, or after X), the address and
+- `/withdraw`: network, wallet, then the coin, the network's dollar (USDC on Solana; `payoutStable` on an EVM
+  network) or any token the wallet holds (listed, or pasted under Other token), then 25%, 50%, 100%, X% or an exact amount (typed directly, or after X), the address and
   the review. `BotEngine.withdrawPlan` checks the balance, the fee (with the rent of a new token account on Solana) and
   Solana's 0.00089 SOL minimum on both sides. A wallet's own address, the token contract and burn addresses are refused.
 - `ask({ guarded: true })` marks withdrawals and key exports. With 2FA on, Confirm asks for the code, read again at

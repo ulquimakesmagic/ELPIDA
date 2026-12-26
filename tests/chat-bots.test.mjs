@@ -258,6 +258,7 @@ test('with an authenticator code on, withdrawals and exports ask for it; the key
   // Withdraw 0.1 ETH on Base.
   await h.say('command', { command: 'withdraw' });
   await h.say('button', { data: 'tc:base-mainnet' });
+  await h.say('button', { data: 'ta:native' });
   await h.say('text', { text: '0.1' });
   const to = Wallet.createRandom().address;
   m = await h.say('text', { text: to.toLowerCase() });

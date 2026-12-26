@@ -17,7 +17,7 @@ const NET = { key: 'base-mainnet', name: 'Base', kind: 'evm', mainnet: true, exp
 const SIG = '5'.repeat(88), HASH = '0x' + 'a'.repeat(64);
 
 /** sol, usdc: base units the wallet holds. to: what a receiving address holds. send(m): replaces a transfer. */
-function harness({ sol = 2_800_000n, usdc = 12_500_000n, to = 1_000_000_000n, send = null } = {}) {
+function harness({ sol = 2_800_000n, usdc = 12_500_000n, to = 1_000_000_000n, send = null, held = [] } = {}) {
   let t = 1_000_000_000_000;
   const store = new BotStore(':memory:', { now: () => t }), wallets = new WalletService({ store, masterKey: KEY }), codes = new CodeGuard({ store, masterKey: KEY, now: () => t });
   const sent = [], moved = [], user = 'tg:9', provider = { getBalance: async () => 10n ** 18n, getFeeData: async () => ({ maxFeePerGas: 10n ** 9n }) };
@@ -29,6 +29,8 @@ function harness({ sol = 2_800_000n, usdc = 12_500_000n, to = 1_000_000_000n, se
     return { symbol: 'ETH', decimals: 18, balance: async () => 10n ** 18n, feePerTransfer: async () => 10n ** 14n, sweepable: async () => 10n ** 18n - 10n ** 14n, send: push('ETH', HASH) };
   };
   engine.assetMover = (chain, asset) => (asset ? { symbol: asset.symbol, decimals: asset.decimals, balance: async () => usdc, gas: async () => (chain === 'solana' ? sol : 10n ** 18n), feeTo: async () => (chain === 'solana' ? 2_044_280n : 10n ** 14n), send: push(asset.address, chain === 'solana' ? SIG : HASH) } : engine.mover(chain));
+  engine.holdings = async (u, chain) => (chain === 'solana' ? held.map(t => ({ ...t, amount: usdc })) : []);
+  engine.tokenInfo = async (chain, address) => { const t = held.find(x => x.address === address); if (!t) throw new Error('That address is not a token on this network.'); return t; };
   const io = { send: async m => { sent.push(m); return {}; }, deleteIncoming: async () => {} };
   const say = async (type, extra) => { await engine.handle({ userId: user, platform: 'telegram', account: '@m', type, ...extra }, io); return sent.at(-1); };
   const tap = d => say('button', { data: d }), type = text => say('text', { text });
@@ -49,9 +51,10 @@ test('Solana shows the SOL and USDC balances and asks which to withdraw', async 
   assert.ok(flat(amount).some(b => b.label === 'X USDC'));
 });
 
-test('a network with no dollar goes straight to the coin; one with a dollar offers both', async () => {
+test('a network with no dollar offers its coin and tokens; one with a dollar offers it too', async () => {
   const h = harness();
-  assert.match((await h.open('elysium-mainnet', null)).text, /holds 1 ETH on Elysium/);
+  assert.deepEqual(data(await h.open('elysium-mainnet', null)).slice(0, 2), ['ta:native', 'ta:other']);
+  assert.match((await h.open('elysium-mainnet')).text, /holds 1 ETH on Elysium/);
   assert.deepEqual(data(await h.open('base-mainnet', null)).slice(0, 2), ['ta:native', 'ta:dollar']);
 });
 
@@ -165,4 +168,32 @@ test('Back from a custom amount returns to the amount step, still on the same as
   let m = await h.tap('tx:pct');
   m = await h.tap(data(m).find(d => d.startsWith('back:')));
   assert.match(m.text, /holds 12\.5 USDC/);
+});
+
+test('any held token can be withdrawn to an address: listed or pasted, with the same amounts, 2FA advice and receipt', async () => {
+  const PEPE = { address: solAddress(), program: 'p', decimals: 6, symbol: 'PEPE', taxBps: 100 }, USDC = { address: USDC_MINT, program: 'p', decimals: 6, symbol: 'USDC' };
+  const h = harness({ held: [USDC, PEPE] }), to = solAddress();
+  let m = await h.open('solana', null);
+  assert.match(m.text, /PEPE: 12\.5/); assert.ok(data(m).includes(`ta:${PEPE.address}`));
+  assert.ok(!data(m).includes(`ta:${USDC_MINT}`), 'USDC is listed once');
+  m = await h.tap(`ta:${PEPE.address}`);
+  assert.match(m.text, /holds 12\.5 PEPE/);
+  await h.type('40%');
+  assert.match((await h.type(PEPE.address)).text, /would be lost/);
+  m = await h.type(to);
+  assert.ok(m.text.includes(PEPE.address), 'the review shows which token'); assert.match(m.text, /takes 1\.00% of every transfer/); assert.match(m.text, /2FA is off/);
+  m = await h.tap(confirm(m));
+  assert.deepEqual(h.moved, [{ asset: PEPE.address, to, value: 5_000_000n }]);
+  assert.match(m.text, /Sent 5 PEPE/); assert.match(m.text, /\{e:receipt\} \[View on Solscan\]/);
+  await h.open('solana', null);
+  assert.match((await h.type(PEPE.address)).text, /holds 12\.5 PEPE/, 'pasted straight away');
+  await h.open('solana', 'other');
+  assert.match((await h.type(solAddress())).text, /not a token/);
+  assert.match((await h.type(PEPE.address)).text, /holds 12\.5 PEPE/);
+});
+
+test('tokens that cannot be read are said to be unread, and the coin can still be withdrawn', async () => {
+  const h = harness(); h.engine.holdings = async () => { throw new Error('timeout'); };
+  const m = await h.open('solana', null);
+  assert.match(m.text, /other tokens could not be read/); assert.ok(data(m).includes('ta:native'));
 });
