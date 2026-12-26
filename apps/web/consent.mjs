@@ -29,7 +29,7 @@ export function disclaimerPoints({ mainnet = false } = {}) {
 /** The longer risk disclaimer on the Docs page, as paragraphs. */
 export function fullDisclaimer({ mainnet = false } = {}) {
   return [
-    'Elpida is experimental software provided “as is”, without warranties of any kind. Elpida does not hold your keys or funds: you interact with smart contracts directly from your own wallet, and every transaction is final once confirmed.',
+    'Elpida is provided “as is”, without warranties of any kind. Elpida does not hold your keys or funds: you interact with smart contracts directly from your own wallet, and every transaction is final once confirmed.',
     'Anyone can create a token on Elpida. Elpida does not review, endorse or guarantee any token, creator, link or image, and a listing is not a recommendation. Token prices are set by a bonding curve and later by a DEX pool, and can fall to zero.',
     mainnet ? 'Networks marked mainnet use real funds. All other networks are public test networks whose tokens have no monetary value.' : 'Elpida currently runs on public test networks and a local simulation. Test tokens have no monetary value and cannot be exchanged for money.',
     'Smart contracts, wallets, RPC providers, bridges, oracles and DEXs can fail, be exploited or behave unexpectedly. Network fees are paid to the network, not to Elpida, and are not refundable.',
@@ -147,7 +147,7 @@ export function initConsent({ config, local = globalThis.localStorage, session =
       start();
     });
     notice.append(
-      h('p', h('strong', 'Elpida is experimental software. '),
+      h('p', mainnet ? h('strong', 'Trading tokens is risky. ') : null,
         mainnet ? 'Networks marked mainnet use real funds, and you can lose everything you put in. ' : 'Tokens on test networks have no monetary value. ',
         'By choosing Continue browsing you confirm you have read the ', h('a', { href: '#/terms' }, 'Terms of Use'),
         ' and you are not a Restricted Person (section 4). Connecting a wallet asks you to sign the Terms separately.',

@@ -154,6 +154,7 @@ test('Terms and cookie choices are versioned; the restricted places follow the o
   assert.match(disclaimerPoints({ mainnet: true })[0].text, /real funds/);
   assert.match(fullDisclaimer().join(' '), /no monetary value/);
   assert.match(fullDisclaimer({ mainnet: true }).join(' '), /Networks marked mainnet use real funds/);
+  assert.match(fullDisclaimer({ mainnet: true })[0], /provided “as is”, without warranties/);
 });
 
 test('the page wires the banner, footer links and stylesheet; no module sets a style attribute', () => {
