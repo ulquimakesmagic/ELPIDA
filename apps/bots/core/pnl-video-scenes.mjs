@@ -15,6 +15,8 @@ const svg = body => ({ t: 'svg', svg: body });
 /** Numerals centred on x. */
 const figure = (body, x, y, h, color, { o = 1, sw = 11 } = {}) => ({ t: 'glyphs', text: body, x: x - glyphWidth(body) * h / 200, y, h, stroke: color, sw, core: true, o });
 /** Dollars, or a market cap when the supply is known. */
+/** A grid line's value, short: $92K, $1.4M. */
+const axisLabel = v => (v >= 1e9 ? `$${+(v / 1e9).toFixed(2)}B` : v >= 1e6 ? `$${+(v / 1e6).toFixed(2)}M` : v >= 1e4 ? `$${Math.round(v / 1e3)}K` : v >= 1e3 ? `$${+(v / 1e3).toFixed(1)}K` : unitPrice(v));
 export const unitPrice = n => (n == null ? '-' : formatUsd(n));
 
 /* ---------- the trade replay ---------- */
@@ -94,7 +96,10 @@ export function replayScene(card, look, r) {
     ops.push({ t: 'glyphs', text: big, x: m, y: hTop + 12 + (hMax - h) / 2, h: h * punch, stroke: color, sw: 11, core: true, o: 1, halo: true });
     ops.push(...pctText(formatPct(pct), { x: m, y: hTop + (P ? 166 : 170), h: 88, neg }));
     // Price grid, line and the area under it.
-    let grid = ''; for (let g = 0; g <= 3; g++) { const p = lo + (hi - lo) * (g + .5) / 4, y = Y(p); grid += `<line x1="${plot.x}" x2="${plot.x + plot.w}" y1="${f1(y)}" y2="${f1(y)}" stroke="#fff" stroke-opacity=".07" stroke-width="2"/>`; }
+    // Each grid line carries its market cap, and the title the market cap at this moment of the replay (Malik, 26 Dec
+    // 2026: "trade replay should show live market cap in graph aswell").
+    let grid = ''; for (let g = 0; g <= 3; g++) { const p = lo + (hi - lo) * (g + .5) / 4, y = Y(p); grid += `<line x1="${plot.x}" x2="${plot.x + plot.w}" y1="${f1(y)}" y2="${f1(y)}" stroke="#fff" stroke-opacity=".07" stroke-width="2"/>`; ops.push(text(plot.x + 6, y - 10, 21, axisLabel(p * r.k), { w: 600, o: .42 })); }
+    ops.push(text(box.x + (r.cap ? 292 : 172), box.y + 58, 30, unitPrice(r.at(t) * r.k), { w: 800, fill: color }));
     const pts = r.line.filter(q => q.t < t); pts.push({ t, p: r.at(t) });
     let d = ''; pts.forEach((q, n) => { d += `${n ? 'L' : 'M'}${f1(X(q.t))} ${f1(Y(q.p))}`; });
     const cx = X(t), cy = Y(r.at(t)), base = plot.y + plot.h + 24;

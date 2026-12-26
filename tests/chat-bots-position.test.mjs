@@ -48,21 +48,39 @@ test('details: unknown figures are left out, a zero tax is shown', () => {
   assert.deepEqual(detailLines({}), []);
   const text = detailLines({ dexPaid: false, top10: 21.37, volume24: 96_850, buyTax: 0, sellTax: 5, fees24: 320, poolFees24: 250 }).join('\n');
   assert.match(text, /\{e:no\} DEX: \*\*NOT PAID/); assert.match(text, /Top 10: \*\*21\.4%/); assert.match(text, /24h vol: \*\*\$96\.8K|24h vol: \*\*\$96\.9K/);
-  assert.match(text, /Pool tax: \*\*0% buy \/ 5% sell/); assert.match(text, /Fees paid 24h: \*\*\$320\.00\*\* \(pool \$250\.00\)/);
-  assert.match(detailLines({ buyTax: 0, sellTax: 0 })[0], /Pool tax: \*\*0%\*\*/);
+  // Without the pool's measured fee, a contract's tax is shown as the token's own, never as the pool tax.
+  assert.match(text, /Token tax: \*\*0% buy \/ 5% sell/); assert.match(text, /DEX: \*\*NOT PAID\*\* · \{e:fee\} Fees paid 24h: \*\*\$320\.00\*\*/);
+  assert.match(detailLines({ buyTax: 0, sellTax: 0 })[0], /Token tax: \*\*0%\*\*/);
 });
 
 test('Codex details: read in one request; a refused part does not take the others with it', async () => {
   const full = { stats: { results: [{ volume24: '1000.5', totalFees24: '12', poolFees24: '10' }] }, holders: { results: [{ top10HoldersPercent: 18.5 }] }, risk: { risk: { buyTax: 0, sellTax: 0.05 } } };
   let calls = 0;
   const ok = async (url, o) => { calls++; assert.match(JSON.parse(o.body).query, /filterTokens.*top10HoldersPercent.*sellTax/); return { ok: true, json: async () => ({ data: full }) }; };
-  assert.deepEqual(await codexDetails(TOKEN, { chain: 'bnb-mainnet', apiKey: 'k', fetchImpl: ok }), { volume24: 1000.5, fees24: 12, poolFees24: 10, top10: 18.5, buyTax: 0, sellTax: 5 });
+  assert.deepEqual(await codexDetails(TOKEN, { chain: 'bnb-mainnet', apiKey: 'k', fetchImpl: ok }), { volume24: 1000.5, fees24: 12, poolFees24: 10, top10: 18.5, buyTax: 0, sellTax: 5, feesTotal: null, poolFeePct: null, tokenTaxPct: null });
   assert.equal(calls, 1);
   const logs = [], picky = async (url, o) => { const q = JSON.parse(o.body).query; return { ok: true, json: async () => (/risk/.test(q) ? { errors: [{ message: 'plan' }] } : { data: /stats/.test(q) ? { stats: full.stats } : { holders: full.holders } }) }; };
   const d = await codexDetails(TOKEN, { chain: 'bnb-mainnet', apiKey: 'k', fetchImpl: picky, log: x => logs.push(x) });
   assert.equal(d.volume24, 1000.5); assert.equal(d.top10, 18.5); assert.equal(d.sellTax, null, 'unknown, not zero');
   assert.deepEqual(logs, [{ event: 'bot_codex_details_missing', parts: 'risk' }]);
   assert.deepEqual(await codexDetails(TOKEN, { chain: 'bnb-mainnet', apiKey: null }), {});
+});
+
+test('pool tax and fees paid: measured from what traders paid, exact to the cent (Malik, 26 Dec 2026)', async () => {
+  // A pump.fun-style pool: 1.25% of $4,000 traded in the last day went to the pool; $812.40 in fees since launch.
+  const bars = { life: { t: [1, 2, 3], totalFees: ['500.25', null, '312.15'] }, recent: { t: [1, 2], volume: ['3000', '1000'], poolFees: ['37.5', '12.5'], feeBreakdown: [{ pool: '37.5', tokenTax: '0' }, { pool: '12.5', tokenTax: '0' }] } };
+  let body = null;
+  const f = async (url, o) => { body = JSON.parse(o.body); return { ok: true, json: async () => ({ data: { ...bars, risk: { risk: { buyTax: 0, sellTax: 0 } } } }) }; };
+  const d = await codexDetails('G8GPqV87VZBTTSueNFujM9BKcHUPr1zPJbjpTuUhpump', { chain: 'solana', apiKey: 'k', fetchImpl: f, now: 1_800_000_000_000 });
+  near(d.feesTotal, 812.4); near(d.poolFeePct, 1.25); assert.equal(d.tokenTaxPct, 0);
+  assert.match(body.query, /life:getTokenBars\(symbol:\$symbol,from:0.*resolution:"1D"/); assert.match(body.query, /recent:getTokenBars.*resolution:"60"/);
+  assert.deepEqual([body.variables.symbol, body.variables.now, body.variables.day], ['G8GPqV87VZBTTSueNFujM9BKcHUPr1zPJbjpTuUhpump:1399811149', 1_800_000_000, 1_800_000_000 - 86_400]);
+  const text = detailLines({ ...d, dexPaid: false, volume24: 4000 }).join('\n');
+  assert.match(text, /DEX: \*\*NOT PAID\*\* · \{e:fee\} Fees paid: \*\*\$812\.40\*\*/); assert.match(text, /Pool tax: \*\*1\.25%\*\*/);
+  // A token that takes 5% on sells adds to the pool's fee on that side; too little volume measures no pool fee at all.
+  assert.match(detailLines({ poolFeePct: 1.25, buyTax: 0, sellTax: 5 })[0], /Pool tax: \*\*1\.25% buy \/ 6\.25% sell/);
+  const thin = await codexDetails('G8GPqV87VZBTTSueNFujM9BKcHUPr1zPJbjpTuUhpump', { chain: 'solana', apiKey: 'k', fetchImpl: async () => ({ ok: true, json: async () => ({ data: { recent: { volume: ['10'], poolFees: ['1'], feeBreakdown: [null] } } }) }) });
+  assert.equal(thin.poolFeePct, null);
 });
 
 test('DEX paid: an approved profile or takeover order; unknown when DexScreener does not answer', async () => {
@@ -108,7 +126,7 @@ test('buying shows the receipt with Token, Positions and Home; the card then kee
   // 0.1 BNB is $50, so $0.50 a token: an entry market cap of $500K. Now $3 each.
   for (let i = 0; i < 3; i++) {
     m = await h.say('text', { text: TOKEN });
-    assert.match(m.text, /Your position/); assert.match(m.text, /Avg entry MC: \*\*\$500\.0K\*\* · now \*\*\$3\.00M/);
+    assert.match(m.text, /Your position/); assert.match(m.text, /Avg entry MC: \*\*\$500\.0K\*\*\n\{e:mcap\} Current MC: \*\*\$3\.00M/);
     assert.match(m.text, /PnL: \*\*\+0\.5 BNB \(\+\$250\.00\) · \+500\.0%/);
   }
   assert.doesNotMatch((await h.say('text', { text: OTHER })).text, /Your position/, 'another token has its regular card');
@@ -132,7 +150,7 @@ test('live: the open card follows the price, and stops at the next action, after
   const job = h.engine.liveCards.get('tg:1');
   h.price(4); h.advance(20_000);
   assert.equal(await h.engine.liveTick('tg:1'), true);
-  assert.match(h.edits.at(-1).text, /PnL: \*\*\+0\.6 BNB \(\+\$300\.00\)/); assert.match(h.edits.at(-1).text, /now \*\*\$4\.00M/);
+  assert.match(h.edits.at(-1).text, /PnL: \*\*\+0\.6 BNB \(\+\$300\.00\)/); assert.match(h.edits.at(-1).text, /Current MC: \*\*\$4\.00M/);
   assert.deepEqual(data(h.edits.at(-1)), data(m), 'the same buttons, Back included');
   await h.say('command', { command: 'help' });
   assert.equal(h.engine.liveCards.size, 0);
@@ -155,11 +173,12 @@ test('Telegram: a live update edits only the card on screen, never a new message
   assert.equal(await io.live({ text: 'z' }), false, 'the user is on another screen'); assert.equal(calls.length, n);
 });
 
-test('sell to cash: 25%, 50%, all, or any percent typed after X', async () => {
+test('sell to cash: 25%, 50%, all, or any percent typed after X, on one row like the sells', async () => {
   const h = harness(); h.hold();
   const reviews = []; h.engine.cashOn = () => true; h.engine.cashReview = async (u, io, a) => { reviews.push([a.kind, a.pct]); return io.send({ text: 'review' }); };
   const m = await h.say('text', { text: TOKEN }), cs = data(m).filter(d => d.startsWith('cs:')).map(d => d.split(':')[2]);
-  assert.deepEqual(cs, ['25', '50', 'x', '100']);
+  assert.deepEqual(cs, ['25', '50', '100', 'x']);
+  assert.deepEqual(m.buttons.find(r => r.some(b => b.data?.startsWith('cs:'))).map(b => b.label), ['Cash 25%', '50%', '100%', 'X%']);
   const id = data(m).find(d => d.startsWith('cs:')).split(':')[1];
   await h.say('button', { data: `cs:${id}:25` });
   assert.match((await h.say('button', { data: `cs:${id}:x` })).text, /What percent of your \$PEPE/);
@@ -171,7 +190,30 @@ test('sell to cash: 25%, 50%, all, or any percent typed after X', async () => {
 test('/positions shows each holding\'s live profit and a button that opens its card', async () => {
   const h = harness(); h.hold();
   let m = await h.say('command', { command: 'positions' });
-  assert.match(m.text, /\*\*\$PEPE\*\* on BNB Chain: 100 held\n {2}\{e:up\} PnL: \+0\.2 BNB \(\+\$100\.00\) · \+100\.0%/);
+  // By ticker, with entry, market cap now and profit (Malik, 26 Dec 2026), even when the chain only gives a short address.
+  h.engine.anyTokenTools.evmToken = async (p, a) => ({ address: a, symbol: '0x04f2…7777', name: '', decimals: 18 });
+  m = await h.say('command', { command: 'positions' });
+  assert.match(m.text, /\*\*\$PEPE\*\* on BNB Chain: 100 held · worth \$200\.00\n {2}\{e:pin\} Avg entry MC: \*\*\$1\.00M\*\*\n {2}\{e:mcap\} Current MC: \*\*\$2\.00M\*\*\n {2}\{e:up\} PnL: \*\*\+0\.2 BNB \(\+\$100\.00\) · \+100\.0%/);
+  assert.ok(m.buttons.flat().some(b => b.label === '$PEPE'), 'the button names the ticker too');
   m = await h.say('button', { data: data(m).find(d => d.startsWith('xr:')) });
   assert.match(m.text, /Your position/); assert.match(m.text, /MC: \$2\.00M/);
+});
+
+test('the token card shares a buy link with the user\'s referral code; it opens that card for a friend and links them', async () => {
+  const h = harness(); h.hold(); h.engine.botUsername = 'ElpidaLaunchBot';
+  const m = await h.say('text', { text: TOKEN }), share = m.buttons.flat().find(b => /^Share/.test(b.label));
+  assert.equal(share.label, 'Share $PEPE');
+  const u = new URL(share.url); assert.equal(u.origin + u.pathname, 'https://t.me/share/url'); assert.equal(u.searchParams.get('text'), 'Buy $PEPE on Elpida');
+  const link = new URL(u.searchParams.get('url')), start = link.searchParams.get('start');
+  assert.equal(link.origin + link.pathname, 'https://t.me/ElpidaLaunchBot');
+  assert.match(start, /^ref_[a-z0-9_]{3,32}-[A-Za-z0-9]{10}$/); assert.ok(start.length <= 64, 'fits Telegram\'s start parameter');
+  assert.equal(start, new URL(new URL(h.engine.shareUrl('tg:1', { chain: 'bnb-mainnet', address: TOKEN, symbol: 'PEPE' })).searchParams.get('url')).searchParams.get('start'), 'the same token keeps its code');
+  const seen = [], io = { send: async x => { seen.push(x); return {}; }, deleteIncoming: async () => {} };
+  await h.engine.handle({ userId: 'tg:2', platform: 'telegram', account: '@friend', type: 'command', command: 'start', args: [start] }, io);
+  assert.match(seen.find(x => /friend's link/.test(x.text ?? ''))?.text ?? '', /cashback/);
+  assert.match(seen.at(-1).text, /\*\*\$PEPE\*\* · BNB Chain/, 'the friend lands on the token card');
+  assert.equal(h.store.referrer('tg:2'), 'tg:1');
+  // An unknown token code falls back to the home card.
+  await h.engine.handle({ userId: 'tg:3', platform: 'telegram', account: '@other', type: 'command', command: 'start', args: [start.replace(/-.{10}$/, '-ZZZZZZZZZZ')] }, io);
+  assert.doesNotMatch(seen.at(-1).text, /BNB Chain\n/);
 });

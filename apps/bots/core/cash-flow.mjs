@@ -97,9 +97,9 @@ export function installCash(Engine) {
     if (card.elpida && card.chain !== SOLANA) return buys;
     return [CASH_BUYS.slice(0, 3).map(a => ({ label: `$${a}`, data: `cb:${id}:${a}`, icon: 'usdc', style: 'primary' })),
       [{ label: `$${CASH_BUYS[3]}`, data: `cb:${id}:${CASH_BUYS[3]}`, icon: 'usdc', style: 'primary' }, { label: '$ X', data: `cx:${id}`, icon: 'usdc', style: 'primary' }],
-      // Any share into cash (Malik, 26 Dec 2026: "for sell to cash there should be 25%,50% and X(custom)").
-      [{ label: '25% to cash', data: `cs:${id}:25`, style: 'danger' }, { label: '50% to cash', data: `cs:${id}:50`, style: 'danger' }],
-      [{ label: 'X% to cash', data: `cs:${id}:x`, style: 'danger' }, { label: 'All to cash', data: `cs:${id}:100`, style: 'danger' }]];
+      // Any share into cash (Malik, 26 Dec 2026: "for sell to cash there should be 25%,50% and X(custom)"), on one row like
+      // the sells above (Malik, 26 Dec 2026: "Cash sell should be one liner like the other sell").
+      [...[25, 50, 100].map((p, i) => ({ label: i ? `${p}%` : `Cash ${p}%`, data: `cs:${id}:${p}`, style: 'danger' })), { label: 'X%', data: `cs:${id}:x`, style: 'danger' }]];
   };
   P.relayFeeFor = function (card) {
     if (card.elpida) return null;
