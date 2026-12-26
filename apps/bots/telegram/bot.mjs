@@ -2,9 +2,9 @@
 // chats only. Only the server holding the failover lock polls (apps/api/active-lease.mjs), so Oracle and Altare never
 // answer the same update. The bot token never appears in logs or errors.
 
+import { MAX_BACKGROUND_BYTES } from '../core/pnl-card.mjs';
 import { ICONS, drawIcons, loadCustomEmoji } from '../core/icons.mjs';
 import { ONE_TAP } from '../core/engine.mjs';
-import { MAX_BACKGROUND_BYTES } from '../core/pnl-card.mjs';
 
 const API = 'https://api.telegram.org';
 /** How long custom emoji stay off after Telegram refuses them (for example when the owner's Premium lapses). */
