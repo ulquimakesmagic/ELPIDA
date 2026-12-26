@@ -53,6 +53,15 @@ const SOLANA = 'solana';
 const esc = s => String(s ?? '').replace(/[*`{}]/g, '');
 const pct = bps => `${(bps / 100).toFixed(2)}%`;
 
+/** Where a first visit came from: ref:<code> (a referral or token share link), start:<parameter> (an ad's link), or direct. */
+export function sourceOf(event) {
+  const arg = event.type === 'command' && event.command === 'start' ? String(event.args?.[0] ?? '') : '';
+  const ref = arg.match(/^ref_([a-z0-9_]{3,32})(-[A-Za-z0-9]{10})?$/i);
+  if (ref) return `${ref[2] ? 'share' : 'ref'}:${ref[1].toLowerCase()}`;
+  const clean = arg.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32);
+  return clean ? `start:${clean}` : 'direct';
+}
+
 export class BotEngine {
   /**
    * networks: EVM networks (apps/api/evm-networks.mjs). providerFor(net): an ethers provider. solanaConnection(): a
@@ -226,14 +235,19 @@ export class BotEngine {
     try {
       // A banned user gets one line and nothing else (admins cannot be banned).
       if (this.store.banned(userId) && !this.isAdmin(userId)) { if (event.type !== 'button') await io.send({ text: 'Your access to this bot is paused. Contact Elpida support if you think this is a mistake.' }); return; }
+      // A first visit is told to the admins once the turn has run (admin.mjs), with where the user came from.
+      const fresh = !this.store.user(userId);
       this.wallets.ensureDefaults(userId, event.platform);
       if (event.platform === 'telegram' && event.account) this.store.setUsername(userId, event.account);
+      this.store.touch?.(userId);
+      if (fresh) this.store.setSource?.(userId, sourceOf(event));
       let result;
       if (event.type === 'command') result = await this.command(event, io);
       else if (event.type === 'button') result = await this.button(event, io);
       else if (event.type === 'clip') result = await this.pnlClip(event, io);
       else if (event.type === 'photo' || event.type === 'text') result = await this.input(event, io);
       this.navRecord(userId, event, before, nav);
+      if (fresh) this.notifyNewUser?.(userId, event);
       return result;
     } catch (error) {
       this.log({ event: 'bot_error', platform: event.platform, code: String(error.code ?? error.name ?? 'Error').slice(0, 40) });

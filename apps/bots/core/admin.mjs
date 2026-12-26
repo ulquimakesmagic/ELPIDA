@@ -4,7 +4,12 @@
 // /admin opens the panel: stats, broadcast to every user, a message to one user, ban and unban. Every send and every
 // ban shows a preview and needs Confirm. Broadcasts go out in the background at 20 messages a second (under
 // Telegram's limit of about 30), wait when Telegram asks them to, skip users who blocked the bot, and report the counts.
+// New users and the numbers behind them (Malik, 26 Dec 2026, as the Telegram ad goes live: "i want admin users to be
+// notified of every sign up ... and also admin user shouls be able to see stats of daily active users, total users and
+// many more related data"): each admin gets a message for every first visit, with where it came from, unless they turn
+// the alerts off in /admin; Stats shows users, new and active users, trades, volume, launches and new users per day.
 import { codexProbe } from './any-token.mjs';
+import { formatUsd } from '../../web/pnl-scene.mjs';
 export const BROADCAST_PER_SECOND = 20, MAX_BROADCAST_CHARS = 3500;
 const esc = s => String(s ?? '').replace(/[*`{}]/g, '');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -28,7 +33,8 @@ export function installAdmin(Engine) {
   P.showAdmin = async function (userId, io) {
     if (!this.isAdmin(userId)) return io.send({ text: 'Tap a button or send /menu to see what I can do.' });
     return io.send({ text: '{e:shield} **Admin**\nOnly the admins set on the server see this.', buttons: [
-      [{ label: 'Stats', data: 'ad:stats', icon: 'chart' }, { label: 'Broadcast', data: 'ad:bc', icon: 'bell' }],
+      [{ label: 'Stats', data: 'ad:stats', icon: 'chart' }, { label: 'New users', data: 'ad:users', icon: 'user' }],
+      [{ label: `New user alerts: ${this.newUserAlertsOn(userId) ? 'on' : 'off'}`, data: 'ad:alerts', icon: 'bell' }, { label: 'Broadcast', data: 'ad:bc', icon: 'bell' }],
       [{ label: 'Message user', data: 'ad:dm', icon: 'send' }, { label: 'Ban', data: 'ad:ban', icon: 'no' }],
       [{ label: 'Unban', data: 'ad:unban', icon: 'yes' }, { label: 'Rewards', data: 'ad:rw', icon: 'gem' }],
       [{ label: 'Data sources', data: 'ad:data', icon: 'info' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
@@ -48,12 +54,12 @@ export function installAdmin(Engine) {
         all ? 'Everything answers.' : none && this.codexKey ? 'Nothing answers: the key may be wrong or expired. Check it at codex.io.' : 'A part that does not answer is left off the card; the others still show.'].join('\n'),
         buttons: [[{ label: 'Check again', data: 'ad:data', icon: 'refresh' }, { label: 'Admin', data: 'ad:menu', icon: 'shield' }]] });
     }
-    if (arg === 'stats') {
-      const day = this.store.stats(this.now() - 86_400_000);
-      const nets = day.launchesByNetwork.map(r => `${this.chainName(r.network)} ${r.n}`).join(', ') || 'none yet';
-      return io.send({ text: ['{e:chart} **Bot stats**', '',
-        `Users: ${day.users} (${day.telegram} Telegram, ${day.discord} Discord), ${day.newUsers} new in 24 h, ${day.active} active in 24 h, ${day.banned} banned`,
-        `Wallets: ${day.wallets}`, `Launches: ${day.launches}, ${day.newLaunches} in 24 h (${nets})`, `Trades: ${day.trades}, ${day.newTrades} in 24 h`].join('\n'), buttons: [[{ label: 'Admin', data: 'ad:menu', icon: 'shield' }]] });
+    if (arg === 'stats') return this.adminStatsScreen(userId, io);
+    if (arg === 'users') return this.adminNewestUsers(userId, io);
+    if (arg === 'alerts') {
+      const on = !this.newUserAlertsOn(userId); this.store.setSetting(userId, 'newUserAlerts', on);
+      await io.send({ text: on ? '{e:bell} You get a message for every new user again.' : '{e:bell} New user messages are off for you. Stats still counts them.', deleteAfterMs: 8_000 });
+      return this.showAdmin(userId, io);
     }
     if (arg === 'menu') return this.showAdmin(userId, io);
     if (arg === 'rw') return this.adminRewards(userId, io);
@@ -71,6 +77,62 @@ export function installAdmin(Engine) {
     return undefined;
   };
 
+  P.newUserAlertsOn = function (userId) { return this.store.settings(userId).newUserAlerts !== false; };
+  /** Where a user came from, in words, from bot_users.source. */
+  P.sourceText = function (source, referrer = null) {
+    const s = String(source ?? '');
+    if (s.startsWith('share:')) return `a token share link from ${referrer ? this.whoIs(referrer) : `@${esc(s.slice(6))}`}`;
+    if (s.startsWith('ref:')) return `a referral link from ${referrer ? this.whoIs(referrer) : `@${esc(s.slice(4))}`}`;
+    if (s.startsWith('start:')) return `a link with start=${esc(s.slice(6))}`;
+    if (s === 'direct') return 'opening the bot directly (no link code)';
+    return 'unknown (joined before sources were kept)';
+  };
+  P.whoIs = function (userId) { const u = this.store.username(userId); return u ? `@${esc(u)}` : String(userId); };
+  /** Tells each admin about a first visit (fire and forget: a slow or blocked admin chat never holds up the user). */
+  P.notifyNewUser = function (userId, event = {}) {
+    if (!this.deliver || this.isAdmin(userId)) return;
+    const u = this.store.user(userId), st = this.store.adminStats?.({ days: 1 });
+    const text = [`{e:user} **New user:** ${this.whoIs(userId)} (${userId})`,
+      `Came from: ${this.sourceText(u?.source, this.store.referrer(userId))}`,
+      ...(st ? [`Users now: **${st.users.toLocaleString('en-US')}** · ${st.newUsers[0]} new in 24 h`] : [])].join('\n');
+    for (const id of this.admins ?? []) {
+      if (!String(id).startsWith('tg:') || !this.newUserAlertsOn(id)) continue;
+      Promise.resolve().then(() => this.deliver(id, { text })).catch(() => {});
+    }
+  };
+  /** /admin → Stats: one figure to a line, over 24 hours, 7 days, 30 days and all time. */
+  P.adminStatsScreen = async function (userId, io) {
+    const st = this.store.adminStats({ days: 7 }), n = v => Number(v).toLocaleString('en-US');
+    const nets = st.launchesByNetwork.map(r => `${this.chainName(r.network)} ${r.n}`).join(', ') || 'none yet';
+    const day = d => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+    const pct = (a, b) => (b ? ` (${Math.round(a / b * 100)}%)` : '');
+    const text = [`{e:chart} **Bot stats** · ${new Date(this.now()).toISOString().slice(0, 16).replace('T', ' ')} UTC`, '',
+      `{e:user} Total users: **${n(st.users)}** (${n(st.telegram)} Telegram, ${n(st.discord)} Discord)`,
+      `{e:plus} New users: **${n(st.newUsers[0])}** in 24 h · ${n(st.newUsers[1])} in 7 days · ${n(st.newUsers[2])} in 30 days`,
+      `{e:live} Active users: **${n(st.active[0])}** in 24 h · ${n(st.active[1])} in 7 days · ${n(st.active[2])} in 30 days`,
+      `{e:swap} Have traded: **${n(st.withTrade)}**${pct(st.withTrade, st.users)}`,
+      `{e:gift} Joined through a referral: **${n(st.referred)}**${pct(st.referred, st.users)}`,
+      `{e:wallets} Wallets: **${n(st.wallets)}**`,
+      `{e:no} Banned: **${n(st.banned)}**`, '',
+      `{e:swap} Trades: **${n(st.trades[0])}** in 24 h · ${n(st.trades[1])} in 7 days · ${n(st.trades[3])} in all`,
+      `{e:user} Traders: **${n(st.traders[0])}** in 24 h · ${n(st.traders[1])} in 7 days · ${n(st.traders[2])} in 30 days`,
+      `{e:volume} Volume: **${formatUsd(st.volumeUsd[0])}** in 24 h · ${formatUsd(st.volumeUsd[1])} in 7 days · ${formatUsd(st.volumeUsd[3])} in all`,
+      `{e:launch} Launches: **${n(st.launches[0])}** in 24 h · ${n(st.launches[3])} in all (${nets})`, '',
+      '**Last 7 days (UTC): new users, active users**',
+      ...st.perDay.slice().reverse().map(r => `${day(r.day)}: ${n(r.newUsers)} new · ${n(r.active)} active`), '',
+      '**Where the last 7 days\' new users came from**',
+      ...(st.sources.length ? st.sources.map(r => `${this.sourceText(r.source)}: ${n(r.n)}`) : ['Nobody new yet.']), '',
+      'Active means the user did anything in the bot. It is counted from 26 Dec 2026 on. Volume counts trades with a dollar price.'].join('\n');
+    return io.send({ text, buttons: [[{ label: 'Refresh', data: 'ad:stats', icon: 'refresh' }, { label: 'New users', data: 'ad:users', icon: 'user' }], [{ label: 'Admin', data: 'ad:menu', icon: 'shield' }]] });
+  };
+  /** /admin → New users: the latest 15, with when, where from and how many trades. */
+  P.adminNewestUsers = async function (userId, io) {
+    const rows = this.store.newestUsers(15);
+    const when = t => new Date(t).toISOString().slice(5, 16).replace('T', ' ');
+    const lines = rows.map((r, i) => `${i + 1}. ${r.username ? `@${esc(r.username)}` : r.id} · ${when(r.at)} UTC · ${this.sourceText(r.source, r.referrer)} · ${r.trades} trade${r.trades === 1 ? '' : 's'}`);
+    return io.send({ text: ['{e:user} **Newest users**', '', ...(lines.length ? lines : ['Nobody yet.'])].join('\n'),
+      buttons: [[{ label: 'Refresh', data: 'ad:users', icon: 'refresh' }, { label: 'Stats', data: 'ad:stats', icon: 'chart' }], [{ label: 'Admin', data: 'ad:menu', icon: 'shield' }]] });
+  };
   P.adminInput = async function (userId, io, text) {
     const s = this.session(userId), d = s.draft;
     if (!this.isAdmin(userId)) { this.reset(userId); return undefined; }

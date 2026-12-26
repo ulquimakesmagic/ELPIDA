@@ -487,6 +487,24 @@ multi wallet for user to choose either split amidst or same amount on each". Cod
   wallet, so it shows every position. Stats, rewards and referrals cover the whole account.
 - Stored in `bot_settings` under `profiles`.
 
+## Admin: new users and stats (26 December 2026)
+
+Malik, as the Telegram ad went live: "i want admin users to be notified of every sign up or new user ... and also admin
+user shouls be able to see stats of daily active users, total users and many more related data". Code: `admin.mjs`,
+`store.mjs` (`touch`, `adminStats`, `newestUsers`), `sourceOf` in `engine.mjs`.
+
+- Every first visit sends each Telegram admin a message: the user's @username and id, where they came from, and the user
+  count. An admin's own first visit is not announced. Sent in the background, so a slow admin chat never holds up the user.
+  `/admin` → New user alerts turns them off or on for that admin.
+- Where a user came from is kept on their first visit (`bot_users.source`): a referral link, a token share link, a link
+  with any other `start=` code (put one in each ad's link, like `t.me/ElpidaLaunchBot?start=ad_dec26`, to compare ads),
+  or opening the bot directly. Users from before this change show as unknown.
+- `/admin` → Stats: total users, new and active users over 24 hours, 7 and 30 days, how many have traded or joined
+  through a referral, wallets, banned, trades, traders, volume and launches, then new and active users for each of the
+  last 7 UTC days and where the last week's new users came from. Active means the user did anything in the bot; it is
+  counted per UTC day in `bot_activity` from this release on.
+- `/admin` → New users: the latest 15 with when they joined, where from and their trade count.
+
 ## Risks to keep in mind
 
 - The bot holds users' keys. Anyone with both the database and `ELPIDA_BOT_WALLET_KEY` can take every bot wallet's
