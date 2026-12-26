@@ -5,6 +5,12 @@
 // The artwork is Elpida's own, drawn from code: lanterns, aurora, dawn, nebula, tide, neon city, bloom and crystal.
 // The big figure uses Elpida's own line numerals (GLYPHS), so it looks the same on every server and browser.
 
+// Adding an artwork: one row here (key: lower-case letters, name of at most 12 characters, accent: a light colour that
+// reads on dark) and one ART function of the same key, (W, H, P, r) => SVG markup, drawn in design units for landscape
+// (1920 × 1080) and portrait (P true, 1080 × 1920). Use r() for randomness, never Math.random, so every render matches.
+// Give gradients and filters short ids, keep blur filters few (4K draws them all) and use no text or outside images.
+// The card's text covers the left 60% in landscape and everything below 40% of the height in portrait, under a dark
+// shade: put the subject on the right (x near .72 W), or in the top 40% in portrait. H and W include a video's bleed.
 export const SCENE_THEMES = Object.freeze([
   { key: 'lantern', name: 'Lanterns', accent: '#ffb547' },
   { key: 'aurora', name: 'Aurora', accent: '#4dffc3' },
@@ -239,11 +245,37 @@ export function backgroundSvg(themeKey, { portrait = false, width, height, bleed
 const ease = x => 1 - (1 - Math.min(1, Math.max(0, x))) ** 3;
 const span = (t, a, b) => (t == null ? 1 : Math.min(1, Math.max(0, (t - a) / (b - a))));
 const clip = (s, n) => { const t = String(s ?? ''); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
-const EMBLEM = 'M0 -1 C.12 -.3 .3 -.12 1 0 C.3 .12 .12 .3 0 1 C-.12 .3 -.3 .12 -1 0 C-.3 -.12 -.12 -.3 0 -1 Z';
+/** Elpida's mark (assets/brand/elpida-mark-dark.svg) on its 48 × 48 grid, and its brand colours. */
+export const ELPIDA_MARK = 'M5.58 19.37 L5.16 20.25 L4.65 21.70 L4.39 22.78 L4.18 24.39 L4.18 26.30 L4.34 27.75 L4.85 30.08 L5.37 31.68 L5.94 33.08 L6.98 35.10 L7.91 36.55 L8.94 37.89 L10.60 39.60 L12.15 40.84 L13.91 41.93 L15.77 42.81 L16.96 43.22 L18.51 43.64 L20.07 43.90 L21.05 44.00 L23.64 44.00 L26.28 43.64 L27.88 43.22 L29.12 42.81 L30.99 42.03 L33.06 40.95 L34.61 39.96 L36.01 38.93 L37.56 37.58 L38.64 36.50 L38.59 36.45 L37.25 37.17 L36.47 37.48 L35.49 37.79 L34.50 38.00 L33.52 38.10 L32.59 38.10 L31.55 38.00 L30.21 37.69 L28.71 37.12 L27.57 36.55 L25.81 35.46 L23.69 33.81 L21.21 31.37 L18.77 28.48 L17.38 26.46 L16.86 25.58 L16.39 24.65 L16.03 23.66 L15.88 22.89 L15.93 21.90 L16.19 21.08 L16.65 20.35 L17.32 19.73 L18.26 19.21 L19.29 18.90 L20.17 18.80 L21.57 18.85 L23.33 19.21 L20.90 17.56 L18.77 16.32 L16.55 15.28 L14.84 14.76 L13.86 14.61 L12.10 14.61 L11.43 14.71 L9.87 15.23 L8.99 15.69 L8.11 16.32 L6.82 17.56 L6.15 18.44Z M9.56 12.07 L9.61 12.12 L10.08 11.81 L11.68 11.09 L13.39 10.62 L14.22 10.52 L16.08 10.52 L17.17 10.68 L19.03 11.24 L20.43 11.92 L21.21 12.38 L22.45 13.26 L23.33 13.99 L24.78 15.38 L26.59 17.51 L28.81 20.61 L30.47 23.40 L31.04 24.65 L31.40 25.68 L31.50 26.25 L31.50 27.08 L31.30 27.91 L30.83 28.73 L29.95 29.51 L29.33 29.82 L28.09 30.13 L26.59 30.13 L24.83 29.77 L24.88 29.87 L27.52 31.68 L29.23 32.67 L30.88 33.44 L31.92 33.81 L32.95 34.06 L34.04 34.22 L35.59 34.22 L36.52 34.06 L37.56 33.75 L38.39 33.39 L39.89 32.41 L41.23 31.06 L41.75 30.39 L42.32 29.46 L42.99 27.96 L43.35 26.82 L43.66 25.32 L43.77 24.39 L43.77 23.61 L43.82 23.56 L43.82 22.11 L43.77 22.06 L43.77 21.28 L43.61 19.78 L43.04 17.09 L42.53 15.49 L41.75 13.68 L41.02 12.33 L40.09 10.88 L39.21 9.74 L38.02 8.45 L36.78 7.36 L35.38 6.38 L34.30 5.76 L33.06 5.19 L31.19 4.57 L30.05 4.31 L28.09 4.05 L26.38 4.00 L26.33 4.05 L24.62 4.10 L22.86 4.36 L21.52 4.67 L19.71 5.24 L18.67 5.66 L15.82 7.10 L14.69 7.83 L12.82 9.17 L11.06 10.62Z';
+export const BRAND = Object.freeze({ lime: '#adff45', ink: '#08090b' });
+/**
+ * The header every card and video shares: Elpida's icon (Ulquiorra, 26 Dec 2026: "the elpida icon should be used beside
+ * the elpida text in top left of pnl card") and name, centred on y from the left margin m.
+ */
+export function brandOps(m, y, { o = 1, glow = true, size = 64 } = {}) {
+  const k = size * .725 / 48;
+  return [{ t: 'rect', x: m, y: y - size / 2, w: size, h: size, r: size * .23, fill: BRAND.ink, o, stroke: BRAND.lime, so: .35 * o, sw: 1.5 },
+    { t: 'path', d: ELPIDA_MARK, rule: 'evenodd', x: m + size / 2 - 24 * k, y: y - 24 * k, k, fill: BRAND.lime, o, glow: glow ? 5 : 0, glowColor: BRAND.lime },
+    { t: 'text', x: m + size + 22, y: y + 12, s: 34, w: 800, ls: 9, fill: INK, o, text: 'ELPIDA' }];
+}
+/** Who made the card: their profile photo (images.user) in the circle, or their initial, and their name. */
+export function userOps(user, m, y, accent, { o = 1, size = 60, s = 32 } = {}) {
+  return [{ t: 'image', key: 'user', x: m, y: y - 11 - size / 2, w: size, h: size, o, fallback: String(user).replace(/^@/, '').slice(0, 1).toUpperCase(), ring: accent, rw: 3 },
+    { t: 'text', x: m + size + 18, y, s, w: 700, fill: INK, o, text: clip(user, 24) }];
+}
+
+/** The return in a solid pill at x, y (top left), h high. */
+export function pctPill(text, { x, y, h, color, neg = false, o = 1 }) {
+  const gh = h * .54, pad = h * .36, arrow = h * .34, w = pad * 2 + arrow + h * .2 + glyphWidth(text.replace(/^[+-]/, '')) * gh / 100, ax = x + pad, ay = y + h / 2;
+  const tri = neg ? 'M0 -.4 L1 -.4 L.5 .45 Z' : 'M0 .4 L1 .4 L.5 -.45 Z';
+  return [{ t: 'rect', x, y, w, h, r: h / 2, fill: color, o },
+    { t: 'path', d: tri, x: ax, y: ay, k: arrow, fill: '#04120b', o },
+    { t: 'glyphs', text: text.replace(/^[+-]/, ''), x: ax + arrow + h * .2, y: y + (h - gh) / 2, h: gh, stroke: '#04120b', sw: 15, o }];
+}
 
 /**
  * The card's drawing operations in design units. card: { symbol, name, chain, pnlUsd, pnlPct, boughtUsd, soldUsd,
- * holdUsd, user, date, icon, test }. look: lookOf(). time: seconds into the video, or null for the finished card.
+ * holdUsd, user, icon, test }. look: lookOf(). time: seconds into the video, or null for the finished card.
  */
 export function sceneOps(card, look = DEFAULT_LOOK, time = null) {
   const L = lookOf(look), P = L.portrait, { W, H } = designSize(P), theme = themeOf(L.theme);
@@ -253,8 +285,7 @@ export function sceneOps(card, look = DEFAULT_LOOK, time = null) {
   const fade = (a, b) => ease(span(time, a, b));
   // Header: Elpida's mark and name, and the network.
   const head = fade(0, .5), hy = P ? 120 : 130;
-  ops.push({ t: 'path', d: EMBLEM, x: m + 22, y: hy, k: 22, fill: theme.accent, o: head, glow: glow ? 8 : 0, glowColor: theme.accent });
-  ops.push({ t: 'text', x: m + 62, y: hy + 12, s: 34, w: 800, ls: 9, fill: INK, o: head, text: 'ELPIDA' });
+  ops.push(...brandOps(m, hy, { o: head, glow }));
   // The network as its icon (Malik, 22 Dec 2026: "the chains should be rep by their icons and not text"), with a TEST
   // tag on test networks; its name in a pill only when no icon could be loaded.
   const tag = (text, right) => { const cw = text.length * 15.5 + 44; ops.push({ t: 'rect', x: right - cw, y: hy - 26, w: cw, h: 52, r: 26, fill: '#ffffff', o: .1 * head, stroke: '#ffffff', so: .28 * head, sw: 2 }); ops.push({ t: 'text', x: right - cw / 2, y: hy + 9, s: 24, w: 700, ls: 3, fill: INK, a: 'middle', o: head, text }); return cw; };
@@ -264,27 +295,24 @@ export function sceneOps(card, look = DEFAULT_LOOK, time = null) {
     if (card.test) tag('TEST', W - m - cs - 16);
   } else tag(`${clip(card.chain, 22)}${card.test ? ' · TEST' : ''}`.toUpperCase(), W - m);
   // Token: icon, ticker, name.
-  const tok = fade(.3, 1), slide = (1 - tok) * 40, ty = P ? 790 : 250, icon = P ? 120 : 116;
+  const tok = fade(.3, 1), slide = (1 - tok) * 40, ty = P ? 790 : 226, icon = P ? 128 : 128;
   ops.push({ t: 'image', key: 'icon', x: m - slide, y: ty, w: icon, h: icon, o: tok, fallback: String(card.symbol ?? '?').slice(0, 2).toUpperCase(), ring: theme.accent });
   ops.push({ t: 'text', x: m + icon + 32 - slide, y: ty + icon * .5, s: P ? 74 : 72, w: 800, fill: INK, o: tok, text: `$${clip(card.symbol, 12)}`, glow: glow ? 6 : 0, glowColor: '#ffffff' });
   ops.push({ t: 'text', x: m + icon + 34 - slide, y: ty + icon * .5 + 48, s: 30, w: 500, fill: INK, o: .72 * tok, text: clip(card.name, 30) });
   // The figure: PnL in dollars, counting up in a video.
-  const hero = fade(.8, 2.8), label = fade(.6, 1.2), hy2 = P ? 1010 : 440;
+  const hero = fade(.8, 2.8), label = fade(.6, 1.2), hy2 = P ? 1010 : 428;
   ops.push({ t: 'text', x: m, y: hy2, s: 30, w: 700, ls: 10, fill: INK, o: .78 * label, text: 'PNL' });
   const v = card.pnlUsd == null ? null : Number(card.pnlUsd) * (time == null ? 1 : hero);
-  const big = v == null ? '-' : formatUsd(v, true), maxW = P ? W - 2 * m : 1080, top = hy2 + 34;
-  let h = P ? 210 : 200; const wAt = glyphWidth(big) * h / 100; if (wAt > maxW) h *= maxW / wAt;
+  const big = v == null ? '-' : formatUsd(v, true), maxW = P ? W - 2 * m : 1080, top = hy2 + 32;
+  let h = P ? 210 : 178; const wAt = glyphWidth(big) * h / 100; if (wAt > maxW) h *= maxW / wAt;
   ops.push({ t: 'glyphs', text: big, x: m, y: top, h, stroke: color, sw: 10.5, core: true, o: time == null ? 1 : Math.min(1, hero * 4), glow: glow ? 18 : 0, glowColor: color });
-  // Return, in a pill under the figure.
+  // Return, in a solid pill under the figure (Ulquiorra, 26 Dec 2026: "the pnl percentage should be made properly
+  // visible"): dark numerals on the gain or loss colour, with an arrow, readable at the size of a chat thumbnail.
   const pct = card.pnlPct == null ? null : formatPct(Number(card.pnlPct) * (time == null ? 1 : hero)), pill = fade(1.6, 2.4);
-  if (pct) {
-    const ph = 64, py = top + h + (P ? 50 : 40), pw = glyphWidth(pct) * .42 + 56;
-    ops.push({ t: 'rect', x: m, y: py, w: pw, h: ph, r: 32, fill: color, o: .16 * pill, stroke: color, so: .55 * pill, sw: 2.5 });
-    ops.push({ t: 'glyphs', text: pct, x: m + 28, y: py + 11, h: 42, stroke: color, sw: 9, o: pill, glow: glow ? 6 : 0, glowColor: color });
-  }
+  if (pct) ops.push(...pctPill(pct, { x: m, y: P ? 1290 : 668, h: P ? 122 : 108, color, neg, o: pill }));
   // Bought, sold and holding.
   const stats = [['BOUGHT', card.boughtUsd], ['SOLD', card.soldUsd], ['HOLDING', card.holdUsd]];
-  const sy = P ? 1450 : 820, colW = P ? (W - 2 * m) / 3 : 330;
+  const sy = P ? 1480 : 830, colW = P ? (W - 2 * m) / 3 : 330;
   stats.forEach(([name, val], i) => {
     const o = fade(2.2 + i * .25, 2.8 + i * .25), x = m + i * colW;
     ops.push({ t: 'rect', x, y: sy, w: 4, h: 92, r: 2, fill: i === 2 ? theme.accent : '#ffffff', o: (i === 2 ? .9 : .35) * o });
@@ -293,13 +321,8 @@ export function sceneOps(card, look = DEFAULT_LOOK, time = null) {
   });
   // Footer: who, when, where.
   const foot = fade(3, 3.6), fy = H - (P ? 130 : 86);
-  if (L.name && card.user) {
-    ops.push({ t: 'circle', cx: m + 26, cy: fy - 10, r: 26, fill: theme.accent, o: .9 * foot });
-    ops.push({ t: 'text', x: m + 26, y: fy, s: 26, w: 800, a: 'middle', fill: '#0a0a12', o: foot, text: String(card.user).replace(/^@/, '').slice(0, 1).toUpperCase() });
-    ops.push({ t: 'text', x: m + 68, y: fy, s: 30, w: 700, fill: INK, o: foot, text: clip(card.user, 24) });
-  }
+  if (L.name && card.user) ops.push(...userOps(card.user, m, fy, theme.accent, { o: foot }));
   ops.push({ t: 'text', x: W - m, y: fy, s: 30, w: 800, ls: 2, a: 'end', fill: theme.accent, o: foot, text: 'elpida.fun', glow: glow ? 5 : 0, glowColor: theme.accent });
-  ops.push({ t: 'text', x: W - m, y: fy + 38, s: 22, w: 500, a: 'end', fill: INK, o: .55 * foot, text: clip(card.date, 40) });
   // Sparks that rise through a video.
   if (time != null) {
     const r = rng(11);
@@ -324,8 +347,7 @@ export function statsOps(card, look = DEFAULT_LOOK) {
   const ops = [], m = P ? 90 : 120;
   if (L.overlay) ops.push(P ? { t: 'shade', dir: 'y', stops: [[0, 0], [.32, .15], [.5, .72], [1, .9]] } : { t: 'shade', dir: 'x', stops: [[0, .86], [.42, .62], [.72, .12], [1, 0]] });
   const hy = P ? 120 : 130;
-  ops.push({ t: 'path', d: EMBLEM, x: m + 22, y: hy, k: 22, fill: theme.accent, o: 1, glow: glow ? 8 : 0, glowColor: theme.accent });
-  ops.push({ t: 'text', x: m + 62, y: hy + 12, s: 34, w: 800, ls: 9, fill: INK, o: 1, text: 'ELPIDA' });
+  ops.push(...brandOps(m, hy, { glow }));
   // The window, in a pill at the top right.
   const win = String(card.window ?? '').toUpperCase(), cw = win.length * 15.5 + 44;
   ops.push({ t: 'rect', x: W - m - cw, y: hy - 26, w: cw, h: 52, r: 26, fill: theme.accent, o: .22, stroke: theme.accent, so: .7, sw: 2 });
@@ -349,11 +371,7 @@ export function statsOps(card, look = DEFAULT_LOOK) {
     ops.push({ t: 'text', x: x + 24, y: sy + 78, s: P ? 46 : 48, w: 700, fill: INK, o: 1, text: val });
   });
   const fy = H - (P ? 130 : 86);
-  if (L.name && card.user) {
-    ops.push({ t: 'circle', cx: m + 26, cy: fy - 10, r: 26, fill: theme.accent, o: .9 });
-    ops.push({ t: 'text', x: m + 26, y: fy, s: 26, w: 800, a: 'middle', fill: '#0a0a12', o: 1, text: String(card.user).replace(/^@/, '').slice(0, 1).toUpperCase() });
-    ops.push({ t: 'text', x: m + 68, y: fy, s: 30, w: 700, fill: INK, o: 1, text: clip(card.user, 24) });
-  }
+  if (L.name && card.user) ops.push(...userOps(card.user, m, fy, theme.accent, { o: 1 }));
   ops.push({ t: 'text', x: W - m, y: fy, s: 30, w: 800, ls: 2, a: 'end', fill: theme.accent, o: 1, text: 'elpida.fun', glow: glow ? 5 : 0, glowColor: theme.accent });
   ops.push({ t: 'text', x: W - m, y: fy + 38, s: 22, w: 500, a: 'end', fill: INK, o: .55, text: clip(card.date, 40) });
   return { W, H, ops, theme: theme.key, accent: theme.accent };
@@ -392,7 +410,7 @@ export function opsToSvg({ W, H, ops }, { width, height, images = {} } = {}) {
         body.push(`<g${op(o.o)}><circle cx="${f1(o.cx)}" cy="${f1(o.cy)}" r="${f1(o.r + o.glow * 2.2)}" fill="url(#${id})"/>${c}</g>`);
       } else body.push(`<g${op(o.o)}>${c}</g>`);
     } else if (o.t === 'path') {
-      const p = `<path d="${o.d}" transform="translate(${f1(o.x)} ${f1(o.y)}) scale(${o.k})" fill="${o.fill}"/>`;
+      const p = `<path d="${o.d}" transform="translate(${f1(o.x)} ${f1(o.y)}) scale(${o.k})" fill="${o.fill}"${o.rule ? ` fill-rule="${o.rule}"` : ''}/>`;
       body.push(`<g${op(o.o)}>${o.glow ? `<g filter="${glowFilter(o.glow)}">${p}</g>` : ''}${p}</g>`);
     } else if (o.t === 'text') {
       const attrs = `x="${f1(o.x)}" y="${f1(o.y)}" font-family="${xml(FONT)}" font-size="${o.s}" font-weight="${o.w ?? 400}"${o.ls ? ` letter-spacing="${o.ls}"` : ''} text-anchor="${o.a ?? 'start'}"`;
@@ -409,7 +427,7 @@ export function opsToSvg({ W, H, ops }, { width, height, images = {} } = {}) {
       const inner = src && /^data:image\/(png|jpeg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/=]+$/.test(src)
         ? `<image href="${src}" x="${f1(o.x)}" y="${f1(o.y)}" width="${f1(o.w)}" height="${f1(o.h)}" preserveAspectRatio="xMidYMid ${o.ring ? 'slice' : 'meet'}"${o.ring ? ` clip-path="url(#${id})"` : ''}/>`
         : `<circle cx="${f1(cx)}" cy="${f1(cy)}" r="${f1(r)}" fill="${o.ring}"/><text x="${f1(cx)}" y="${f1(cy + r * .3)}" font-family="${xml(FONT)}" font-size="${f1(r * .85)}" font-weight="800" text-anchor="middle" fill="#0a0a12">${xml(o.fallback)}</text>`;
-      body.push(`<g${op(o.o)}>${inner}${o.ring ? `<circle cx="${f1(cx)}" cy="${f1(cy)}" r="${f1(r)}" fill="none" stroke="${o.ring}" stroke-width="4"/>` : ''}</g>`);
+      body.push(`<g${op(o.o)}>${inner}${o.ring ? `<circle cx="${f1(cx)}" cy="${f1(cy)}" r="${f1(r)}" fill="none" stroke="${o.ring}" stroke-width="${o.rw ?? 4}"/>` : ''}</g>`);
     }
   }
   const w = width ?? W, h = height ?? H;
