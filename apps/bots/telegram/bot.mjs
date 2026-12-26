@@ -269,6 +269,12 @@ export class TelegramBot {
       close: () => { turn.closed = true; },
       send: async m => this.show(event, turn, m),
       replace: async m => this.show(event, turn, m),
+      // A live card (26 Dec 2026): edits the turn's screen and nothing else. False once it cannot be edited or is a receipt.
+      live: async m => {
+        if (!turn.screen || !this.canRun() || this.screens.get(event.chatId) !== turn.screen || this.marked(this.kept, event.chatId, turn.screen)) return false;
+        try { await this.editMessage(event.chatId, turn.screen, m); return true; }
+        catch (error) { return /not modified/i.test(String(error.message ?? '')); }
+      },
       deleteIncoming: async () => { if (event.messageId && event.type !== 'button') await this.api.call('deleteMessage', { chat_id: event.chatId, message_id: event.messageId }).catch(() => {}); },
     };
   }

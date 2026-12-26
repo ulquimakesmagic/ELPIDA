@@ -7,6 +7,7 @@ import { fmt, parseNative } from './evm-launch.mjs';
 import { SolanaMover } from './transfers.mjs';
 import { SolanaTokenMover, solanaTokenInfo } from './token-movers.mjs';
 import { shareOf, parsePercent } from './tokens.mjs';
+import { positionLines, detailLines, DETAILS_WAIT_MS } from './position.mjs';
 
 const esc = s => String(s ?? '').replace(/[*`{}]/g, '');
 /** A balance read that gives up (null, shown as ?) after BALANCE_WAIT_MS, so one slow node cannot hold a card. */
@@ -91,7 +92,7 @@ export function installAnyToken(Engine) {
   /** Reads the token on its network (and whether Elpida launched it), keeps it as a card and shows it. */
   P.openCard = async function (userId, io, { chain, address, dex = null }) {
     const t = this.anyTools();
-    dex ??= (await t.lookup(address, { fetchImpl: this.fetchImpl, codexKey: this.codexKey }).catch(() => [])).find(d => d.chain === chain) ?? null;
+    dex ??= (await t.lookup(address, { fetchImpl: this.fetchImpl, codexKey: this.codexKey }).catch(() => [])).find(d => d.chain === chain) ?? await this.elpidaMarket(chain, address).catch(() => null);
     let token, elpida = null;
     if (chain === SOLANA) {
       const names = await this.tokenNames(SOLANA).catch(() => ({}));
@@ -103,7 +104,7 @@ export function installAnyToken(Engine) {
       token = elpida ? { address: elpida.address, symbol: elpida.symbol, name: elpida.name, decimals: 18 } : await t.evmToken(provider, address);
       if (!token) throw new Error(`That address is not a token on ${net.name}.`);
     }
-    const card = { chain, address: token.address, symbol: dex?.symbol || token.symbol, name: dex?.name || token.name || '', decimals: token.decimals, program: token.program ?? null,
+    const card = { chain, address: token.address, symbol: dex?.symbol || token.symbol, name: dex?.name || token.name || '', decimals: token.decimals, program: token.program ?? null, taxBps: token.taxBps ?? null,
       elpida: elpida ? (chain === SOLANA ? { solana: true } : { feeBps: elpida.feeBps, native: elpida.native }) : null, dex };
     const id = this.keepCard(userId, card);
     return this.showCard(userId, io, id);
@@ -126,7 +127,7 @@ export function installAnyToken(Engine) {
     this.marketCache ??= new Map();
     const key = `${card.chain}:${card.address}`, hit = this.marketCache.get(key);
     if (hit && this.now() - hit.at < MARKET_CACHE_MS) return hit.row;
-    const row = this.anyTools().lookup(card.address, { fetchImpl: this.fetchImpl, codexKey: this.codexKey }).then(r => r.find(d => d.chain === card.chain) ?? null, () => null);
+    const row = this.anyTools().lookup(card.address, { fetchImpl: this.fetchImpl, codexKey: this.codexKey }).then(r => r.find(d => d.chain === card.chain) ?? null, () => null).then(r => r ?? this.elpidaMarket(card.chain, card.address).catch(() => null));
     if (this.marketCache.size > 500) this.marketCache.clear();
     this.marketCache.set(key, { at: this.now(), row });
     return row;
@@ -134,20 +135,33 @@ export function installAnyToken(Engine) {
   P.showCard = async function (userId, io, id, { replace = false, fresh = null } = {}) {
     let card = this.cardOf(userId, id);
     const waited = fresh ? Promise.race([fresh, new Promise(r => { const t = setTimeout(() => r(undefined), REFRESH_WAIT_MS); t.unref?.(); })]) : Promise.resolve(undefined);
-    const [{ w, coin, held, nat }, dex] = await Promise.all([this.cardBalances(userId, card), waited]);
+    const details = card.pending ? null : Promise.race([this.detailsOf(card), new Promise(r => { const t = setTimeout(r, DETAILS_WAIT_MS); t.unref?.(); })]);
+    const [balances, dex] = await Promise.all([this.cardBalances(userId, card), waited, details]);
     const keep = row => { if (row) { card = { ...this.cardOf(userId, id), dex: row, symbol: row.symbol || card.symbol, name: row.name || card.name }; this.saveCardAs(userId, id, card); } };
     if (dex) keep(dex); else if (fresh) fresh.then(keep).catch(() => {});
+    // The position stays on the card for as long as it is held, however often the address is pasted (26 Dec 2026).
+    const position = await this.positionFor(userId, card, { known: balances.held == null ? {} : { [balances.w.id]: balances.held } }).catch(() => null);
+    const live = !!position && !position.unknown && !!io.live;
+    const out = await this.show(io, this.cardMessage(userId, id, card, { ...balances, position, live }), replace);
+    if (live) this.goLive(userId, io, { id, balances, held: position.heldUnits });
+    return out;
+  };
+  /** The card as a message, from what was read. */
+  P.cardMessage = function (userId, id, card, { w, coin, held, nat, position = null, live = false }) {
     const d = card.dex;
     const liq = d?.liquidityUsd ?? null;
     const warn = liq == null ? null : liq < VERY_LOW_LIQUIDITY_USD ? '{e:warning} **VERY LOW LIQUIDITY**' : liq < LOW_LIQUIDITY_USD ? '{e:warning} **Low liquidity**' : null;
+    const details = detailLines(this.detailsNow(card));
     const text = [`{e:${chainIcon(card.chain)}} **$${esc(card.symbol)}** · ${this.chainName(card.chain)}${card.name ? `\n${esc(card.name)}` : ''}`, `\`${card.address}\``, '',
       ...(warn ? [warn, ''] : []),
       `{e:mcap} MC: ${usd(d?.mcap)} · {e:liquidity} Liq: ${usd(liq)}${d?.priceUsd ? ` · Price: ${usd(d.priceUsd)}` : ''}`,
+      ...details, '',
+      ...(position?.unknown ? ['{e:warning} Your position could not be read right now. Tap Refresh.', ''] : position ? [...positionLines(position, { symbol: card.symbol, native: nat.symbol }), ''] : []),
       `{e:wallets} ${esc(w.label)}: ${coin == null ? '?' : fmt(coin, nat.decimals, 4)} ${nat.symbol} · ${held == null ? '?' : fmt(held, card.decimals, 2)} ${esc(card.symbol)}`, '',
       // Fees, slippage and what the blue (cash) buttons do are in /help and the docs (Malik, 22 Dec 2026: "don't put too
       // much info"); the card keeps the token, its numbers, the wallet and when it was read.
       ...(card.elpida ? ['{e:verified} Launched on Elpida'] : []),
-      `{e:clock} updated ${new Date(this.now()).toISOString().slice(11, 19)} UTC`].join('\n');
+      `{e:${live ? 'live' : 'clock'}} ${live ? 'live, ' : ''}updated ${new Date(this.now()).toISOString().slice(11, 19)} UTC`].join('\n');
     const amounts = BUY_AMOUNTS[nat.symbol] ?? ['1', '5', '10', '50'];
     const buttons = [amounts.slice(0, 3).map(a => ({ label: `${a} ${nat.symbol}`, data: `xb:${id}:${a}`, style: 'success' })), [{ label: `${amounts[3]} ${nat.symbol}`, data: `xb:${id}:${amounts[3]}`, style: 'success' }, { label: `X ${nat.symbol}`, data: `xx:${id}:buy`, style: 'success' }],
       // The four sells on one row (Malik, 22 Dec 2026), red like the sales below: "Sell" on the first only, to fit a phone.
@@ -155,7 +169,7 @@ export function installAnyToken(Engine) {
       ...this.cashCardRows(card, id),
       [{ label: 'TP / SL', data: `xo:${id}`, icon: 'chart' }, { label: 'Alert', data: `xa:${id}`, icon: 'bell' }, { label: 'PnL card', data: `xp:${id}`, icon: 'pnl' }],
       [{ label: 'Refresh', data: `xr:${id}:r`, icon: 'refresh' }, ...(d?.url ? [{ label: 'Chart', url: d.url, icon: 'chart' }] : []), { label: 'Home', data: 'menu', icon: 'home' }]];
-    return this.show(io, { text, buttons }, replace);
+    return { text, buttons };
   };
 
   /** The review: amounts, the expected result, Elpida's fee (outside tokens) and slippage. Confirm runs it. */

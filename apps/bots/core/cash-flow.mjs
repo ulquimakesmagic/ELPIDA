@@ -9,6 +9,7 @@ import { GAS_RESERVE as SOL_LAUNCH_RESERVE } from './solana-flow.mjs';
 import { SolanaMover } from './transfers.mjs';
 import { chainIcon } from './icons.mjs';
 import { fmt } from './evm-launch.mjs';
+import { parsePercent, shareOf } from './tokens.mjs';
 
 const SOLANA = 'solana';
 const esc = s => String(s ?? '').replace(/[*`{}]/g, '');
@@ -96,7 +97,9 @@ export function installCash(Engine) {
     if (card.elpida && card.chain !== SOLANA) return buys;
     return [CASH_BUYS.slice(0, 3).map(a => ({ label: `$${a}`, data: `cb:${id}:${a}`, icon: 'usdc', style: 'primary' })),
       [{ label: `$${CASH_BUYS[3]}`, data: `cb:${id}:${CASH_BUYS[3]}`, icon: 'usdc', style: 'primary' }, { label: '$ X', data: `cx:${id}`, icon: 'usdc', style: 'primary' }],
-      [{ label: '50% to cash', data: `cs:${id}:50`, style: 'danger' }, { label: 'All to cash', data: `cs:${id}:100`, style: 'danger' }]];
+      // Any share into cash (Malik, 26 Dec 2026: "for sell to cash there should be 25%,50% and X(custom)").
+      [{ label: '25% to cash', data: `cs:${id}:25`, style: 'danger' }, { label: '50% to cash', data: `cs:${id}:50`, style: 'danger' }],
+      [{ label: 'X% to cash', data: `cs:${id}:x`, style: 'danger' }, { label: 'All to cash', data: `cs:${id}:100`, style: 'danger' }]];
   };
   P.relayFeeFor = function (card) {
     if (card.elpida) return null;
@@ -232,7 +235,8 @@ export function installCash(Engine) {
       const { held, coin, nat } = await this.cardBalances(userId, card);
       if (!held) throw new Error(`Your default wallet holds no $${esc(card.symbol)}.`);
       if (card.chain !== SOLANA && !coin) throw new Error(`Selling on ${this.chainName(card.chain)} needs a little ${nat.symbol} there for the network fee.`);
-      units = held * BigInt(pct) / 100n;
+      units = shareOf(BigInt(held), pct);
+      if (units <= 0n) throw new Error('That share is too small to sell.');
     }
     let netName = null, decimals = USDC_DECIMALS, dollarSym = 'USDC';
     if (kind === 'move') {
@@ -362,7 +366,11 @@ export function installCash(Engine) {
     const { userId } = event, [id, value] = arg.split(':');
     if (key === 'cash') return this.showCash(userId, io, { replace: arg === 'r' });
     if (key === 'cb') { if (!CASH_BUYS.includes(value)) return undefined; return this.cashReview(userId, io, { kind: 'buy', id, units: parseDollars(value) }); }
-    if (key === 'cs') { const pct = Number(value); if (![50, 100].includes(pct)) return undefined; return this.cashReview(userId, io, { kind: 'sell', id, pct }); }
+    if (key === 'cs' && value === 'x') {
+      const card = this.cardOf(userId, id), s = this.session(userId); s.flow = 'cash'; s.step = 'percent'; s.draft = { card: id };
+      return io.send({ text: `What percent of your $${esc(card.symbol)} do you want to sell to cash? Send a number from 1 to 100.`, input: { label: 'Percent to sell', max: 6 } });
+    }
+    if (key === 'cs') { const pct = Number(value); if (![25, 50, 100].includes(pct)) return undefined; return this.cashReview(userId, io, { kind: 'sell', id, pct }); }
     if (key === 'cm') return this.cashReview(userId, io, { kind: 'move', chain: arg });
     if (key === 'cx') {
       const card = this.cardOf(userId, id), s = this.session(userId); s.flow = 'cash'; s.step = 'amount'; s.draft = { card: id };
@@ -371,7 +379,9 @@ export function installCash(Engine) {
     return undefined;
   };
   P.cashInput = async function (userId, io, text) {
-    const s = this.session(userId), id = s.draft.card, units = parseDollars(text);
+    const s = this.session(userId), id = s.draft.card;
+    if (s.step === 'percent') { const pct = parsePercent(text); s.flow = null; s.step = null; return this.cashReview(userId, io, { kind: 'sell', id, pct }); }
+    const units = parseDollars(text);
     s.flow = null; s.step = null;
     return this.cashReview(userId, io, { kind: 'buy', id, units });
   };
