@@ -59,7 +59,9 @@ const span = s => (s >= 172_800 ? `${Math.round(s / 86_400)}d` : s >= 7200 ? `${
 export function replayScene(card, look, r) {
   const L = lookOf(look), P = L.portrait, { W, H } = designSize(P), theme = themeOf(L.theme), m = P ? 80 : 110;
   const box = P ? { x: 50, y: 660, w: W - 100, h: 830 } : { x: 770, y: 190, w: W - 770 - 80, h: 660 };
-  const plot = { x: box.x + 40, y: box.y + 110, w: box.w - 230, h: box.h - 220 };
+  // The grid's market caps sit in a gutter left of the plot, so the line and its markers never run over them (Malik,
+  // 26 Dec 2026: "on trade replay the line overlaps on market cap").
+  const gutter = 104, plot = { x: box.x + 24 + gutter, y: box.y + 110, w: box.w - 214 - gutter, h: box.h - 220 };
   const { intro, play, outro, fps } = REPLAY, seconds = intro + play + outro, frames = Math.round(seconds * fps);
   const hy = P ? 120 : 110, ty = P ? 204 : 206, icon = P ? 120 : 116, sy = P ? 1570 : 874, fy = H - (P ? 100 : 46);
   const chain = 68, hold = Number(card.holdUsd) > 0;
@@ -100,7 +102,7 @@ export function replayScene(card, look, r) {
     // Price grid, line and the area under it.
     // Each grid line carries its market cap, and the title the market cap at this moment of the replay (Malik, 26 Dec
     // 2026: "trade replay should show live market cap in graph aswell").
-    let grid = ''; for (let g = 0; g <= 3; g++) { const p = lo + (hi - lo) * (g + .5) / 4, y = Y(p); grid += `<line x1="${plot.x}" x2="${plot.x + plot.w}" y1="${f1(y)}" y2="${f1(y)}" stroke="#fff" stroke-opacity=".07" stroke-width="2"/>`; ops.push(text(plot.x + 6, y - 10, 21, axisLabel(p * r.k), { w: 600, o: .42 })); }
+    let grid = ''; for (let g = 0; g <= 3; g++) { const p = lo + (hi - lo) * (g + .5) / 4, y = Y(p); grid += `<line x1="${plot.x}" x2="${plot.x + plot.w}" y1="${f1(y)}" y2="${f1(y)}" stroke="#fff" stroke-opacity=".07" stroke-width="2"/>`; ops.push(text(plot.x - 14, y + 7, 21, axisLabel(p * r.k), { w: 600, o: .5, a: 'end' })); }
     ops.push(text(box.x + (r.cap ? 292 : 172), box.y + 58, 30, unitPrice(r.at(t) * r.k), { w: 800, fill: color }));
     const pts = r.line.filter(q => q.t < t); pts.push({ t, p: r.at(t) });
     let d = ''; pts.forEach((q, n) => { d += `${n ? 'L' : 'M'}${f1(X(q.t))} ${f1(Y(q.p))}`; });

@@ -195,7 +195,9 @@ export class BotStore {
    */
   saveCard(userId, card) {
     const id = Number(this.db.prepare('INSERT INTO bot_cards (user_id, data, at) VALUES (?, ?, ?)').run(userId, JSON.stringify(card), this.now()).lastInsertRowid);
-    this.db.prepare('DELETE FROM bot_cards WHERE user_id = ? AND id <= ?').run(userId, id - MAX_CARDS_KEPT);
+    // Ids are shared by every user, so the oldest are counted per user (26 Dec 2026: comparing ids dropped a user's
+    // cards once 2,000 cards had been opened by anyone, so cards a few days old stopped working).
+    this.db.prepare('DELETE FROM bot_cards WHERE user_id = ? AND id < (SELECT id FROM bot_cards WHERE user_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?)').run(userId, userId, MAX_CARDS_KEPT - 1);
     return id;
   }
   card(userId, id) { try { const r = this.db.prepare('SELECT data FROM bot_cards WHERE user_id = ? AND id = ?').get(userId, id); return r ? JSON.parse(r.data) : null; } catch { return null; } }

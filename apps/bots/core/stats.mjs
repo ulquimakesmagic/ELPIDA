@@ -49,34 +49,45 @@ export function installStats(Engine) {
     const w = windowOf(key);
     return { window: w, ...tradeStats(this.store.allTrades(userId), w.ms == null ? 0 : this.now() - w.ms) };
   };
-  /** /stats: one window on screen, buttons for the others and for the stats card. */
+  const windowRow = (pick, prefix) => STATS_WINDOWS.map(w => ({ label: w.key === 'all' ? 'All' : w.label, data: `${prefix}:${w.key}`, ...(w.key === pick.key ? { style: 'primary' } : {}) }));
+  const longName = w => (w.ms == null ? 'all time' : `the last ${w.key === '24h' ? '24 hours' : w.key === '7d' ? '7 days' : '30 days'}`);
+  /**
+   * /stats: one window at a time, one figure to a line, and a button for each window (Malik, 26 Dec 2026: "fix stats
+   * menu with proper formatting ... it should show either 24h, 7d, 30d, all").
+   */
   P.showStats = async function (userId, io, key = 'all') {
-    const all = STATS_WINDOWS.map(w => ({ w, s: tradeStats(this.store.allTrades(userId), w.ms == null ? 0 : this.now() - w.ms) }));
-    const pick = windowOf(key);
-    const n = (v, one) => `${v} ${one}${v === 1 ? '' : 's'}`;
-    const line = ({ w, s }) => `${w.key === pick.key ? '▸ ' : ''}**${w.label}:** ${formatUsd(s.volumeUsd)} volume · ${n(s.buys, 'buy')} · ${n(s.sells, 'sell')} · PnL ${s.pnlUsd == null ? '-' : formatUsd(s.pnlUsd, true)}`;
-    const s = all.find(x => x.w.key === pick.key).s;
-    const text = ['{e:chart} **Your trading stats**', '', ...all.map(line), '',
-      s.unpriced ? `${s.unpriced} trade${s.unpriced === 1 ? '' : 's'} in ${pick.label.toLowerCase()} had no dollar price and are left out of volume and PnL.` : null,
-      'PnL counts what you sold against what you paid. Tokens you still hold are not counted.'].filter(v => v !== null).join('\n');
-    return io.send({ text, buttons: [
-      STATS_WINDOWS.map(w => ({ label: w.label === 'LIFETIME' ? 'All' : w.label, data: `stt:${w.key}`, ...(w.key === pick.key ? { style: 'primary' } : {}) })),
+    const pick = windowOf(key), s = this.statsFor(userId, pick.key);
+    const n = (v, one) => `**${v}** ${one}${v === 1 ? '' : 's'}`;
+    const text = [`{e:chart} **Your trading stats: ${longName(pick)}**`, '',
+      `{e:volume} Volume: **${formatUsd(s.volumeUsd)}**`,
+      `{e:buy} Buys: ${n(s.buys, 'trade')}`,
+      `{e:sell} Sells: ${n(s.sells, 'trade')}`,
+      `{e:pnl} Realized PnL: **${s.pnlUsd == null ? 'none yet' : formatUsd(s.pnlUsd, true)}**`, '',
+      ...(s.unpriced ? [`{e:info} ${s.unpriced} trade${s.unpriced === 1 ? '' : 's'} had no dollar price and ${s.unpriced === 1 ? 'is' : 'are'} left out of volume and PnL.`] : []),
+      '{e:info} PnL counts what you sold against what you paid. Tokens you still hold are not counted.'].join('\n');
+    return io.send({ text, buttons: [windowRow(pick, 'stt'),
       [{ label: 'Stats card', data: `stc:${pick.key}`, icon: 'pnl', style: 'success' }, { label: 'Rewards', data: 'rw', icon: 'gem' }]] });
   };
-  /** The stats card as a 4K picture, in the user's PnL card look. */
-  P.sendStatsCard = async function (userId, io, key, event = {}) {
-    const st = this.statsFor(userId, key);
-    if (!st.buys && !st.sells) throw new Error(`No trades in ${st.window.label === 'LIFETIME' ? 'your history' : `the last ${st.window.label.toLowerCase()}`} yet.`);
+  /**
+   * The stats card as a 4K picture in the user's PnL card look, with their profile photo beside their @username, and a
+   * button for each window that redraws the same picture (Malik, 26 Dec 2026: "users pfp should show by their username").
+   * A window with no trades still draws, with its zeros.
+   */
+  P.sendStatsCard = async function (userId, io, key, event = {}, { replace = false } = {}) {
+    const st = this.statsFor(userId, key), look = this.pnlLook(userId);
     const user = event.account && String(event.account).startsWith('@') ? event.account : this.store.username(userId) ? `@${this.store.username(userId)}` : null;
-    const card = { window: st.window.label, pnlUsd: st.pnlUsd, volumeUsd: st.volumeUsd, buys: st.buys, sells: st.sells, user, date: new Date(this.now()).toISOString().slice(0, 10) };
-    const look = this.pnlLook(userId), bytes = await this.pnl().renderCard(card, look, { scene: statsOps, format: 'jpeg' });
-    return io.sendMedia({ kind: 'photo', bytes, filename: 'elpida-stats.jpg', type: 'image/jpeg',
-      caption: `{e:chart} Trading stats · ${st.window.label}: ${formatUsd(st.volumeUsd)} volume, ${st.buys} buys, ${st.sells} sells`,
-      buttons: [[{ label: 'Stats', data: `stt:${st.window.key}`, icon: 'chart' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
+    const card = { window: st.window.ms == null ? 'ALL TIME' : st.window.label, pnlUsd: st.pnlUsd, volumeUsd: st.volumeUsd, buys: st.buys, sells: st.sells, user, date: new Date(this.now()).toISOString().slice(0, 10) };
+    const [avatar, backdrop] = await Promise.all([user && look.name !== false ? this.avatarOf?.(userId).catch(() => null) : null, this.pnlBackdrop?.(userId).catch(() => null)]);
+    const options = { scene: statsOps, format: 'jpeg', images: avatar ? { user: avatar } : {}, ...(backdrop ? { backdrop } : {}) };
+    const bytes = this.drawCard ? await this.drawCard(card, look, options) : await this.pnl().renderCard(card, look, options);
+    return io.sendMedia({ kind: 'photo', bytes, filename: 'elpida-stats.jpg', type: 'image/jpeg', replace,
+      caption: `{e:chart} Trading stats, ${longName(st.window)}: ${formatUsd(st.volumeUsd)} volume, ${st.buys} buy${st.buys === 1 ? '' : 's'}, ${st.sells} sell${st.sells === 1 ? '' : 's'}`,
+      buttons: [windowRow(st.window, 'stc').map(b => ({ ...b, data: `${b.data}:c` })), [{ label: 'Stats', data: `stt:${st.window.key}`, icon: 'chart' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
   };
   P.statsButton = async function (key, arg, event, io) {
     if (key === 'stt') return this.showStats(event.userId, io, arg);
-    if (key === 'stc') return this.sendStatsCard(event.userId, io, arg, event);
+    // A window button on the card itself (…:c) swaps the picture in place.
+    if (key === 'stc') { const [w, on] = String(arg ?? '').split(':'); return this.sendStatsCard(event.userId, io, w, event, { replace: on === 'c' }); }
     if (key === 'rwl') return this.showReferrals(event.userId, io, Number(arg) || 0);
     return undefined;
   };

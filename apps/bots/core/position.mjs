@@ -5,13 +5,15 @@
 // - A position runs from the first buy here after the token was last sold out, to now. Its average entry is what those
 //   buys cost over the tokens they bought. Entry market cap is that price times today's supply.
 // - Tokens that came in or went out by transfer have no cost here, so they are left out of the profit.
-// - Live: the open card is edited every LIVE_EVERY_MS for LIVE_FOR_MS, or until the user does anything else. A pass reads
-//   only the market (shared per token), not the wallets.
+// - Live: every card is edited every LIVE_EVERY_MS for LIVE_FOR_MS after it was opened (Malik, 26 Dec 2026: "the
+//   trade/token card should auto refresh every 15 seconds (in the first 2 hours of it being pasted)"), each card on its
+//   own message, a user's last MAX_LIVE_PER_USER at most. A pass reads the market (shared per token) and the wallets only
+//   when a trade was made since the last pass.
 import { SolanaTokenMover, TOKEN_PROGRAM } from './token-movers.mjs';
 import { marketCap } from './market.mjs';
 
 const SOLANA = 'solana';
-export const LIVE_EVERY_MS = 20_000, LIVE_FOR_MS = 5 * 60_000, MAX_LIVE = 50, DETAILS_WAIT_MS = 2_500;
+export const LIVE_EVERY_MS = 15_000, LIVE_FOR_MS = 2 * 60 * 60_000, MAX_LIVE = 300, MAX_LIVE_PER_USER = 5, DETAILS_WAIT_MS = 2_500;
 const DETAILS_MS = 2 * 60_000, READ_MS = 4_000;
 const units = (v, d) => Number(BigInt(v)) / 10 ** Number(d);
 const esc = s => String(s ?? '').replace(/[*`{}]/g, '');
@@ -90,17 +92,20 @@ export function taxText(x) {
   const t = pair(x.buyTax ?? null, x.sellTax ?? null);
   return t && { label: 'Token tax', text: t };
 }
-/** The market details a card shows. What the data sources do not know is left out, never shown as zero. */
+/** The market details a card shows, one to a line. What the data sources do not know is left out, never shown as zero. */
 export function detailLines(x) {
-  const tax = taxText(x), row = (...v) => v.filter(Boolean).join(' · ');
-  // Fees paid since launch beside the DEX status (Malik, 26 Dec 2026: "in the DEX part aswell add a field fee paid").
-  // In dollars, then the network's coin in brackets (Malik, 26 Dec 2026: "eg $50(0.5 sol)").
-  const coin = x.feesTotalNative != null && x.nativeSymbol ? `**${money(x.feesTotal)}** (${coins(x.feesTotalNative)} ${x.nativeSymbol})` : null;
-  const fees = x.feesTotal != null ? `{e:fee} Fees paid: ${coin ?? `**${money(x.feesTotal)}**`}` : x.fees24 != null ? `{e:fee} Fees paid 24h: **${money(x.fees24)}**` : null;
+  const tax = taxText(x);
+  // Fees paid since launch (Malik, 26 Dec 2026: "in the DEX part aswell add a field fee paid"), in dollars and then the
+  // network's coin in brackets (Malik: "eg $50(0.5 sol)"). The last 24 hours only when the whole history is not known.
+  const paid = (usd, coin) => `**${money(usd)}**${coin != null && x.nativeSymbol ? ` (${coins(coin)} ${x.nativeSymbol})` : ''}`;
+  const fees = x.feesTotal != null ? `{e:fee} Fees paid: ${paid(x.feesTotal, x.feesTotalNative)}` : x.fees24 != null ? `{e:fee} Fees paid 24h: ${paid(x.fees24, x.fees24Native)}` : null;
+  // Each field on a line of its own (Malik, 26 Dec 2026: "Every other field after the quote should be on a straight line").
   return [
-    row(x.dexPaid != null && `{e:${x.dexPaid ? 'yes' : 'no'}} DEX: **${x.dexPaid ? 'PAID' : 'NOT PAID'}**`, fees),
-    row(x.volume24 != null && `{e:volume} 24h vol: **${money(x.volume24)}**`, tax && `{e:shield} ${tax.label}: **${tax.text}**`),
-    row(x.top10 != null && `{e:holders} Top 10: **${pctText(x.top10)}**`),
+    x.dexPaid != null && `{e:${x.dexPaid ? 'yes' : 'no'}} DEX: **${x.dexPaid ? 'PAID' : 'NOT PAID'}**`,
+    fees,
+    x.volume24 != null && `{e:volume} 24h vol: **${money(x.volume24)}**`,
+    tax && `{e:shield} ${tax.label}: **${tax.text}**`,
+    x.top10 != null && `{e:holders} Top 10: **${pctText(x.top10)}**`,
   ].filter(Boolean);
 }
 
@@ -109,7 +114,7 @@ export function installPosition(Engine) {
   /** What the user's wallets hold of a card's token, or null when one did not answer. `known`: balances already read, by wallet id. */
   P.heldNow = async function (userId, card, known = {}) {
     const read = this.balanceReader(card, 'sell');
-    const all = await Promise.all(this.store.wallets(userId, card.chain === SOLANA ? 'solana' : 'evm').map(w => (known[w.id] != null ? BigInt(known[w.id]) : read(w))));
+    const all = await Promise.all(this.profileWallets(userId, card.chain === SOLANA ? 'solana' : 'evm').map(w => (known[w.id] != null ? BigInt(known[w.id]) : read(w))));
     return all.some(b => b == null) ? null : all.reduce((a, b) => a + b, 0n);
   };
   /**
@@ -120,12 +125,12 @@ export function installPosition(Engine) {
     const conn = this.solanaConnection?.();
     if (card.chain !== SOLANA || !conn?.getAccountInfo) return true;
     const m = new SolanaTokenMover(conn, { address: card.address, program: card.program ?? TOKEN_PROGRAM, decimals: card.decimals, symbol: card.symbol });
-    const rows = await within(Promise.all(this.store.wallets(userId, 'solana').map(async w => { const a = await conn.getAccountInfo(m.ata(w.address), 'confirmed'); return a ? Buffer.from(a.data).readBigUInt64LE(64) : 0n; })), READ_MS);
+    const rows = await within(Promise.all(this.profileWallets(userId, 'solana').map(async w => { const a = await conn.getAccountInfo(m.ata(w.address), 'confirmed'); return a ? Buffer.from(a.data).readBigUInt64LE(64) : 0n; })), READ_MS);
     return !!rows && rows.every(v => v === 0n);
   };
   /** The user's open position in a card's token: null without one, { unknown: true } when the wallets could not be read. */
   P.positionFor = async function (userId, card, { known = {}, held = undefined } = {}) {
-    const trades = this.store.trades(userId, card.chain, card.address);
+    const trades = this.profileTrades(userId, card.chain, card.address);
     if (!openTrades(trades).some(t => t.side === 'buy')) return null;
     if (held === undefined) held = await this.heldNow(userId, card, known);
     if (held == null) return { unknown: true };
@@ -172,31 +177,55 @@ export function installPosition(Engine) {
     return { ...x, nativeSymbol: this.nativeOf(card.chain)?.symbol ?? null, volume24: x.volume24 ?? card.dex?.volume24Usd ?? null, ...(own != null ? { poolFeePct: own, buyTax: 0, sellTax: 0 } : mint != null ? { buyTax: mint, sellTax: mint } : {}) };
   };
 
-  /** Keeps the card just shown up to date: edits it on a timer until the user does something else. Telegram only. */
+  /**
+   * Keeps a card up to date: edits its message on a timer until LIVE_FOR_MS after the card was opened. Telegram only.
+   * At most MAX_LIVE_PER_USER cards per user and MAX_LIVE in all (about 20 edits a second, under Telegram's limit); the
+   * oldest stops first.
+   */
   P.goLive = function (userId, io, state) {
     this.liveCards ??= new Map();
-    if (!io.live || this.liveCards.size >= MAX_LIVE) return;
-    const job = { ...state, io, until: this.now() + LIVE_FOR_MS, stopped: false, editing: null, timer: null };
-    this.liveCards.set(userId, job);
-    const next = () => { job.timer = setTimeout(() => this.liveTick(userId, job).catch(() => false).then(on => { if (on) next(); else this.dropLive(userId, job); }), LIVE_EVERY_MS); job.timer.unref?.(); };
+    const at = io.screenId?.(), card = this.cardOf(userId, state.id);
+    if (!io.live || at == null || !(card.openedAt + LIVE_FOR_MS > this.now())) return;
+    const key = `${userId}:${at}`, old = this.liveCards.get(key); if (old) this.dropLive(old);
+    const mine = [...this.liveCards.values()].filter(j => j.userId === userId);
+    while (mine.length >= MAX_LIVE_PER_USER) this.dropLive(mine.shift());
+    while (this.liveCards.size >= MAX_LIVE) this.dropLive(this.liveCards.values().next().value);
+    const job = { ...state, key, at, userId, io, until: card.openedAt + LIVE_FOR_MS, trades: this.profileTrades(userId, card.chain, card.address).length, stopped: false, paused: false, editing: null, timer: null };
+    this.liveCards.set(key, job);
+    const next = () => { job.timer = setTimeout(() => this.liveTick(job).catch(() => true).then(on => { if (on && !job.stopped) next(); else this.dropLive(job); }), LIVE_EVERY_MS); job.timer.unref?.(); };
     next();
   };
-  P.dropLive = function (userId, job) { job.stopped = true; clearTimeout(job.timer); if (this.liveCards?.get(userId) === job) this.liveCards.delete(userId); };
-  /** Called before anything the user does: an edit on its way lands first, so it cannot cover the next screen. */
-  P.stopLive = async function (userId) {
-    const job = this.liveCards?.get(userId); if (!job) return;
-    this.dropLive(userId, job);
-    if (job.editing) await within(job.editing, 2_000);
+  P.dropLive = function (job) { if (!job) return; job.stopped = true; clearTimeout(job.timer); if (this.liveCards?.get(job.key) === job) this.liveCards.delete(job.key); };
+  /** The live jobs of a user, or of one of their messages. */
+  P.liveJobs = function (userId, at = null) { return [...(this.liveCards?.values() ?? [])].filter(j => j.userId === userId && (at == null || j.at === at)); };
+  /** Stops a user's live cards (all, or one message's), after an edit on its way lands. */
+  P.stopLive = async function (userId, at = null) {
+    const jobs = this.liveJobs(userId, at); jobs.forEach(j => this.dropLive(j));
+    await Promise.all(jobs.map(j => j.editing && within(j.editing, 2_000)));
+  };
+  /**
+   * Holds the live updates of the message a button was pressed on while that button runs, so an update cannot land over
+   * its result (a Refresh's own edit); the returned function lets them go on. A Refresh starts a new job of its own.
+   */
+  P.holdLive = async function (userId, at) {
+    const jobs = at == null ? [] : this.liveJobs(userId, at); jobs.forEach(j => { j.paused = true; });
+    await Promise.all(jobs.map(j => j.editing && within(j.editing, 2_000)));
+    return () => jobs.forEach(j => { j.paused = false; });
   };
   /** One update of a live card; false when it should stop. */
-  P.liveTick = async function (userId, job = this.liveCards?.get(userId)) {
+  P.liveTick = async function (job) {
     if (!job || job.stopped) return false;
-    const card = this.cardOf(userId, job.id), row = await within(this.livePrice(card), READ_MS), last = this.now() + LIVE_EVERY_MS > job.until;
+    if (job.paused) return true;
+    const card = this.cardOf(job.userId, job.id), row = await within(this.livePrice(card), READ_MS), last = this.now() + LIVE_EVERY_MS > job.until;
     const now = row ? { ...card, dex: { ...card.dex, ...row } } : card;
-    if (row) this.saveCardAs(userId, job.id, now);
-    const position = await this.positionFor(userId, now, { held: job.held });
-    if (job.stopped || !position || position.unknown) return false;
-    job.editing = job.io.live(this.cardMessage(userId, job.id, now, { ...job.balances, position, live: !last }));
+    if (row) this.saveCardAs(job.userId, job.id, now);
+    // The wallets are read again only after a trade in this token (a buy from the card shows its position on it).
+    const trades = this.profileTrades(job.userId, card.chain, card.address).length;
+    if (trades !== job.trades) { job.trades = trades; job.held = undefined; job.balances = await within(this.cardBalances(job.userId, now), READ_MS, job.balances); }
+    const position = await this.positionFor(job.userId, now, { held: job.held }).catch(() => ({ unknown: true }));
+    if (position && !position.unknown) job.held = position.heldUnits;
+    if (job.stopped || job.paused) return !job.stopped;
+    job.editing = job.io.live(this.cardMessage(job.userId, job.id, now, { ...job.balances, position }), job.at);
     const ok = await job.editing; job.editing = null;
     return ok !== false && !last && !job.stopped;
   };

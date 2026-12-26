@@ -45,15 +45,28 @@ test('/stats shows 24h, 7d, 30d and lifetime, and the stats card is a 4K picture
   trade(h.store, 'tg:1', 'sell', 50, 120, NOW - 3 * DAY);
   trade(h.store, 'tg:1', 'buy', 10, 30, NOW - 3_600_000);
   let m = await h.say('tg:1', 'command', { command: 'stats' });
-  assert.match(m.text, /\*\*24H:\*\* \$30\.00 volume · 1 buy · 0 sells · PnL -/);
-  assert.match(m.text, /\*\*7D:\*\* \$150\.00 volume · 1 buy · 1 sell · PnL \+\$70\.00/);
-  assert.match(m.text, /\*\*LIFETIME:\*\* \$250\.00 volume · 2 buys · 1 sell · PnL \+\$70\.00/);
+  // One window at a time, one figure to a line (Malik, 26 Dec 2026).
+  assert.match(m.text, /Your trading stats: all time\*\*\n\n\{e:volume\} Volume: \*\*\$250\.00\*\*\n\{e:buy\} Buys: \*\*2\*\* trades\n\{e:sell\} Sells: \*\*1\*\* trade\n\{e:pnl\} Realized PnL: \*\*\+\$70\.00\*\*/);
   assert.deepEqual(data(m).slice(0, 4), ['stt:24h', 'stt:7d', 'stt:30d', 'stt:all']);
+  m = await h.say('tg:1', 'button', { data: 'stt:24h' });
+  assert.match(m.text, /the last 24 hours\*\*/); assert.match(m.text, /Volume: \*\*\$30\.00/); assert.match(m.text, /Realized PnL: \*\*none yet/);
+  m = await h.say('tg:1', 'button', { data: 'stt:7d' });
+  assert.match(m.text, /Volume: \*\*\$150\.00/); assert.match(m.text, /Realized PnL: \*\*\+\$70\.00/);
+  h.engine.fetchAvatar = async () => null;
   m = await h.say('tg:1', 'button', { data: 'stc:7d' }, '@trader_one');
   const r = h.rendered.at(-1);
   assert.equal(r.o.scene, statsOps);
   assert.deepEqual({ ...r.card, date: undefined }, { window: '7D', pnlUsd: 70, volumeUsd: 150, buys: 1, sells: 1, user: '@trader_one', date: undefined });
-  assert.equal(h.media.at(-1).kind, 'photo');
+  assert.equal(h.media.at(-1).kind, 'photo'); assert.equal(h.media.at(-1).replace, false);
+  assert.deepEqual(data(h.media.at(-1)).slice(0, 4), ['stc:24h:c', 'stc:7d:c', 'stc:30d:c', 'stc:all:c'], 'each window from the card itself');
+  await h.say('tg:1', 'button', { data: 'stc:all:c' }, '@trader_one');
+  assert.equal(h.media.at(-1).replace, true, 'swapped in place'); assert.equal(h.rendered.at(-1).card.window, 'ALL TIME');
+  // A window with no trades still draws, with its zeros, and the profile photo goes beside the username.
+  h.at(NOW + 400 * DAY); const avatarPng = await (await import('sharp')).default({ create: { width: 8, height: 8, channels: 3, background: '#f00' } }).png().toBuffer();
+  h.engine.fetchAvatar = async () => avatarPng; h.engine.avatars?.clear?.();
+  await h.say('tg:1', 'button', { data: 'stc:24h:c' }, '@trader_one');
+  assert.deepEqual([h.rendered.at(-1).card.buys, h.rendered.at(-1).card.volumeUsd], [0, 0]);
+  assert.match(String(h.rendered.at(-1).o.images.user ?? ''), /^data:image\/png;base64,/, 'the profile photo');
   // The card's own layout: the window, the figure and the three numbers.
   const ops = statsOps(r.card, r.look).ops.filter(o => o.t === 'text').map(o => o.text);
   for (const t of ['7D', 'Trading stats', 'REALIZED PNL', 'VOLUME', 'BUYS', 'SELLS', '@trader_one', 'elpida.fun']) assert.ok(ops.includes(t), t);

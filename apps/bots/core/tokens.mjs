@@ -249,7 +249,7 @@ export function installTokenTools(Engine) {
       const conn = this.solanaConnection(); if (!conn) return null;
       const info = await solanaTokenInfo(conn, k.token, await this.tokenNames('solana').catch(() => ({})));
       const m = new SolanaTokenMover(conn, info); let held = 0n;
-      for (const w of this.store.wallets(userId, 'solana')) held += await m.balance(w.address).catch(() => 0n);
+      for (const w of this.profileWallets(userId, 'solana')) held += await m.balance(w.address).catch(() => 0n);
       const card = { chain: 'solana', address: info.address, symbol: info.symbol, name: '', decimals: info.decimals, program: info.program, taxBps: info.taxBps ?? null, elpida: null, dex: null };
       return this.holdingEntry(userId, card, held, 'Solana');
     }
@@ -257,7 +257,7 @@ export function installTokenTools(Engine) {
     const provider = this.providerFor(net);
     if (this.canTrade(net.key) && await this.tools().findToken(net, provider, k.token).then(() => true, () => false)) return undefined;
     const info = await this.anyTools().evmToken(provider, k.token); if (!info) return null;
-    let held = 0n; for (const w of this.store.wallets(userId, 'evm')) held += await this.tools().tokenBalance(provider, info.address, w.address).catch(() => 0n);
+    let held = 0n; for (const w of this.profileWallets(userId, 'evm')) held += await this.tools().tokenBalance(provider, info.address, w.address).catch(() => 0n);
     const card = { chain: net.key, address: info.address, symbol: info.symbol, name: info.name ?? '', decimals: info.decimals, program: null, taxBps: null, elpida: null, dex: null };
     return this.holdingEntry(userId, card, held, net.name);
   };
@@ -277,11 +277,11 @@ export function installTokenTools(Engine) {
       const provider = this.providerFor(net);
       try {
         const token = await t.findToken(net, provider, k.token);
-        let held = 0n; for (const w of this.store.wallets(userId, 'evm')) held += await t.tokenBalance(provider, token.address, w.address).catch(() => 0n);
+        let held = 0n; for (const w of this.profileWallets(userId, 'evm')) held += await t.tokenBalance(provider, token.address, w.address).catch(() => 0n);
         if (held === 0n) continue;
         cards.push({ chain: net.key, address: token.address, symbol: token.symbol, name: token.name ?? '', decimals: 18, program: null, taxBps: null, elpida: { feeBps: token.feeBps, native: token.native }, dex: null });
         const value = held > 0n && token.native ? (await t.quoteTrade({ provider, token, side: 'sell', amountIn: held }).catch(() => ({ out: 0n }))).out : 0n;
-        const p = profitOf(this.store.trades(userId, net.key, token.address), held, value), sym = net.nativeCurrency.symbol;
+        const p = profitOf(this.profileTrades(userId, net.key, token.address), held, value), sym = net.nativeCurrency.symbol;
         const sign = p.pnl >= 0n ? '+' : '-', abs = p.pnl >= 0n ? p.pnl : -p.pnl;
         lines.push(`**${esc(token.symbol)}** on ${net.name}: ${fmt(held, 18, 2)} held, worth about ${fmt(value, 18)} ${sym}`,
           p.spent > 0n ? `  Profit and loss: ${sign}${fmt(abs, 18)} ${sym}${p.pnlPct === null ? '' : ` (${sign}${Math.abs(p.pnlPct).toFixed(1)}%)`}, spent ${fmt(p.spent, 18)} ${sym}, got back ${fmt(p.received, 18)} ${sym}` : '  No buys recorded here, so no profit figure.');

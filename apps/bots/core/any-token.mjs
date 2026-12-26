@@ -128,35 +128,46 @@ const DETAIL_PARTS = {
   holders: 'holders:filterTokens(tokens:$ids,useAggregatedStats:true){results{top10HoldersPercent}}',
   risk: 'risk:token(input:{address:$address,networkId:$network}){risk{buyTax sellTax}}',
   life: 'life:getTokenBars(symbol:$symbol,from:0,to:$now,resolution:"1D",removeLeadingNullValues:true,countback:1500){t totalFees volume volumeNativeToken}',
-  recent: 'recent:getTokenBars(symbol:$symbol,from:$day,to:$now,resolution:"60",removeEmptyBars:true){t volume poolFees feeBreakdown{pool tokenTax}}',
+  recent: 'recent:getTokenBars(symbol:$symbol,from:$day,to:$now,resolution:"60",removeEmptyBars:true){t volume volumeNativeToken poolFees feeBreakdown{pool tokenTax}}',
 };
-const PART_VARS = { stats: ['ids'], holders: ['ids'], risk: ['address', 'network'], life: ['symbol', 'now'], recent: ['symbol', 'now', 'day'] };
-const VAR_TYPES = { ids: '[String]', address: 'String!', network: 'Int!', symbol: 'String!', now: 'Int!', day: 'Int!' };
+// When the whole-history read is refused or comes back without fees (26 Dec 2026: the card showed the 24-hour figure
+// live), the last three years of days without countback, which every plan answers.
+const LIFE_ALT = 'lifeAlt:getTokenBars(symbol:$symbol,from:$past,to:$now,resolution:"1D",removeEmptyBars:true){t totalFees volume volumeNativeToken}';
+const PART_VARS = { stats: ['ids'], holders: ['ids'], risk: ['address', 'network'], life: ['symbol', 'now'], recent: ['symbol', 'now', 'day'], lifeAlt: ['symbol', 'now', 'past'] };
+const VAR_TYPES = { ids: '[String]', address: 'String!', network: 'Int!', symbol: 'String!', now: 'Int!', day: 'Int!', past: 'Int!' };
+const QUERY_OF = { ...DETAIL_PARTS, lifeAlt: LIFE_ALT };
+const valuesAt = (address, network, now) => { const t = Math.floor(now / 1000); return { ids: [`${address}:${network}`], address, network, symbol: `${address}:${network}`, now: t, day: t - 86_400, past: t - 3 * 365 * 86_400 }; };
+const hasFees = bars => (bars?.totalFees ?? []).some(v => v != null && v !== '');
 /**
  * Codex's figures for a token's card, null where unknown: { volume24, fees24, poolFees24, top10, buyTax, sellTax,
  * feesTotal, feesTotalNative, poolFeePct, tokenTaxPct }. Taxes, fee rates and top10 in percent; fees in dollars.
  */
 export async function codexDetails(address, { chain, apiKey, fetchImpl = fetch, log = () => {}, now = Date.now() } = {}) {
   const network = CODEX_NETWORKS[chain]; if (!apiKey || !network) return {};
-  const t = Math.floor(now / 1000), values = { ids: [`${address}:${network}`], address, network, symbol: `${address}:${network}`, now: t, day: t - 86_400 };
-  const ask = async parts => {
+  const values = valuesAt(address, network, now);
+  const ask = async (parts, ms = 8_000) => {
     const vars = [...new Set(parts.flatMap(p => PART_VARS[p]))];
-    const query = `query(${vars.map(v => `$${v}:${VAR_TYPES[v]}`).join(',')}){${parts.map(p => DETAIL_PARTS[p]).join(' ')}}`;
-    const r = await fetchImpl(CODEX_API, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8_000), headers: { 'content-type': 'application/json', accept: 'application/json', Authorization: apiKey }, body: JSON.stringify({ query, variables: Object.fromEntries(vars.map(v => [v, values[v]])) }) });
-    return (await r.json().catch(() => null))?.data ?? null;
+    const query = `query(${vars.map(v => `$${v}:${VAR_TYPES[v]}`).join(',')}){${parts.map(p => QUERY_OF[p]).join(' ')}}`;
+    const r = await fetchImpl(CODEX_API, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(ms), headers: { 'content-type': 'application/json', accept: 'application/json', Authorization: apiKey }, body: JSON.stringify({ query, variables: Object.fromEntries(vars.map(v => [v, values[v]])) }) });
+    const j = await r.json().catch(() => null);
+    if (j?.errors?.length) log({ event: 'bot_codex_details_error', parts: parts.join(','), why: String(j.errors[0]?.message ?? '').replace(/[\u0000-\u001f]/g, ' ').slice(0, 120) });
+    return j?.data ?? null;
   };
   const all = Object.keys(DETAIL_PARTS);
-  let data = await ask(all).catch(() => null);
-  // One refused part (a plan without it, a renamed field) must not take the others with it: ask for each alone.
-  if (!data) {
-    const each = await Promise.all(all.map(p => ask([p]).catch(() => null)));
-    data = Object.assign({}, ...each.map(x => x ?? {}));
-    const missing = all.filter((p, i) => !each[i]); if (missing.length) log({ event: 'bot_codex_details_missing', parts: missing.join(',') });
+  const data = { ...(await ask(all).catch(() => null)) };
+  // One refused or empty part (a plan without it, a slow whole-history read, an error that nulls only its own field) must
+  // not take the others with it: each part that came back empty is asked again alone, the history with more time.
+  const missing = all.filter(p => data[p] == null || (p === 'life' && !hasFees(data.life)));
+  if (missing.length) {
+    const each = await Promise.all(missing.map(p => ask([p], p === 'life' ? 15_000 : 8_000).catch(() => null)));
+    each.forEach((x, i) => { if (x?.[missing[i]] != null) data[missing[i]] = x[missing[i]]; });
+    const still = missing.filter(p => data[p] == null); if (still.length) log({ event: 'bot_codex_details_missing', parts: still.join(',') });
   }
+  if (!hasFees(data.life)) { const alt = await ask(['lifeAlt'], 15_000).catch(() => null); if (hasFees(alt?.lifeAlt)) data.life = alt.lifeAlt; }
   const num = v => { if (v == null || v === '') return null; const n = Number(v); return Number.isFinite(n) && n >= 0 && n < BIG ? n : null; };
   const sum = list => { const ns = (list ?? []).map(num).filter(n => n != null); return ns.length ? ns.reduce((a, b) => a + b, 0) : null; };
   const s = data.stats?.results?.[0], top = num(data.holders?.results?.[0]?.top10HoldersPercent), tax = v => { const n = num(v); return n == null || n > 1 ? null : n * 100; };
-  const rc = data.recent, vol = sum(rc?.volume), parts = rc?.feeBreakdown ?? [];
+  const rc = data.recent, vol = sum(rc?.volume), volCoin = sum(rc?.volumeNativeToken), parts = rc?.feeBreakdown ?? [];
   const pool = parts.some(f => f) ? sum(parts.map((f, i) => f?.pool ?? rc?.poolFees?.[i])) : sum(rc?.poolFees), tokenTax = sum(parts.map(f => f?.tokenTax));
   const rate = v => (v != null && vol != null && vol >= MIN_TAX_VOLUME_USD ? Math.min(100, v / vol * 100) : null);
   // Fees in the coin: a day with fees but no volume to price them leaves the coin figure unknown rather than guessed.
@@ -170,7 +181,9 @@ export async function codexDetails(address, { chain, apiKey, fetchImpl = fetch, 
     }
     return any ? total : null;
   })();
-  return { volume24: num(s?.volume24), fees24: num(s?.totalFees24), poolFees24: num(s?.poolFees24), top10: top != null && top <= 100 ? top : null,
+  // The last day's fees in the coin, at the day's average coin price (its volume in dollars over its volume in the coin).
+  const fees24 = num(s?.totalFees24), fees24Native = fees24 != null && vol && volCoin ? fees24 * volCoin / vol : null;
+  return { volume24: num(s?.volume24), fees24, fees24Native, poolFees24: num(s?.poolFees24), top10: top != null && top <= 100 ? top : null,
     buyTax: tax(data.risk?.risk?.buyTax), sellTax: tax(data.risk?.risk?.sellTax), feesTotal: sum(data.life?.totalFees), feesTotalNative: inCoin, poolFeePct: rate(pool), tokenTaxPct: rate(tokenTax) };
 }
 /**
@@ -178,14 +191,13 @@ export async function codexDetails(address, { chain, apiKey, fetchImpl = fetch, 
  * did not show live). [{ part, ok, why }] on wrapped SOL; why is Codex's own error, cut short, or what failed.
  */
 export async function codexProbe({ apiKey, fetchImpl = fetch, now = Date.now() } = {}) {
-  const parts = ['lookup', ...Object.keys(DETAIL_PARTS), 'bars'];
+  const parts = ['lookup', ...Object.keys(QUERY_OF), 'bars'];
   if (!apiKey) return parts.map(part => ({ part, ok: false, why: 'CODEX_API_KEY is not set on this server' }));
-  const address = SOL_MINT, network = CODEX_NETWORKS.solana, t = Math.floor(now / 1000);
-  const values = { ids: [`${address}:${network}`], address, network, symbol: `${address}:${network}`, now: t, day: t - 86_400 };
+  const address = SOL_MINT, network = CODEX_NETWORKS.solana, values = valuesAt(address, network, now), t = values.now;
   const queries = {
     lookup: ['query($ids:[String]){filterTokens(tokens:$ids,useAggregatedStats:true){results{marketCap priceUSD liquidity}}}', { ids: values.ids }],
     bars: ['query($symbol:String!,$from:Int!,$to:Int!){getBars(symbol:$symbol,from:$from,to:$to,resolution:"60",symbolType:TOKEN,currencyCode:"USD",removeEmptyBars:true){t c}}', { symbol: values.symbol, from: values.day, to: t }],
-    ...Object.fromEntries(Object.keys(DETAIL_PARTS).map(k => [k, [`query(${PART_VARS[k].map(v => `$${v}:${VAR_TYPES[v]}`).join(',')}){${DETAIL_PARTS[k]}}`, Object.fromEntries(PART_VARS[k].map(v => [v, values[v]]))]])),
+    ...Object.fromEntries(Object.keys(QUERY_OF).map(k => [k, [`query(${PART_VARS[k].map(v => `$${v}:${VAR_TYPES[v]}`).join(',')}){${QUERY_OF[k]}}`, Object.fromEntries(PART_VARS[k].map(v => [v, values[v]]))]])),
   };
   return Promise.all(parts.map(async part => {
     try {

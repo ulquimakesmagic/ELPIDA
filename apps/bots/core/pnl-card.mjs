@@ -247,7 +247,7 @@ export function installPnl(Engine) {
 
   /** The figures for a card, or throws a plain reason when they cannot be worked out. */
   P.pnlFigures = async function (userId, card, event = {}) {
-    const trades = this.store.trades(userId, card.chain, card.address);
+    const trades = this.profileTrades(userId, card.chain, card.address);
     if (!trades.some(t => t.side === 'buy')) throw new Error(`I have no buys of $${esc(card.symbol)} from this bot on record, so there is no PnL to show yet. PnL cards cover tokens you buy or launch here.`);
     const fresh = (await this.anyTools().lookup(card.address, { fetchImpl: this.fetchImpl, codexKey: this.codexKey }).catch(() => [])).find(d => d.chain === card.chain);
     const dex = fresh ?? card.dex ?? null, nat = this.nativeOf(card.chain);
@@ -388,7 +388,7 @@ export function installPnl(Engine) {
   /** What a trade replay plays: the token's real price history around the user's own trades, or a plain reason there is none. */
   P.replayOf = async function (userId, card, fig) {
     const nat = this.nativeOf(card.chain), now = Math.floor(this.now() / 1000);
-    const trades = this.store.trades(userId, card.chain, card.address).map(t => ({ t: Math.floor(Number(t.at) / 1000), side: t.side, tokens: units(t.tokens, card.decimals), usd: t.usd != null ? Number(t.usd) : units(t.native, nat.decimals) * (fig.nativeUsd ?? 0), part: (t.side === 'buy' ? fig.buyPart : fig.sellPart) ?? 1 })).sort((a, b) => a.t - b.t);
+    const trades = this.profileTrades(userId, card.chain, card.address).map(t => ({ t: Math.floor(Number(t.at) / 1000), side: t.side, tokens: units(t.tokens, card.decimals), usd: t.usd != null ? Number(t.usd) : units(t.native, nat.decimals) * (fig.nativeUsd ?? 0), part: (t.side === 'buy' ? fig.buyPart : fig.sellPart) ?? 1 })).sort((a, b) => a.t - b.t);
     const first = trades.find(t => t.side === 'buy').t, last = trades.at(-1).t, closed = fig.held === 0n && trades.at(-1).side === 'sell';
     const length = Math.max(60, (closed ? last : now) - first), from = Math.floor(first - length * .05), to = closed ? Math.min(now, Math.ceil(last + length * .04)) : now;
     const history = await this.pnl().priceHistory({ chain: card.chain, address: card.address, from, to, now, codexKey: this.codexKey, fetchImpl: this.fetchImpl });
