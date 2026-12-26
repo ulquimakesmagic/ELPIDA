@@ -94,7 +94,9 @@ export function taxText(x) {
 export function detailLines(x) {
   const tax = taxText(x), row = (...v) => v.filter(Boolean).join(' · ');
   // Fees paid since launch beside the DEX status (Malik, 26 Dec 2026: "in the DEX part aswell add a field fee paid").
-  const fees = x.feesTotal != null ? `{e:fee} Fees paid: **${money(x.feesTotal)}**` : x.fees24 != null ? `{e:fee} Fees paid 24h: **${money(x.fees24)}**` : null;
+  // In dollars, then the network's coin in brackets (Malik, 26 Dec 2026: "eg $50(0.5 sol)").
+  const coin = x.feesTotalNative != null && x.nativeSymbol ? `**${money(x.feesTotal)}** (${coins(x.feesTotalNative)} ${x.nativeSymbol})` : null;
+  const fees = x.feesTotal != null ? `{e:fee} Fees paid: ${coin ?? `**${money(x.feesTotal)}**`}` : x.fees24 != null ? `{e:fee} Fees paid 24h: **${money(x.fees24)}**` : null;
   return [
     row(x.dexPaid != null && `{e:${x.dexPaid ? 'yes' : 'no'}} DEX: **${x.dexPaid ? 'PAID' : 'NOT PAID'}**`, fees),
     row(x.volume24 != null && `{e:volume} 24h vol: **${money(x.volume24)}**`, tax && `{e:shield} ${tax.label}: **${tax.text}**`),
@@ -167,7 +169,7 @@ export function installPosition(Engine) {
     const x = this.detailsCache?.get(`${card.chain}:${card.address}`)?.value ?? {}, own = card.elpida?.feeBps != null ? card.elpida.feeBps / 100 : null;
     const mint = card.chain !== SOLANA ? null : card.taxBps != null ? card.taxBps / 100 : card.program === TOKEN_PROGRAM ? 0 : null;
     // An Elpida curve's fee is the pool's own fee, known exactly; a Solana mint's transfer fee is the token's own tax.
-    return { ...x, volume24: x.volume24 ?? card.dex?.volume24Usd ?? null, ...(own != null ? { poolFeePct: own, buyTax: 0, sellTax: 0 } : mint != null ? { buyTax: mint, sellTax: mint } : {}) };
+    return { ...x, nativeSymbol: this.nativeOf(card.chain)?.symbol ?? null, volume24: x.volume24 ?? card.dex?.volume24Usd ?? null, ...(own != null ? { poolFeePct: own, buyTax: 0, sellTax: 0 } : mint != null ? { buyTax: mint, sellTax: mint } : {}) };
   };
 
   /** Keeps the card just shown up to date: edits it on a timer until the user does something else. Telegram only. */

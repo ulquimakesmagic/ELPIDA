@@ -117,6 +117,8 @@ export async function dexPaid(address, { chain, fetchImpl = fetch } = {}) {
 //   pool's own fee (the creator's share inside it), network fees, priority fees and tips. GMGN shows the same figure as
 //   "total fees": what real buyers paid, where a bundled launch pays next to nothing (Malik, 26 Dec 2026: "fee paid
 //   showing how much total fee was paid into the pool/earned by the creator").
+//   In the network's coin too (Malik: "fees paid value should show in usd and in native chain"): each day's fees at
+//   that day's coin price, which is the day's volume in dollars over its volume in the coin.
 // - recent: hourly bars for the last 24 hours: the pool's fee (feeBreakdown.pool) and the token's own tax
 //   (feeBreakdown.tokenTax, Token-2022 transfer fees included) over the volume they were taken on, which is what a trade
 //   actually pays (Malik, 26 Dec 2026: "pool tax should be accurate"). Too little volume measures nothing.
@@ -125,14 +127,14 @@ const DETAIL_PARTS = {
   stats: 'stats:filterTokens(tokens:$ids,useAggregatedStats:true){results{volume24 totalFees24 poolFees24}}',
   holders: 'holders:filterTokens(tokens:$ids,useAggregatedStats:true){results{top10HoldersPercent}}',
   risk: 'risk:token(input:{address:$address,networkId:$network}){risk{buyTax sellTax}}',
-  life: 'life:getTokenBars(symbol:$symbol,from:0,to:$now,resolution:"1D",removeLeadingNullValues:true,countback:1500){t totalFees}',
+  life: 'life:getTokenBars(symbol:$symbol,from:0,to:$now,resolution:"1D",removeLeadingNullValues:true,countback:1500){t totalFees volume volumeNativeToken}',
   recent: 'recent:getTokenBars(symbol:$symbol,from:$day,to:$now,resolution:"60",removeEmptyBars:true){t volume poolFees feeBreakdown{pool tokenTax}}',
 };
 const PART_VARS = { stats: ['ids'], holders: ['ids'], risk: ['address', 'network'], life: ['symbol', 'now'], recent: ['symbol', 'now', 'day'] };
 const VAR_TYPES = { ids: '[String]', address: 'String!', network: 'Int!', symbol: 'String!', now: 'Int!', day: 'Int!' };
 /**
  * Codex's figures for a token's card, null where unknown: { volume24, fees24, poolFees24, top10, buyTax, sellTax,
- * feesTotal, poolFeePct, tokenTaxPct }. Taxes, fee rates and top10 in percent; fees in dollars.
+ * feesTotal, feesTotalNative, poolFeePct, tokenTaxPct }. Taxes, fee rates and top10 in percent; fees in dollars.
  */
 export async function codexDetails(address, { chain, apiKey, fetchImpl = fetch, log = () => {}, now = Date.now() } = {}) {
   const network = CODEX_NETWORKS[chain]; if (!apiKey || !network) return {};
@@ -157,8 +159,19 @@ export async function codexDetails(address, { chain, apiKey, fetchImpl = fetch, 
   const rc = data.recent, vol = sum(rc?.volume), parts = rc?.feeBreakdown ?? [];
   const pool = parts.some(f => f) ? sum(parts.map((f, i) => f?.pool ?? rc?.poolFees?.[i])) : sum(rc?.poolFees), tokenTax = sum(parts.map(f => f?.tokenTax));
   const rate = v => (v != null && vol != null && vol >= MIN_TAX_VOLUME_USD ? Math.min(100, v / vol * 100) : null);
+  // Fees in the coin: a day with fees but no volume to price them leaves the coin figure unknown rather than guessed.
+  const lf = data.life, inCoin = (() => {
+    let total = 0, any = false;
+    for (const [i, f] of (lf?.totalFees ?? []).entries()) {
+      const usd = num(f); if (!usd) continue;
+      const v = num(lf.volume?.[i]), n = num(lf.volumeNativeToken?.[i]);
+      if (!v || !n) return null;
+      total += usd * n / v; any = true;
+    }
+    return any ? total : null;
+  })();
   return { volume24: num(s?.volume24), fees24: num(s?.totalFees24), poolFees24: num(s?.poolFees24), top10: top != null && top <= 100 ? top : null,
-    buyTax: tax(data.risk?.risk?.buyTax), sellTax: tax(data.risk?.risk?.sellTax), feesTotal: sum(data.life?.totalFees), poolFeePct: rate(pool), tokenTaxPct: rate(tokenTax) };
+    buyTax: tax(data.risk?.risk?.buyTax), sellTax: tax(data.risk?.risk?.sellTax), feesTotal: sum(data.life?.totalFees), feesTotalNative: inCoin, poolFeePct: rate(pool), tokenTaxPct: rate(tokenTax) };
 }
 /** Everything a card shows beyond price: Codex's figures and DexScreener's paid status. */
 export async function tokenDetails(address, { chain, fetchImpl = fetch, codexKey = null, log } = {}) {

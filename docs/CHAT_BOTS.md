@@ -406,7 +406,9 @@ Code: `apps/bots/core/position.mjs`; data in `any-token.mjs` (`tokenDetails`, `c
 - Fees paid: every fee the token's traders paid since its first trade (the pool's fee with the creator's share in it,
   network fees, priority fees and tips), summed from Codex's daily `getTokenBars` (`totalFees`, exact dollars, up to 1,500
   days). The same figure GMGN calls total fees: a token pushed up by bundled wallets shows very little of it for its market
-  cap. When the bars do not answer, the 24-hour figure from `filterTokens` is shown and labelled 24h.
+  cap. Shown in dollars with the network's coin in brackets, like $50 (0.5 SOL): each day's fees at that day's coin price (the day's volume in dollars
+  over its volume in the coin); dollars alone when a day cannot be priced. When the bars do not answer, the 24-hour figure
+  from `filterTokens` is shown and labelled 24h.
 - Pool tax: what a trade actually pays, measured on the last 24 hours of hourly bars: the pool's fee (`feeBreakdown.pool`,
   bonding curves included) over the volume it was taken on, plus the token's own tax (Codex's measured buy and sell tax,
   else `feeBreakdown.tokenTax`). Under $50 of volume measures nothing. Without a measured pool fee the card says "Token
