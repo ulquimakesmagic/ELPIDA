@@ -1,20 +1,19 @@
 // Send (Ulquiorra, 26 Dec 2026: "a feature called send in which you can transfer native chain token, usdc, or any token on
 // any chain in holding to another user from just knowing their username"). Installed onto BotEngine.
-// /send → network → coin or token → wallet → amount → @username (or an address) → review → Confirm → receipts.
+// /send → network → coin or token → wallet → amount → @username → review → Confirm → receipts.
+// Username to username only, with no wallet address shown to either side (Ulquiorra, 26 Dec 2026: "preferably hide it,
+// should be purely username to username"). Sending to an address is /withdraw.
 //
 // A transfer cannot be reversed, so:
 // - A Telegram username can change hands. The name the bot last saw only finds a candidate; Telegram is then asked who
 //   that user id is now (getChat), and the send goes on only when the same id still holds the name. It is asked again on
-//   Confirm, and the address must still be the one on the review. No answer means no send.
+//   Confirm, and the receiving wallet must still be the one the review was made for. No answer means no send.
 // - Someone who has never opened the bot has no wallet here. The sender gets an invite link; nothing is held for them.
 // - When the network stops answering after a transfer went out, the bot says the result is unknown and never "try again".
-import { ZeroAddress } from 'ethers';
-import { KINDS, shortAddress } from './wallets.mjs';
 import { chainIcon, quoteIcon } from './icons.mjs';
 import { fmt, parseNative } from './evm-launch.mjs';
-import { DEAD } from './evm-trade.mjs';
 import { parsePercent, shareOf } from './tokens.mjs';
-import { SolanaMover, checkEvmAddress, checkSolanaAddress, SOL_RENT_FLOOR } from './transfers.mjs';
+import { SolanaMover, SOL_RENT_FLOOR } from './transfers.mjs';
 import { planTokenSplit, SOLANA_KNOWN, MAX_ASSETS_SHOWN } from './token-movers.mjs';
 import { addressKind } from './any-token.mjs';
 import { friendly } from './engine.mjs';
@@ -53,7 +52,7 @@ export function installSendUser(Engine) {
    */
   P.liveProfile = async function (userId) {
     const id = String(userId).match(/^tg:(\d{1,20})$/)?.[1];
-    if (!id || !this.telegramProfile) throw new Error('Sending to a username is not available on this server right now. Paste an address instead.');
+    if (!id || !this.telegramProfile) throw new Error('Sending to a username is not available on this server right now.');
     let c;
     try { c = await withTimeout(this.telegramProfile(id), 10_000); }
     catch (e) {
@@ -79,7 +78,7 @@ export function installSendUser(Engine) {
   };
   P.setRecipient = async function (userId, io, p) {
     const s = this.session(userId), d = s.draft;
-    if (p.id === userId) throw new Error('That is you. To move coins between your own wallets, pick one of them or use /consolidate.');
+    if (p.id === userId) throw new Error('That is you. To move coins between your own wallets, use /split or /consolidate.');
     d.to = this.receivingWallet(p.id, this.kindOf(d.chain)).address;
     d.user = { id: p.id, username: p.username, name: p.name };
     s.step = 'review';
@@ -87,8 +86,8 @@ export function installSendUser(Engine) {
   };
   P.inviteToSend = function (userId, io, name) {
     const link = this.refLink(userId), text = 'Open the Elpida bot once so I can send you crypto there.';
-    return io.send({ text: [`{e:user} I can't find **@${name}** among this bot's Telegram users, so there is no wallet to send to. Nothing was sent.`, '', `Ask them to open the bot once with your link, then send again:`, `\`${link}\``, '', 'You can also type another username or paste an address.'].join('\n'),
-      buttons: [[{ label: 'Invite them', url: `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(text)}`, icon: 'refer', style: 'primary' }, CANCEL]], input: { label: '@username or address', max: 64 } });
+    return io.send({ text: [`{e:user} I can't find **@${name}** among this bot's Telegram users, so there is no wallet to send to. Nothing was sent.`, '', `Ask them to open the bot once with your link, then send again:`, `\`${link}\``, '', 'You can also type another username.'].join('\n'),
+      buttons: [[{ label: 'Invite them', url: `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(text)}`, icon: 'refer', style: 'primary' }, CANCEL]], input: { label: 'Telegram @username', max: 64 } });
   };
 
   /* ---------- what ---------- */
@@ -133,7 +132,7 @@ export function installSendUser(Engine) {
     // "/send @name" keeps the name for the last step; "/send <token address>" skips the coin question.
     if (addressKind(arg)) s.draft.tokenArg = arg; else if (parseUsername(arg)) s.draft.toArg = arg;
     const to = s.draft.toArg ? ` to @${parseUsername(arg)}` : '';
-    await io.send({ text: `{e:send} **Send${to}.** Any coin or token you hold, to someone's Telegram username or an address. Which network?`, buttons: this.chainButtons('sn:c') });
+    await io.send({ text: `{e:send} **Send${to}.** Any coin or token you hold, to someone's Telegram username. Which network?`, buttons: this.chainButtons('sn:c') });
   };
   P.sendStep = async function (userId, io) {
     const s = this.session(userId), d = s.draft, kind = this.kindOf(d.chain), list = this.store.wallets(userId, kind);
@@ -162,26 +161,24 @@ export function installSendUser(Engine) {
       if (d.toArg) { const arg = d.toArg; delete d.toArg; return this.sendInput(userId, io, arg); }
       const recent = this.telegramProfile ? this.store.recentRecipients(userId, 4).filter(r => r.username) : [], rows = [];
       for (let i = 0; i < recent.length; i += 2) rows.push(recent.slice(i, i + 2).map(r => ({ label: `@${r.username}`, data: `sn:u:${r.id}`, icon: 'user' })));
-      for (const w of list.filter(w => w.id !== d.wallet).slice(0, 3)) rows.push([{ label: `${w.label} · ${shortAddress(w.address)}`, data: `sn:o:${w.id}`, icon: 'wallets' }]);
       rows.push([CANCEL]);
-      return io.send({ text: `{e:user} Who gets it? Type their Telegram **@username** (they must have opened this bot), or paste ${kind === 'solana' ? 'a Solana' : 'an EVM'} address.`, buttons: rows, input: { label: '@username or address', max: 64 } });
+      return io.send({ text: `{e:user} Who gets it? Type their Telegram **@username** (they must have opened this bot).`, buttons: rows, input: { label: 'Telegram @username', max: 64 } });
     }
     if (s.step === 'review') return this.sendReview(userId, io);
     return undefined;
   };
   P.sendReview = async function (userId, io) {
-    const d = this.session(userId).draft, w = this.store.wallet(userId, d.wallet), kind = this.kindOf(d.chain);
+    const d = this.session(userId).draft, w = this.store.wallet(userId, d.wallet);
     let plan;
     // An amount that cannot be sent goes back to the amount question, so the next message is read as a new amount.
     try { plan = await this.sendPlan(d, w.address, w.label); }
     catch (e) { const s = this.session(userId); s.step = 'amount'; s.lastInput = { label: 'Another amount, or a %', max: 40 }; throw Object.assign(e, { message: `${friendly(e)} Type another amount, or go back.` }); }
-    const { m, value, fee, feeSymbol, feeDecimals } = plan, own = !d.user && this.store.wallets(userId, kind).find(x => x.address === d.to), guarded = !own;
+    const { m, value, fee, feeSymbol, feeDecimals } = plan;
     const known = await this.knownAsset(d.chain, d.asset);
-    const to = d.user ? [`{e:user} To: **@${d.user.username}**${d.user.name ? ` (${d.user.name})` : ''}`, `Their ${KINDS[kind]} wallet: \`${d.to}\``] : [`To: \`${d.to}\`${own ? ` (your wallet ${esc(own.label)})` : ''}`];
     const lines = ['{e:send} **Review your send**', '', `**${amt(value, m.decimals)} ${esc(m.symbol)}** on ${this.chainName(d.chain)}`, ...(d.asset && !known ? [`Token: \`${d.asset.address}\``] : []),
-      ...to, `From: ${esc(w.label)} \`${w.address}\``, `Network fee: about ${amt(fee, feeDecimals)} ${feeSymbol}`];
-    if (guarded) lines.push('', `{e:warning} ${d.user ? 'Check that this is the right person' : 'Check the address carefully'}: a transfer cannot be reversed.`);
-    return this.ask(io, userId, { action: 'send', guarded, payload: { chain: d.chain, wallet: w.id, asset: d.asset ?? null, amount: value.toString(), to: d.to, user: d.user ?? null, known }, text: lines.join('\n') });
+      `{e:user} To: **@${d.user.username}**${d.user.name ? ` (${d.user.name})` : ''}`, `From: ${esc(w.label)}`, `Network fee: about ${amt(fee, feeDecimals)} ${feeSymbol}`,
+      '', '{e:warning} Check that this is the right person: a transfer cannot be reversed.'];
+    return this.ask(io, userId, { action: 'send', guarded: true, payload: { chain: d.chain, wallet: w.id, asset: d.asset ?? null, amount: value.toString(), to: d.to, user: d.user, known }, text: lines.join('\n') });
   };
 
   P.sendButton = async function (arg, event, io) {
@@ -200,11 +197,10 @@ export function installSendUser(Engine) {
     }
     if (op === 'w' && s.step === 'wallet') { const w = this.store.wallet(userId, v); if (w?.kind !== this.kindOf(d.chain)) throw new Error('Choose a wallet from the list.'); d.wallet = w.id; s.step = 'amount'; return this.sendStep(userId, io); }
     if (op === 'p' && s.step === 'amount') return this.sendInput(userId, io, `${v}%`);
-    if (op === 'o' && s.step === 'to') { const w = this.store.wallet(userId, v); if (w?.kind !== this.kindOf(d.chain)) throw new Error('Wallet not found.'); d.to = w.address; delete d.user; s.step = 'review'; return this.sendStep(userId, io); }
     if (op === 'u' && s.step === 'to') {
       if (!this.store.recentRecipients(userId, 4).some(r => r.id === v)) return undefined;
       const p = await this.liveProfile(v);
-      if (!p?.username) throw new Error('That user no longer has a username. Ask them for their address, or type another username.');
+      if (!p?.username) throw new Error('That user no longer has a username. Ask them to set one in Telegram, or type another.');
       return this.setRecipient(userId, io, p);
     }
     return undefined;
@@ -216,7 +212,7 @@ export function installSendUser(Engine) {
     return this.sendStep(userId, io);
   };
   P.sendInput = async function (userId, io, text) {
-    const s = this.session(userId), d = s.draft, kind = this.kindOf(d.chain);
+    const s = this.session(userId), d = s.draft;
     if (s.step === 'assetAddress') return this.setSendAsset(userId, io, text);
     if (s.step === 'amount') {
       const w = this.store.wallet(userId, d.wallet), m = this.assetMover(d.chain, d.asset), b = BigInt(await m.balance(w.address));
@@ -231,13 +227,7 @@ export function installSendUser(Engine) {
     if (s.step === 'to') {
       const name = addressKind(text) ? null : parseUsername(text);
       if (name) { const p = await this.findRecipient(name); return p ? this.setRecipient(userId, io, p) : this.inviteToSend(userId, io, name); }
-      if (!addressKind(text)) throw new Error(`Type a Telegram username like @name, or paste ${kind === 'solana' ? 'a Solana' : 'an EVM'} address.`);
-      const to = kind === 'solana' ? checkSolanaAddress(text) : checkEvmAddress(text);
-      if ([DEAD, ZeroAddress].some(x => x.toLowerCase() === to.toLowerCase())) throw new Error('Nobody can use that address. To burn tokens, use /burn.');
-      if (d.asset && d.asset.address.toLowerCase() === to.toLowerCase()) throw new Error('That is the token\'s own address. Coins sent there are lost, so choose another one.');
-      if (this.store.wallet(userId, d.wallet).address === to) throw new Error('That is the wallet you are sending from.');
-      d.to = to; delete d.user; s.step = 'review';
-      return this.sendStep(userId, io);
+      throw new Error(addressKind(text) ? 'Send goes to usernames only. To send to an address, use /withdraw.' : 'Type a Telegram username like @name.');
     }
     return io.send({ text: 'Tap one of the buttons above, or send /cancel.' });
   };
@@ -246,15 +236,13 @@ export function installSendUser(Engine) {
   P.runSend = async function (userId, io, p) {
     const w = this.store.wallet(userId, p.wallet), kind = this.kindOf(p.chain);
     if (!w) throw new Error('That wallet is no longer in your list. Nothing was sent.');
-    if (p.user) {
-      // The same person must still hold the name, and still receive at the address on the review.
-      const now = await this.liveProfile(p.user.id);
-      if (!now?.names.includes(p.user.username.toLowerCase())) throw new Error(`@${p.user.username} changed hands since your review. Nothing was sent; start again.`);
-      if (this.receivingWallet(p.user.id, kind).address !== p.to) throw new Error(`@${p.user.username} changed their wallet since your review. Nothing was sent; start again.`);
-    }
+    // The same person must still hold the name, and still receive in the wallet the review was made for.
+    const now = await this.liveProfile(p.user.id);
+    if (!now?.names.includes(p.user.username.toLowerCase())) throw new Error(`@${p.user.username} changed hands since your review. Nothing was sent; start again.`);
+    if (this.receivingWallet(p.user.id, kind).address !== p.to) throw new Error(`@${p.user.username} changed their wallet since your review. Nothing was sent; start again.`);
     const { m, value } = await this.sendPlan({ chain: p.chain, asset: p.asset, amount: p.amount, to: p.to }, w.address, w.label);
-    const what = `${amt(value, m.decimals)} ${esc(m.symbol)}`, whom = p.user ? `@${p.user.username}` : `\`${p.to}\``;
-    const trail = { chain: p.chain, token: p.asset?.address ?? 'native', from: w.address, to: p.to, toUser: p.user?.id ?? null, amount: p.amount };
+    const what = `${amt(value, m.decimals)} ${esc(m.symbol)}`, whom = `@${p.user.username}`;
+    const trail = { chain: p.chain, token: p.asset?.address ?? 'native', from: w.address, to: p.to, toUser: p.user.id, amount: p.amount };
     this.store.audit(userId, 'send_started', trail);
     await io.send({ text: `Sending ${what} to ${whom}…` }).catch(() => {});
     let hash;
@@ -262,19 +250,17 @@ export function installSendUser(Engine) {
     catch (e) {
       const failed = surelyFailed(e);
       this.store.audit(userId, failed ? 'send_failed' : 'send_unknown', { ...trail, tx: e.hash ?? null });
-      if (failed) throw e;
+      // An error from the network can name the wallets, which Send never shows.
+      if (failed) throw new Error(friendly(e).split(p.to).join('their wallet').split(w.address).join('your wallet'));
       return io.send({ text: [`{e:warning} **I could not confirm this transfer.** ${what} to ${whom} may still arrive.`, '', `Do not send it again until you have checked ${e.hash ? 'the transaction' : 'your balance'}.`, ...(e.hash ? [this.txLink(p.chain, e.hash)] : [])].join('\n'), buttons: [[{ label: 'Balances', data: 'bal', icon: 'balance' }, HOME]] });
     }
     // The money has moved: from here on nothing may be reported as a failed send.
     const safely = async (step, fn) => { try { return await fn(); } catch (e) { this.log({ event: 'bot_send_after', step, code: String(e.code ?? e.name ?? 'Error').slice(0, 40) }); return null; } };
     await safely('audit', () => this.store.audit(userId, 'send', { ...trail, tx: hash }));
-    let told = null;
-    if (p.user) {
-      await safely('record', () => this.store.recordTransfer({ from: userId, to: p.user.id, network: p.chain, token: p.asset?.address ?? null, kind: !p.asset ? 'native' : p.known && !this.isDollar(p.chain, p.asset) ? 'token' : 'other', amount: value, tx: hash }));
-      told = await safely('notify', () => this.notifyReceived(userId, p, what, hash));
-    }
-    const receipt = { text: ['{e:check} **Sent**', '', `${what} to ${whom} on ${this.chainName(p.chain)}`, ...(p.user ? [`Their wallet: \`${p.to}\``] : []), this.txLink(p.chain, hash),
-      ...(p.user && !told ? ['', `I could not message @${p.user.username}, so tell them it has arrived.`] : [])].join('\n'), buttons: [[{ label: 'Send again', data: 'go:send', icon: 'send' }, HOME]] };
+    await safely('record', () => this.store.recordTransfer({ from: userId, to: p.user.id, network: p.chain, token: p.asset?.address ?? null, kind: !p.asset ? 'native' : p.known && !this.isDollar(p.chain, p.asset) ? 'token' : 'other', amount: value, tx: hash }));
+    const told = await safely('notify', () => this.notifyReceived(userId, p, what, hash));
+    const receipt = { text: ['{e:check} **Sent**', '', `${what} to ${whom} on ${this.chainName(p.chain)}`, this.txLink(p.chain, hash),
+      ...(!told ? ['', `I could not message @${p.user.username}, so tell them it has arrived.`] : [])].join('\n'), buttons: [[{ label: 'Send again', data: 'go:send', icon: 'send' }, HOME]] };
     if (await safely('receipt', async () => { await io.send(receipt); return true; })) return undefined;
     return safely('receipt', () => this.deliver?.(userId, receipt));
   };
@@ -285,7 +271,7 @@ export function installSendUser(Engine) {
     const name = String(userId).startsWith('tg:') ? this.store.username(userId) : null, kind = this.kindOf(p.chain);
     const wallet = this.store.wallets(p.user.id, kind).find(w => w.address === p.to);
     // A token's name proves nothing (anyone can call one USDC), so one Elpida does not know comes with its address.
-    const lines = ['{e:gift} **You received a transfer**', '', `**${what}** on ${this.chainName(p.chain)}`, `From: ${name ? `**@${name}**` : 'another Elpida user'}`, `To: ${esc(wallet?.label ?? 'your wallet')} \`${p.to}\``, this.txLink(p.chain, hash)];
+    const lines = ['{e:gift} **You received a transfer**', '', `**${what}** on ${this.chainName(p.chain)}`, `From: ${name ? `**@${name}**` : 'another Elpida user'}`, `To: your wallet${wallet ? ` ${esc(wallet.label)}` : ''}`, this.txLink(p.chain, hash)];
     if (p.asset && !p.known) lines.push('', `{e:warning} Elpida does not know this token. Anyone can make a token with any name, so check its address before you trade it: \`${p.asset.address}\``);
     await withTimeout(this.deliver(p.user.id, { text: lines.join('\n'), buttons: [[{ label: 'Balances', data: 'bal', icon: 'balance' }, HOME]] }), 15_000);
     return true;

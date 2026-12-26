@@ -71,7 +71,7 @@ test('the native coin goes to a username: the review names the person and addres
   assert.match(m.text, /@username/);
   m = await a.say('text', { text: '@bob_b' });
   assert.match(m.text, /0\.5 ETH/); assert.match(m.text, /@Bob_B\*\* \(Name 2\)/);
-  assert.ok(m.text.includes(b.wallet('evm')), 'the address that receives'); assert.match(m.text, /cannot be reversed/);
+  assert.match(m.text, /cannot be reversed/);
   assert.match(m.text, /2FA is off/, '2FA is advised, not required'); assert.ok(data(m).includes('go:2fa'));
   assert.equal(h.moves.length, 0, 'nothing before Confirm');
   const confirm = ok(m);
@@ -127,7 +127,8 @@ test('a username that moved to someone else never pays its old owner', async () 
   const c = h.person(3, 'bob_b'); await c.say('command', { command: 'menu' });
   assert.equal(h.store.username('tg:2'), null, 'the old owner loses the name');
   m = await a.say('text', { text: '@bob_b' });
-  assert.ok(m.text.includes(c.wallet('evm')) && !m.text.includes(b.wallet('evm')));
+  assert.match(m.text, /Name 3/);
+  assert.equal(h.engine.session(a.id).pending.payload.to, c.wallet('evm')); assert.notEqual(c.wallet('evm'), b.wallet('evm'));
   // The name moves again between the review and Confirm.
   h.profiles.set('3', { username: 'carol', first_name: 'Carol' });
   m = await a.say('button', { data: ok(m) });
@@ -205,7 +206,6 @@ test('Solana: SOL goes to their Solana wallet, and Solana\'s minimum balance is 
   assert.match((await a.say('text', { text: '@bob_b' })).text, /Solana refuses/);
   await a.say('text', { text: '100%' });
   const m = await a.say('text', { text: '@bob_b' });
-  assert.ok(m.text.includes(b.wallet('solana')));
   await a.say('button', { data: ok(m) });
   assert.equal(h.moves[0].value, 10n ** 9n - 5000n); assert.equal(h.moves[0].to, b.wallet('solana'));
   assert.match(h.delivered[0].text, /solscan\.io\/tx/);
@@ -234,24 +234,40 @@ test('the movers put the transaction hash on an error that came after it was sen
   await assert.rejects(new SolanaMover(connection).send(kp, Keypair.generate().publicKey.toBase58(), 1n), e => /^[1-9A-HJ-NP-Za-km-z]{80,90}$/.test(e.hash) && !surelyFailed(e));
 });
 
-test('when the receiver cannot be messaged, the sender is told; addresses and your own wallets still work', async () => {
+test('when the receiver cannot be messaged, the sender is told', async () => {
   const { h, a } = await pair();
   h.state.deliverFails = true;
   await toWhom(a);
   let m = await a.say('text', { text: '@bob_b' });
   m = await a.say('button', { data: ok(m) });
   assert.match(m.text, /could not message @Bob_B/); assert.equal(h.moves.length, 1);
-  await toWhom(a, { amount: '0.1' });
-  assert.match((await a.say('text', { text: '0x' + '0'.repeat(40) })).text, /Nobody can use/);
-  const out = Wallet.createRandom().address;
-  m = await a.say('text', { text: out });
-  assert.match(m.text, /Check the address carefully/);
-  await a.say('button', { data: ok(m) });
-  assert.equal(h.moves[1].to, out);
-  const own = h.wallets.generate(a.id, 'evm');
-  await toWhom(a, { amount: '0.1' });
-  m = await a.say('button', { data: `sn:o:${own.id}` });
-  assert.match(m.text, /your wallet EVM 2/); assert.ok(!/2FA/.test(m.text));
+});
+
+test('username to username only: addresses are refused, and no screen, receipt, alert or error shows a wallet', async () => {
+  for (const solana of [false, true]) {
+    const { h, a, b } = await pair({ solana }), chain = solana ? 'solana' : 'base-mainnet', own = h.wallets.generate(a.id, solana ? 'solana' : 'evm');
+    h.sent.length = 0;
+    let m = await toWhom(a, { chain, amount: '0.1' });
+    assert.ok(!data(m).some(x => x.startsWith('sn:o')), 'own wallets are not offered');
+    for (const text of [solana ? Keypair.generate().publicKey.toBase58() : Wallet.createRandom().address, own.address]) {
+      m = await a.say('text', { text });
+      assert.match(m.text, /usernames only.*\/withdraw/);
+    }
+    await a.say('text', { text: '@nobody_here' });
+    m = await a.say('text', { text: '@bob_b' });
+    await a.say('button', { data: ok(m) });
+    assert.equal(h.moves.length, 1);
+    h.state.sendError = new Error('fetch failed');
+    await toWhom(a, { chain, amount: '0.1' });
+    m = await a.say('text', { text: '@bob_b' });
+    assert.match((await a.say('button', { data: ok(m) })).text, /could not confirm/);
+    h.state.sendError = Object.assign(new Error(`rejected: ${h.moves[0].from} to ${h.moves[0].to}`), { name: 'SendTransactionError' });
+    await toWhom(a, { chain, amount: '0.1' });
+    m = await a.say('text', { text: '@bob_b' });
+    assert.match((await a.say('button', { data: ok(m) })).text, /rejected: .* to their wallet/);
+    const shown = JSON.stringify([h.sent, h.delivered]);
+    for (const w of [...h.store.wallets(a.id), ...h.store.wallets(b.id)]) for (const part of [w.address, w.address.slice(0, 6), w.address.slice(-4)]) assert.ok(!shown.includes(part), `${w.label} is not shown`);
+  }
 });
 
 test('the running bot asks Telegram who a user is, and keeps a delivered receipt in the chat', async () => {

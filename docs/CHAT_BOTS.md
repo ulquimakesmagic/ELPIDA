@@ -394,15 +394,17 @@ Code: `apps/bots/core/position.mjs`; data in `any-token.mjs` (`tokenDetails`, `c
 
 Ulquiorra: "a feature called send in which you can transfer native chain token, usdc, or any token on any chain in holding
 to another user from just knowing their username". `/send` (`apps/bots/core/send-user.mjs`) asks network → coin or token →
-wallet → amount (a share or a typed amount) → who → review → Confirm. "Who" is a Telegram @username, a recent recipient, one
-of the user's own wallets or any address. `/send @name` and `/send <token address>` skip a question.
+wallet → amount (a share or a typed amount) → who → review → Confirm. "Who" is a Telegram @username or
+a recent recipient, never an address: "preferably hide it, should be purely username to username". `/send @name` and `/send <token address>` skip a question.
 
 - **Who holds the name now.** Usernames change hands. The name the bot last saw only finds a candidate; Telegram's `getChat`
   must then say that this user id still holds it, on the review and again on Confirm. If Telegram does not answer, nothing
-  is sent. Money goes to the receiver's default wallet of that kind, whose address is on the review.
+  is sent. Money goes to the receiver's default wallet of that kind.
+- **No wallet addresses** on any Send screen, receipt, alert or error, for either side. The review shows the receiver's
+  display name and @username. The transaction link still opens a block explorer, which shows both wallets.
 - **Not a bot user yet:** the sender gets an invite (their referral link). Nothing is held for anyone. Only Telegram users
   can receive by username; Discord users can send to them.
-- **2FA** works as for withdrawals: asked for when it is on, advised when it is off, skipped between own wallets.
+- **2FA** works as for withdrawals: asked for when it is on, advised when it is off.
 - **Receipts:** the sender's has the transaction link; the receiver gets a message with the amount, sender and link. A token
   Elpida does not know is shown with its address and a warning, since anyone can name a token USDC.
 - **Unclear results:** when the network goes quiet after a transfer went out (2 minutes), the bot links the transaction and
