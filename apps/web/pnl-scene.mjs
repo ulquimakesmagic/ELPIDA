@@ -8,7 +8,8 @@
 // Adding an artwork: one row here (key: lower-case letters, name of at most 12 characters, accent: a light colour that
 // reads on dark) and one ART function of the same key, (W, H, P, r) => SVG markup, drawn in design units for landscape
 // (1920 × 1080) and portrait (P true, 1080 × 1920). Use r() for randomness, never Math.random, so every render matches.
-// Give gradients and filters short ids, keep blur filters few (4K draws them all) and use no text or outside images.
+// Give gradients short ids and use no text or outside images. Fade with gradients, not blur filters: one wide blur takes
+// the server about 10 seconds at 4K. A finished artwork should take under 4 (time it with sharp, as pnl-card.mjs does).
 // The card's text covers the left 60% in landscape and everything below 40% of the height in portrait, under a dark
 // shade: put the subject on the right (x near .72 W), or in the top 40% in portrait. H and W include a video's bleed.
 export const SCENE_THEMES = Object.freeze([
@@ -147,13 +148,14 @@ ${ridge(r, W, H, H * .8, H * .05, '#25143a')}${lanterns}${ridge(r, W, H, H * .88
   },
   aurora(W, H, P, r) {
     const ribbons = [['#4dffc3', '#29b6ff'], ['#7cff6b', '#3dffa2'], ['#b77dff', '#4dd8ff']].map(([a, b], i) => {
-      const y = H * (P ? .14 + i * .1 : .2 + i * .09), amp = H * (.06 + r() * .05);
-      let top = `M${-W * .1} ${f1(y)}`, bottom = '';
-      for (let k = 0; k <= 24; k++) { const x = -W * .1 + W * 1.2 * k / 24; top += ` L${f1(x)} ${f1(y + amp * Math.sin(k / 24 * Math.PI * 2.2 + i + r() * .2))}`; }
-      for (let k = 24; k >= 0; k--) { const x = -W * .1 + W * 1.2 * k / 24; bottom += ` L${f1(x)} ${f1(y + H * .22 + amp * .6 * Math.sin(k / 24 * Math.PI * 2.2 + i + 1))}`; }
-      return `<path d="${top}${bottom} Z" fill="url(#ar${i})" filter="url(#ab)" opacity=".85"/>${linear(`ar${i}`, [[0, a, .0], [.35, a, .75], [1, b, 0]])}`;
+      const y = H * (P ? .14 + i * .1 : .2 + i * .09), amp = H * (.06 + r() * .05), top = [], bottom = [], n = 28;
+      for (let k = 0; k <= 24; k++) top.push([W * (k / 20 - .1), y + amp * Math.sin(k / 24 * Math.PI * 2.2 + i + r() * .2)]);
+      for (let k = 24; k >= 0; k--) bottom.push([W * (k / 20 - .1), y + H * .22 + amp * .6 * Math.sin(k / 24 * Math.PI * 2.2 + i + 1)]);
+      // Soft edges from many faint ribbons, each a little narrower than the last (a wide blur takes 10 seconds at 4K).
+      const ribbon = q => `M${[...top.map(([x, v]) => [x, v + H * (q * .15 - .03)]), ...bottom.map(([x, v]) => [x, v + H * (.03 - q * .13)])].map(([x, v]) => `${f1(x)} ${f1(v)}`).join(' L')} Z`;
+      return `${linear(`ar${i}`, [[0, a], [.45, a], [1, b]])}${Array.from({ length: n }, (_, q) => `<path d="${ribbon(q / n)}" fill="url(#ar${i})" fill-opacity="${(.018 + .02 * (1 - q / n)).toFixed(3)}"/>`).join('')}`;
     }).join('');
-    return `<defs>${linear('sky', [[0, '#01060f'], [.6, '#041b2c'], [1, '#08324a']])}${blur('ab', Math.min(W, H) * .025)}</defs>
+    return `<defs>${linear('sky', [[0, '#01060f'], [.6, '#041b2c'], [1, '#08324a']])}</defs>
 <rect width="${W}" height="${H}" fill="url(#sky)"/>${stars(r, W, H, 260, .75)}${ribbons}
 ${ridge(r, W, H, H * .84, H * .07, '#03141f')}${ridge(r, W, H, H * .93, H * .04, '#010a11')}`;
   },
@@ -167,9 +169,9 @@ ${ridge(r, W, H, cy + R * .25, H * .06, '#7a2a55')}${ridge(r, W, H, cy + R * .5,
   nebula(W, H, P, r) {
     const fx = P ? W * .55 : W * .72, fy = P ? H * .24 : H * .42, R = Math.min(W, H);
     const blobs = [['#c77dff', .62], ['#3a7bff', .5], ['#ff4fa3', .4], ['#29e0ff', .35]].map(([c, s], i) =>
-      `<circle cx="${f1(fx + (r() - .5) * R * .9)}" cy="${f1(fy + (r() - .5) * R * .7)}" r="${f1(R * s * (.6 + r() * .4))}" fill="${c}" opacity="${(.28 + i * .04).toFixed(2)}" filter="url(#nb)"/>`).join('');
+      `<circle cx="${f1(fx + (r() - .5) * R * .9)}" cy="${f1(fy + (r() - .5) * R * .7)}" r="${f1(R * s * (.6 + r() * .4) + R * .2)}" fill="url(#nb${i})" opacity="${(.28 + i * .04).toFixed(2)}"/>${radial(`nb${i}`, [[0, c], [.4, c, .96], [.58, c, .74], [.72, c, .4], [.86, c, .12], [1, c, 0]])}`).join('');
     const px = fx + R * .12, py = fy + R * .02, pr = R * .13;
-    return `<defs>${radial('bg', [[0, '#120a2a'], [1, '#02020a']])}${blur('nb', R * .09)}${linear('pl', [[0, '#ffd1f2'], [.5, '#a35cff'], [1, '#2b1460']], 1, 1)}</defs>
+    return `<defs>${radial('bg', [[0, '#120a2a'], [1, '#02020a']])}${linear('pl', [[0, '#ffd1f2'], [.5, '#a35cff'], [1, '#2b1460']], 1, 1)}</defs>
 <rect width="${W}" height="${H}" fill="url(#bg)"/>${blobs}${stars(r, W, H, 420)}
 <ellipse cx="${f1(px)}" cy="${f1(py)}" rx="${f1(pr * 2.1)}" ry="${f1(pr * .45)}" fill="none" stroke="#e6c8ff" stroke-width="${f1(pr * .06)}" opacity=".55" transform="rotate(-18 ${f1(px)} ${f1(py)})"/>
 <circle cx="${f1(px)}" cy="${f1(py)}" r="${f1(pr)}" fill="url(#pl)"/>`;
@@ -229,6 +231,12 @@ ${ridge(r, W, H, cy + R * .25, H * .06, '#7a2a55')}${ridge(r, W, H, cy + R * .5,
 };
 
 /**
+ * A shape's own opacity makes the bot's renderer blend a whole 4K layer for it; the same value as fill or stroke opacity
+ * looks alike and is far quicker. Shapes with a filter, or with both a fill and a stroke, keep theirs.
+ */
+const quick = svg => svg.replace(/<(?:circle|rect|line|path|ellipse)\b[^>]*>/g, tag => (/ filter=| (?:fill|stroke)-opacity=/.test(tag) || (/ stroke="/.test(tag) && !/ fill="none"/.test(tag) && !tag.startsWith('<line')) ? tag : tag.replace(/ opacity="([^"]+)"/, ' fill-opacity="$1" stroke-opacity="$1"')));
+
+/**
  * The artwork for a theme as a whole SVG document, drawn in design units and scaled to width × height pixels. `bleed`
  * draws a margin around the card (a share of each side) so a video can drift across it.
  */
@@ -236,7 +244,7 @@ export function backgroundSvg(themeKey, { portrait = false, width, height, bleed
   const { W, H } = designSize(portrait), bx = W * bleed, by = H * bleed;
   const out = sceneSize(portrait, 1920);
   const w = width ?? out.width, h = height ?? out.height;
-  const body = ART[themeOf(themeKey).key](W + 2 * bx, H + 2 * by, portrait, rng(seed));
+  const body = quick(ART[themeOf(themeKey).key](W + 2 * bx, H + 2 * by, portrait, rng(seed)));
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(w * (1 + 2 * bleed))}" height="${Math.round(h * (1 + 2 * bleed))}" viewBox="0 0 ${f1(W + 2 * bx)} ${f1(H + 2 * by)}">${body}</svg>`;
 }
 

@@ -152,10 +152,10 @@ export async function renderVideo(card, look, { icon = null, images = icon ? { i
     }
     const size = { width, height, images }, still = join(dir, 'still.png');
     await writeFile(still, await sharp(Buffer.from(opsToSvg(scene.still, size))).png({ compressionLevel: 1 }).toBuffer());
-    args.push('-framerate', String(fps), '-i', still, '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${width}x${height}`, '-r', String(fps), '-i', 'pipe:0');
+    args.push('-framerate', String(fps), '-i', still, '-thread_queue_size', '2', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${width}x${height}`, '-r', String(fps), '-i', 'pipe:0');
     filters.push(`[${n}:v]format=yuva420p,loop=loop=-1:size=1[st]`, `[bg][st]overlay=format=auto${scene.stillFrom ? `:enable='gte(t,${(scene.stillFrom - .5 / fps).toFixed(4)})'` : ''}[a]`, `[a][${n + 1}:v]overlay=format=auto,format=yuv420p[v]`);
     args.push('-filter_complex', filters.join(';'), '-map', '[v]', ...(format ? ['-map', '0:a?', '-c:a', 'aac', '-b:a', '128k'] : []), '-frames:v', String(scene.frames), '-t', seconds.toFixed(3),
-      '-c:v', 'libx264', '-threads', '2', '-preset', 'veryfast', '-crf', '19', '-movflags', '+faststart', out);
+      '-c:v', 'libx264', '-threads', '2', '-preset', 'veryfast', '-crf', '19', '-x264-params', 'rc-lookahead=8:sync-lookahead=0', '-movflags', '+faststart', out);
     const proc = spawnImpl(ffmpeg, args, { stdio: ['pipe', 'ignore', 'pipe'] });
     // ffmpeg may stop reading once the video is long enough; that is not an error.
     proc.stdin.on('error', () => {});
