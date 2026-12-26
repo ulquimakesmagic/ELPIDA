@@ -178,8 +178,8 @@ test('transaction links are named links, drawn as links on Telegram', async () =
   const { toHtml } = await import('../apps/bots/telegram/bot.mjs');
   const h = harness();
   h.engine.solanaConnection = () => ({});
-  assert.equal(h.engine.txLink('solana', 'abc123'), '[View on Solscan](https://solscan.io/tx/abc123)');
-  assert.equal(h.engine.txLink('base-mainnet', '0xfeed'), '[View on Basescan](https://basescan.org/tx/0xfeed)');
+  assert.equal(h.engine.txLink('solana', 'abc123'), '{e:receipt} [View on Solscan](https://solscan.io/tx/abc123)');
+  assert.equal(h.engine.txLink('base-mainnet', '0xfeed'), '{e:receipt} [View on Basescan](https://basescan.org/tx/0xfeed)');
   assert.equal(toHtml('Sent.\n[View on Solscan](https://solscan.io/tx/abc)'), 'Sent.\n<a href="https://solscan.io/tx/abc">View on Solscan</a>');
   assert.equal(toHtml('[x](javascript:alert(1))'), '[x](javascript:alert(1))', 'only https links');
   assert.equal(toHtml('[a](https://x.io/?a=1&b=2)'), '<a href="https://x.io/?a=1&amp;b=2">a</a>');

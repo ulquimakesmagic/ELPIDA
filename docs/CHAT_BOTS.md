@@ -27,7 +27,7 @@ meant to fake volume or hide one holder behind many wallets.
   render its messages (`**bold**`, `` `code` ``, rows of buttons).
 - `apps/bots/core/keystore.mjs`: AES-256-GCM, master key `ELPIDA_BOT_WALLET_KEY` (server environment only), each key
   bound to its user and address. `wallets.mjs` opens a key only to sign or for a confirmed export.
-- `apps/bots/core/auth.mjs` + `totp.mjs`: authenticator codes (RFC 6238). Required before a withdrawal or key export;
+- `apps/bots/core/auth.mjs` + `totp.mjs`: authenticator codes (RFC 6238). Optional and advised; once on, required before a withdrawal or key export;
   one code cannot be used twice; five wrong codes lock the check for 15 minutes.
 - `apps/bots/core/evm-launch.mjs`: the launch page's V2 factory call (same checks, fee, 3% first-buy cap, slippage),
   native pair. Token details are pinned by the server's own metadata store and their IPFS URI goes into the launch.
@@ -55,7 +55,7 @@ meant to fake volume or hide one holder behind many wallets.
   (on Solana, plus the rent of each receiver's new token account); a consolidation skips, and names, wallets with no
   coin for the fee.
 - Wallets: up to 10 made in one tap (`/generate sol 5`), 25 of each kind; `/export` also offers every key of one kind
-  at once, behind the authenticator code, deleted after a minute and sent in parts that fit Discord.
+  at once, behind the authenticator code when it is on, deleted after a minute and sent in parts that fit Discord.
 - `apps/bots/discord/bot.mjs`: Discord's HTTP interactions at `POST /api/discord/interactions`, verified with the
   application's Ed25519 public key (no gateway connection). Every reply is ephemeral. Answers only while this server
   holds the failover lock; while Elpida is in partial service (Cloudflare's standby), Discord shows the command as failed.
@@ -326,7 +326,7 @@ Code: `apps/bots/core/nav.mjs`.
   split, consolidate, buy, sell, send, burn, lock, cash, orders, alerts, admin steps) Back is the step before, with the
   earlier answers kept. On a flow's first step, Back goes Home and closes the flow.
 - Each user has a short history (15 screens) of what opened each screen and how the flow stood just before. Back puts
-  the flow back and opens that screen again. A typed command starts a new history; Home, Cancel and a confirmed or
+  the flow back and opens that screen again. A typed command adds to it (25 Dec 2026); Home, Cancel and a confirmed or
   cancelled review end it.
 - Never opened again by Back: anything that changes something (slippage, default wallet, new wallets, alerts, orders
   removed, sell buttons reset), a review with Confirm, a secret, a picture or video. Back from such a screen goes to the
@@ -343,8 +343,23 @@ Code: `apps/bots/core/nav.mjs`.
   from its own servers; Discord's signed interactions), never from a button. Every wallet lookup, signer, key export,
   default and removal is by owner and id together (`store.wallet(userId, id)`), so a button or review naming another
   user's wallet id finds nothing. Each key is also sealed with its owner, kind and address as associated data, so a
-  sealed key copied to another user's row cannot be opened. Exports need the authenticator code every time, show once
+  sealed key copied to another user's row cannot be opened. With 2FA on, exports need the authenticator code every time. Keys show once
   with Telegram's content protection and delete themselves after a minute. The bot answers in private chats only.
+
+## Withdrawals and optional 2FA (26 December 2026)
+
+Malik: withdrawals should show the SOL and USDC balances to pick from, take any percent or amount, and 2FA "should always be
+advised" but not stop anything when the user leaves it off.
+
+- `/withdraw`: network, wallet, then the coin or the network's dollar (USDC on Solana; `payoutStable` on an EVM network,
+  skipped where there is none), then 25%, 50%, 100%, X% or an exact amount (typed directly, or after X), the address and
+  the review. `BotEngine.withdrawPlan` checks the balance, the fee (with the rent of a new token account on Solana) and
+  Solana's 0.00089 SOL minimum on both sides. A wallet's own address, the token contract and burn addresses are refused.
+- `ask({ guarded: true })` marks withdrawals and key exports. With 2FA on, Confirm asks for the code, read again at
+  Confirm so a code turned on after the review counts. With it off, the review advises 2FA with a button and goes ahead.
+- A transfer that went out but was not confirmed says so, links the transaction when its hash is known, and tells the
+  user to check before sending again. It never says "try again", which could pay twice.
+- `txLink` starts with the receipt icon; `txLinks` numbers several transactions (split, consolidate) on one line.
 
 ## Risks to keep in mind
 

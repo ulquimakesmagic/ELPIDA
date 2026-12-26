@@ -7,8 +7,8 @@
 import { h } from './ui.mjs';
 import { inEnglish, lang } from './i18n.mjs';
 
-export const TERMS_VERSION = 6;
-export const TERMS_UPDATED = '21 December 2026';
+export const TERMS_VERSION = 7;
+export const TERMS_UPDATED = '26 December 2026';
 export const CONTACT = { x: '@elpidadotfun', xUrl: 'https://x.com/elpidadotfun', telegram: 't.me/elpidadotfun', telegramUrl: 'https://t.me/elpidadotfun' };
 // Not decided yet (21 Dec 2026, the Telegram and Discord bots): shown as written until the operator fills them in. Nothing
 // here is invented; docs/TERMS_AND_RISK_DRAFT.md lists them for counsel.
@@ -105,9 +105,9 @@ export function termsDocument({ mainnet = false, restricted = [] } = {}) {
       { sub: 'Every action is shown before it is sent' },
       'The Bots show each launch, trade, transfer, burn and lock for review, and send it only after you confirm. Read the review before you confirm: once a transaction is sent, nobody, including Elpida, can cancel or reverse it. Launches and trades through the Bots pay the same fees as on the website (see “Fees”), and network fees are paid from your Bot Wallet.',
       { sub: 'Exporting your keys' },
-      'You can show the private key of any of your Bot Wallets at any time with the export command, after entering your authenticator code, and use it in another wallet. Anyone who sees an exported key can take everything in that wallet, so keep it private.',
+      'You can show the private key of any of your Bot Wallets at any time with the export command, and use it in another wallet. If you have turned on an authenticator code (2FA), the Bots ask for it first. Anyone who sees an exported key can take everything in that wallet, so keep it private.',
       { sub: 'Lost access cannot be recovered' },
-      'Your Bot Wallets are tied to your Telegram or Discord account, and exports and withdrawals need your authenticator code. If you lose access to that account or to your authenticator, Elpida does not restore your access and does not move funds for you or to anyone else. Export your keys and keep them safe while you still have access.',
+      'Your Bot Wallets are tied to your Telegram or Discord account. An authenticator code (2FA) is optional and strongly recommended: while it is on, exports and withdrawals need it; while it is off, anyone who can use your account there can withdraw what your Bot Wallets hold and see their keys. If you lose access to that account or to your authenticator, Elpida does not restore your access and does not move funds for you or to anyone else. Export your keys and keep them safe while you still have access.',
       { sub: 'High risk, no advice, your responsibility' },
       'Trading memecoins is extremely risky: most lose most or all of their value, and you can lose everything you put in. Nothing the Bots show, including prices, balances, profit figures and token lists, is investment, financial, legal or tax advice. You alone decide what to launch, buy, sell, send, burn or lock, and you are responsible for those actions, for the tokens you launch and for complying with the law that applies to you. The sections “Who may use Elpida”, “Tokens and what you submit” and “What you must not do” apply to the Bots as they do to the website.',
       { sub: 'Changes and availability' },
@@ -122,7 +122,7 @@ export function termsDocument({ mainnet = false, restricted = [] } = {}) {
         'A curve may complete without graduating straight away, and graduation can be delayed or blocked by other traders or by network conditions.',
         'Price feeds, RPC providers, indexers, wallets, bridges and exchanges can fail, lag or show wrong data. The blockchain is the record; what the Services display may be out of date or incorrect.',
         'If someone gets your recovery phrase, keys or device, they can take your assets. Elpida cannot recover them.',
-        'Bot Wallets are held by Elpida (see “Telegram and Discord bots”). A breach of Elpida’s servers or providers, a fault in the Bots, or someone taking over your Telegram or Discord account and your authenticator could lead to the loss of what they hold.',
+        'Bot Wallets are held by Elpida (see “Telegram and Discord bots”). A breach of Elpida’s servers or providers, a fault in the Bots, or someone taking over your Telegram or Discord account (and your authenticator, if you turned one on) could lead to the loss of what they hold.',
         'Laws and regulations on digital assets change and may restrict or end your ability to use the Services or hold certain tokens.',
       ] },
       'You use the Services entirely at your own risk and are responsible for checking every transaction your wallet asks you to sign.',

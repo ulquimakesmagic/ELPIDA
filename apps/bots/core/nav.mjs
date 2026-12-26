@@ -11,6 +11,13 @@
 // - Secrets never go in: no private key, authenticator code or import typed in a flow, and no command with a key in it.
 
 export const NAV_DEPTH = 15;
+/**
+ * How many characters a button can show on a phone (Malik, 21 Dec 2026: "all text properly fit into their buttons"), by
+ * how many share its row; an icon takes about two. Telegram cuts longer labels with "…".
+ */
+export const BUTTON_CHARS = Object.freeze({ 1: 32, 2: 16, 3: 11, 4: 8 });
+export const buttonWidth = b => [...String(b.label ?? '')].length + (b.icon ? 2 : 0);
+export const fitsRow = row => row.every(b => buttonWidth(b) <= (BUTTON_CHARS[row.length] ?? 6));
 /** Buttons that end a path: Home, Cancel, Confirm and the review's Cancel. */
 const ROOT_BUTTONS = new Set(['menu', 'cancel', 'ok', 'no']);
 /** Buttons whose screen is a result of a change or a picture: never opened again by Back. */

@@ -13,10 +13,11 @@
 // exports also need an authenticator code. Coordinated multi-wallet buying right after a launch is deliberately not
 // offered (Malik, 21 Dec 2026), nor anything meant to fake volume or hide one holder behind many wallets.
 import { randomBytes } from 'node:crypto';
+import { ZeroAddress } from 'ethers';
 import { V2 } from '../../../packages/core/v2-economics.mjs';
 import { KINDS, shortAddress, MAX_WALLETS_PER_KIND } from './wallets.mjs';
 import { launchNetworks, launchTiers, quoteLaunch, executeLaunch, fmt, parseNative, supplyPercent, feeSplitText, launchesLeft } from './evm-launch.mjs';
-import { installTokenTools, TOKEN_FLOWS, DEFAULT_SELL_PRESETS, parseSellPresets } from './tokens.mjs';
+import { installTokenTools, TOKEN_FLOWS, DEFAULT_SELL_PRESETS, parseSellPresets, parsePercent, shareOf } from './tokens.mjs';
 import { installSolanaLaunch, SOLANA_CHAIN, GAS_RESERVE as SOL_LAUNCH_RESERVE } from './solana-flow.mjs';
 import { installMarketTools, MarketFeed, WINDOWS } from './market.mjs';
 import { installAnyToken } from './any-token-flow.mjs';
@@ -24,13 +25,15 @@ import { installAdmin } from './admin.mjs';
 import { installCash } from './cash-flow.mjs';
 import { installOrders } from './orders.mjs';
 import { installAlerts } from './alerts.mjs';
-import { installNav, navKind } from './nav.mjs';
+import { installNav, navKind, fitsRow } from './nav.mjs';
 import { installPnl } from './pnl-card.mjs';
 import { installRewards } from './rewards.mjs';
 import { installStats } from './stats.mjs';
 import { feeAddress } from './relay.mjs';
 import { addressKind } from './any-token.mjs';
-import { chainIcon } from './icons.mjs';
+import { chainIcon, quoteIcon } from './icons.mjs';
+import { CASH_TOKEN } from './cash.mjs';
+import { DEAD } from './evm-trade.mjs';
 import { EvmMover, SolanaMover, planSplit, planConsolidate, checkEvmAddress, checkSolanaAddress, SOL_RENT_FLOOR } from './transfers.mjs';
 import { EvmTokenMover, SolanaTokenMover, evmTokenInfo, solanaTokenInfo, evmHoldings, solanaHoldings, planTokenSplit, planTokenConsolidate, MAX_ASSETS_SHOWN } from './token-movers.mjs';
 import { readFileSync } from 'node:fs';
@@ -113,14 +116,22 @@ export class BotEngine {
     const ex = this.netByKey(chain)?.explorer; return ex ? `${ex.replace(/\/$/, '')}/tx/${hash}` : hash;
   }
   /**
-   * A transaction as a named link, "View on Solscan" (Malik, 25 Dec 2026: "links should be embedded"). Front-ends draw
+   * A transaction as a named link after the receipt icon, "View on Solscan" (Malik, 25 Dec 2026: "links should be
+   * embedded"; 26 Dec: "embedded link and an elpida receipt emoji/icon"). Front-ends draw
    * [text](https://…) as a link; with no explorer the hash is shown as code.
    */
   txLink(chain, hash) {
     const url = this.txUrl(chain, hash);
     if (!/^https:\/\//.test(url)) return `Transaction: \`${hash}\``;
     const host = new URL(url).hostname.replace(/^www\./, '').split('.')[0];
-    return `[View on ${host.charAt(0).toUpperCase()}${host.slice(1)}](${url})`;
+    return `{e:receipt} [View on ${host.charAt(0).toUpperCase()}${host.slice(1)}](${url})`;
+  }
+  /** Several transactions on one line, numbered links after the receipt icon (at most 10, to fit a Discord message). */
+  txLinks(chain, hashes) {
+    if (!hashes.length) return '';
+    if (hashes.length === 1) return this.txLink(chain, hashes[0]);
+    const urls = hashes.map(h => this.txUrl(chain, h)).filter(u => /^https:\/\//.test(u));
+    return urls.length ? `{e:receipt} Transactions: ${urls.slice(0, 10).map((u, i) => `[${i + 1}](${u})`).join(' · ')}${urls.length > 10 ? ` and ${urls.length - 10} more` : ''}` : '';
   }
   chainButtons(prefix, { solana = true, launchOnly = false } = {}) {
     const nets = launchOnly ? this.launchNets() : this.networks.filter(n => n.kind !== 'solana');
@@ -136,11 +147,17 @@ export class BotEngine {
   /** Shows `m`: in place of the pressed message when `replace` and the front-end can edit, otherwise as a new message. */
   show(io, m, replace = false) { return replace && io.replace ? io.replace(m) : io.send(m); }
   /** A review card waiting for Confirm: one per user, single use, two minutes. */
-  async ask(io, userId, { action, payload, text, needsCode = false }) {
-    const s = this.session(userId), id = randomBytes(4).toString('hex');
-    s.pending = { id, action, payload, needsCode, expires: this.now() + CONFIRM_MS };
+  /**
+   * guarded: withdrawals, key exports and the like (Malik, 26 Dec 2026: 2FA "should be advised and suggested but doesn't
+   * mean the function shouldn't work without it"). With an authenticator code on, Confirm still asks for it; without
+   * one the review advises turning it on and Confirm goes ahead.
+   */
+  async ask(io, userId, { action, payload, text, needsCode = false, guarded = false }) {
+    const s = this.session(userId), id = randomBytes(4).toString('hex'), advise = guarded && !this.codes.enabled(userId);
+    if (guarded) text += advise ? `\n\n${TWO_FA_ADVICE}` : '\n\n{e:shield} After you confirm, I will ask for your authenticator code.';
+    s.pending = { id, action, payload, needsCode, guarded, expires: this.now() + CONFIRM_MS };
     s.flow = null; s.step = null;
-    await io.send({ text: `${text}\n\n{e:clock} This review is valid for 2 minutes.`, buttons: [[{ label: 'Confirm', data: `ok:${id}`, icon: 'check', style: 'success' }, { label: 'Cancel', data: `no:${id}`, icon: 'cancel', style: 'danger' }]] });
+    await io.send({ text: `${text}\n\n{e:clock} This review is valid for 2 minutes.`, buttons: [[{ label: 'Confirm', data: `ok:${id}`, icon: 'check', style: 'success' }, { label: 'Cancel', data: `no:${id}`, icon: 'cancel', style: 'danger' }], ...(advise ? [[TWO_FA_BUTTON]] : [])] });
   }
 
   /**
@@ -150,7 +167,7 @@ export class BotEngine {
    * themselves are left as they are.
    */
   withNav(userId, m, event = null, target = null) {
-    if (!m || m.secret || m.notice || m.deleteAfterMs > 0 || m.noNav) return m;
+    if (!m || m.secret || (m.notice && event?.type === 'button') || m.deleteAfterMs > 0 || m.noNav) return m;
     const all = (m.buttons ?? []).flat(), datas = all.map(b => String(b.data ?? ''));
     const s = this.sessions.get(userId), inFlow = !!(s && s.expires > this.now() && s.flow);
     const hasNav = datas.some(d => /^(menu|cancel|back|no:|ok:|go:home)/.test(d));
@@ -169,7 +186,8 @@ export class BotEngine {
     if (!row.length) return m;
     // Back sits beside Home when the screen's last row has room for it.
     const rows = m.buttons ?? [], last = rows.at(-1) ?? [];
-    if (hasNav && last.length < 3 && last.at(-1)?.data === 'menu') return { ...m, buttons: [...rows.slice(0, -1), [...last.slice(0, -1), ...row, last.at(-1)]] };
+    const joined = [...last.slice(0, -1), ...row, last.at(-1)];
+    if (hasNav && last.length < 3 && last.at(-1)?.data === 'menu' && fitsRow(joined)) return { ...m, buttons: [...rows.slice(0, -1), joined] };
     return { ...m, buttons: [...rows, row] };
   }
 
@@ -265,7 +283,7 @@ export class BotEngine {
     const [balances, cash] = await Promise.all([this.defaultBalances(userId), this.cashLines(userId).catch(() => [])]), positions = this.store.knownTokens(userId).length;
     const funded = balances.rows.length ? balances.rows.map(r => `{e:${chainIcon(r.chain)}} ${r.text}`) : ['Nothing yet. Tap **Deposit** to fund a wallet.'];
     if (balances.failed) funded.push(`{e:warning} ${esc(nameList(balances.failedNames))} did not answer; tap Balances to try again.`);
-    const code = this.codes.enabled(userId) ? '{e:shield} Authenticator code: on' : '{e:shield} Set up an authenticator code with /2fa before withdrawing or exporting a key.';
+    const code = this.codes.enabled(userId) ? '{e:shield} 2FA: on' : '{e:shield} 2FA: off. Turn it on with /2fa to protect your withdrawals and keys.';
     await io.send({ text: ['{e:home} **Elpida**', (nets => (nets.length ? `Launch and trade on ${nets.join(', ')}.` : 'Your wallets, balances and tokens.'))([...this.launchNets().map(n => n.name), ...(this.solanaLaunchOn() ? ['Solana'] : [])]), '',
       `{e:wallets} **EVM** \`${evm.address}\``, `{e:solana} **Solana** \`${sol.address}\``, '',
       ...cash, ...(cash.length ? [''] : []),
@@ -320,7 +338,7 @@ export class BotEngine {
     const slip = this.slippageOf(userId), code = this.codes.enabled(userId), sells = this.sellPresetsOf(userId);
     await io.send({ text: ['{e:settings} **Settings**', '', `{e:chart} Trade slippage: **${slip / 100}%** (how far the price may move before a buy or sell stops)`,
       `{e:sell} Sell buttons on token cards: **${sells.map(p => `${p}%`).join(', ')}**, plus Sell X% for any other share`,
-      `{e:${code ? 'on' : 'off'}} Authenticator code: ${code ? 'on' : 'off'}`, '{e:wallets} Default wallets: set them in /wallets'].join('\n'),
+      `{e:${code ? 'on' : 'off'}} 2FA (authenticator code): ${code ? 'on' : 'off. Recommended: it protects your withdrawals and keys'}`, '{e:wallets} Default wallets: set them in /wallets'].join('\n'),
       buttons: [[100, 300, 500, 1000].map(b => ({ label: `${b === slip ? '• ' : ''}${b / 100}%`, data: `slip:${b}`, style: b === slip ? 'primary' : undefined })),
         [{ label: 'Sell buttons', data: 'sellset', icon: 'sell' }, { label: 'PnL cards', data: 'pnlset', icon: 'pnl' }],
         [...(code ? [] : [{ label: '2FA', data: 'go:2fa', icon: 'shield', style: 'primary' }]), { label: 'Wallets', data: 'wal', icon: 'wallets' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
@@ -390,7 +408,6 @@ export class BotEngine {
       'I delete your message as soon as I read it, and the key is stored encrypted. Only import a wallet you are happy for Elpida to hold, and never share this key with anyone else. Send /cancel to stop.'].join('\n'), input: { label: kind === 'evm' ? 'Private key or recovery phrase' : 'Private key', max: 400, long: true, secret: true } });
   }
   async startExport(userId, io) {
-    if (!this.codes.enabled(userId)) return io.send({ text: 'Set up an authenticator code with /2fa first. Exporting a key always needs one.' });
     const rows = [...this.store.wallets(userId, 'evm'), ...this.store.wallets(userId, 'solana')].map(w => [{ label: `${KINDS[w.kind]} · ${w.label} · ${shortAddress(w.address)}`, data: `exp:${w.id}` }]);
     // Every key of one kind at once, for a backup (Malik, 21 Dec 2026: "Add both").
     const all = ['evm', 'solana'].filter(k => this.store.wallets(userId, k).length > 1).map(k => ({ label: `All ${KINDS[k]}`, data: `exp:all-${k}`, icon: 'key' }));
@@ -539,7 +556,6 @@ export class BotEngine {
 
   /* ---------- withdraw, split, consolidate ---------- */
   async startTransfer(userId, io, kind) {
-    if (kind === 'withdraw' && !this.codes.enabled(userId)) return io.send({ text: 'Set up an authenticator code with /2fa first. Withdrawals always need one.' });
     const s = this.session(userId); s.flow = kind; s.step = 'chain'; s.draft = {};
     const title = { withdraw: 'Withdraw', split: 'Split funds across your wallets', consolidate: 'Consolidate funds into one wallet' }[kind];
     await io.send({ text: `**${title}.** Which network?`, buttons: this.chainButtons('tc') });
@@ -549,22 +565,33 @@ export class BotEngine {
     if (s.flow === 'withdraw') {
       if (s.step === 'wallet') {
         const list = this.store.wallets(userId, kind);
-        if (list.length === 1) { d.wallet = list[0].id; s.step = 'amount'; return this.transferStep(userId, io); }
+        if (list.length === 1) { d.wallet = list[0].id; s.step = 'asset'; return this.transferStep(userId, io); }
         return io.send({ text: 'Withdraw from which wallet?', buttons: this.walletButtons(userId, kind, 'tw') });
       }
-      if (s.step === 'amount') {
-        const w = this.store.wallet(userId, d.wallet), b = await mover.balance(w.address);
-        return io.send({ text: `{e:withdraw} **${esc(w.label)}** holds ${fmt(b, mover.decimals)} ${mover.symbol}. How much do you want to withdraw? Tap a share or type an amount.`, buttons: [[{ label: '25%', data: 'tp:25' }, { label: '50%', data: 'tp:50' }, { label: '100%', data: 'tmax' }], [CANCEL]], input: { label: `Amount in ${mover.symbol}`, max: 30 } });
+      // The coin or the network's dollar (Malik, 26 Dec 2026: "withdrawal should show sol and usdc balance in which users
+      // can click which they desire to withdraw"). A network without a dollar goes straight to the amount.
+      const dollar = this.dollarOf(d.chain), w = this.store.wallet(userId, d.wallet);
+      if (s.step === 'asset') {
+        if (!dollar) { d.asset = null; s.step = 'amount'; return this.transferStep(userId, io); }
+        const read = m => withTimeout(Promise.resolve(m.balance(w.address)), 8000).then(b => fmt(BigInt(b), m.decimals), () => null), dm = this.assetMover(d.chain, dollar);
+        const [coin, usd] = await Promise.all([read(mover), read(dm)]);
+        const line = (icon, v, sym) => `{e:${icon}} ${v === null ? `${esc(sym)}: could not read right now` : `${v} ${esc(sym)}`}`, coinIcon = chainIcon(d.chain), usdIcon = quoteIcon(dollar.symbol) ?? 'usdc';
+        return io.send({ text: [`{e:withdraw} **Withdraw from ${esc(w.label)}** on ${this.chainName(d.chain)}`, '', line(coinIcon, coin, mover.symbol), line(usdIcon, usd, dollar.symbol), '', 'Which one do you want to withdraw?'].join('\n'),
+          buttons: [[{ label: mover.symbol, data: 'ta:native', icon: coinIcon }, { label: dollar.symbol, data: 'ta:dollar', icon: usdIcon }], [CANCEL]] });
       }
+      const m = this.assetMover(d.chain, d.asset), sym = esc(m.symbol);
+      if (s.step === 'amount') {
+        const b = BigInt(await m.balance(w.address));
+        return io.send({ text: `{e:withdraw} **${esc(w.label)}** holds ${fmt(b, m.decimals)} ${sym} on ${this.chainName(d.chain)}. How much do you want to withdraw? Tap a share, or type an amount or a percent.`,
+          buttons: [[{ label: '25%', data: 'tp:25' }, { label: '50%', data: 'tp:50' }, { label: '100%', data: 'tmax' }], [{ label: 'X%', data: 'tx:pct' }, { label: `X ${m.symbol}`, data: 'tx:amt' }], [CANCEL]], input: { label: `Amount in ${m.symbol}, or a percent`, max: 30 } });
+      }
+      if (s.step === 'percent') return io.send({ text: `What percent of the ${sym} do you want to withdraw? Send a number from 1 to 100.`, input: { label: 'Percent to withdraw', max: 6 } });
+      if (s.step === 'typed') return io.send({ text: `How much ${sym} do you want to withdraw? Send an amount, for example ${d.asset ? '25' : '0.5'}.`, input: { label: `Amount in ${m.symbol}`, max: 30 } });
       if (s.step === 'to') return io.send({ text: `Send it to which ${KINDS[kind]} address? Paste it as your next message.`, input: { label: `${KINDS[kind]} address`, max: 64 } });
       if (s.step === 'review') {
-        const w = this.store.wallet(userId, d.wallet);
-        const value = d.max ? await mover.sweepable(w.address) : BigInt(d.amount);
-        if (value <= 0n) throw new Error('There is nothing to withdraw after fees.');
-        const fee = await mover.feePerTransfer(), balance = await mover.balance(w.address);
-        if (balance < value + fee) throw new Error(`This wallet holds ${fmt(balance, mover.decimals)} ${mover.symbol}, not enough for that amount plus the network fee.`);
-        return this.ask(io, userId, { action: 'withdraw', needsCode: true, payload: { chain: d.chain, wallet: w.id, to: d.to, value: value.toString() },
-          text: ['{e:withdraw} **Review your withdrawal**', '', `${fmt(value, mover.decimals)} ${mover.symbol} on ${this.chainName(d.chain)}`, `From: ${esc(w.label)} \`${w.address}\``, `To: \`${d.to}\``, `Network fee: about ${fmt(fee, mover.decimals)} ${mover.symbol}`, '', 'Check the address carefully: a transfer cannot be reversed. After you confirm, I will ask for your authenticator code.'].join('\n') });
+        const { value, fee } = await this.withdrawPlan(d, w);
+        return this.ask(io, userId, { action: 'withdraw', guarded: true, payload: { chain: d.chain, wallet: w.id, to: d.to, value: value.toString(), asset: d.asset ?? null },
+          text: ['{e:withdraw} **Review your withdrawal**', '', `${fmt(value, m.decimals)} ${sym} on ${this.chainName(d.chain)}`, `From: ${esc(w.label)} \`${w.address}\``, `To: \`${d.to}\``, `Network fee: about ${fmt(fee, mover.decimals)} ${mover.symbol}`, '', 'Check the address carefully: a transfer cannot be reversed.'].join('\n') });
       }
     }
     if (['split', 'consolidate'].includes(s.flow) && s.step === 'asset') {
@@ -643,12 +670,56 @@ export class BotEngine {
     if (chain === SOLANA) return this.wallets.solanaKeypair(userId, walletId);
     return this.wallets.evmSigner(userId, walletId, this.providerFor(this.netByKey(chain)));
   }
+  /** The network's dollar as a token to move: USDC on Solana, the pinned payout dollar on an EVM network, or null. */
+  dollarOf(chain) {
+    if (chain === SOLANA) return CASH_TOKEN;
+    const p = this.netByKey(chain)?.payoutStable;
+    return p && /^0x[0-9a-fA-F]{40}$/.test(String(p.address ?? '')) ? { address: p.address, symbol: p.symbol ?? 'USDC', decimals: Number(p.decimals ?? 6) } : null;
+  }
+  /** What a withdrawal sends and its network fee, checked against what the wallet holds now; throws a plain reason. */
+  async withdrawPlan(d, w) {
+    const native = this.mover(d.chain), m = this.assetMover(d.chain, d.asset), sym = esc(m.symbol), balance = BigInt(await m.balance(w.address));
+    if (d.asset) {
+      const value = d.max ? balance : BigInt(d.amount);
+      if (value <= 0n) throw new Error(`This wallet holds no ${sym}.`);
+      if (value > balance) throw new Error(`This wallet holds ${fmt(balance, m.decimals)} ${sym}, less than that amount.`);
+      const [gas, fee] = await Promise.all([m.gas(w.address), m.feeTo(d.to, w.address)]);
+      if (BigInt(gas) < fee) throw new Error(`Sending ${sym} needs about ${fmt(fee, native.decimals)} ${native.symbol} for the network fee, and this wallet holds ${fmt(BigInt(gas), native.decimals)}. Send it a little ${native.symbol} first.`);
+      return { value, fee };
+    }
+    const [fee, most] = await Promise.all([native.feePerTransfer(), native.sweepable(w.address)]);
+    // A share of the coin leaves room for its own network fee, so 99% works as well as 100%.
+    const value = d.max || (d.percent && BigInt(d.amount) > most) ? most : BigInt(d.amount);
+    if (value <= 0n) throw new Error('There is nothing to withdraw after fees.');
+    if (balance < value + fee) throw new Error(`This wallet holds ${fmt(balance, native.decimals)} ${native.symbol}, not enough for that amount plus the network fee.`);
+    if (native instanceof SolanaMover) {
+      const left = balance - value - fee;
+      if (left > 0n && left < SOL_RENT_FLOOR) throw new Error('Solana does not let a wallet keep less than 0.00089 SOL. Withdraw 100%, or a smaller amount.');
+      if (await native.belowRent(d.to, value)) throw new Error('That address must end up with at least 0.00089 SOL, the least a Solana wallet can hold. Send a bit more.');
+    }
+    return { value, fee };
+  }
+  /** Sets a withdrawal to `percent` of what the wallet holds. */
+  async withdrawShare(userId, d, percent) {
+    const w = this.store.wallet(userId, d.wallet), b = BigInt(await this.assetMover(d.chain, d.asset).balance(w.address)), value = shareOf(b, percent);
+    if (value <= 0n) throw new Error('This wallet is empty.');
+    d.amount = value.toString(); d.max = false; d.percent = percent;
+  }
   async runWithdraw(userId, io, p) {
-    const mover = this.mover(p.chain), w = this.store.wallet(userId, p.wallet);
-    await io.send({ text: 'Sending…' });
-    const hash = await mover.send(this.signerFor(userId, p.chain, w.id), p.to, BigInt(p.value));
-    this.store.audit(userId, 'withdraw', { chain: p.chain, from: w.address, to: p.to, value: p.value, tx: hash });
-    await io.send({ text: `{e:check} Sent ${fmt(BigInt(p.value), mover.decimals)} ${mover.symbol} to \`${p.to}\`.\n${this.txLink(p.chain, hash)}`, buttons: MENU });
+    const m = this.assetMover(p.chain, p.asset), w = this.store.wallet(userId, p.wallet), signer = this.signerFor(userId, p.chain, w.id), what = `${fmt(BigInt(p.value), m.decimals)} ${esc(m.symbol)}`;
+    await io.send({ text: '{e:pending} Sending…' });
+    let hash;
+    try { hash = await m.send(signer, p.to, BigInt(p.value)); }
+    catch (error) {
+      // A network that goes quiet after the transfer went out must not read as "try again": that could pay twice.
+      const sent = error?.hash ?? error?.signature ?? error?.transactionHash ?? null, failed = /failed on chain/i.test(String(error?.message ?? '')) || error?.receipt?.status === 0;
+      const quiet = /timeout|timed out|ETIMEDOUT|ECONNRESET|fetch failed|could not detect network|not confirmed|block height exceeded|socket|429|50\d/i.test(`${error?.code ?? ''} ${error?.shortMessage ?? ''} ${error?.message ?? ''}`);
+      if (failed || (!sent && !quiet)) throw error;
+      this.store.audit(userId, 'withdraw_unknown', { chain: p.chain, asset: p.asset?.address ?? null, from: w.address, to: p.to, value: p.value, tx: sent });
+      return io.send({ text: [`{e:warning} **I could not confirm this withdrawal.** ${what} to \`${p.to}\` may still arrive.`, sent ? this.txLink(p.chain, sent) : '', 'Check the address and your balance before you send it again, so it is not paid twice.'].filter(Boolean).join('\n'), buttons: MENU });
+    }
+    this.store.audit(userId, 'withdraw', { chain: p.chain, asset: p.asset?.address ?? null, from: w.address, to: p.to, value: p.value, tx: hash });
+    await io.send({ text: `{e:check} Sent ${what} to \`${p.to}\` on ${this.chainName(p.chain)}.\n${this.txLink(p.chain, hash)}`, buttons: MENU });
   }
   async runSplit(userId, io, p) {
     if (p.asset) return this.runTokenSplit(userId, io, p);
@@ -669,7 +740,7 @@ export class BotEngine {
       catch (error) { this.store.audit(userId, 'split_partial', { chain: p.chain, sent: done.length, of: plan.rows.length }); throw new Error(`Stopped after ${done.length} of ${plan.rows.length} transfers: ${friendly(error)}`); }
     }
     this.store.audit(userId, 'split', { chain: p.chain, from: src.address, each: p.each, to: done.map(d => d.to), txs: done.map(d => d.hash) });
-    await io.send({ text: `{e:check} Done: ${fmt(BigInt(p.each), mover.decimals)} ${mover.symbol} sent to each of ${done.length} wallets on ${this.chainName(p.chain)}.`, buttons: MENU });
+    await io.send({ text: `{e:check} Done: ${fmt(BigInt(p.each), mover.decimals)} ${mover.symbol} sent to each of ${done.length} wallets on ${this.chainName(p.chain)}.\n${this.txLinks(p.chain, done.map(d => d.hash))}`.trim(), buttons: MENU });
   }
   async runTokenSplit(userId, io, p) {
     const kind = this.kindOf(p.chain), m = this.assetMover(p.chain, p.asset), src = this.store.wallet(userId, p.source), each = BigInt(p.each);
@@ -688,22 +759,22 @@ export class BotEngine {
       catch (error) { this.store.audit(userId, 'split_partial', { chain: p.chain, token: p.asset.address, sent: done.length, of: plan.rows.length }); throw new Error(`Stopped after ${done.length} of ${plan.rows.length} transfers: ${friendly(error)}`); }
     }
     this.store.audit(userId, 'split', { chain: p.chain, token: p.asset.address, from: src.address, each: p.each, to: done.map(d => d.to), txs: done.map(d => d.hash) });
-    await io.send({ text: `{e:check} Done: ${fmt(each, m.decimals)} ${esc(m.symbol)} sent to each of ${done.length} wallets on ${this.chainName(p.chain)}.`, buttons: MENU });
+    await io.send({ text: `{e:check} Done: ${fmt(each, m.decimals)} ${esc(m.symbol)} sent to each of ${done.length} wallets on ${this.chainName(p.chain)}.\n${this.txLinks(p.chain, done.map(d => d.hash))}`.trim(), buttons: MENU });
   }
   async runTokenConsolidate(userId, io, p) {
     const kind = this.kindOf(p.chain), m = this.assetMover(p.chain, p.asset), dest = this.store.wallet(userId, p.dest);
     const sources = this.store.wallets(userId, kind).filter(w => w.id !== dest.id);
     const plan = await planTokenConsolidate(m, sources.map(w => w.address), dest.address);
     await io.send({ text: `Gathering ${esc(m.symbol)} from ${plan.rows.length} wallets…` });
-    let moved = 0n, count = 0;
+    let moved = 0n, count = 0; const hashes = [];
     for (const row of plan.rows) {
       const w = sources.find(x => x.address === row.from);
-      try { await m.send(this.signerFor(userId, p.chain, w.id), dest.address, row.value); moved += row.value; count++; }
+      try { hashes.push(await m.send(this.signerFor(userId, p.chain, w.id), dest.address, row.value)); moved += row.value; count++; }
       catch (error) { this.log({ event: 'bot_consolidate_skip', chain: p.chain, code: String(error.code ?? 'Error').slice(0, 40) }); }
     }
     this.store.audit(userId, 'consolidate', { chain: p.chain, token: p.asset.address, to: dest.address, moved: moved.toString(), count });
     const missed = plan.rows.length - count + plan.skipped.length;
-    await io.send({ text: `{e:check} Done: ${fmt(moved, m.decimals)} ${esc(m.symbol)} from ${count} wallet${count === 1 ? '' : 's'} is now in ${esc(dest.label)}.${missed ? ` ${missed} wallet${missed === 1 ? '' : 's'} kept ${missed === 1 ? 'its' : 'their'} ${esc(m.symbol)}.` : ''}`, buttons: MENU });
+    await io.send({ text: `{e:check} Done: ${fmt(moved, m.decimals)} ${esc(m.symbol)} from ${count} wallet${count === 1 ? '' : 's'} is now in ${esc(dest.label)}.${missed ? ` ${missed} wallet${missed === 1 ? '' : 's'} kept ${missed === 1 ? 'its' : 'their'} ${esc(m.symbol)}.` : ''}\n${this.txLinks(p.chain, hashes)}`.trim(), buttons: MENU });
   }
   async runConsolidate(userId, io, p) {
     if (p.asset) return this.runTokenConsolidate(userId, io, p);
@@ -711,14 +782,14 @@ export class BotEngine {
     const sources = this.store.wallets(userId, kind).filter(w => w.id !== dest.id);
     const plan = await planConsolidate(mover, sources.map(w => w.address), dest.address);
     await io.send({ text: `Gathering from ${plan.rows.length} wallets…` });
-    let moved = 0n, count = 0;
+    let moved = 0n, count = 0; const hashes = [];
     for (const row of plan.rows) {
       const w = sources.find(x => x.address === row.from);
-      try { await mover.send(this.signerFor(userId, p.chain, w.id), dest.address, row.value); moved += row.value; count++; }
+      try { hashes.push(await mover.send(this.signerFor(userId, p.chain, w.id), dest.address, row.value)); moved += row.value; count++; }
       catch (error) { this.log({ event: 'bot_consolidate_skip', chain: p.chain, code: String(error.code ?? 'Error').slice(0, 40) }); }
     }
     this.store.audit(userId, 'consolidate', { chain: p.chain, to: dest.address, moved: moved.toString(), count });
-    await io.send({ text: `{e:check} Done: ${fmt(moved, mover.decimals)} ${mover.symbol} from ${count} wallet${count === 1 ? '' : 's'} is now in ${esc(dest.label)}.${count < plan.rows.length ? ` ${plan.rows.length - count} transfer${plan.rows.length - count === 1 ? '' : 's'} did not go through; their coins stayed where they were.` : ''}`, buttons: MENU });
+    await io.send({ text: `{e:check} Done: ${fmt(moved, mover.decimals)} ${mover.symbol} from ${count} wallet${count === 1 ? '' : 's'} is now in ${esc(dest.label)}.${count < plan.rows.length ? ` ${plan.rows.length - count} transfer${plan.rows.length - count === 1 ? '' : 's'} did not go through; their coins stayed where they were.` : ''}\n${this.txLinks(p.chain, hashes)}`.trim(), buttons: MENU });
   }
 
   /* ---------- buttons ---------- */
@@ -734,15 +805,14 @@ export class BotEngine {
       case 'imp': return this.startImport(userId, io, arg);
       case 'exp': {
         if (!arg) return this.startExport(userId, io);
-        if (!this.codes.enabled(userId)) return io.send({ text: 'Set up an authenticator code with /2fa first. Exporting a key always needs one.' });
         const allKind = { 'all-evm': 'evm', 'all-solana': 'solana' }[arg];
         if (allKind) {
           const n = this.store.wallets(userId, allKind).length;
           if (!n) throw new Error('Wallet not found.');
-          return this.ask(io, userId, { action: 'exportAll', needsCode: true, payload: { kind: allKind }, text: `**Show the private keys of all ${n} ${KINDS[allKind]} wallets?**\n\nAnyone who sees them can take everything in these wallets. Make sure nobody is looking at your screen. The keys are shown once and deleted after a minute.` });
+          return this.ask(io, userId, { action: 'exportAll', guarded: true, payload: { kind: allKind }, text: `**Show the private keys of all ${n} ${KINDS[allKind]} wallets?**\n\nAnyone who sees them can take everything in these wallets. Make sure nobody is looking at your screen. The keys are shown once and deleted after a minute.` });
         }
         const w = this.store.wallet(userId, arg); if (!w) throw new Error('Wallet not found.');
-        return this.ask(io, userId, { action: 'export', needsCode: true, payload: { wallet: w.id }, text: `**Show the private key of ${esc(w.label)}?**\n\`${w.address}\`\n\nAnyone who sees it can take everything in this wallet. Make sure nobody is looking at your screen. The key is shown once and deleted after a minute.` });
+        return this.ask(io, userId, { action: 'export', guarded: true, payload: { wallet: w.id }, text: `**Show the private key of ${esc(w.label)}?**\n\`${w.address}\`\n\nAnyone who sees it can take everything in this wallet. Make sure nobody is looking at your screen. The key is shown once and deleted after a minute.` });
       }
       case 'def': {
         const rows = [...this.store.wallets(userId, 'evm'), ...this.store.wallets(userId, 'solana')].map(w => [{ label: `${KINDS[w.kind]} · ${w.label} · ${shortAddress(w.address)}`, data: `setdef:${w.id}` }]);
@@ -758,7 +828,8 @@ export class BotEngine {
         const p = s.pending;
         if (!p || p.id !== arg || p.expires < this.now()) { s.pending = null; return io.send({ text: 'That review has expired. Start again from the menu.', buttons: MENU }); }
         if (key === 'no') { s.pending = null; return io.send({ text: '{e:cancel} Cancelled. Nothing was sent.', buttons: MENU }); }
-        if (p.needsCode) { s.flow = 'code'; s.step = 'code'; return io.send({ text: 'Send your 6-digit authenticator code.', input: { label: '6-digit code', max: 6 } }); }
+        // Read again here: a code turned on after the review was shown still counts.
+        if (p.needsCode || (p.guarded && this.codes.enabled(userId))) { s.flow = 'code'; s.step = 'code'; return io.send({ text: 'Send your 6-digit authenticator code.', input: { label: '6-digit code', max: 6 } }); }
         s.pending = null;
         return this.execute(userId, io, p);
       }
@@ -782,14 +853,16 @@ export class BotEngine {
         d.chain = arg; s.step = s.flow === 'withdraw' ? 'wallet' : s.flow === 'split' ? 'source' : 'asset';
         return this.transferStep(userId, io);
       }
-      case 'tw': { if (s.flow !== 'withdraw' || s.step !== 'wallet') return undefined; const w = this.store.wallet(userId, arg); if (!w) throw new Error('Wallet not found.'); d.wallet = w.id; s.step = 'amount'; return this.transferStep(userId, io); }
+      case 'tw': { if (s.flow !== 'withdraw' || s.step !== 'wallet') return undefined; const w = this.store.wallet(userId, arg); if (!w) throw new Error('Wallet not found.'); d.wallet = w.id; s.step = 'asset'; return this.transferStep(userId, io); }
       case 'tmax': { if (s.flow !== 'withdraw' || s.step !== 'amount') return undefined; d.max = true; delete d.percent; s.step = 'to'; return this.transferStep(userId, io); }
       case 'tp': {
         if (s.flow !== 'withdraw' || s.step !== 'amount') return undefined;
         const p = Number(arg); if (![25, 50].includes(p)) throw new Error('Choose 25%, 50% or 100%.');
-        const w = this.store.wallet(userId, d.wallet), b = await this.mover(d.chain).balance(w.address), value = b * BigInt(p) / 100n;
-        if (value <= 0n) throw new Error('This wallet is empty.');
-        d.amount = value.toString(); d.max = false; d.percent = p; s.step = 'to'; return this.transferStep(userId, io);
+        await this.withdrawShare(userId, d, p); s.step = 'to'; return this.transferStep(userId, io);
+      }
+      case 'tx': {
+        if (s.flow !== 'withdraw' || s.step !== 'amount' || !['pct', 'amt'].includes(arg)) return undefined;
+        s.step = arg === 'pct' ? 'percent' : 'typed'; return this.transferStep(userId, io);
       }
       case 'slip': {
         const b = Number(arg); if (![100, 300, 500, 1000].includes(b)) throw new Error('Choose a slippage from the list.');
@@ -807,6 +880,10 @@ export class BotEngine {
       case 'ss': { if (s.flow !== 'split' || s.step !== 'source') return undefined; const w = this.store.wallet(userId, arg); if (!w) throw new Error('Wallet not found.'); d.source = w.id; s.step = 'asset'; return this.transferStep(userId, io); }
       case 'st': { if (s.flow !== 'split' || s.step !== 'targets') return undefined; const [mode, n] = arg.split(':'); d.targets = mode === 'existing' ? 'existing' : 'new'; d.newCount = mode === 'new' ? Math.min(20, Math.max(1, Number(n) || 0)) : 0; s.step = 'amount'; return this.transferStep(userId, io); }
       case 'ta': {
+        if (s.flow === 'withdraw' && s.step === 'asset') {
+          if (!['native', 'dollar'].includes(arg)) return undefined;
+          d.asset = arg === 'dollar' ? this.dollarOf(d.chain) : null; s.step = 'amount'; return this.transferStep(userId, io);
+        }
         if (!['split', 'consolidate'].includes(s.flow) || s.step !== 'asset') return undefined;
         if (arg === 'other') { s.step = 'assetAddress'; return io.send({ text: `Paste the token's address on ${this.chainName(d.chain)}.`, input: { label: 'Token address', max: 64 } }); }
         d.asset = arg === 'native' ? null : await this.tokenInfo(d.chain, arg);
@@ -882,20 +959,28 @@ export class BotEngine {
       s.step = s.flow === 'split' ? 'targets' : 'dest';
       return this.transferStep(userId, io);
     }
-    if (['withdraw', 'split'].includes(s.flow)) {
-      const mover = s.flow === 'split' && d.asset ? d.asset : this.mover(d.chain);
-      if (s.step === 'amount') {
-        const value = parseNative(text, mover.decimals);
+    if (s.flow === 'withdraw') {
+      if (s.step === 'percent' || (s.step === 'amount' && /%$/.test(text))) { await this.withdrawShare(userId, d, parsePercent(text)); s.step = 'to'; return this.transferStep(userId, io); }
+      if (s.step === 'amount' || s.step === 'typed') {
+        const m = this.assetMover(d.chain, d.asset), value = parseNative(text, m.decimals), held = BigInt(await m.balance(this.store.wallet(userId, d.wallet).address));
         if (value <= 0n) throw new Error('Enter an amount above zero.');
-        d.amount = value.toString(); d.max = false;
-        s.step = s.flow === 'withdraw' ? 'to' : 'review';
+        if (value > held) throw new Error(`This wallet holds ${fmt(held, m.decimals)} ${esc(m.symbol)}, less than that.`);
+        d.amount = value.toString(); d.max = false; delete d.percent; s.step = 'to';
         return this.transferStep(userId, io);
       }
-      if (s.flow === 'withdraw' && s.step === 'to') {
-        d.to = this.kindOf(d.chain) === 'solana' ? checkSolanaAddress(text) : checkEvmAddress(text);
-        s.step = 'review';
+      if (s.step === 'to') {
+        const to = this.kindOf(d.chain) === 'solana' ? checkSolanaAddress(text) : checkEvmAddress(text), same = a => String(a ?? '').toLowerCase() === to.toLowerCase();
+        if (same(this.store.wallet(userId, d.wallet).address)) throw new Error('That is the wallet you are withdrawing from. Paste another address.');
+        if (same(d.asset?.address) || same(ZeroAddress) || same(DEAD)) throw new Error('Coins sent to that address would be lost. Paste a wallet address.');
+        d.to = to; s.step = 'review';
         return this.transferStep(userId, io);
       }
+    }
+    if (s.flow === 'split' && s.step === 'amount') {
+      const value = parseNative(text, (d.asset ?? this.mover(d.chain)).decimals);
+      if (value <= 0n) throw new Error('Enter an amount above zero.');
+      d.amount = value.toString(); d.max = false; s.step = 'review';
+      return this.transferStep(userId, io);
     }
     if (event.type === 'text' && /^(0x)?[0-9a-fA-F]{64}$|^[1-9A-HJ-NP-Za-km-z]{80,90}$/.test(text)) {
       await io.deleteIncoming();
@@ -1023,7 +1108,9 @@ const withTimeout = (p, ms) => Promise.race([p, new Promise((_, reject) => setTi
 export const shortName = name => String(name ?? '').replace(/ Chain$/, '');
 /** $3K, $20K, $1.5M. */
 export const usdShort = n => { const v = Number(n); return v >= 1e6 ? `$${+(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `$${+(v / 1e3).toFixed(1)}K` : `$${v}`; };
-export const ONE_TAP = /^(ok|no|xc|lc|lt|lf|lw|lb|lskip|tc|tw|tmax|tp|ss|st|cd|ta|kc|kt|kw|ka|kto|kd|setdef|gen|imp):/;
+export const ONE_TAP = /^(ok|no|xc|lc|lt|lf|lw|lb|lskip|tc|tw|tmax|tp|tx|ss|st|cd|ta|kc|kt|kw|ka|kto|kd|setdef|gen|imp):/;
+export const TWO_FA_ADVICE = '{e:shield} 2FA is off. Turn it on so nobody can move your funds with your chat account alone.';
+const TWO_FA_BUTTON = Object.freeze({ label: 'Turn on 2FA', data: 'go:2fa', icon: 'shield', style: 'primary' });
 const CANCEL = Object.freeze({ label: 'Cancel', data: 'cancel', icon: 'cancel' });
 // Screens opened from inside another screen, and the screen their Back button returns to (22 Dec 2026).
 const NAV_PARENTS = [
@@ -1055,7 +1142,7 @@ export const HELP = ['{e:docs} **What I can do**', '',
   'PnL card: on any token you bought here, a 4K picture or a short video to share (switch artwork, glow, shade and shape on the card)',
   '/cash: one USDC balance (in your Solana wallet) that buys any token on any network, and takes sales back in',
   '/deposit: where to send coins on each network',
-  '/withdraw: send coins to an outside address (authenticator code needed)',
+  '/withdraw: send a network\'s coin or its dollar (SOL, USDC) to an outside address, any share or amount',
   '/wallets: your wallets, new ones, imports, default, remove',
   '/generate evm 5 or /generate sol 5: make up to 10 new wallets at once (25 of each kind at most)',
   '/balance: balances across every network',
@@ -1065,8 +1152,8 @@ export const HELP = ['{e:docs} **What I can do**', '',
   '/launches: tokens you launched here',
   '/chains: the networks and what each one supports',
   '/settings: trade slippage and your authenticator code',
-  '/export: show one wallet\'s private key, or all of one kind (authenticator code needed)',
-  '/2fa: set up your authenticator code',
+  '/export: show one wallet\'s private key, or all of one kind',
+  '/2fa: set up an authenticator code. Recommended: I then ask for it before every withdrawal and key export',
   '/docs and /support: the docs and how to reach Elpida',
   '/cancel: stop what you are doing', '',
   '{e:fee} **Fees:** 1% of each trade on tokens Elpida did not launch; on Elpida tokens their own trading fee plus a 0.45% bot fee. 30% or more of the fee comes back to you as cashback, more as your volume grows (/rewards).',
