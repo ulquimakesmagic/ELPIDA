@@ -248,11 +248,9 @@ test('importing deletes the message holding the key; a stray key is deleted too'
   assert.equal(h.deleted.length, 2);
 });
 
-test('withdrawals and exports need an authenticator code; the key shows once and deletes itself', async () => {
+test('with an authenticator code on, withdrawals and exports ask for it; the key shows once and deletes itself', async () => {
   const h = harness();
-  let m = await h.say('command', { command: 'withdraw' });
-  assert.match(m.text, /\/2fa first/);
-  m = await h.say('command', { command: '2fa' });
+  let m = await h.say('command', { command: '2fa' });
   assert.equal(m.secret, true); assert.ok(m.deleteAfterMs > 0);
   const secret = m.text.match(/`([A-Z2-7]{32})`/)[1];
   m = await h.say('text', { text: codeAt(secret, stepOf(h.now())) });
@@ -260,6 +258,7 @@ test('withdrawals and exports need an authenticator code; the key shows once and
   // Withdraw 0.1 ETH on Base.
   await h.say('command', { command: 'withdraw' });
   await h.say('button', { data: 'tc:base-mainnet' });
+  await h.say('button', { data: 'ta:native' });
   await h.say('text', { text: '0.1' });
   const to = Wallet.createRandom().address;
   m = await h.say('text', { text: to.toLowerCase() });

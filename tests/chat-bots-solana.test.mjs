@@ -58,6 +58,7 @@ test('Solana is offered in /launch when the network has a LaunchLab record, and 
   assert.equal(h.published[0].body.twitter, 'https://x.com/solhope');
   assert.equal(h.published[0].body.network, 'solana-mainnet');
   assert.match(h.sent.at(-1).text, /SHOPE is live on Solana/);
+  assert.match(h.sent.at(-1).text, /\[Open the token page\]\(https:\/\/\S+\)\n\{e:receipt\} \[View on Solscan\]\(https:\/\/solscan\.io\/tx\/\S+\)/, 'named links, no raw addresses');
   assert.equal(h.store.launches('tg:9')[0].network, 'solana-mainnet');
 });
 

@@ -53,10 +53,10 @@ export async function dexLookup(address, { fetchImpl = fetch } = {}) {
     const row = { chain, symbol: clean(p.baseToken.symbol, 12), name: clean(p.baseToken.name), priceUsd: Number(p.priceUsd) || null, mcap: Number(p.marketCap ?? p.fdv) || null,
       // DexScreener leaves liquidity out for some pools (bonding curves, some v4 pools): unknown, not $0 (Malik, 21 Dec
       // 2026: "some tokens show as $0 liquidity even when they have liquidity").
-      liquidityUsd: Number.isFinite(Number(p.liquidity?.usd)) && p.liquidity?.usd != null ? Number(p.liquidity.usd) : null, url: /^https:\/\/dexscreener\.com\/[a-z0-9]+\/[A-Za-z0-9]+$/.test(String(p.url ?? '')) ? p.url : null, icon: iconUrl(p.info?.imageUrl) };
+      liquidityUsd: Number.isFinite(Number(p.liquidity?.usd)) && p.liquidity?.usd != null ? Number(p.liquidity.usd) : null, volume24Usd: p.volume?.h24 != null && Number.isFinite(Number(p.volume.h24)) ? Number(p.volume.h24) : null, url: /^https:\/\/dexscreener\.com\/[a-z0-9]+\/[A-Za-z0-9]+$/.test(String(p.url ?? '')) ? p.url : null, icon: iconUrl(p.info?.imageUrl) };
     const prev = byChain.get(chain), sum = (a, b) => (a == null && b == null ? null : (a ?? 0) + (b ?? 0));
-    if (!prev || (row.liquidityUsd ?? -1) > (prev.liquidityUsd ?? -1)) byChain.set(chain, { ...row, liquidityUsd: sum(prev?.liquidityUsd ?? null, row.liquidityUsd), mcap: row.mcap ?? prev?.mcap ?? null, url: row.url ?? prev?.url ?? null, icon: row.icon ?? prev?.icon ?? null });
-    else { prev.liquidityUsd = sum(prev.liquidityUsd, row.liquidityUsd); prev.icon ??= row.icon; }
+    if (!prev || (row.liquidityUsd ?? -1) > (prev.liquidityUsd ?? -1)) byChain.set(chain, { ...row, liquidityUsd: sum(prev?.liquidityUsd ?? null, row.liquidityUsd), volume24Usd: sum(prev?.volume24Usd ?? null, row.volume24Usd), mcap: row.mcap ?? prev?.mcap ?? null, url: row.url ?? prev?.url ?? null, icon: row.icon ?? prev?.icon ?? null });
+    else { prev.liquidityUsd = sum(prev.liquidityUsd, row.liquidityUsd); prev.volume24Usd = sum(prev.volume24Usd, row.volume24Usd); prev.icon ??= row.icon; }
   }
   return [...byChain.values()];
 }
@@ -95,6 +95,56 @@ export async function tokenLookup(address, { fetchImpl = fetch, codexKey = null 
   return [...out.values()];
 }
 
+const DEX_ORDERS = 'https://api.dexscreener.com/orders/v1/';
+/**
+ * Whether a token's DexScreener profile was paid for: true once an order for its profile (or a community takeover of it)
+ * is approved, false when there is none, null when DexScreener does not cover the network or did not answer.
+ */
+export async function dexPaid(address, { chain, fetchImpl = fetch } = {}) {
+  if (!DEX_CHAINS[chain]) return null;
+  try {
+    const r = await fetchImpl(`${DEX_ORDERS}${DEX_CHAINS[chain]}/${address}`, { redirect: 'error', signal: AbortSignal.timeout(6_000), headers: { accept: 'application/json' } });
+    if (!r.ok) return null;
+    const j = await r.json(), orders = Array.isArray(j) ? j : j?.orders;
+    return Array.isArray(orders) ? orders.some(o => ['tokenProfile', 'communityTakeover'].includes(o?.type) && o.status === 'approved') : null;
+  } catch { return null; }
+}
+// Codex (docs.codex.io, checked 26 Dec 2026): filterTokens has volume24, totalFees24, poolFees24 (dollars, 24 hours at the
+// longest) and top10HoldersPercent (pools, exchanges and burn addresses left out); token.risk has the measured buy and sell
+// tax as fractions, null when it was not measured. It has no DexScreener paid status and no all-time fees.
+const DETAIL_PARTS = {
+  stats: 'stats:filterTokens(tokens:$ids,useAggregatedStats:true){results{volume24 totalFees24 poolFees24}}',
+  holders: 'holders:filterTokens(tokens:$ids,useAggregatedStats:true){results{top10HoldersPercent}}',
+  risk: 'risk:token(input:{address:$address,networkId:$network}){risk{buyTax sellTax}}',
+};
+/** Codex's figures for a token's card: { volume24, fees24, poolFees24, top10, buyTax, sellTax }, null where unknown; taxes and top10 in percent. */
+export async function codexDetails(address, { chain, apiKey, fetchImpl = fetch, log = () => {} } = {}) {
+  const network = CODEX_NETWORKS[chain]; if (!apiKey || !network) return {};
+  const ask = async parts => {
+    const ids = parts.some(p => p !== 'risk'), risk = parts.includes('risk');
+    const query = `query(${[ids && '$ids:[String]', risk && '$address:String!,$network:Int!'].filter(Boolean).join(',')}){${parts.map(p => DETAIL_PARTS[p]).join(' ')}}`;
+    const variables = { ...(ids ? { ids: [`${address}:${network}`] } : {}), ...(risk ? { address, network } : {}) };
+    const r = await fetchImpl(CODEX_API, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8_000), headers: { 'content-type': 'application/json', accept: 'application/json', Authorization: apiKey }, body: JSON.stringify({ query, variables }) });
+    return (await r.json().catch(() => null))?.data ?? null;
+  };
+  const all = Object.keys(DETAIL_PARTS);
+  let data = await ask(all).catch(() => null);
+  // One refused part (a plan without it, a renamed field) must not take the others with it: ask for each alone.
+  if (!data) {
+    const each = await Promise.all(all.map(p => ask([p]).catch(() => null)));
+    data = Object.assign({}, ...each.map(x => x ?? {}));
+    const missing = all.filter((p, i) => !each[i]); if (missing.length) log({ event: 'bot_codex_details_missing', parts: missing.join(',') });
+  }
+  const num = v => { if (v == null || v === '') return null; const n = Number(v); return Number.isFinite(n) && n >= 0 && n < BIG ? n : null; };
+  const s = data.stats?.results?.[0], top = num(data.holders?.results?.[0]?.top10HoldersPercent), tax = v => { const n = num(v); return n == null || n > 1 ? null : n * 100; };
+  return { volume24: num(s?.volume24), fees24: num(s?.totalFees24), poolFees24: num(s?.poolFees24), top10: top != null && top <= 100 ? top : null, buyTax: tax(data.risk?.risk?.buyTax), sellTax: tax(data.risk?.risk?.sellTax) };
+}
+/** Everything a card shows beyond price: Codex's figures and DexScreener's paid status. */
+export async function tokenDetails(address, { chain, fetchImpl = fetch, codexKey = null, log } = {}) {
+  const [codex, paid] = await Promise.all([codexDetails(address, { chain, apiKey: codexKey, fetchImpl, log }).catch(() => ({})), dexPaid(address, { chain, fetchImpl })]);
+  return { ...codex, dexPaid: paid };
+}
+
 /** An ERC-20's symbol, name and decimals on `provider`, or null when nothing token-like is there. */
 export async function evmToken(provider, address) {
   const c = new Contract(getAddress(address), ERC20, provider);
@@ -111,6 +161,8 @@ export function kyberFor(net, { fetchImpl = fetch, fee }) {
 }
 export const defaultAnyTools = {
   lookup: (address, o = {}) => tokenLookup(address, o),
+  price: (address, o = {}) => dexLookup(address, o),
+  details: (address, o = {}) => tokenDetails(address, o),
   evmToken,
   async evmQuote({ net, token, side, amountIn, fee, fetchImpl }) {
     const swap = kyberFor(net, { fetchImpl, fee })(token);

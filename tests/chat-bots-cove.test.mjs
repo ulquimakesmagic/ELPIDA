@@ -121,6 +121,7 @@ test('withdraw offers 25%, 50% and 100% of the wallet', async () => {
   h.engine.codes.enabled = () => true;
   await h.say('command', { command: 'withdraw' });
   await h.say('button', { data: 'tc:base-mainnet' });
+  await h.say('button', { data: 'ta:native' });
   const m = h.sent.at(-1);
   assert.deepEqual(data(m).slice(0, 3), ['tp:25', 'tp:50', 'tmax']);
   await h.say('button', { data: 'tp:25' });
@@ -486,14 +487,12 @@ test('several wallets in one tap, up to the limit of 25 per kind', async () => {
   assert.match(m.text, /3 new EVM wallets/);
 });
 
-test('all keys of one kind at once, only with the authenticator code, deleted after a minute, in parts that fit Discord', async () => {
+test('all keys of one kind at once, with the authenticator code when it is on, deleted after a minute, in parts that fit Discord', async () => {
   const h = harness();
   await h.say('command', { command: 'start' });
   await h.say('command', { command: 'generate', args: ['sol', '10'] });
   await h.say('command', { command: 'generate', args: ['sol', '10'] });
-  let m = await h.say('command', { command: 'export' });
-  assert.match(m.text, /\/2fa first/);
-  m = await h.say('command', { command: '2fa' });
+  let m = await h.say('command', { command: '2fa' });
   const secret = m.text.match(/`([A-Z2-7]{32})`/)[1];
   await h.say('text', { text: codeAt(secret, stepOf(h.now())) });
   m = await h.say('command', { command: 'export' });

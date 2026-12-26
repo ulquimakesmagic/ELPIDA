@@ -4,6 +4,7 @@
 
 import { ICONS, drawIcons, loadCustomEmoji } from '../core/icons.mjs';
 import { ONE_TAP } from '../core/engine.mjs';
+import { BUTTON_CHARS, buttonWidth, fitsRow } from '../core/nav.mjs';
 
 const API = 'https://api.telegram.org';
 /** How long custom emoji stay off after Telegram refuses them (for example when the owner's Premium lapses). */
@@ -25,13 +26,7 @@ export function toHtml(text, emoji = {}) {
   return drawIcons(marked, (name, plain) => (emoji[name] ? `<tg-emoji emoji-id="${emoji[name]}">${plain}</tg-emoji>` : plain));
 }
 const STYLES = new Set(['success', 'danger', 'primary']);
-/**
- * How many characters a button can show on a phone (Malik, 21 Dec 2026: "all text properly fit into their buttons"), by
- * how many share its row; an icon takes about two. Telegram cuts longer labels with "…".
- */
-export const BUTTON_CHARS = Object.freeze({ 1: 32, 2: 16, 3: 11, 4: 8 });
-export const buttonWidth = b => [...String(b.label ?? '')].length + (b.icon ? 2 : 0);
-const fitsRow = row => row.every(b => buttonWidth(b) <= (BUTTON_CHARS[row.length] ?? 6));
+export { BUTTON_CHARS, buttonWidth };
 /** Rows split until every label fits its share of the width; a label too long even alone is shortened. */
 export function reflow(rows) {
   const out = [];
@@ -274,6 +269,12 @@ export class TelegramBot {
       close: () => { turn.closed = true; },
       send: async m => this.show(event, turn, m),
       replace: async m => this.show(event, turn, m),
+      // A live card (26 Dec 2026): edits the turn's screen and nothing else. False once it cannot be edited or is a receipt.
+      live: async m => {
+        if (!turn.screen || !this.canRun() || this.screens.get(event.chatId) !== turn.screen || this.marked(this.kept, event.chatId, turn.screen)) return false;
+        try { await this.editMessage(event.chatId, turn.screen, m); return true; }
+        catch (error) { return /not modified/i.test(String(error.message ?? '')); }
+      },
       deleteIncoming: async () => { if (event.messageId && event.type !== 'button') await this.api.call('deleteMessage', { chat_id: event.chatId, message_id: event.messageId }).catch(() => {}); },
     };
   }

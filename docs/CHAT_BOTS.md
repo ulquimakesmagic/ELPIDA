@@ -27,7 +27,7 @@ meant to fake volume or hide one holder behind many wallets.
   render its messages (`**bold**`, `` `code` ``, rows of buttons).
 - `apps/bots/core/keystore.mjs`: AES-256-GCM, master key `ELPIDA_BOT_WALLET_KEY` (server environment only), each key
   bound to its user and address. `wallets.mjs` opens a key only to sign or for a confirmed export.
-- `apps/bots/core/auth.mjs` + `totp.mjs`: authenticator codes (RFC 6238). Required before a withdrawal or key export;
+- `apps/bots/core/auth.mjs` + `totp.mjs`: authenticator codes (RFC 6238). Always required for a key export. Otherwise optional and advised; once on, required before a withdrawal;
   one code cannot be used twice; five wrong codes lock the check for 15 minutes.
 - `apps/bots/core/evm-launch.mjs`: the launch page's V2 factory call (same checks, fee, 3% first-buy cap, slippage),
   native pair. Token details are pinned by the server's own metadata store and their IPFS URI goes into the launch.
@@ -326,7 +326,7 @@ Code: `apps/bots/core/nav.mjs`.
   split, consolidate, buy, sell, send, burn, lock, cash, orders, alerts, admin steps) Back is the step before, with the
   earlier answers kept. On a flow's first step, Back goes Home and closes the flow.
 - Each user has a short history (15 screens) of what opened each screen and how the flow stood just before. Back puts
-  the flow back and opens that screen again. A typed command starts a new history; Home, Cancel and a confirmed or
+  the flow back and opens that screen again. A typed command adds to it (25 Dec 2026); Home, Cancel and a confirmed or
   cancelled review end it.
 - Never opened again by Back: anything that changes something (slippage, default wallet, new wallets, alerts, orders
   removed, sell buttons reset), a review with Confirm, a secret, a picture or video. Back from such a screen goes to the
@@ -343,8 +343,46 @@ Code: `apps/bots/core/nav.mjs`.
   from its own servers; Discord's signed interactions), never from a button. Every wallet lookup, signer, key export,
   default and removal is by owner and id together (`store.wallet(userId, id)`), so a button or review naming another
   user's wallet id finds nothing. Each key is also sealed with its owner, kind and address as associated data, so a
-  sealed key copied to another user's row cannot be opened. Exports need the authenticator code every time, show once
+  sealed key copied to another user's row cannot be opened. Exports need the authenticator code every time. Keys show once
   with Telegram's content protection and delete themselves after a minute. The bot answers in private chats only.
+
+## Withdrawals and optional 2FA (26 December 2026)
+
+Malik: withdrawals should show the SOL and USDC balances to pick from, take any percent or amount, and 2FA "should always be
+advised" but not stop anything when the user leaves it off.
+
+- `/withdraw`: network, wallet, then the coin, the network's dollar (USDC on Solana; `payoutStable` on an EVM
+  network) or any token the wallet holds (listed, or pasted under Other token), then 25%, 50%, 100%, X% or an exact amount (typed directly, or after X), the address and
+  the review. `BotEngine.withdrawPlan` checks the balance, the fee (with the rent of a new token account on Solana) and
+  Solana's 0.00089 SOL minimum on both sides. A wallet's own address, the token contract and burn addresses are refused.
+- `ask({ guarded: true })` marks withdrawals. With 2FA on, Confirm asks for the code, read again at
+  Confirm so a code turned on after the review counts. With it off, the review advises 2FA with a button and goes ahead.
+- Key exports always need 2FA (Malik, 26 Dec 2026). Without it the bot offers to turn it on and shows no key.
+- A transfer that went out but was not confirmed says so, links the transaction when its hash is known, and tells the
+  user to check before sending again. It never says "try again", which could pay twice.
+- `txLink` starts with the receipt icon; `txLinks` numbers several transactions (split, consolidate) on one line.
+
+## Position, live PnL and market details on the token card (26 December 2026)
+
+Code: `apps/bots/core/position.mjs`; data in `any-token.mjs` (`tokenDetails`, `codexDetails`, `dexPaid`).
+
+- While a token bought here is held, its card shows the position however often the address is pasted: size and worth, average
+  entry market cap and the current one, and PnL in the network's coin and in dollars. A new position starts after a
+  sell-out. Tokens that arrived or left by transfer are not counted as profit or loss. Wallets that do not answer show
+  "could not be read", never a vanished position.
+- Average entry market cap is the average price paid times today's supply. Buys with cash have no amount in the coin, so
+  their coin PnL is the dollar PnL at today's coin price.
+- On Telegram the open card updates itself every 20 seconds for 5 minutes, or until the user does anything else (at most 50
+  cards at once per server). A pass reads the price from DexScreener only, so it uses no Codex requests. Discord has Refresh.
+- Buys and sells of any token, Elpida's own included, end with the same receipt: what was traded, the transaction link, then
+  Token, Positions and Home. `/positions` shows live PnL and a button per token that opens its card.
+- Details: DEX paid or not (DexScreener orders: an approved profile or community takeover), top 10 holders, 24h volume and
+  fees paid in 24h (Codex), and pool tax (Codex on EVM; the mint itself on Solana; an Elpida token's own trading fee).
+  Anything a source does not know is left out, never shown as zero. Kept for two minutes per token.
+- Codex has no DEX-paid status, no all-time fees (24 hours is its longest window) and no tax for a token it has not
+  measured. Its docs say holder data needs a Growth plan. If a plan refuses one part, the others still show and the log
+  has `bot_codex_details_missing` with the part's name.
+- Sell to cash: 25%, 50%, X% and all.
 
 ## Risks to keep in mind
 

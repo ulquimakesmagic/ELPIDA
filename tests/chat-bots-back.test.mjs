@@ -80,7 +80,10 @@ test('screens inside screens go back to the one they came from; a refresh never 
   assert.match(m.text, /Which wallet should be the default/);
   m = await h.say('button', { data: back(m) });
   assert.match(m.text, /EVM wallets/);
-  assert.equal(back(m), undefined, 'the command\'s own screen has Home, not Back');
+  assert.equal(back(m), 'back:0', 'nothing came before the command, so Back is Home');
+  m = await h.say('command', { command: 'rewards' });
+  m = await h.say('button', { data: back(m) });
+  assert.match(m.text, /EVM wallets/, 'Back from a typed command is the screen before it');
   m = await h.say('command', { command: 'rewards' });
   m = await h.say('button', { data: 'rw:cb' });
   assert.ok(data(m).includes('rw'), 'Back to Rewards');
@@ -175,8 +178,8 @@ test('transaction links are named links, drawn as links on Telegram', async () =
   const { toHtml } = await import('../apps/bots/telegram/bot.mjs');
   const h = harness();
   h.engine.solanaConnection = () => ({});
-  assert.equal(h.engine.txLink('solana', 'abc123'), '[View on Solscan](https://solscan.io/tx/abc123)');
-  assert.equal(h.engine.txLink('base-mainnet', '0xfeed'), '[View on Basescan](https://basescan.org/tx/0xfeed)');
+  assert.equal(h.engine.txLink('solana', 'abc123'), '{e:receipt} [View on Solscan](https://solscan.io/tx/abc123)');
+  assert.equal(h.engine.txLink('base-mainnet', '0xfeed'), '{e:receipt} [View on Basescan](https://basescan.org/tx/0xfeed)');
   assert.equal(toHtml('Sent.\n[View on Solscan](https://solscan.io/tx/abc)'), 'Sent.\n<a href="https://solscan.io/tx/abc">View on Solscan</a>');
   assert.equal(toHtml('[x](javascript:alert(1))'), '[x](javascript:alert(1))', 'only https links');
   assert.equal(toHtml('[a](https://x.io/?a=1&b=2)'), '<a href="https://x.io/?a=1&amp;b=2">a</a>');
@@ -205,4 +208,31 @@ test('one user can never reach another user\'s wallet, by button, review or key'
   assert.ok(open(KEY, row.sealed, walletAad(other, row.kind, row.address)), 'it opens for its owner');
   assert.throws(() => open(KEY, row.sealed, walletAad(h.user, row.kind, row.address)), err => !(err instanceof TypeError), 'and fails for anyone else');
   assert.equal(h.engine.wallets.defaultWallet(other, 'evm').id, theirs.id, 'their default is untouched');
+});
+
+// 25 Dec 2026: "back buttons still not in some commands" (screens opened by a command had only Home).
+test('every command\'s screen has Back', async () => {
+  const commands = ['rewards', 'cashback', 'referral', 'referrals', 'stats', 'help', 'wallets', 'balance', 'generate', 'import', 'export', '2fa', 'withdraw', 'split', 'consolidate', 'launch',
+    'launches', 'buy', 'sell', 'send', 'burn', 'lock', 'positions', 'deposit', 'cash', 'orders', 'alerts', 'trending', 'runners', 'search', 'chains', 'settings', 'docs', 'support', 'myid'];
+  for (const codes of [false, true]) for (const command of commands) {
+    const h = harness();
+    h.engine.codes.enabled = () => codes;
+    const m = await h.say('command', { command });
+    assert.ok(m.buttons.flat().some(b => /^Back\b/.test(b.label)), `/${command} has Back`);
+  }
+  // Home itself has nowhere to go back to.
+  const h = harness();
+  for (const command of ['start', 'home', 'cancel']) assert.equal(back(await h.say('command', { command })), undefined, command);
+});
+
+test('a command typed in the middle of a flow goes back to that step, with the answers kept', async () => {
+  const h = harness();
+  await h.say('command', { command: 'launch' });
+  await h.say('button', { data: 'lc:base-mainnet' });
+  const step = await h.say('button', { data: 'lt:lowcap' });
+  let m = await h.say('command', { command: 'balance' });
+  assert.match(m.text, /Balances/);
+  m = await h.say('button', { data: back(m) });
+  assert.equal(m.text, step.text);
+  assert.equal(h.engine.session(h.user).draft.tier, 'lowcap');
 });
