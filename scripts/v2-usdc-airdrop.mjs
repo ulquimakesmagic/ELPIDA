@@ -19,7 +19,7 @@ import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Contract, ContractFactory, JsonRpcProvider, Wallet, ZeroAddress, formatEther, formatUnits, parseEther, solidityPacked } from 'ethers';
-import { inkQuote, inkMinimum } from '../packages/core/ink-payout.mjs';
+import { inkQuote, inkMinimum, inkChunk } from '../packages/core/ink-payout.mjs';
 import { inkPayoutArtifact, compileV4 } from './compile-v4.mjs';
 import { EVM_MAINNETS } from '../packages/core/mainnets.mjs';
 import { buildRound } from '../packages/core/v2-rounds.mjs';
@@ -176,14 +176,33 @@ export async function rehearseUsdcAirdrop({ node, plan, record, log = () => {}, 
           await assert.rejects(inkMinimum(target,amount,q.out),/deferred/);
           await assert.rejects(target.convert.staticCall(ZeroAddress,amount,1n,q.path),/below oracle minimum/);
           assert.equal(await target.available(ZeroAddress),amount);
-          log('PASS deferred');
-        } else {
-          const min = await inkMinimum(target,amount,q.out);
-          await (await target.convert(ZeroAddress,amount,min,q.path)).wait();
-          const received = await target.available(plan.usdc);
-          assert.ok(received >= min && received >= floor);
-          log('PASS received '+formatUnits(received,6));
         }
+        // Consecutive passes see the pool impact of every previous fill.
+        let remaining = amount, received = 0n;
+        const quote = n => bestNativeRoute(provider,dex,plan.usdc,n);
+        for (let pass = 0; pass < 12 && remaining > 0n; pass++) {
+          let chunk;
+          try { chunk = await inkChunk(target,remaining,quote); }
+          catch (err) {
+            if (err.message !== 'Ink conversion deferred below oracle minimum') throw err;
+            log('No safe chunk within search limit');
+            break;
+          }
+          const fresh = await quote(chunk.amount);
+          const min = await inkMinimum(target,chunk.amount,fresh.out);
+          assert.ok(min >= await adapter.oracleMinimum(chunk.amount));
+          await target.convert.staticCall(ZeroAddress,chunk.amount,min,fresh.path);
+          await (await target.convert(ZeroAddress,chunk.amount,min,fresh.path)).wait();
+          const total = await target.available(plan.usdc);
+          assert.ok(total - received >= min);
+          received = total;
+          remaining -= chunk.amount;
+          assert.equal(await target.available(ZeroAddress),remaining);
+          log('Filled '+formatEther(chunk.amount)+' ETH');
+        }
+        assert.ok(received > 0n && remaining < amount);
+        assert.ok(received >= await adapter.oracleMinimum(amount - remaining));
+        log('PASS '+size+' ETH received '+formatUnits(received,6)+' USDC remaining '+formatEther(remaining)+' ETH');
       } finally { assert.ok(await provider.send('evm_revert',[snapshot])); }
     }
   }

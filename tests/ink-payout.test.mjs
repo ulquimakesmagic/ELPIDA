@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AbiCoder, Interface, ZeroAddress, solidityPacked } from 'ethers';
-import { inkDex, inkQuote, inkMinimum } from '../packages/core/ink-payout.mjs';
+import { inkDex, inkQuote, inkMinimum, inkChunk } from '../packages/core/ink-payout.mjs';
 import { V2Keeper } from '../apps/api/v2-keeper.mjs';
 import { payoutDexFor, bestNativeRoute } from '../scripts/v2-usdc-airdrop.mjs';
 
@@ -26,6 +26,60 @@ function provider({chainId=57073n,manager=inkDex.manager,out=150000000n}={}) {
   };
 }
 const amount=100000000000000000n;
+function oracleTarget(read) {
+  return {swapRouter:async()=>inkDex.manager,runner:{call:async({data})=>{
+    const n = BigInt('0x'+data.slice(10));
+    return AbiCoder.defaultAbiCoder().encode(['uint256'],[read(n)]);
+  }}};
+}
+test('Ink bounds the search and stops immediately on unavailable prices or routes',async()=>{
+  const seen=[];
+  const quote=async n=>{seen.push(n);return {quoted:n-1n};};
+  await assert.rejects(inkChunk(oracleTarget(n=>n),128n,quote),/deferred/);
+  assert.deepEqual(seen,[128n,64n,32n,16n,8n,4n,2n]);
+  seen.length=0;
+  await assert.rejects(inkChunk(oracleTarget(()=>{throw Error('stale price');}),128n,quote),/stale/);
+  assert.deepEqual(seen,[128n]);
+  await assert.rejects(inkChunk(oracleTarget(n=>n),128n,async()=>null),/no USDC route/);
+});
+test('recovered liquidity clears odd balances without losing a wei',async()=>{
+  for (const initial of [25n,50n]) {
+    let remaining=initial;
+    const fills=[];
+    while (remaining>0n) {
+      const chunk=await inkChunk(oracleTarget(n=>n*97n),remaining,
+        async n=>({quoted:n*(n>10n?96n:99n)}));
+      assert.equal(chunk.minOut,chunk.amount*97n);
+      assert.ok(chunk.amount>0n && chunk.amount<=10n);
+      remaining-=chunk.amount;
+      fills.push(chunk.amount);
+    }
+    assert.equal(fills.reduce((sum,n)=>sum+n,0n),initial);
+  }
+});
+test('Ink resumes from the held balance and keeps the round open across partial fills',async()=>{
+  const signer={call:async({data})=>AbiCoder.defaultAbiCoder().encode(['uint256'],
+    [data.startsWith(new Interface(['function available(address)']).getFunction('available').selector)?0n:1n])};
+  const w={chain:'ink',deployment:{airdrop:inkDex.hook},usdc:inkDex.usdc,dex:inkDex,signer};
+  let held=51n, liquid=true;
+  const fills=[], events=[];
+  const target={...oracleTarget(n=>n),available:async()=>held};
+  const keeper={
+    maxRoundsPerTick:1,get:(_,fallback)=>fallback,fees:async()=>{},usdcDistributor:()=>target,
+    usdcRoute:async(_w,_a,n)=>({quoted:liquid && n<=15n?n:n-1n}),
+    toUsdc:async(_w,_t,_a,n)=>{fills.push(n);held-=n;return n;},
+    record:(_chain,_type,status)=>events.push(status)
+  };
+  const tick=()=>V2Keeper.prototype.airdropUsdc.call(keeper,w,{listings:()=>[]});
+  await tick();
+  liquid=false;
+  await tick();
+  liquid=true;
+  await tick();
+  assert.deepEqual(fills,[12n,9n]);
+  assert.equal(held,30n);
+  assert.deepEqual(events,['waiting','waiting','waiting']);
+});
 test('Ink applies the higher floor, rounds up, and retries only with fresh prices',async()=>{
   let floor=99n;
   const target={swapRouter:async()=>inkDex.manager,runner:{call:async()=>{

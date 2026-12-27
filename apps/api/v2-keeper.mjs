@@ -44,7 +44,7 @@ const DISTRIBUTOR = ['function currentRound() view returns(uint256)', 'function 
 // rewards pay only USDC. Each finished round's balance moves from the hook's distributor into its USDC distributor (a
 // published round with that contract as the one recipient), is converted there to USDC, and is paid out in USDC.
 const USDC_DISTRIBUTOR = [...DISTRIBUTOR, 'function swapRouter() view returns(address)', 'function usdc() view returns(address)', 'function source() view returns(address)', 'function convert(address,uint256,uint256,bytes) returns(uint256)'];
-import { inkQuote, inkMinimum } from '../../packages/core/ink-payout.mjs';
+import { inkQuote, inkMinimum, inkChunk } from '../../packages/core/ink-payout.mjs';
 const QUOTER = ['function quoteExactInput(bytes,uint256) returns(uint256,uint160[],uint32[],uint256)'];
 // Uniswap's tiers and PancakeSwap's (0.25%); a quote on a tier a DEX lacks simply fails and is skipped.
 const FEE_TIERS = [100, 500, 2500, 3000, 10000];
@@ -623,9 +623,9 @@ export class V2Keeper {
         let route;
         if (a !== usdc && w.dex?.routerVersion===4) {
           try {
+            if ((await drop.rounds(round, a)).root !== ZERO_ROOT) continue;
             const total = avail + await target.available(a);
-            route = await this.usdcRoute(w, a, total);
-            if (route) await inkMinimum(target, total, route.quoted);
+            route = await inkChunk(target, total, n => this.usdcRoute(w, a, n));
           } catch (e) { skipped[a] = e.shortMessage ?? e.message; continue; }
         } else if (a !== usdc) route = await this.usdcRoute(w, a, avail);
         if (a !== usdc && !route) { skipped[a] = 'no USDC route yet: held for a later round'; continue; }
@@ -636,7 +636,18 @@ export class V2Keeper {
       for (const a of assets) {
         if (a === usdc) continue;
         const held = await target.available(a); if (held <= 0n) continue;
-        try { converted[a] = (await this.toUsdc(w, target, a, held)).toString(); } catch (e) { skipped[a] = e.shortMessage ?? e.message; }
+        try {
+          if (w.dex?.routerVersion===4 && a === lower(ZeroAddress)) {
+            const chunk = await inkChunk(target, held, n => this.usdcRoute(w, a, n));
+            converted[a] = (await this.toUsdc(w, target, a, chunk.amount)).toString();
+            if (chunk.amount < held) skipped[a] = 'Ink remainder held for next pass';
+          } else converted[a] = (await this.toUsdc(w, target, a, held)).toString();
+        } catch (e) { skipped[a] = e.shortMessage ?? e.message; }
+      }
+      // Keep all chunks together. Posting a partial root would strand the rest in a later round.
+      if (w.dex?.routerVersion===4 && skipped[lower(ZeroAddress)]) {
+        this.record(w.chain, 'airdrop', 'waiting', { round, moved, converted, skipped });
+        return;
       }
       const linked = this.creatorLinked(index);
       const all = index.tradesBetween(0, end), trades = all.filter(t => t.timestamp >= start && !linked.get(lower(t.token))?.has(lower(t.account ?? '')));
@@ -644,11 +655,6 @@ export class V2Keeper {
       const usd = a => lower(a) === usdc ? 1 : w.usdPerUnit(a) ?? 0;
       const carried = new Map(Object.entries(this.get(`${w.chain}:airdrop:usdcCarried`, {})).map(([k, v]) => [k, BigInt(v)]));
       const held = [...carried.values()].reduce((x, y) => x + y, 0n), avail = await target.available(usdc), pools = avail > held ? { [usdc]: avail - held } : {};
-      // Retry this round when the native conversion was deferred and there is no new USDC.
-      if (w.dex?.routerVersion===4 && skipped[lower(ZeroAddress)] && avail <= held) {
-        this.record(w.chain, 'airdrop', 'waiting', { round, moved, converted, skipped });
-        return;
-      }
       const plan = airdropPlanFor(round, { trades: trades.map(t => ({ ...t, quoteUsd: Number(t.quoteAmount ?? 0) * usd(t.asset) })), start, end, usdPerUnit: usd, firstSeen: a => firstSeen.get(a), pools, carried: { [usdc]: carried }, decimals: { [usdc]: w.usdcDecimals ?? 6 },
         links: await this.links(w, trades.map(t => lower(t.account ?? ''))), creatorLinked: [...linked.values()].flatMap(s => [...s]), exclude: this.protocolAddresses(w) }, { mainnet: this.network === 'mainnet' });
       const p = plan.byAsset[usdc];
