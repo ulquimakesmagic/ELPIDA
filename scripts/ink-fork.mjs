@@ -1,21 +1,25 @@
 // Local Hardhat only. Never use deployment credentials or write real deployment records.
 import assert from 'node:assert/strict';
-import { Contract, parseEther } from 'ethers';
+import { Contract, ContractFactory, ZeroAddress, parseEther } from 'ethers';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EVM_MAINNETS } from '../packages/core/mainnets.mjs';
-import { readPlan, rehearse } from './v2-mainnet-deploy.mjs';
+import { rehearseUsdcAirdrop } from './v2-usdc-airdrop.mjs';
+import { rehearseLowCap } from './lowcap-mainnet-deploy.mjs';
+import { artifacts, readPlan, rehearse } from './v2-mainnet-deploy.mjs';
 
 const chain = process.argv[2] ?? 'ink';
 assert.ok(['ink','xlayer'].includes(chain),'expected ink or xlayer');
 const network = EVM_MAINNETS.find(n=>n.key===chain+'-mainnet');
-const { plan } = readPlan(new URL('../deployments/plans/'+chain+'-mainnet-v23.json',import.meta.url),{forkRehearsal:true});
+const model = process.argv[3] ?? 'v23';
+assert.ok(['lowcap','v23'].includes(model));
+const { plan } = readPlan(new URL('../deployments/plans/'+chain+'-mainnet-'+model+'.json',import.meta.url),{forkRehearsal:true});
 assert.equal(plan.chainId,chain==='ink'?57073:196);
 assert.equal(network.chainId,plan.chainId);
 const dir = mkdtempSync(join(tmpdir(),'elpida-fork-'));
 let traded = false;
-async function trade({provider,signer,token,router}) {
+async function trade({provider,signer,token,router,plan:forkPlan,record}) {
   const trader = await signer.getAddress();
   const asset = new Contract(token,[
     'function balanceOf(address) view returns(uint256)',
@@ -42,13 +46,35 @@ async function trade({provider,signer,token,router}) {
   console.log(chain,'fork',await provider.getBlockNumber(),'bought units',String(bought),'sell proceeds wei',String(proceeds));
   // Two 1.25% fees on a round trip. Allow for pool rounding and locked liquidity.
   assert.ok(proceeds>=value*97n/100n && proceeds<=value*98n/100n,'unexpected normal-fee round trip');
+  const fixture = chain==='ink' ? await priorMonthSource(provider,signer,forkPlan,record) : record;
+  const payout = await rehearseUsdcAirdrop({forkProvider:provider,plan:forkPlan,record:fixture,log:console.log,
+    stress:process.argv.includes('--sizes')});
+  for (const check of [...payout.checks,...payout.readBack,...payout.flow]) {
+    assert.ok(check.ok,check.check);
+    console.log('PASS',check.check);
+  }
+}
+async function priorMonthSource(provider,signer,forkPlan,record) {
+  // Use an identical source with a finished month so the real fork feeds stay fresh.
+  const d = new Date((await provider.getBlock('latest')).timestamp * 1000);
+  const genesis = Date.UTC(d.getUTCFullYear(),d.getUTCMonth()-1,1)/1000;
+  const art = artifacts().distributor;
+  const source = await new ContractFactory(art.abi,art.bytecode,signer).deploy(
+    forkPlan.keeper,0,genesis,'trader-airdrop',ZeroAddress,ZeroAddress,ZeroAddress);
+  await source.waitForDeployment();
+  return {...record,airdropGenesis:genesis,contracts:{...record.contracts,airdrop:await source.getAddress()}};
 }
 try {
-  const result = await rehearse({
+  const run = model==='lowcap'?rehearseLowCap:rehearse;
+  const result = await run({
     plan:{...plan,treasury:null,keeper:null,guardian:null},
     fork:network.rpcUrl, local:false, onForkLaunch:trade, log:console.log, recordPath:join(dir,'fork.json')
   });
   assert.ok(traded);
+  const expected = model==='lowcap'?3000:20000;
+  assert.equal(plan.startMcapUsd,expected);
+  assert.ok(Math.abs(result.launch.startMcapUsd/expected-1)<0.002,'unexpected launch cap');
+  if (model==='lowcap') assert.equal(result.launch.feeTaken,result.launch.expectedFee);
   assert.equal(result.guardianPaused,true);
   console.log(chain,'fork launch',result.launch.token,'start USD',result.launch.startMcapUsd,'guardian stop passed');
 } finally {

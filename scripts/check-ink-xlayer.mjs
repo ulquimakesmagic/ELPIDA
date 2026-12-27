@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Contract, JsonRpcProvider, ZeroAddress, parseEther, solidityPacked } from 'ethers';
+import { inkQuote } from '../packages/core/ink-payout.mjs';
 import { EVM_MAINNETS } from '../packages/core/mainnets.mjs';
 
 for (const key of ['ink-mainnet','xlayer-mainnet']) {
@@ -25,6 +26,12 @@ for (const key of ['ink-mainnet','xlayer-mainnet']) {
     assert.equal(await contract(plan.usdc,'decimals() view returns(uint8)').decimals(at),6n);
     assert.notEqual(await provider.getCode(plan.poolManager,block.number),'0x');
     console.log(key,'treasury code present',await provider.getCode(plan.treasury,block.number)!=='0x');
+    if (dex.routerVersion===4) {
+      const quote = await inkQuote(provider,dex.weth,plan.usdc,parseEther('0.1'),at);
+      assert.ok(quote,'no Ink v4 USDC quote');
+      console.log(key,'v4 USDC base units for 0.1 WETH',String(quote.out));
+      continue;
+    }
     const abi = ['factory() view returns(address)','WETH9() view returns(address)'];
     const router = contract(dex.router,...abi);
     const quoter = contract(dex.quoter,...abi,'quoteExactInput(bytes,uint256) returns(uint256,uint160[],uint32[],uint256)');

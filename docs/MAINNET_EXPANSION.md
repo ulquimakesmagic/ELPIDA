@@ -17,7 +17,7 @@ The Arbitrum plan uses a provisional **0.003 ETH** deployer balance floor and a 
 
 ## X Layer and Ink, 27 December 2026
 
-Read from each project's own docs on 27 December 2026. This session could not reach either chain's RPC, so `check` must
+See [fork results](INK_FORK.md) for the read-only RPC and simulated deployment checks. Run `check` again to
 confirm each address on chain before an approval.
 
 | | X Layer (196) | Ink (57073) |
@@ -27,7 +27,7 @@ confirm each address on chain before an approval.
 | Uniswap v4 PoolManager | `0x360E68faCcca8cA495c1B759Fd9EEe466db9FB32` | `0x360E68faCcca8cA495c1B759Fd9EEe466db9FB32` |
 | USD feed (Chainlink) | OKB / USD `0x4Ff345b18a2bF894F8627F41501FBf30d5C5e7BE`, 24 h heartbeat | ETH / USD `0x963d5d3aD2Dfd3fe759d376fF62A0963176DBdF5`, 1 h heartbeat |
 | USDC (Circle, native) | `0xB6CEceAB302E2E4948951eE7843FC24E92933061` | `0x2D270e6886d130D724215A266106e6832161EAEd` |
-| USDC payout route | Uniswap v3 SwapRouter02 `0x4f0C…9bcA`, QuoterV2 `0xD1b7…4343`, WOKB | Uniswap v3 SwapRouter02 `0x1777…4B53`, QuoterV2 `0x96b5…6652`, WETH (listed by Uniswap governance, not shown in Uniswap's app) |
+| USDC payout route | Uniswap v3 SwapRouter02 `0x4f0C…9bcA`, QuoterV2 `0xD1b7…4343`, WOKB | Uniswap v4 WETH/USDC dynamic-fee pool via the Ink distributor adapter |
 | Safe | Live since June 2024 | Not confirmed in Safe's docs: check the Safe app |
 | Codex (bot token data) | Listed | Listed |
 | DexScreener | Not confirmed | Listed (`ink`) |

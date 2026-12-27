@@ -2,7 +2,7 @@
 // The USDC trader-airdrop distributor on a mainnet (contracts/evm/v2/ElpidaV2UsdcDistributor.sol). Malik, 22 November
 // 2026: the monthly trader airdrop pays in USDC, scored by EWPR (packages/core/ewpr.mjs), on Base and BNB Chain now.
 // One contract per chain, beside the launchpad's airdrop distributor, whose monthly schedule it copies. The keeper (its
-// operator) moves each finished month's airdrop share into it, converts it to USDC on the chain's v3 DEX (at least 97%
+// operator) moves each finished month's airdrop share into it, converts it through the chain's payout DEX (at least 97%
 // of a fresh quote) and pushes the USDC to every qualifying wallet. The keeper cannot send the funds anywhere else.
 //
 //   node scripts/v2-usdc-airdrop.mjs check    --plan deployments/plans/base-mainnet.json
@@ -14,11 +14,13 @@
 // USDC exactly as the keeper will. `deploy` needs the approval file deployments/approvals/<key>-usdc-airdrop.json, asks
 // for the deployer key with a hidden prompt (or ELPIDA_MAINNET_DEPLOYER_KEY; never printed) and adds `usdcAirdrop` to
 // deployments/<key>.json. Nothing else in the launchpad changes; no Safe transaction is needed.
+import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Contract, ContractFactory, JsonRpcProvider, Wallet, ZeroAddress, formatEther, formatUnits, parseEther, solidityPacked } from 'ethers';
-import { compileV4 } from './compile-v4.mjs';
+import { inkQuote, inkMinimum } from '../packages/core/ink-payout.mjs';
+import { inkPayoutArtifact, compileV4 } from './compile-v4.mjs';
 import { EVM_MAINNETS } from '../packages/core/mainnets.mjs';
 import { buildRound } from '../packages/core/v2-rounds.mjs';
 import { readPlan, askHidden, askTyped, deployerKey, devRpc } from './v2-mainnet-deploy.mjs';
@@ -33,7 +35,8 @@ const ERC20 = ['function decimals() view returns(uint8)', 'function symbol() vie
 
 const saveJson = (path, value) => { writeFileSync(path + '.tmp', JSON.stringify(value, null, 2) + '\n'); renameSync(path + '.tmp', path); };
 
-export function usdcArtifact() {
+export function usdcArtifact(plan) {
+  if (Number(plan?.chainId)===57073) return inkPayoutArtifact();
   const out = compileV4(), a = Object.values(out).find(e => e.ElpidaV2UsdcDistributor?.evm?.bytecode?.object)?.ElpidaV2UsdcDistributor;
   return { abi: a.abi, bytecode: '0x' + a.evm.bytecode.object.replace(/^0x/, '') };
 }
@@ -45,8 +48,9 @@ export function payoutDexFor(plan) {
   return dex;
 }
 
-/** The best quote for `amount` of the wrapped native coin into USDC, over each fee tier: { path, out } or null. */
+/** Ink uses a fixed dynamic-fee v4 pool. Other networks compare the v3 fee tiers. */
 export async function bestNativeRoute(provider, dex, usdc, amount) {
+  if (dex.routerVersion===4) return inkQuote(provider,dex.weth,usdc,amount);
   const quoter = new Contract(dex.quoter, QUOTER, provider);
   let best = null;
   for (const f of FEE_TIERS) {
@@ -72,29 +76,41 @@ export async function checks({ provider, plan, record }) {
   const usdc = new Contract(plan.usdc, ERC20, provider);
   ok('USDC is a contract', await code(plan.usdc), plan.usdc);
   ok('USDC decimals match the plan', Number(await usdc.decimals()) === Number(plan.usdcDecimals ?? 6), String(await usdc.decimals()));
-  ok(`${dex.name} router is a contract`, await code(dex.router), dex.router);
+  if (dex.routerVersion===4) {
+    ok('Ink manager matches',dex.manager.toLowerCase()===plan.poolManager.toLowerCase() && await code(dex.manager));
+    ok('Ink hook has code',await code(dex.hook));
+  } else ok(`${dex.name} router is a contract`, await code(dex.router), dex.router);
   ok(`${dex.name} quoter is a contract`, await code(dex.quoter), dex.quoter);
-  ok('the quoter uses the same wrapped native coin', (await new Contract(dex.quoter, QUOTER, provider).WETH9()).toLowerCase() === dex.weth.toLowerCase(), dex.weth);
+  if (dex.routerVersion!==4) ok('the quoter uses the same wrapped native coin', (await new Contract(dex.quoter, QUOTER, provider).WETH9()).toLowerCase() === dex.weth.toLowerCase(), dex.weth);
   const route = await bestNativeRoute(provider, dex, plan.usdc, parseEther('0.1'));
-  ok('0.1 native coin quotes into USDC', route, route ? `${formatUnits(route.out, Number(plan.usdcDecimals ?? 6))} USDC on the ${route.fee / 10000}% pool` : 'no pool');
+  ok('0.1 native coin quotes into USDC', route, route ? `${formatUnits(route.out, Number(plan.usdcDecimals ?? 6))} USDC on the ${dex.routerVersion===4?'dynamic fee':route.fee / 10000+'%'} pool` : 'no pool');
   ok('no USDC airdrop distributor recorded yet', !record?.contracts?.usdcAirdrop, record?.contracts?.usdcAirdrop ?? '');
   return out;
 }
 
 /** Deploys and reads every constructor argument back. Returns { address, hash, block, readBack }. */
 /** `onSent({ address, hash })`: called as soon as the deploy transaction is sent, before any wait or read-back. */
-export async function deployUsdcAirdrop({ signer, plan, record, art = usdcArtifact(), confirmations = plan.confirmations ?? 2, onSent = () => {} }) {
+export async function deployUsdcAirdrop({ signer, plan, record, art = usdcArtifact(plan), confirmations = plan.confirmations ?? 2, onSent = () => {} }) {
   const dex = payoutDexFor(plan), provider = signer.provider, source = new Contract(record.contracts.airdrop, SOURCE, provider);
-  const args = [plan.keeper, await source.period(), await source.genesis(), 'trader-airdrop', plan.usdc, dex.router, dex.weth, record.contracts.airdrop, dex.routerVersion === 1];
+  const schedule = [plan.keeper, await source.period(), await source.genesis()];
+  const ink = dex.routerVersion===4;
+  if (ink && plan.usdc.toLowerCase()!==dex.usdc.toLowerCase()) throw new Error('Wrong Ink USDC');
+  const args = ink
+    ? [...schedule,record.contracts.airdrop]
+    : [...schedule,'trader-airdrop',plan.usdc,dex.router,dex.weth,record.contracts.airdrop,dex.routerVersion===1];
   const c = await new ContractFactory(art.abi, art.bytecode, signer).deploy(...args), tx = c.deploymentTransaction();
   await onSent({ address: await c.getAddress(), hash: tx.hash });
   const receipt = await tx.wait(confirmations);
   const d = new Contract(await c.getAddress(), art.abi, provider);
+  const router = await d.swapRouter();
+  const routerMatches = ink
+    ? (await new Contract(router,['function distributor() view returns(address)'],provider).distributor())===await d.getAddress()
+    : router.toLowerCase()===dex.router.toLowerCase();
   const readBack = [
     ['operator', (await d.operator()).toLowerCase() === plan.keeper.toLowerCase()],
     ['period', (await d.period()) === args[1]], ['genesis', (await d.genesis()) === args[2]],
     ['purpose', (await d.purpose()) === 'trader-airdrop'], ['usdc', (await d.usdc()).toLowerCase() === plan.usdc.toLowerCase()],
-    ['swapRouter', (await d.swapRouter()).toLowerCase() === dex.router.toLowerCase()], ['wrappedNative', (await d.wrappedNative()).toLowerCase() === dex.weth.toLowerCase()],
+    ['swapRouter', routerMatches], ['wrappedNative', (await d.wrappedNative()).toLowerCase() === dex.weth.toLowerCase()],
     ['source', (await d.source()).toLowerCase() === record.contracts.airdrop.toLowerCase()], ['routerDeadline', (await d.routerDeadline()) === (dex.routerVersion === 1)],
   ].map(([check, pass]) => ({ check: `read back: ${check}`, ok: pass }));
   return { address: await c.getAddress(), hash: tx.hash, block: receipt.blockNumber, readBack };
@@ -104,12 +120,12 @@ export async function deployUsdcAirdrop({ signer, plan, record, art = usdcArtifa
  * On a dev node forking the chain: deploy, then run one month exactly as the keeper will (native coin in the
  * launchpad's airdrop distributor → moved into the USDC distributor → converted → paid to one wallet in USDC).
  */
-export async function rehearseUsdcAirdrop({ node, plan, record, log = () => {} }) {
-  const provider = new JsonRpcProvider(node, undefined, { staticNetwork: true, cacheTimeout: -1 });
+export async function rehearseUsdcAirdrop({ node, plan, record, log = () => {}, forkProvider, stress = false }) {
+  const provider = forkProvider ?? new JsonRpcProvider(node, undefined, { staticNetwork: true, cacheTimeout: -1 });
   const [first] = await provider.send('eth_accounts', []);
   const deployer = await provider.getSigner(first);
   const pre = await checks({ provider, plan, record: { ...record, contracts: { ...record.contracts, usdcAirdrop: undefined } } });
-  const art = usdcArtifact(), dep = await deployUsdcAirdrop({ signer: deployer, plan, record, art, confirmations: 1 });
+  const art = usdcArtifact(plan), dep = await deployUsdcAirdrop({ signer: deployer, plan, record, art, confirmations: 1 });
   log(`deployed on the fork at ${dep.address}`);
   // Act as the keeper (impersonated on the fork) for one finished month.
   await devRpc(provider, 'impersonateAccount', [plan.keeper]);
@@ -117,15 +133,75 @@ export async function rehearseUsdcAirdrop({ node, plan, record, log = () => {} }
   const keeper = await provider.getSigner(plan.keeper), source = new Contract(record.contracts.airdrop, SOURCE, keeper), target = new Contract(dep.address, art.abi, keeper);
   const sourceBalance = await provider.getBalance(record.contracts.airdrop), fund = parseEther('0.05');
   await devRpc(provider, 'setBalance', [record.contracts.airdrop, '0x' + (sourceBalance + fund).toString(16)]);
-  const round = Number(await source.currentRound()), end = Number(await source.roundEnd(round));
-  await provider.send('evm_setNextBlockTimestamp', ['0x' + (end + 60).toString(16)]); await provider.send('evm_mine', []);
+  const current = Number(await source.currentRound()), ink = Number(plan.chainId)===57073;
+  const round = ink ? current - 1 : current;
+  if (ink && current < 1) throw new Error('Ink rehearsal needs a completed month with fresh feeds');
+  if (!ink) {
+    const end = Number(await source.roundEnd(round));
+    await provider.send('evm_setNextBlockTimestamp', ['0x' + (end + 60).toString(16)]);
+    await provider.send('evm_mine', []);
+  }
   const chainId = Number(plan.chainId), avail = await source.available(ZeroAddress);
   const move = buildRound({ chainId, distributor: record.contracts.airdrop, round, asset: ZeroAddress }, new Map([[dep.address.toLowerCase(), avail]]));
   await (await source.postRoot(round, ZeroAddress, move.root, move.total, move.recipients, 'rehearsal')).wait();
   const e = move.entries[0]; await (await source.claim(round, ZeroAddress, e.account, e.amount, e.proof)).wait();
   const dex = payoutDexFor(plan), route = await bestNativeRoute(provider, dex, plan.usdc, avail);
   if (!route) throw new Error('No native → USDC quote on the fork.');
-  await (await target.convert(ZeroAddress, avail, route.out * 97n / 100n, route.path)).wait();
+  if (dex.routerVersion===4) {
+    const adapter = new Contract(await target.swapRouter(),[
+      'function unlockCallback(bytes) returns(bytes)',
+      'function exactInput((bytes,address,uint256,uint256)) payable returns(uint256)'
+    ],keeper);
+    const reverted = e => e.code==='CALL_EXCEPTION';
+    await assert.rejects(adapter.unlockCallback.staticCall('0x'+avail.toString(16).padStart(64,'0')),reverted);
+    await assert.rejects(adapter.exactInput.staticCall([route.path,dep.address,avail,1n]),reverted);
+    const wrongPath = solidityPacked(['address','uint24','address'],[dex.weth,500,plan.usdc]);
+    await assert.rejects(target.convert.staticCall(ZeroAddress,avail,1n,wrongPath),reverted);
+    await assert.rejects(target.convert.staticCall(ZeroAddress,avail,2n**255n,route.path),reverted);
+    assert.equal(await target.available(ZeroAddress),avail);
+    log('Ink rejected unauthorized calls, wrong path and unreachable minimum');
+  }
+  const minimum = ink ? await inkMinimum(target,avail,route.out) : route.out * 97n / 100n;
+  if (ink && stress) {
+    for (const size of ['0.5','2','5','10','25','50']) {
+      const snapshot = await provider.send('evm_snapshot',[]);
+      try {
+        const amount = parseEther(size);
+        await devRpc(provider,'setBalance',[dep.address,'0x'+amount.toString(16)]);
+        const q = await bestNativeRoute(provider,dex,plan.usdc,amount);
+        const adapter = new Contract(await target.swapRouter(),['function oracleMinimum(uint256) view returns(uint256)'],provider);
+        const floor = await adapter.oracleMinimum(amount);
+        log(size+' ETH quote '+formatUnits(q.out,6)+' floor '+formatUnits(floor,6));
+        if (q.out < floor) {
+          await assert.rejects(inkMinimum(target,amount,q.out),/deferred/);
+          await assert.rejects(target.convert.staticCall(ZeroAddress,amount,1n,q.path),/below oracle minimum/);
+          assert.equal(await target.available(ZeroAddress),amount);
+          log('PASS deferred');
+        } else {
+          const min = await inkMinimum(target,amount,q.out);
+          await (await target.convert(ZeroAddress,amount,min,q.path)).wait();
+          const received = await target.available(plan.usdc);
+          assert.ok(received >= min && received >= floor);
+          log('PASS received '+formatUnits(received,6));
+        }
+      } finally { assert.ok(await provider.send('evm_revert',[snapshot])); }
+    }
+  }
+  if (ink) {
+    const snapshot = await provider.send('evm_snapshot',[]);
+    try {
+      await provider.send('evm_increaseTime',[7201]);
+      await provider.send('evm_mine',[]);
+      await assert.rejects(inkMinimum(target,avail,route.out),/stale price/);
+      await assert.rejects(target.convert.staticCall(ZeroAddress,avail,1n,route.path),/stale price/);
+      log('PASS stale oracle rejected');
+    } finally { assert.ok(await provider.send('evm_revert',[snapshot])); }
+  }
+  await (await target.convert(ZeroAddress, avail, minimum, route.path)).wait();
+  if (dex.routerVersion===4) {
+    const wrapped = new Contract(dex.weth,['function allowance(address,address) view returns(uint256)'],provider);
+    assert.equal(await wrapped.allowance(dep.address,await target.swapRouter()),0n);
+  }
   const usdc = new Contract(plan.usdc, ERC20, provider), got = await target.available(plan.usdc);
   const winner = Wallet.createRandom().address.toLowerCase();
   const pay = buildRound({ chainId, distributor: dep.address, round, asset: plan.usdc }, new Map([[winner, got]]));
@@ -134,7 +210,7 @@ export async function rehearseUsdcAirdrop({ node, plan, record, log = () => {} }
   const paid = await usdc.balanceOf(winner), places = Number(plan.usdcDecimals ?? 6);
   const flow = [
     { check: `moved ${formatEther(avail)} native coin into the USDC distributor`, ok: (await provider.getBalance(dep.address)) === 0n },
-    { check: `converted to ${formatUnits(got, places)} USDC (quote ${formatUnits(route.out, places)})`, ok: got >= route.out * 97n / 100n },
+    { check: `converted to ${formatUnits(got, places)} USDC (quote ${formatUnits(route.out, places)})`, ok: got >= minimum },
     { check: `a wallet was paid ${formatUnits(paid, places)} USDC`, ok: paid === got && paid > 0n },
     { check: 'nothing left reserved', ok: (await target.reserved(plan.usdc)) === 0n },
   ];

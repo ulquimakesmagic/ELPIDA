@@ -367,7 +367,7 @@ export async function rehearse({ plan: given, fork = null, node = null, local = 
     const ethUsd = Number(answer) / 10 ** feedDecimals, sqrtLower = 1.0001 ** (Number(info.upperTick) / 2), priceTokensPerEth = sqrtLower ** 2;
     const startMcap = 1e9 / priceTokensPerEth * ethUsd;
     if (fork && !node && onForkLaunch) await onForkLaunch({
-      provider, signer:signers[0], token:launched.args.token,
+      provider, signer:signers[0], token:launched.args.token, plan, record,
       router:new Contract(record.contracts.router,art.router.abi,signers[0])
     });
     // Real tokenized stocks on a fork (Malik, 13 November: Ondo stocks on mainnet): each one approved by the treasury,

@@ -24,7 +24,7 @@ import { AbiCoder, Contract, ContractFactory, Interface, JsonRpcProvider, Wallet
 import { withSafeChecksum } from '../apps/web/safe-batch.mjs';
 import { compileV4, uniswapV4Artifact } from './compile-v4.mjs';
 import { LOWCAP, LOWCAP_ENV, assertLaunchFeeUsd, lowCapTerms, lowCapTermsFromEnv, lowCapVirtualQuote } from '../packages/core/lowcap-economics.mjs';
-import { readPlan, approvalFor, planHash, preflight, mineHookSalt, usdcDecimals, nativeSymbol, safeBatchPath, sendAs, deployerKey, askHidden } from './v2-mainnet-deploy.mjs';
+import { rehearsalNetwork, readPlan, approvalFor, planHash, preflight, mineHookSalt, usdcDecimals, nativeSymbol, safeBatchPath, sendAs, deployerKey, askHidden } from './v2-mainnet-deploy.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const Z = ZeroAddress;
@@ -158,11 +158,11 @@ export async function verifyLowCap({ provider, plan, record, recordPath, art = l
  * The whole sequence on a local chain with mocks and no key: preflight, deploy, the Safe's batch by impersonation, verify,
  * then a launch with no fee and a guardian stop. Returns { record, checks, verified, launch, guardianPaused }.
  */
-export async function rehearseLowCap({ plan: given, recordPath, log = () => {} }) {
+export async function rehearseLowCap({ plan: given, fork=null, onForkLaunch=null, recordPath, log = () => {} }) {
   if (recordPath) for (const f of [recordPath, safeBatchPath(recordPath)]) rmSync(f, { force: true });
   const { BrowserProvider } = await import('ethers');
   const { network } = await import('hardhat');
-  const connection = await network.create('localCancun');
+  const connection = await network.create(rehearsalNetwork(given,fork));
   const provider = new BrowserProvider(connection.provider, undefined, { cacheTimeout: -1 });
   provider.pollingInterval = 10;
   try {
@@ -170,9 +170,10 @@ export async function rehearseLowCap({ plan: given, recordPath, log = () => {} }
     const art = lowCapArtifacts(), plan = { ...given, confirmations: 1 };
     const deployMock = async (name, args) => { const a = name === 'PoolManager' ? uniswapV4Artifact('PoolManager') : Object.values(compileV4({ includeMocks: true })).find(e => e[name]?.evm?.bytecode?.object)[name]; const c = await new ContractFactory(a.abi, a.bytecode ?? a.evm.bytecode.object, signers[0]).deploy(...args); await c.waitForDeployment(); return c.getAddress(); };
     const safe = await deployMock('MockSafe', [[addrs[1], addrs[2]], 2]);
-    Object.assign(plan, { chainId: Number((await provider.getNetwork()).chainId), treasury: safe, keeper: addrs[3], guardian: addrs[4], poolManager: await deployMock('PoolManager', [addrs[0]]), usdFeed: await deployMock('MockUsdFeed', [2500n * 10n ** 8n]), usdc: await deployMock('MockUSDC', []) });
+    Object.assign(plan,{treasury:safe,keeper:addrs[3],guardian:addrs[4]});
+    if (!fork) Object.assign(plan, { chainId: Number((await provider.getNetwork()).chainId), poolManager: await deployMock('PoolManager', [addrs[0]]), usdFeed: await deployMock('MockUsdFeed', [2500n * 10n ** 8n]), usdc: await deployMock('MockUSDC', []) });
     if (usdcDecimals(plan) !== 6) await (await new Contract(plan.usdc, ['function setDecimals(uint8)'], signers[0]).setDecimals(usdcDecimals(plan))).wait();
-    if (nativeSymbol(plan) !== 'ETH') await (await new Contract(plan.usdFeed, ['function setDescription(string)'], signers[0]).setDescription(`${nativeSymbol(plan)} / USD`)).wait();
+    if (!fork && nativeSymbol(plan) !== 'ETH') await (await new Contract(plan.usdFeed, ['function setDescription(string)'], signers[0]).setDescription(`${nativeSymbol(plan)} / USD`)).wait();
     for (const a of addrs) if ((await provider.getCode(a)) !== '0x') await provider.send('hardhat_setCode', [a, '0x']);
     const checks = await preflight({ provider, plan, deployer: addrs[0] });
     if (checks.failed.length) throw new Error(`Preflight failed: ${checks.failed.map(c => `${c.check} (${c.detail})`).join('; ')}`);
@@ -187,8 +188,12 @@ export async function rehearseLowCap({ plan: given, recordPath, log = () => {} }
     const receipt = await (await factory.launch('Rehearsal', 'REHEARSE', Z, 125, 0n, 0n, addrs[0], 'ipfs://bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy', false, { value: expectedFee })).wait();
     const launched = receipt.logs.map(l => { try { return factory.interface.parseLog(l); } catch { return null; } }).find(e => e?.name === 'Launched');
     const hook = new Contract(record.contracts.hook, art.hook.abi, provider), info = await hook.launchOf(launched.args.token);
-    const terms = planTerms(plan), ethUsd = 2500, priceTokensPerEth = 1.0001 ** Number(info.upperTick), startMcap = 1e9 / priceTokensPerEth * ethUsd;
+    const feed = new Contract(plan.usdFeed,['function decimals() view returns(uint8)','function latestRoundData() view returns(uint80,int256,uint256,uint256,uint80)'],provider);
+    const [,price] = await feed.latestRoundData();
+    const terms = planTerms(plan), ethUsd = Number(price)/10**Number(await feed.decimals()), priceTokensPerEth = 1.0001 ** Number(info.upperTick), startMcap = 1e9 / priceTokensPerEth * ethUsd;
     const feeTaken = (await provider.getBalance(plan.treasury)) - before;
+    if (fork && onForkLaunch) await onForkLaunch({provider,signer:signers[0],token:launched.args.token,plan,record,
+      router:new Contract(record.contracts.router,art.router.abi,signers[0])});
     await sendAs(provider, plan.guardian, record.contracts.factory, new Interface(art.factory.abi).encodeFunctionData('pauseLaunches'), 'guardian stops launches');
     const paused = await new Contract(record.contracts.factory, art.factory.abi, provider).launchesPaused();
     return { record, checks, verified, launch: { token: launched.args.token, startMcapUsd: startMcap, expectedStartMcapUsd: terms.startMcapUsd, feeTaken, expectedFee }, guardianPaused: paused };

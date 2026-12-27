@@ -43,7 +43,7 @@ for (const c of CHAINS) {
     const { net, reason } = mainnetNetwork(template, null, null, { record, plan });
     assert.equal(reason, null);
     assert.equal(net.v4.poolManager, plan.poolManager); assert.equal(net.usd.feed, plan.usdFeed); assert.equal(net.payoutStable.address, plan.usdc);
-    assert.equal(net.payoutDex.name, 'Uniswap v3');
+    assert.equal(net.payoutDex.name, c.chainId===57073?'Uniswap v4':'Uniswap v3');
     assert.ok(stockPairsOff(c.chainId));
     assert.equal(CHAIN_ASSET[c.key], c.native);
     const urls = serverRpcUrls(net, { ALCHEMY_API_KEYS: 'keyAAAAAAAA' });

@@ -37,6 +37,18 @@ function resolveImport(path) {
   catch { return { error: `Missing dependency: ${path}` }; }
 }
 
+// Compile the Ink-only distributor separately to keep existing deployment builds unchanged.
+export function inkPayoutArtifact() {
+  const file = 'contracts/evm/ink/InkPayout.sol';
+  const sources = Object.fromEntries([file,'contracts/evm/v2/ElpidaV2UsdcDistributor.sol'].map(f =>
+    [f,{content:readFileSync(join(root,f),'utf8')}]));
+  const output = JSON.parse(solc.compile(JSON.stringify({language:'Solidity',sources,settings:V4_SETTINGS}),{import:resolveImport}));
+  const errors = output.errors?.filter(e=>e.severity==='error') ?? [];
+  if (errors.length) throw new Error(errors.map(e=>e.formattedMessage).join('\n'));
+  const a = output.contracts[file].InkPayout;
+  return {abi:a.abi,bytecode:'0x'+a.evm.bytecode.object};
+}
+
 export function compileV4({ includeMocks = false } = {}) {
   const input = { language: 'Solidity', sources: sources(includeMocks), settings: V4_SETTINGS };
   const hash = createHash('sha256').update(solc.version()).update(JSON.stringify(input));
