@@ -13,8 +13,8 @@
 
 ## X Layer and Ink (staged 27 December 2026)
 
-Both chains are staged and hidden: plans in `deployments/plans/{xlayer,ink}-mainnet-{v23,lowcap}.json`, no approval files
-and no records. Nothing goes live until you approve and deploy. Per chain (X Layer gas is OKB, Ink gas is ETH):
+Both chains are staged and hidden: plans in `deployments/plans/{xlayer,ink}-mainnet-{v23,lowcap}.json` and no records.
+X Layer's two plans carry Malik's approvals of 27 December 2026 (good for deploying until 10 January 2027); Ink has none. Nothing goes live until you approve and deploy. Per chain (X Layer gas is OKB, Ink gas is ETH):
 1. Add the network to the Elpida Treasury Safe in the Safe app (same address as the other chains). X Layer is on Safe;
    check that Ink appears in the Safe app's network list. If it does not, Ink needs another treasury plan first.
 2. `$env:ELPIDA_MAINNET_RPC_URL = "<chain RPC>"; node scripts/v2-mainnet-deploy.mjs check --plan deployments/plans/<chain>-mainnet-v23.json --deployer <deployer address>`
