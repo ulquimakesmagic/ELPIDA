@@ -11,6 +11,11 @@ import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
 import {BalanceDelta} from "@uniswap/v4-core/src/types/BalanceDelta.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
+interface IInkFeed {
+    function decimals() external view returns (uint8);
+    function latestRoundData() external view returns (uint80, int256, uint256, uint256, uint80);
+}
+
 address constant MANAGER = 0x360E68faCcca8cA495c1B759Fd9EEe466db9FB32;
 address constant WETH = 0x4200000000000000000000000000000000000006;
 address constant USDC = 0x2D270e6886d130D724215A266106e6832161EAEd;
@@ -26,11 +31,33 @@ contract InkPayoutRouter is IUsdcSwapRouter {
         distributor = msg.sender;
     }
 
+    function price(IInkFeed feed, uint256 maxAge) private view returns (uint256) {
+        (uint80 id, int256 answer, , uint256 updated, uint80 answered) = feed.latestRoundData();
+        require(feed.decimals() == 8 && id > 0 && answered >= id && answer > 0 && answer <= type(int96).max, "invalid price");
+        require(updated != 0 && updated <= block.timestamp && block.timestamp - updated <= maxAge, "stale price");
+        return uint256(answer);
+    }
+
+    function oracleMinimum(uint256 amount) public view returns (uint256) {
+        require(amount > 0 && amount <= uint128(type(int128).max));
+        (uint80 id, int256 status, uint256 since, uint256 updated, uint80 answered) =
+            IInkFeed(0xFB6acA74A4069b69C4383e8BE8f7D34e4aFeC3Fb).latestRoundData();
+        require(id > 0 && answered >= id && status == 0 && since > 0 && since <= updated &&
+            updated <= block.timestamp && block.timestamp - since > 1 hours, "sequencer unavailable");
+        uint256 eth = price(IInkFeed(0x963d5d3aD2Dfd3fe759d376fF62A0963176DBdF5), 2 hours);
+        uint256 usdc = price(IInkFeed(0x89991637dbaCd0999dE1bc8e86330302EAd2CD89), 12 hours);
+        // Both prices have eight decimals. Round up from wei to USDC micro-units.
+        uint256 denominator = usdc * 1e12 * 100;
+        return (amount * eth * 97 + denominator - 1) / denominator;
+    }
+
     function exactInput(ExactInputParams calldata p) external payable returns (uint256 out) {
         require(msg.sender == distributor && p.recipient == distributor && msg.value == 0);
         require(p.amountIn > 0 && p.amountIn <= uint128(type(int128).max) && p.amountOutMinimum > 0);
         require(keccak256(p.path) == keccak256(abi.encodePacked(WETH, uint24(0), USDC)));
+        uint256 floor = oracleMinimum(p.amountIn);
         out = abi.decode(manager.unlock(abi.encode(p.amountIn)), (uint256));
+        require(out >= floor, "below oracle minimum");
         require(out >= p.amountOutMinimum);
     }
 

@@ -43,8 +43,8 @@ const DISTRIBUTOR = ['function currentRound() view returns(uint256)', 'function 
 // USDC payouts (contracts/evm/v2/ElpidaV2UsdcDistributor.sol; Malik, 10 November): the trader airdrop and holder
 // rewards pay only USDC. Each finished round's balance moves from the hook's distributor into its USDC distributor (a
 // published round with that contract as the one recipient), is converted there to USDC, and is paid out in USDC.
-const USDC_DISTRIBUTOR = [...DISTRIBUTOR, 'function usdc() view returns(address)', 'function source() view returns(address)', 'function convert(address,uint256,uint256,bytes) returns(uint256)'];
-import { inkQuote } from '../../packages/core/ink-payout.mjs';
+const USDC_DISTRIBUTOR = [...DISTRIBUTOR, 'function swapRouter() view returns(address)', 'function usdc() view returns(address)', 'function source() view returns(address)', 'function convert(address,uint256,uint256,bytes) returns(uint256)'];
+import { inkQuote, inkMinimum } from '../../packages/core/ink-payout.mjs';
 const QUOTER = ['function quoteExactInput(bytes,uint256) returns(uint256,uint160[],uint32[],uint256)'];
 // Uniswap's tiers and PancakeSwap's (0.25%); a quote on a tier a DEX lacks simply fails and is skipped.
 const FEE_TIERS = [100, 500, 2500, 3000, 10000];
@@ -569,7 +569,8 @@ export class V2Keeper {
   async toUsdc(w, target, asset, amount, route) {
     const fresh = await this.usdcRoute(w, asset, amount) ?? (w.dex?.routerVersion===4 ? null : route);
     if (!fresh) throw new Error('no USDC route');
-    const minOut = fresh.quoted * 97n / 100n, out = await target.convert.staticCall(asset, amount, minOut, fresh.path);
+    const minOut = w.dex?.routerVersion===4 ? await inkMinimum(target, amount, fresh.quoted) : fresh.quoted * 97n / 100n;
+    const out = await target.convert.staticCall(asset, amount, minOut, fresh.path);
     await this.send(w, () => target.convert(asset, amount, minOut, fresh.path));
     return out;
   }
@@ -619,7 +620,14 @@ export class V2Keeper {
       let gas = 0n;
       for (const a of assets) {
         const avail = await drop.available(a); if (avail <= 0n) continue;
-        const route = a === usdc ? null : await this.usdcRoute(w, a, avail);
+        let route;
+        if (a !== usdc && w.dex?.routerVersion===4) {
+          try {
+            const total = avail + await target.available(a);
+            route = await this.usdcRoute(w, a, total);
+            if (route) await inkMinimum(target, total, route.quoted);
+          } catch (e) { skipped[a] = e.shortMessage ?? e.message; continue; }
+        } else if (a !== usdc) route = await this.usdcRoute(w, a, avail);
         if (a !== usdc && !route) { skipped[a] = 'no USDC route yet: held for a later round'; continue; }
         const s = await this.sweep(w, drop, target, round, a, avail);
         if (s) { moved[a] = s.moved.toString(); gas += s.gas; }
@@ -636,6 +644,11 @@ export class V2Keeper {
       const usd = a => lower(a) === usdc ? 1 : w.usdPerUnit(a) ?? 0;
       const carried = new Map(Object.entries(this.get(`${w.chain}:airdrop:usdcCarried`, {})).map(([k, v]) => [k, BigInt(v)]));
       const held = [...carried.values()].reduce((x, y) => x + y, 0n), avail = await target.available(usdc), pools = avail > held ? { [usdc]: avail - held } : {};
+      // Retry this round when the native conversion was deferred and there is no new USDC.
+      if (w.dex?.routerVersion===4 && skipped[lower(ZeroAddress)] && avail <= held) {
+        this.record(w.chain, 'airdrop', 'waiting', { round, moved, converted, skipped });
+        return;
+      }
       const plan = airdropPlanFor(round, { trades: trades.map(t => ({ ...t, quoteUsd: Number(t.quoteAmount ?? 0) * usd(t.asset) })), start, end, usdPerUnit: usd, firstSeen: a => firstSeen.get(a), pools, carried: { [usdc]: carried }, decimals: { [usdc]: w.usdcDecimals ?? 6 },
         links: await this.links(w, trades.map(t => lower(t.account ?? ''))), creatorLinked: [...linked.values()].flatMap(s => [...s]), exclude: this.protocolAddresses(w) }, { mainnet: this.network === 'mainnet' });
       const p = plan.byAsset[usdc];

@@ -1,13 +1,13 @@
 // Local Hardhat only. Never use deployment credentials or write real deployment records.
 import assert from 'node:assert/strict';
-import { Contract, parseEther } from 'ethers';
+import { Contract, ContractFactory, ZeroAddress, parseEther } from 'ethers';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EVM_MAINNETS } from '../packages/core/mainnets.mjs';
 import { rehearseUsdcAirdrop } from './v2-usdc-airdrop.mjs';
 import { rehearseLowCap } from './lowcap-mainnet-deploy.mjs';
-import { readPlan, rehearse } from './v2-mainnet-deploy.mjs';
+import { artifacts, readPlan, rehearse } from './v2-mainnet-deploy.mjs';
 
 const chain = process.argv[2] ?? 'ink';
 assert.ok(['ink','xlayer'].includes(chain),'expected ink or xlayer');
@@ -46,11 +46,23 @@ async function trade({provider,signer,token,router,plan:forkPlan,record}) {
   console.log(chain,'fork',await provider.getBlockNumber(),'bought units',String(bought),'sell proceeds wei',String(proceeds));
   // Two 1.25% fees on a round trip. Allow for pool rounding and locked liquidity.
   assert.ok(proceeds>=value*97n/100n && proceeds<=value*98n/100n,'unexpected normal-fee round trip');
-  const payout = await rehearseUsdcAirdrop({forkProvider:provider,plan:forkPlan,record,log:console.log});
+  const fixture = chain==='ink' ? await priorMonthSource(provider,signer,forkPlan,record) : record;
+  const payout = await rehearseUsdcAirdrop({forkProvider:provider,plan:forkPlan,record:fixture,log:console.log,
+    stress:process.argv.includes('--sizes')});
   for (const check of [...payout.checks,...payout.readBack,...payout.flow]) {
     assert.ok(check.ok,check.check);
     console.log('PASS',check.check);
   }
+}
+async function priorMonthSource(provider,signer,forkPlan,record) {
+  // Use an identical source with a finished month so the real fork feeds stay fresh.
+  const d = new Date((await provider.getBlock('latest')).timestamp * 1000);
+  const genesis = Date.UTC(d.getUTCFullYear(),d.getUTCMonth()-1,1)/1000;
+  const art = artifacts().distributor;
+  const source = await new ContractFactory(art.abi,art.bytecode,signer).deploy(
+    forkPlan.keeper,0,genesis,'trader-airdrop',ZeroAddress,ZeroAddress,ZeroAddress);
+  await source.waitForDeployment();
+  return {...record,airdropGenesis:genesis,contracts:{...record.contracts,airdrop:await source.getAddress()}};
 }
 try {
   const run = model==='lowcap'?rehearseLowCap:rehearse;

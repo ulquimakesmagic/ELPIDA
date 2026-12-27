@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AbiCoder, Interface, ZeroAddress, solidityPacked } from 'ethers';
-import { inkDex, inkQuote } from '../packages/core/ink-payout.mjs';
+import { inkDex, inkQuote, inkMinimum } from '../packages/core/ink-payout.mjs';
 import { V2Keeper } from '../apps/api/v2-keeper.mjs';
 import { payoutDexFor, bestNativeRoute } from '../scripts/v2-usdc-airdrop.mjs';
 
@@ -26,6 +26,24 @@ function provider({chainId=57073n,manager=inkDex.manager,out=150000000n}={}) {
   };
 }
 const amount=100000000000000000n;
+test('Ink applies the higher floor, rounds up, and retries only with fresh prices',async()=>{
+  let floor=99n;
+  const target={swapRouter:async()=>inkDex.manager,runner:{call:async()=>{
+    if (floor===null) throw new Error('stale price');
+    return AbiCoder.defaultAbiCoder().encode(['uint256'],[floor]);
+  }}};
+  assert.equal(await inkMinimum(target,amount,100n),99n);
+  assert.equal(await inkMinimum(target,amount,111n),108n);
+  const keeper={usdcRoute:async()=>({quoted:100n,path:'0x'}),send:async(_,fn)=>fn()};
+  const convert=()=>V2Keeper.prototype.toUsdc.call(keeper,{dex:inkDex},target,ZeroAddress,amount);
+  floor=101n;
+  await assert.rejects(convert(),/deferred/);
+  floor=null;
+  await assert.rejects(convert(),/stale price/);
+  floor=100n;
+  target.convert=Object.assign(async(_a,_n,min)=>assert.equal(min,100n),{staticCall:async()=>100n});
+  assert.equal(await convert(),100n);
+});
 test('Ink keeper and distributor use the same dynamic pool, direction and path',async()=>{
   const dex=payoutDexFor({chainId:57073});
   const w={dex,provider:provider(),usdc:inkDex.usdc};

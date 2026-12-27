@@ -9,6 +9,15 @@ export const inkDex = Object.freeze({
   quoter:'0x8928074ca1b241d8ec02815881c1af11e8bc5219'
 });
 
+export async function inkMinimum(target, amount, quoted) {
+  const adapter = new Contract(await target.swapRouter(),
+    ['function oracleMinimum(uint256) view returns(uint256)'], target.runner);
+  const floor = await adapter.oracleMinimum(amount);
+  if (floor <= 0n || quoted < floor) throw new Error('Ink conversion deferred below oracle minimum');
+  const minimum = (quoted * 97n + 99n) / 100n;
+  return minimum > floor ? minimum : floor;
+}
+
 export async function inkQuote(provider,tokenIn,usdc,amount,at={}) {
   const {manager,hook,weth,quoter} = inkDex;
   if (tokenIn.toLowerCase()!==weth.toLowerCase() || usdc.toLowerCase()!==inkDex.usdc.toLowerCase()

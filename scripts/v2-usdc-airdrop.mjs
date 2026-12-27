@@ -19,7 +19,7 @@ import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Contract, ContractFactory, JsonRpcProvider, Wallet, ZeroAddress, formatEther, formatUnits, parseEther, solidityPacked } from 'ethers';
-import { inkQuote } from '../packages/core/ink-payout.mjs';
+import { inkQuote, inkMinimum } from '../packages/core/ink-payout.mjs';
 import { inkPayoutArtifact, compileV4 } from './compile-v4.mjs';
 import { EVM_MAINNETS } from '../packages/core/mainnets.mjs';
 import { buildRound } from '../packages/core/v2-rounds.mjs';
@@ -120,7 +120,7 @@ export async function deployUsdcAirdrop({ signer, plan, record, art = usdcArtifa
  * On a dev node forking the chain: deploy, then run one month exactly as the keeper will (native coin in the
  * launchpad's airdrop distributor → moved into the USDC distributor → converted → paid to one wallet in USDC).
  */
-export async function rehearseUsdcAirdrop({ node, plan, record, log = () => {}, forkProvider }) {
+export async function rehearseUsdcAirdrop({ node, plan, record, log = () => {}, forkProvider, stress = false }) {
   const provider = forkProvider ?? new JsonRpcProvider(node, undefined, { staticNetwork: true, cacheTimeout: -1 });
   const [first] = await provider.send('eth_accounts', []);
   const deployer = await provider.getSigner(first);
@@ -133,8 +133,14 @@ export async function rehearseUsdcAirdrop({ node, plan, record, log = () => {}, 
   const keeper = await provider.getSigner(plan.keeper), source = new Contract(record.contracts.airdrop, SOURCE, keeper), target = new Contract(dep.address, art.abi, keeper);
   const sourceBalance = await provider.getBalance(record.contracts.airdrop), fund = parseEther('0.05');
   await devRpc(provider, 'setBalance', [record.contracts.airdrop, '0x' + (sourceBalance + fund).toString(16)]);
-  const round = Number(await source.currentRound()), end = Number(await source.roundEnd(round));
-  await provider.send('evm_setNextBlockTimestamp', ['0x' + (end + 60).toString(16)]); await provider.send('evm_mine', []);
+  const current = Number(await source.currentRound()), ink = Number(plan.chainId)===57073;
+  const round = ink ? current - 1 : current;
+  if (ink && current < 1) throw new Error('Ink rehearsal needs a completed month with fresh feeds');
+  if (!ink) {
+    const end = Number(await source.roundEnd(round));
+    await provider.send('evm_setNextBlockTimestamp', ['0x' + (end + 60).toString(16)]);
+    await provider.send('evm_mine', []);
+  }
   const chainId = Number(plan.chainId), avail = await source.available(ZeroAddress);
   const move = buildRound({ chainId, distributor: record.contracts.airdrop, round, asset: ZeroAddress }, new Map([[dep.address.toLowerCase(), avail]]));
   await (await source.postRoot(round, ZeroAddress, move.root, move.total, move.recipients, 'rehearsal')).wait();
@@ -155,7 +161,43 @@ export async function rehearseUsdcAirdrop({ node, plan, record, log = () => {}, 
     assert.equal(await target.available(ZeroAddress),avail);
     log('Ink rejected unauthorized calls, wrong path and unreachable minimum');
   }
-  await (await target.convert(ZeroAddress, avail, route.out * 97n / 100n, route.path)).wait();
+  const minimum = ink ? await inkMinimum(target,avail,route.out) : route.out * 97n / 100n;
+  if (ink && stress) {
+    for (const size of ['0.5','2','5','10','25','50']) {
+      const snapshot = await provider.send('evm_snapshot',[]);
+      try {
+        const amount = parseEther(size);
+        await devRpc(provider,'setBalance',[dep.address,'0x'+amount.toString(16)]);
+        const q = await bestNativeRoute(provider,dex,plan.usdc,amount);
+        const adapter = new Contract(await target.swapRouter(),['function oracleMinimum(uint256) view returns(uint256)'],provider);
+        const floor = await adapter.oracleMinimum(amount);
+        log(size+' ETH quote '+formatUnits(q.out,6)+' floor '+formatUnits(floor,6));
+        if (q.out < floor) {
+          await assert.rejects(inkMinimum(target,amount,q.out),/deferred/);
+          await assert.rejects(target.convert.staticCall(ZeroAddress,amount,1n,q.path),/below oracle minimum/);
+          assert.equal(await target.available(ZeroAddress),amount);
+          log('PASS deferred');
+        } else {
+          const min = await inkMinimum(target,amount,q.out);
+          await (await target.convert(ZeroAddress,amount,min,q.path)).wait();
+          const received = await target.available(plan.usdc);
+          assert.ok(received >= min && received >= floor);
+          log('PASS received '+formatUnits(received,6));
+        }
+      } finally { assert.ok(await provider.send('evm_revert',[snapshot])); }
+    }
+  }
+  if (ink) {
+    const snapshot = await provider.send('evm_snapshot',[]);
+    try {
+      await provider.send('evm_increaseTime',[7201]);
+      await provider.send('evm_mine',[]);
+      await assert.rejects(inkMinimum(target,avail,route.out),/stale price/);
+      await assert.rejects(target.convert.staticCall(ZeroAddress,avail,1n,route.path),/stale price/);
+      log('PASS stale oracle rejected');
+    } finally { assert.ok(await provider.send('evm_revert',[snapshot])); }
+  }
+  await (await target.convert(ZeroAddress, avail, minimum, route.path)).wait();
   if (dex.routerVersion===4) {
     const wrapped = new Contract(dex.weth,['function allowance(address,address) view returns(uint256)'],provider);
     assert.equal(await wrapped.allowance(dep.address,await target.swapRouter()),0n);
@@ -168,7 +210,7 @@ export async function rehearseUsdcAirdrop({ node, plan, record, log = () => {}, 
   const paid = await usdc.balanceOf(winner), places = Number(plan.usdcDecimals ?? 6);
   const flow = [
     { check: `moved ${formatEther(avail)} native coin into the USDC distributor`, ok: (await provider.getBalance(dep.address)) === 0n },
-    { check: `converted to ${formatUnits(got, places)} USDC (quote ${formatUnits(route.out, places)})`, ok: got >= route.out * 97n / 100n },
+    { check: `converted to ${formatUnits(got, places)} USDC (quote ${formatUnits(route.out, places)})`, ok: got >= minimum },
     { check: `a wallet was paid ${formatUnits(paid, places)} USDC`, ok: paid === got && paid > 0n },
     { check: 'nothing left reserved', ok: (await target.reserved(plan.usdc)) === 0n },
   ];
