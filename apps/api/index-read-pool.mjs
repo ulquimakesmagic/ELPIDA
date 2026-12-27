@@ -1,5 +1,6 @@
 // Private, read-only RPC transport. A failing legacy scan never destroys a sibling's provider.
 import { JsonRpcProvider } from 'ethers';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { configuredIndexRpcUrls, serverRpcUrls } from '../../packages/core/mainnets.mjs';
 
 const unique = urls => [...new Set(urls.filter(Boolean))];
@@ -8,7 +9,7 @@ const methods = new Set(['eth_chainId','eth_blockNumber','eth_getBlockByNumber',
   'eth_getLogs','eth_call','eth_getCode','eth_getBalance','eth_getTransactionReceipt','eth_getTransactionByHash']);
 const hex = n => '0x'+n.toString(16);
 const quantity = s => /^0x[0-9a-f]+$/i.test(s) ? Number(s) : NaN;
-const exhausted = () => Object.assign(new Error('No healthy indexing RPC for this read.'),{code:'SERVER_ERROR'});
+const exhausted = (reason='invalid_response') => Object.assign(new Error('No healthy indexing RPC for this read.'),{code:'SERVER_ERROR',reason});
 // A call the contract itself refused (21 Dec 2026). The indexer expects some (pairKind() on a plain token, feeUsdc() on
 // an older factory) and catches them. Counting one as an RPC failure put every state RPC on cooldown, so the next call
 // in the same block found none: BNB's index stopped at block 137,406,025, a launch paired with a token.
@@ -20,7 +21,9 @@ export function indexPools(net, env) {
   const archive = String(env['ELPIDA_INDEX_ARCHIVE_'+id] ?? '').split(',').map(s=>s.trim()).filter(Boolean);
   const state = serverRpcUrls(net,{...env,['ELPIDA_RPC_'+id]:unique([...archive,...serverRpcUrls(net,env)]).join(',')});
   const scan = configuredIndexRpcUrls(net,env);
-  const logs = unique([...(id===56 ? bnbLogs : []),...scan,...state,net.rpcUrl,...(net.rpcFallbacks??[])]);
+  const logs = id===56
+    ? unique([...scan,...state.filter(url=>url!==net.rpcUrl),...bnbLogs,net.rpcUrl,...(net.rpcFallbacks??[])])
+    : unique([...scan,...state,net.rpcUrl,...(net.rpcFallbacks??[])]);
   const headers = unique([...(id===56 ? [net.rpcUrl] : []),...state,...scan]);
   for(const url of unique([...logs,...headers])){
     let parsed;
@@ -48,16 +51,17 @@ export class IndexReadPool extends JsonRpcProvider {
     const res=await this.requestRpc(url,{method:'POST',redirect:'error',
       headers:{'content-type':'application/json'},body:JSON.stringify(payload),
       signal:AbortSignal.any([this.abortPool.signal,AbortSignal.timeout(6500)])});
-    if(!res.ok) throw exhausted();
+    if(!res.ok) throw exhausted(res.status===429?'rate_limit':'http_error');
     const data=await res.json();
     if(data.id===payload.id && payload.method==='eth_call' && isRevert(data.error)) throw new Reverted(data.error);
-    if(data.id!==payload.id || data.error || data.result==null) throw exhausted();
+    if(data.error)throw exhausted([429,-32005].includes(data.error.code)||/limit exceeded|rate limit|too many requests/i.test(data.error.message)?'provider_limit':'rpc_error');
+    if(data.id!==payload.id || data.result==null) throw exhausted();
     return data.result;
   }
   async checked(url,payload){
     if(!(this.validUntil.get(url)>Date.now())){
       const chain=await this.rpc(url,{jsonrpc:'2.0',method:'eth_chainId',params:[],id:0});
-      if(quantity(chain)!==this.idExpected)throw exhausted();
+      if(quantity(chain)!==this.idExpected)throw exhausted('wrong_chain');
       this.validUntil.set(url,Date.now()+60000);
     }
     const {method,params}=payload;
@@ -70,7 +74,8 @@ export class IndexReadPool extends JsonRpcProvider {
         await new Promise(resolve=>setTimeout(resolve,750));
         height=await current();
       }
-      if(!(height>=quantity(params[0].toBlock)))throw exhausted();
+      if(!Number.isSafeInteger(height)||!Number.isSafeInteger(quantity(params[0].toBlock)))throw exhausted();
+      if(height<quantity(params[0].toBlock))throw exhausted('behind');
       this.heads.set(url,height);
     }
     // A call at a block: the endpoint must have reached it, so that a revert there is the contract's answer.
@@ -96,7 +101,7 @@ export class IndexReadPool extends JsonRpcProvider {
     if(method==='eth_call'&&result==='0x')throw exhausted();
     return result;
   }
-  async read(payload){
+  async read(payload,waitForPool=true){
     const {method,params}=payload;
     if(!methods.has(method))throw new Error('Index transport only supports reads');
     const group=method==='eth_getLogs'?'logs':method==='eth_call'||method==='eth_getCode'?'state':'headers';
@@ -104,13 +109,22 @@ export class IndexReadPool extends JsonRpcProvider {
     const from=quantity(filter?.fromBlock), to=quantity(filter?.toBlock);
     const size=to-from+1;
     const pool=this.pools[group];
-    const candidates=unique([this.preferred.get(group),...pool]);
+    const bnbScan=this.idExpected===56 && group==='logs';
+    const candidates=bnbScan ? pool : unique([this.preferred.get(group),...pool]);
+    const failures=[];
+    let retryAt=Infinity,attempted=false;
     for(const url of candidates){
       const key=group+':'+url;
-      if(this.cooldown.get(key)>Date.now())continue;
       const alchemy=new URL(url).hostname.endsWith('.g.alchemy.com');
       // Bound the number of free-tier calls. Never fan a BNB archive scan into hundreds of requests.
       if(alchemy && size>200)continue;
+      const until=this.cooldown.get(key);
+      if(until>Date.now()){
+        retryAt=Math.min(retryAt,until);
+        if(bnbScan)failures.push({slot:pool.indexOf(url),reason:'cooldown'});
+        continue;
+      }
+      attempted=true;
       let step=alchemy ? 10 : Infinity;
       if(this.idExpected===56 && url===bnbLogs[1])step=500;
       if(this.idExpected===56 && url===bnbLogs[2])step=100;
@@ -131,11 +145,26 @@ export class IndexReadPool extends JsonRpcProvider {
         if(this.destroyed)throw exhausted();
         // A revert is the contract's answer, unless this endpoint is behind the block asked about.
         if(error instanceof Reverted && this.reachedTag(url,params[1]))throw error;
+        if(bnbScan){
+          const reason=['behind','invalid_response','rate_limit','http_error','provider_limit','rpc_error','wrong_chain'].includes(error?.reason)
+            ? error.reason : error?.name==='TimeoutError'?'timeout':'transport';
+          failures.push({slot:pool.indexOf(url),reason});
+          // A replica behind this range can still serve a sibling's earlier blocks.
+          if(reason==='behind')continue;
+        }
         this.cooldown.set(key,Date.now()+6000);
       }
     }
+    // A sibling can arrive while all eligible endpoints cool down. Wait once,
+    // respecting the earliest deadline without sending an early probe.
+    if(bnbScan && waitForPool && !attempted && Number.isFinite(retryAt)){
+      await sleep(Math.max(1,retryAt-Date.now()+1),undefined,{signal:this.abortPool.signal});
+      return this.read(payload,false);
+    }
     this.lastFailure={method,at:new Date().toISOString()};
-    throw exhausted();
+    const error=exhausted();
+    if(bnbScan)error.rpcFailures=failures;
+    throw error;
   }
   /** Whether `url` has served a head at or past `tag` (a block number); 'latest' and other names always count. */
   reachedTag(url,tag){

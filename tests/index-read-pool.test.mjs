@@ -109,3 +109,43 @@ test('an endpoint behind the block asked about is skipped, not trusted with a re
   assert.equal(await p.read({method:'eth_call',id:1,params:[{to:'0x1',data:'0x01'},'0x80']}),'0x01');
   assert.deepEqual(seen,['second.example'],'the lagging endpoint was never asked');
 });
+
+const bnb={chainId:56,rpcUrl:'https://default.example'};
+const logsAt=n=>({id:1,method:'eth_getLogs',params:[{fromBlock:n,toBlock:n}]});
+
+test('BNB returns to configured log providers after fallback and never accepts a stale empty range',async t=>{
+  const seen=[];
+  const p=mock(t,(host,method)=>{
+    if(method==='eth_chainId')return '0x38';
+    if(method==='eth_blockNumber')return host==='scan.example'?'0x10':'0x30';
+    seen.push(host);return [];
+  },bnb,{ELPIDA_INDEX_RPC_56:'https://scan.example',ELPIDA_RPC_56:'https://private.example'});
+  await p.read(logsAt('0x20'));
+  await p.read(logsAt('0x10'));
+  assert.deepEqual(seen,['private.example','scan.example']);
+  assert.equal(p.cooldown.size,0);
+});
+
+test('BNB limits cool endpoints down, redact credentials and let a sibling wait for recovery',async t=>{
+  let recovered=false,calls=0;
+  const p=mock(t,(host,method)=>{
+    if(method==='eth_chainId')return '0x38';
+    if(method==='eth_blockNumber')return '0x30';
+    calls++;
+    if(recovered)return [];
+    return host==='secret.example'?Response.json({id:1,error:{code:-32005,message:'secret'}}):new Response(null,{status:429});
+  },bnb,{ELPIDA_INDEX_RPC_56:'https://secret.example/key?token=secret'});
+  await assert.rejects(p.read(logsAt('0x20')),e=>{
+    assert.deepEqual(e.rpcFailures[0],{slot:0,reason:'provider_limit'});
+    assert.equal(e.rpcFailures[1].reason,'rate_limit');
+    assert.doesNotMatch(JSON.stringify([e,p.lastFailure]),/secret/);
+    return true;
+  });
+  assert.equal(calls,p.pools.logs.length);
+  recovered=true;
+  p.cooldown.set('logs:'+p.pools.logs[0],Date.now()+40);
+  const sibling=p.read(logsAt('0x20'));
+  assert.equal(calls,p.pools.logs.length);
+  assert.deepEqual(await sibling,[]);
+  assert.equal(calls,p.pools.logs.length+1);
+});
