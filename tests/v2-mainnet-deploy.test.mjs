@@ -107,6 +107,17 @@ test('a pasted recovery phrase is refused at once and never echoed', async () =>
     assert.throws(() => deployerKey(input), e => /recovery phrase/.test(e.message) && !/alpha|bravo|lima/.test(e.message));
 });
 
+test('Ink and X Layer rehearsal forks use the configured generic chain history',async ()=>{
+  const {default:config}=await import('../hardhat.config.js');
+  for (const chainId of [57073,196]) {
+    const options=rehearsalNetwork({chainId},'https://fork.example');
+    assert.equal(options.chainType,config.chainDescriptors[chainId].chainType);
+    assert.equal(options.override.chainId,chainId);
+    assert.equal(rehearsalNetwork({chainId},null),'localCancun');
+  }
+  assert.equal(rehearsalNetwork({chainId:8453},'https://fork.example').chainType,undefined);
+});
+
 test('a fork rehearsal runs under the real chain ID, so the network preflight passes (Base fork reported 31337)', async () => {
   const base = JSON.parse(readFileSync(join(process.cwd(), 'deployments', 'plans', 'base-mainnet.json'), 'utf8'));
   const forked = rehearsalNetwork(base, 'https://base.example/rpc');

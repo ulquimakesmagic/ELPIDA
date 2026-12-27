@@ -283,7 +283,10 @@ export async function verifyDeployment({ provider, plan, record, recordPath }) {
  * report its default 31337, and the preflight `network` check rightly refuses a plan for another chain.
  */
 export const rehearsalNetwork = (plan, fork) => (fork
-  ? { network: 'localCancun', override: { chainId: Number(plan.chainId), forking: { url: fork, enabled: true } } }
+  ? { network: 'localCancun',
+      // Match the staged chains' Hardhat descriptors so historical eth_call uses Cancun.
+      ...([57073,196].includes(Number(plan.chainId)) ? {chainType:'generic'} : {}),
+      override: { chainId: Number(plan.chainId), forking: { url: fork, enabled: true } } }
   : 'localCancun');
 
 /**
@@ -304,7 +307,7 @@ export async function devRpc(provider, method, params) {
  * (v1.8.4+, `--hardfork base:Cobalt`) runs them natively. `local: true` deploys mocks on that node instead of using the
  * real chain's addresses (tests).
  */
-export async function rehearse({ plan: given, fork = null, node = null, local = !fork && !node, log = () => {}, recordPath, stocks = [], findHolder = null }) {
+export async function rehearse({ plan: given, fork = null, node = null, local = !fork && !node, log = () => {}, recordPath, stocks = [], findHolder = null, onForkLaunch = null }) {
   // Every rehearsal deploys afresh on its own chain: a record left by an earlier run (another test Safe, another fork)
   // is not resumed. Only the real deploy resumes a record.
   if (recordPath) for (const f of [recordPath, safeBatchPath(recordPath)]) rmSync(f, { force: true });
@@ -363,6 +366,10 @@ export async function rehearse({ plan: given, fork = null, node = null, local = 
     const [, answer] = await new Contract(plan.usdFeed, FEED, provider).latestRoundData(), feedDecimals = Number(await new Contract(plan.usdFeed, FEED, provider).decimals());
     const ethUsd = Number(answer) / 10 ** feedDecimals, sqrtLower = 1.0001 ** (Number(info.upperTick) / 2), priceTokensPerEth = sqrtLower ** 2;
     const startMcap = 1e9 / priceTokensPerEth * ethUsd;
+    if (fork && !node && onForkLaunch) await onForkLaunch({
+      provider, signer:signers[0], token:launched.args.token,
+      router:new Contract(record.contracts.router,art.router.abi,signers[0])
+    });
     // Real tokenized stocks on a fork (Malik, 13 November: Ondo stocks on mainnet): each one approved by the treasury,
     // launched against, bought and sold through the router, so the pool and the router are shown to hold and move it.
     const stockResults = [], forkBlock = stocks.length ? await provider.getBlockNumber() : null;
