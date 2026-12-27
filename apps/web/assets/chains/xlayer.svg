@@ -1,0 +1,5 @@
+<svg width="32" height="32" viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg">
+<!-- Stand-in mark for X Layer (27 Dec 2026): a plain lettered tile, not OKX's logo. Swap in the official mark before launch. -->
+<rect width="32" height="32" rx="16" fill="#000000"/>
+<path d="M10 10 L22 22 M22 10 L10 22" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round"/>
+</svg>

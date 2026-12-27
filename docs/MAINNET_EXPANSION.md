@@ -15,4 +15,29 @@ Arbitrum's live read-only preflight passed every check except the missing treasu
 
 The Arbitrum plan uses a provisional **0.003 ETH** deployer balance floor and a gas estimate carried over from the Ethereum V2.3 plan. Recheck with current fees and a rehearsal before funding. Budget Safe setup, keeper funding, and the smoke test separately. HyperEVM funding needs a big-block estimate if deployment uses big blocks. Elysium and Arc remain at prerequisite review.
 
-Sources: [Circle USDC addresses](https://developers.circle.com/stablecoins/usdc-contract-addresses), [Uniswap v3 on Arbitrum](https://developers.uniswap.org/docs/protocols/v3/deployments/v3-arbitrum-deployments), [Safe supported networks](https://docs.safe.global/advanced/smart-account-supported-networks), [Safe on HyperEVM](https://safe.global/blog/hyperliquid-and-the-safe-standard-the-future-of-defi), [HyperEVM block modes](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/hyperevm/dual-block-architecture), [Chainlink HyperEVM feeds](https://docs.chain.link/data-feeds/price-feeds/addresses?network=hyperevm&page=1&search=HYPE&showSvr=true), [Chainlink sequencer uptime feeds](https://docs.chain.link/data-feeds/l2-sequencer-feeds), [Arc USDC integration](https://www.arc.io/blog/usdc-for-every-action-how-arc-simplifies-building-onchain).
+## X Layer and Ink, 27 December 2026
+
+Read from each project's own docs on 27 December 2026. This session could not reach either chain's RPC, so `check` must
+confirm each address on chain before an approval.
+
+| | X Layer (196) | Ink (57073) |
+| --- | --- | --- |
+| What it is | OKX's layer 2, OP Stack with AggLayer | Kraken's layer 2, OP Stack (Superchain) |
+| Gas | OKB | ETH |
+| Uniswap v4 PoolManager | `0x360E68faCcca8cA495c1B759Fd9EEe466db9FB32` | `0x360E68faCcca8cA495c1B759Fd9EEe466db9FB32` |
+| USD feed (Chainlink) | OKB / USD `0x4Ff345b18a2bF894F8627F41501FBf30d5C5e7BE`, 24 h heartbeat | ETH / USD `0x963d5d3aD2Dfd3fe759d376fF62A0963176DBdF5`, 1 h heartbeat |
+| USDC (Circle, native) | `0xB6CEceAB302E2E4948951eE7843FC24E92933061` | `0x2D270e6886d130D724215A266106e6832161EAEd` |
+| USDC payout route | Uniswap v3 SwapRouter02 `0x4f0C…9bcA`, QuoterV2 `0xD1b7…4343`, WOKB | Uniswap v3 SwapRouter02 `0x1777…4B53`, QuoterV2 `0x96b5…6652`, WETH (listed by Uniswap governance, not shown in Uniswap's app) |
+| Safe | Live since June 2024 | Not confirmed in Safe's docs: check the Safe app |
+| Codex (bot token data) | Listed | Listed |
+| DexScreener | Not confirmed | Listed (`ink`) |
+| KyberSwap (Swap panel) | Not listed | Listed; chain name for the API not confirmed |
+| GMGN chart | Not confirmed | Not confirmed |
+
+The PR stages both chains: templates in `packages/core/mainnets.mjs`, V2.3 and low-cap plans, Alchemy hosts, Hardhat
+fork rules, price asset, Codex and DexScreener ids, stand-in chain icons, and stock pairs off (no issuer on either chain).
+Swap and the GMGN chart stay off on both until KyberSwap and GMGN are checked. Token pages keep Elpida's own chart.
+
+Sources: [Uniswap v4 deployments](https://developers.uniswap.org/docs/protocols/v4/deployments), [Uniswap v3 on X Layer](https://developers.uniswap.org/docs/protocols/v3/deployments/v3-xlayer-deployments), [Official Uniswap v3 deployments list](https://gov.uniswap.org/t/official-uniswap-v3-deployments-list/24323), [Chainlink X Layer directory](https://reference-data-directory.vercel.app/feeds-ethereum-mainnet-xlayer-1.json), [Chainlink Ink directory](https://reference-data-directory.vercel.app/feeds-ethereum-mainnet-ink-1.json), [Circle USDC addresses](https://developers.circle.com/stablecoins/usdc-contract-addresses), [Safe on X Layer](https://safe.global/blog/safe-is-now-live-on-xlayer), [Codex networks](https://docs.codex.io/networks), [KyberSwap networks](https://docs.kyberswap.com/getting-started/supported-exchanges-and-networks).
+
+Sources (26 November): [Circle USDC addresses](https://developers.circle.com/stablecoins/usdc-contract-addresses), [Uniswap v3 on Arbitrum](https://developers.uniswap.org/docs/protocols/v3/deployments/v3-arbitrum-deployments), [Safe supported networks](https://docs.safe.global/advanced/smart-account-supported-networks), [Safe on HyperEVM](https://safe.global/blog/hyperliquid-and-the-safe-standard-the-future-of-defi), [HyperEVM block modes](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/hyperevm/dual-block-architecture), [Chainlink HyperEVM feeds](https://docs.chain.link/data-feeds/price-feeds/addresses?network=hyperevm&page=1&search=HYPE&showSvr=true), [Chainlink sequencer uptime feeds](https://docs.chain.link/data-feeds/l2-sequencer-feeds), [Arc USDC integration](https://www.arc.io/blog/usdc-for-every-action-how-arc-simplifies-building-onchain).

@@ -26,7 +26,7 @@ const BASE_ICONS = {
   deposit: '📥', withdraw: '📤', wallets: '👛', split: '🔀', consolidate: '🧲', settings: '⚙️', docs: '📘', x: '✖️',
   support: '💬', balance: '💰', send: '📨', burn: '🔥', lock: '🔒', key: '🔑', shield: '🛡️', chart: '📈', chains: '🌐',
   copy: '📋', refresh: '🔄', check: '✅', cancel: '✖️', warning: '⚠️', clock: '⏱️', up: '📈', down: '📉', gift: '🎁',
-  base: '🔵', bnb: '🟡', robinhood: '🏹', ethereum: '💎', hyperevm: '🌊', elysium: '✨', solana: '🟣', arbitrum: '🔷',
+  base: '🔵', bnb: '🟡', robinhood: '🏹', ethereum: '💎', hyperevm: '🌊', elysium: '✨', solana: '🟣', arbitrum: '🔷', xlayer: '⬛', ink: '🟪',
   // Added with the glass set (Malik, 21 Dec 2026: "Set a as glass but more icons needed").
   n1: '🥇', n2: '🥈', n3: '🥉', n4: '4️⃣', n5: '5️⃣', n6: '6️⃣', n7: '7️⃣', n8: '8️⃣', n9: '9️⃣', n10: '🔟',
   swap: '🔃', bridge: '🌉', import: '📂', export: '📤', generate: '✨', new: '🆕', pending: '⏳', failed: '❗', info: 'ℹ️',
@@ -46,7 +46,7 @@ const BASE_ICONS = {
 };
 // A ticker whose badge name matches an icon above (RASH would be trash) keeps the icon and gets no badge.
 export const ICONS = Object.freeze({ ...BASE_ICONS, ...Object.fromEntries(stockTickers().map(t => [stockIconName(t), '📈']).filter(([n]) => !Object.hasOwn(BASE_ICONS, n))) });
-const COINS = { USDC: 'usdc', USDG: 'usdg', ETH: 'ethereum', WETH: 'ethereum', BNB: 'bnb', WBNB: 'bnb', SOL: 'solana', WSOL: 'solana', HYPE: 'hyperevm', WHYPE: 'hyperevm' };
+const COINS = { USDC: 'usdc', USDG: 'usdg', ETH: 'ethereum', WETH: 'ethereum', BNB: 'bnb', WBNB: 'bnb', SOL: 'solana', WSOL: 'solana', HYPE: 'hyperevm', WHYPE: 'hyperevm', OKB: 'xlayer', WOKB: 'xlayer' };
 /** The icon for a quote coin or pair (USDC, ETH, a tokenized stock), or null when there is none. */
 export function quoteIcon(symbol) {
   const s = String(symbol ?? '');

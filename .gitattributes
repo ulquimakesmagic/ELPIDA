@@ -8,3 +8,7 @@ deployments/plans/*-lowcap.json text eol=lf
 
 # Preserve the SHA-256 hashes in each Safe signer guide.
 deployments/stock-approvals/**/*.json text eol=lf
+
+# X Layer and Ink V2.3 plans (27 December 2026): approvals name each file's hash, so line endings must not change on Windows.
+deployments/plans/xlayer-mainnet-v23.json text eol=lf
+deployments/plans/ink-mainnet-v23.json text eol=lf

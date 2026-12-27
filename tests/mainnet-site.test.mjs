@@ -55,7 +55,7 @@ test('the server runs the testnets unless ELPIDA_MODE=mainnet, and then only rea
   writeFileSync(join(root, 'deployments', 'base-mainnet.json'), JSON.stringify(record));
   const ready = loadEvmNetworks({ env: { ELPIDA_MODE: 'mainnet' }, root });
   assert.deepEqual(ready.networks.map(n => n.key), ['base-mainnet']);
-  assert.deepEqual(ready.skipped.map(s => s.key), ['bnb-mainnet', 'robinhood-mainnet', 'ethereum-mainnet', 'arbitrum-mainnet', 'hyperevm-mainnet', 'elysium-mainnet'], 'the other mainnets wait for their own records');
+  assert.deepEqual(ready.skipped.map(s => s.key), ['bnb-mainnet', 'robinhood-mainnet', 'ethereum-mainnet', 'arbitrum-mainnet', 'hyperevm-mainnet', 'elysium-mainnet', 'xlayer-mainnet', 'ink-mainnet'], 'the other mainnets wait for their own records');
   assert.ok(ready.skipped.filter(s => s.key !== 'arbitrum-mainnet').every(s => /no mainnet deployment record yet/.test(s.reason)));
   assert.match(ready.skipped.find(s => s.key === 'arbitrum-mainnet').reason, /retired/, 'Arbitrum is retired (30 Nov), not waiting');
   assert.ok(ready.networks.every(n => n.mainnet), 'no testnet on the mainnet site');

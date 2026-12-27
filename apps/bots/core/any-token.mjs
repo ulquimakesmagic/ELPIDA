@@ -23,7 +23,7 @@ export const SOL_MINT = 'So11111111111111111111111111111111111111112';
 export const JUPITER_API = 'https://api.jup.ag';
 const DEX_API = 'https://api.dexscreener.com/latest/dex/tokens/';
 /** DexScreener's chain ids for Elpida's networks. */
-export const DEX_CHAINS = Object.freeze({ 'base-mainnet': 'base', 'bnb-mainnet': 'bsc', 'ethereum-mainnet': 'ethereum', 'arbitrum-mainnet': 'arbitrum', 'hyperevm-mainnet': 'hyperevm', 'robinhood-mainnet': 'robinhood', solana: 'solana' });
+export const DEX_CHAINS = Object.freeze({ 'base-mainnet': 'base', 'bnb-mainnet': 'bsc', 'ethereum-mainnet': 'ethereum', 'arbitrum-mainnet': 'arbitrum', 'hyperevm-mainnet': 'hyperevm', 'robinhood-mainnet': 'robinhood', 'ink-mainnet': 'ink', solana: 'solana' });
 const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const ERC20 = ['function balanceOf(address) view returns(uint256)', 'function decimals() view returns(uint8)', 'function symbol() view returns(string)', 'function name() view returns(string)',
   'function allowance(address,address) view returns(uint256)', 'function approve(address,uint256) returns(bool)'];
@@ -61,8 +61,8 @@ export async function dexLookup(address, { fetchImpl = fetch } = {}) {
   return [...byChain.values()];
 }
 
-/** Codex's network ids: EVM chain ids, and Solana's own. */
-export const CODEX_NETWORKS = Object.freeze({ 'base-mainnet': 8453, 'bnb-mainnet': 56, 'ethereum-mainnet': 1, 'hyperevm-mainnet': 999, 'robinhood-mainnet': 4663, 'elysium-mainnet': 99901, solana: 1399811149 });
+/** Codex's network ids: EVM chain ids, and Solana's own. X Layer (196) and Ink (57073) are on Codex's network list (27 Dec 2026). */
+export const CODEX_NETWORKS = Object.freeze({ 'base-mainnet': 8453, 'bnb-mainnet': 56, 'ethereum-mainnet': 1, 'hyperevm-mainnet': 999, 'robinhood-mainnet': 4663, 'elysium-mainnet': 99901, 'xlayer-mainnet': 196, 'ink-mainnet': 57073, solana: 1399811149 });
 const CODEX_API = 'https://graph.codex.io/graphql';
 const BIG = 1e15;   // Codex returns 9223372036854775806 for a market cap it could not compute
 /**

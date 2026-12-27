@@ -11,6 +11,9 @@ export default {
     999: cancunFork('HyperEVM'),
     4663: cancunFork('Robinhood Chain'),
     99901: cancunFork('Elysium'),
+    // X Layer and Ink (27 Dec 2026): OP Stack chains, staged for V2.3 and the low-cap launchpad.
+    196: cancunFork('X Layer'),
+    57073: cancunFork('Ink'),
   },
   networks: {
     localTest: {

@@ -87,6 +87,8 @@ export const PAIR_LIMITS = {
 export const STOCK_PAIRS_OFF = Object.freeze({
   42161: 'Arbitrum One supports native and USDC pairs.',
   99901: 'Elysium supports native and USDC pairs.',
+  196: 'X Layer supports native and USDC pairs.',
+  57073: 'Ink supports native and USDC pairs.',
 });
 /** Why new stock-paired launches are off on this chain id, or null when they are allowed. */
 export function stockPairsOff(chainId) { return STOCK_PAIRS_OFF[Number(chainId)] ?? null; }

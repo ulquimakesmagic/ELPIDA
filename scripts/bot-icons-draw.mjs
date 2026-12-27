@@ -79,7 +79,7 @@ const GLYPHS = {
 };
 // Rank badges 1 to 10: gold, silver and bronze for the top three, lime after.
 const RANKS = { n1: '#ffd54a', n2: '#dfe6ee', n3: '#e8a066' };
-const CHAINS = { usdc: '../tokens/usdc.png', usdg: '../tokens/usdg.png', arbitrum: 'arbitrum-one.svg', base: 'base.png', bnb: 'bnb.svg', robinhood: 'robinhood.png', ethereum: 'ethereum.png', hyperevm: 'hyperevm.svg', elysium: 'elysium.svg', solana: 'solana.svg' };
+const CHAINS = { usdc: '../tokens/usdc.png', usdg: '../tokens/usdg.png', arbitrum: 'arbitrum-one.svg', base: 'base.png', bnb: 'bnb.svg', robinhood: 'robinhood.png', ethereum: 'ethereum.png', hyperevm: 'hyperevm.svg', elysium: 'elysium.svg', xlayer: 'xlayer.svg', ink: 'ink.svg', solana: 'solana.svg' };
 
 function glyph(name) {
   if (EXTRA[name]) return { body: EXTRA[name], filled: false };
