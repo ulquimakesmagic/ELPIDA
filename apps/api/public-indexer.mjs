@@ -168,6 +168,8 @@ export class PublicIndexer {
          if(sig!==e.loggedSig||now-(e.loggedAt??0)>=600000){e.loggedSig=sig;e.loggedAt=now;e.loggedError=false;this.log(JSON.stringify({event:'public_indexer_synced',network:e.net.key,...(e.legacy?{factory:deploymentOf(e).factory}:{}),...st,error:null}));}}
       }catch(error){
         e.error='Indexing unavailable; retrying.';e.errorCode=errorCode(error);e.loggedError=true;e.loggedSig=null;
+        if(e.provider instanceof IndexReadPool && error?.rpcFailures)
+          this.log(JSON.stringify({event:'index_log_pool_exhausted',network:e.net.key,failures:error.rpcFailures}));
         this.log(JSON.stringify({event:'public_indexer_error',network:e.net.key,...(e.legacy?{factory:deploymentOf(e).factory}:{}),code:e.errorCode,rpc:e.provider instanceof IndexReadPool?'read-pool':rpcHost(this.rpcs?.get(e.net.key)),message:e.error,reason:errorReason(error)}));
         if(!(e.provider instanceof IndexReadPool)&&this.entries.get(e.net.key)===e)this.failover(e.net.key);
       }finally{e.busy=false;this.inFlight--;}
