@@ -79,6 +79,31 @@ export const EVM_MAINNETS = Object.freeze([
     // SwapRouter02 both use WHYPE 0xBA87…5E81 and factory 0x1707…7a9f; the WHYPE/USDC 0.05% pool holds liquidity).
     payoutDex: Object.freeze({ name: 'Uniswap v3', router: '0x2d01411773c8C24805306E89A41F7855C3c4Fe65', quoter: '0x204FAca1764B154221e35c0d20aBb3c525710498', weth: '0xbA876237B0F021A6c6D852d6c26E107997cC5E81', routerVersion: 2 }),
   }),
+  // X Layer and Ink (Malik, 27 Dec 2026: "check what chains are xlayer and ink and can we integrate them into elpida").
+  // Staged only: neither has a deployment record, so both stay hidden until the approved deploy, the Safe batch and
+  // `verify` publish a "ready" record. Addresses from the projects' own docs, read 27 Dec 2026; `check` reads them on chain.
+  Object.freeze({
+    // OKX's X Layer: OP Stack (with AggLayer), gas in OKB. PoolManager from Uniswap's v4 deployments (X Layer: 196).
+    key: 'xlayer-mainnet', planKey: 'xlayer-mainnet', name: 'X Layer', short: 'XLAYER', kind: 'evm', mainnet: true,
+    chainId: 196, rpcUrl: 'https://rpc.xlayer.tech', explorer: 'https://www.oklink.com/x-layer',
+    nativeCurrency: Object.freeze({ name: 'OKB', symbol: 'OKB', decimals: 18 }), gasFaucet: null,
+    // Chainlink OKB / USD on X Layer: 24-hour heartbeat, 0.5% deviation (Chainlink's X Layer reference data directory).
+    usdMaxAge: 86400,
+    // Uniswap v3 on X Layer (developers.uniswap.org, v3 X Layer deployments): SwapRouter02 and QuoterV2, WOKB.
+    payoutDex: Object.freeze({ name: 'Uniswap v3', router: '0x4f0C28f5926AFDA16bf2506D5D9e57Ea190f9bcA', quoter: '0xD1b797D92d87B688193A2B976eFc8D577D204343', weth: '0xe538905cf8410324e03A5A23C1c177a474D59b2b', routerVersion: 2 }),
+  }),
+  Object.freeze({
+    // Kraken's Ink: OP Stack (Superchain), gas in ETH. PoolManager from Uniswap's v4 deployments (Ink: 57073).
+    key: 'ink-mainnet', planKey: 'ink-mainnet', name: 'Ink', short: 'INK', kind: 'evm', mainnet: true,
+    chainId: 57073, rpcUrl: 'https://rpc-gel.inkonchain.com', explorer: 'https://explorer.inkonchain.com',
+    nativeCurrency: Object.freeze({ name: 'Ether', symbol: 'ETH', decimals: 18 }), gasFaucet: null,
+    // Chainlink ETH / USD on Ink (standard proxy, not SVR): 1-hour heartbeat, 0.1% deviation.
+    usdMaxAge: 3900, explorerSourceVerified: false,
+    // Uniswap v3 on Ink (Uniswap governance's official v3 deployments list): SwapRouter02 and QuoterV2; WETH is the OP
+    // Stack predeploy. The list marks Ink's v3 as not shown in Uniswap's own app, so the payout route needs a live quote
+    // (`v2-usdc-airdrop.mjs rehearse`) before its distributor is deployed.
+    payoutDex: Object.freeze({ name: 'Uniswap v3', router: '0x177778F19E89dD1012BdBe603F144088A95C4B53', quoter: '0x96b572D2d880cf2Fa2563651BD23ADE6f5516652', weth: '0x4200000000000000000000000000000000000006', routerVersion: 2 }),
+  }),
 ]);
 
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
@@ -159,7 +184,7 @@ export function mainnetNetwork(template, record, plan, next = null, lowcap = nul
  * builds every chain's Alchemy URL from each key by itself (Malik, 21 Dec 2026: "i add the keys and the url's get
  * computed for all chains for each keys").
  */
-export const ALCHEMY_HOSTS = Object.freeze({ 1: 'eth-mainnet', 56: 'bnb-mainnet', 999: 'hyperliquid-mainnet', 4663: 'robinhood-mainnet', 8453: 'base-mainnet', 42161: 'arb-mainnet', 99901: 'elysium-mainnet' });
+export const ALCHEMY_HOSTS = Object.freeze({ 1: 'eth-mainnet', 56: 'bnb-mainnet', 999: 'hyperliquid-mainnet', 4663: 'robinhood-mainnet', 8453: 'base-mainnet', 42161: 'arb-mainnet', 99901: 'elysium-mainnet', 196: 'xlayer-mainnet', 57073: 'ink-mainnet' });
 const ALCHEMY_URL = /^(https:\/\/[a-z0-9-]+\.g\.alchemy\.com\/v2\/)[^/?#]+$/;
 /** The keys in ALCHEMY_API_KEYS (comma-separated), in order, malformed ones dropped. */
 export const alchemyKeys = (env = {}) => [...new Set(String(env.ALCHEMY_API_KEYS ?? '').split(',').map(k => k.trim()).filter(k => /^[A-Za-z0-9_-]{8,128}$/.test(k)))];

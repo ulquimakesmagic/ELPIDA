@@ -11,7 +11,20 @@
 > `contracts, unit and full suite` and `solana program` checks on `main`; (2) create a Safe on Base for the treasury
 > and pick a guardian wallet for the launch stop; (3) a fresh, separate Base keeper key.
 
-## Telegram bot (21 December 2026)
+## X Layer and Ink (staged 27 December 2026)
+
+Both chains are staged and hidden: plans in `deployments/plans/{xlayer,ink}-mainnet-{v23,lowcap}.json`, no approval files
+and no records. Nothing goes live until you approve and deploy. Per chain (X Layer gas is OKB, Ink gas is ETH):
+1. Add the network to the Elpida Treasury Safe in the Safe app (same address as the other chains). X Layer is on Safe;
+   check that Ink appears in the Safe app's network list. If it does not, Ink needs another treasury plan first.
+2. `$env:ELPIDA_MAINNET_RPC_URL = "<chain RPC>"; node scripts/v2-mainnet-deploy.mjs check --plan deployments/plans/<chain>-mainnet-v23.json --deployer <deployer address>`
+   (the address only). Public RPCs: X Layer `https://rpc.xlayer.tech`, Ink `https://rpc-gel.inkonchain.com`. It reads the
+   PoolManager, the Chainlink feed and USDC on chain and prints the gas the deployer needs. Send Claude the plan sha for the
+   approval file.
+3. Rehearse on anvil, deploy, verify on the explorer, execute the Safe batch, then the USDC distributor (`v2-usdc-airdrop.mjs`,
+   which needs a live quote on the chain's Uniswap v3), then `verify`, as for the other chains. Same for the `-lowcap` plan.
+4. Set `ELPIDA_RPC_196` / `ELPIDA_RPC_57073` on both servers (Alchemy keys cover both chains), restart, and the chain appears.
+
 
 To turn on the chat bot (docs/CHAT_BOTS.md): create a bot with @BotFather, make a master key with
 `openssl rand -hex 32`, and set `TELEGRAM_BOT_TOKEN` and `ELPIDA_BOT_WALLET_KEY` on **both** servers (same values), then

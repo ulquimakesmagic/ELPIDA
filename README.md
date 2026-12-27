@@ -27,7 +27,7 @@ Tokens can be launched and traded on the website or in chat, through the Elpida 
 - Elysium (Chain ID 99901)
 - Solana Mainnet (launches through Raydium LaunchLab)
 
-Arbitrum One was retired on 30 November 2026.
+Arbitrum One was retired on 30 November 2026. X Layer (Chain ID 196) and Ink (Chain ID 57073) are staged and stay hidden until their contracts are deployed and verified ([checks](docs/MAINNET_EXPANSION.md#x-layer-and-ink-27-december-2026)).
 
 ## Hosting
 
