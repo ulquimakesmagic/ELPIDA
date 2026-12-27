@@ -24,7 +24,7 @@ test('every chain with a V2.3 plan has a low-cap plan that is exactly what the g
     // Same roles and chain addresses as V2.3, so the same Safe, keeper, guardian, PoolManager, feed and dollar.
     for (const k of ['chainId', 'treasury', 'keeper', 'guardian', 'poolManager', 'usdFeed', 'usdc', 'feedMaxAge', 'minFeeBps', 'minSafeThreshold'])
       assert.deepEqual(plan[k], v23[k], `${chain} ${k}`);
-    assert.doesNotThrow(() => readPlan(new URL(file, plansDir).pathname));
+    assert.doesNotThrow(() => readPlan(new URL(file, plansDir)));
   }
   const lowcap = readdirSync(plansDir).filter(f => f.endsWith('-lowcap.json')).map(f => f.replace('-mainnet-lowcap.json', '')).sort();
   assert.deepEqual(lowcap, [...chains].sort(), 'no low-cap plan without a V2.3 plan, and none missing');
@@ -68,7 +68,7 @@ test('the Safe batch wires four calls (no daily launch cap) and approves USDC at
 test('a deployment is refused without an approval for exactly this plan, and a changed plan needs a new one', () => {
   const dir = mkdtempSync(join(tmpdir(), 'elpida-approvals-'));
   try {
-    const path = new URL('base-mainnet-lowcap.json', plansDir).pathname, { plan, hash } = readPlan(path);
+    const path = new URL('base-mainnet-lowcap.json', plansDir), { plan, hash } = readPlan(path);
     assert.throws(() => approvalFor(plan.key, hash, dir), /No approval for this plan/);
     const file = join(dir, `${plan.key}-${hash.slice(0, 16)}.json`), today = new Date().toISOString().slice(0, 10);
     writeFileSync(file, JSON.stringify({ planSha256: 'f'.repeat(64), approvedBy: 'Malik', date: today, statement: 'I approve deploying exactly this plan to mainnet with real funds.' }));
@@ -92,7 +92,7 @@ test('a deployment is refused without an approval for exactly this plan, and a c
   }
   // X Layer's $3K plan: approved in chat on 27 December 2026; its USDC distributor is not approved yet.
   for (const chain of ['base', 'bnb', 'robinhood', 'hyperevm', 'elysium', 'ethereum', 'xlayer']) {
-    const { plan, hash } = readPlan(new URL(`${chain}-mainnet-lowcap.json`, plansDir).pathname);
+    const { plan, hash } = readPlan(new URL(`${chain}-mainnet-lowcap.json`, plansDir));
     // Judged on the day it was given: the 14-day limit is for deploying, not for keeping CI green (it expired on
     // 21 December 2026 and failed every PR). The limit itself is still checked, right after.
     const given = JSON.parse(readFileSync(new URL(`../deployments/approvals/${plan.key}-${hash.slice(0, 16)}.json`, import.meta.url), 'utf8')).date;
@@ -152,6 +152,6 @@ test('only a low-cap plan may leave out the daily launch cap; a V2.3 plan withou
     delete v23.dailyLaunchCap; writeFileSync(file, JSON.stringify(v23));
     assert.throws(() => readPlan(file), /no dailyLaunchCap/);
     const low = read('base-mainnet-lowcap.json'); assert.ok(!('dailyLaunchCap' in low));
-    assert.doesNotThrow(() => readPlan(new URL('base-mainnet-lowcap.json', plansDir).pathname));
+    assert.doesNotThrow(() => readPlan(new URL('base-mainnet-lowcap.json', plansDir)));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

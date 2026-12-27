@@ -44,6 +44,7 @@ const DISTRIBUTOR = ['function currentRound() view returns(uint256)', 'function 
 // rewards pay only USDC. Each finished round's balance moves from the hook's distributor into its USDC distributor (a
 // published round with that contract as the one recipient), is converted there to USDC, and is paid out in USDC.
 const USDC_DISTRIBUTOR = [...DISTRIBUTOR, 'function usdc() view returns(address)', 'function source() view returns(address)', 'function convert(address,uint256,uint256,bytes) returns(uint256)'];
+import { inkQuote } from '../../packages/core/ink-payout.mjs';
 const QUOTER = ['function quoteExactInput(bytes,uint256) returns(uint256,uint160[],uint32[],uint256)'];
 // Uniswap's tiers and PancakeSwap's (0.25%); a quote on a tier a DEX lacks simply fails and is skipped.
 const FEE_TIERS = [100, 500, 2500, 3000, 10000];
@@ -551,7 +552,9 @@ export class V2Keeper {
   /** The best Uniswap v3 route from `asset` to USDC for `amount`: direct, or through the wrapped native coin. */
   async usdcRoute(w, asset, amount) {
     const dex = w.dex; if (!dex?.quoter || !dex?.weth) return null;
-    const tokenIn = lower(asset) === lower(ZeroAddress) ? dex.weth : asset, quoter = new Contract(dex.quoter, QUOTER, w.provider), paths = [];
+    const tokenIn = lower(asset) === lower(ZeroAddress) ? dex.weth : asset;
+    if (dex.routerVersion===4) return inkQuote(w.provider,tokenIn,w.usdc,amount);
+    const quoter = new Contract(dex.quoter, QUOTER, w.provider), paths = [];
     for (const f of FEE_TIERS) paths.push(solidityPacked(['address', 'uint24', 'address'], [tokenIn, f, w.usdc]));
     if (lower(tokenIn) !== lower(dex.weth)) for (const f1 of FEE_TIERS) for (const f2 of FEE_TIERS) paths.push(solidityPacked(['address', 'uint24', 'address', 'uint24', 'address'], [tokenIn, f1, dex.weth, f2, w.usdc]));
     let best = null;
@@ -564,7 +567,7 @@ export class V2Keeper {
    * Returns the USDC received, or throws with the reason.
    */
   async toUsdc(w, target, asset, amount, route) {
-    const fresh = await this.usdcRoute(w, asset, amount) ?? route;
+    const fresh = await this.usdcRoute(w, asset, amount) ?? (w.dex?.routerVersion===4 ? null : route);
     if (!fresh) throw new Error('no USDC route');
     const minOut = fresh.quoted * 97n / 100n, out = await target.convert.staticCall(asset, amount, minOut, fresh.path);
     await this.send(w, () => target.convert(asset, amount, minOut, fresh.path));

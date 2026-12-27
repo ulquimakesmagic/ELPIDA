@@ -22,7 +22,7 @@ X Layer's two plans carry Malik's approvals of 27 December 2026 (good for deploy
    PoolManager, the Chainlink feed and USDC on chain and prints the gas the deployer needs. Send Claude the plan sha for the
    approval file.
 3. Rehearse on anvil, deploy, verify on the explorer, execute the Safe batch, then the USDC distributor (`v2-usdc-airdrop.mjs`,
-   which needs a live quote on the chain's Uniswap v3), then `verify`, as for the other chains. Same for the `-lowcap` plan.
+   which needs a live v3 quote on X Layer or a v4 quote on Ink, see [fork checks](INK_FORK.md)), then `verify`, as for the other chains. Same for the `-lowcap` plan.
 4. Set `ELPIDA_RPC_196` / `ELPIDA_RPC_57073` on both servers (Alchemy keys cover both chains), restart, and the chain appears.
 
 

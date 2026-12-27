@@ -6,6 +6,7 @@
 // Pure: no I/O. The server reads deployments/<planKey>.json and deployments/plans/<planKey>.json and passes them in.
 // The browser gets the built network from the server's runtime config.
 
+import { inkDex } from './ink-payout.mjs';
 import { lowCapTerms } from './lowcap-economics.mjs';
 
 /** Static facts per chain. `rpcUrl` is a public endpoint for browsers; the server uses ELPIDA_RPC_<chainId>. */
@@ -99,10 +100,7 @@ export const EVM_MAINNETS = Object.freeze([
     nativeCurrency: Object.freeze({ name: 'Ether', symbol: 'ETH', decimals: 18 }), gasFaucet: null,
     // Chainlink ETH / USD on Ink (standard proxy, not SVR): 1-hour heartbeat, 0.1% deviation.
     usdMaxAge: 3900, explorerSourceVerified: false,
-    // Uniswap v3 on Ink (Uniswap governance's official v3 deployments list): SwapRouter02 and QuoterV2; WETH is the OP
-    // Stack predeploy. The list marks Ink's v3 as not shown in Uniswap's own app, so the payout route needs a live quote
-    // (`v2-usdc-airdrop.mjs rehearse`) before its distributor is deployed.
-    payoutDex: Object.freeze({ name: 'Uniswap v3', router: '0x177778F19E89dD1012BdBe603F144088A95C4B53', quoter: '0x96b572D2d880cf2Fa2563651BD23ADE6f5516652', weth: '0x4200000000000000000000000000000000000006', routerVersion: 2 }),
+    payoutDex: inkDex,
   }),
 ]);
 
