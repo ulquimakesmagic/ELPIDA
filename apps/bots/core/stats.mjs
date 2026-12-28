@@ -55,6 +55,16 @@ export function installStats(Engine) {
    * /stats: one window at a time, one figure to a line, and a button for each window (Malik, 26 Dec 2026: "fix stats
    * menu with proper formatting ... it should show either 24h, 7d, 30d, all").
    */
+  /** The payouts part of /stats for one window: how many, their dollar value, by kind, and the last one. */
+  P.payoutStatLines = function (userId, pick) {
+    const p = this.store.payoutStats(userId, pick.ms == null ? 0 : this.now() - pick.ms);
+    if (!p.count && !p.last) return [];
+    const names = { airdrop: 'trader airdrop', holder: 'holder rewards', token: 'token rewards', creator: 'creator fees', rewards: 'rewards' };
+    const lines = [`{e:gift} Payouts received: **${p.count}** worth **${formatUsd(p.usd)}**${p.unpriced ? ` (${p.unpriced} with no dollar price)` : ''}`];
+    if (p.byKind.length > 1) lines.push(p.byKind.map(k => `${names[k.kind] ?? k.kind} ${k.n}`).join(' · '));
+    if (p.last) lines.push(`Last: ${names[p.last.kind] ?? p.last.kind}, ${this.chainName(p.last.chain)}, ${new Date(p.last.at).toISOString().slice(0, 10)}`);
+    return [...lines, ''];
+  };
   P.showStats = async function (userId, io, key = 'all') {
     const pick = windowOf(key), s = this.statsFor(userId, pick.key);
     const n = (v, one) => `**${v}** ${one}${v === 1 ? '' : 's'}`;
@@ -63,6 +73,8 @@ export function installStats(Engine) {
       `{e:buy} Buys: ${n(s.buys, 'trade')}`,
       `{e:sell} Sells: ${n(s.sells, 'trade')}`,
       `{e:pnl} Realized PnL: **${s.pnlUsd == null ? 'none yet' : formatUsd(s.pnlUsd, true)}**`, '',
+      // Payouts (Malik, 28 Dec 2026: "payout stats should also show in stats"): airdrops, holder rewards, creator fees.
+      ...this.payoutStatLines(userId, pick),
       ...(s.unpriced ? [`{e:info} ${s.unpriced} trade${s.unpriced === 1 ? '' : 's'} had no dollar price and ${s.unpriced === 1 ? 'is' : 'are'} left out of volume and PnL.`] : []),
       '{e:info} PnL counts what you sold against what you paid. Tokens you still hold are not counted.'].join('\n');
     return io.send({ text, buttons: [windowRow(pick, 'stt'),

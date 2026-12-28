@@ -92,12 +92,19 @@ export function taxText(x) {
   const t = pair(x.buyTax ?? null, x.sellTax ?? null);
   return t && { label: 'Token tax', text: t };
 }
+/** 500, 1,234 (whole coins from one up); 0.42, 0.0031 below one; 0 for nothing. */
+export function wholeCoins(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return '0';
+  return n >= 1 ? Math.round(n).toLocaleString('en-US') : String(+n.toPrecision(2));
+}
 /** The market details a card shows, one to a line. What the data sources do not know is left out, never shown as zero. */
 export function detailLines(x) {
   const tax = taxText(x);
   // Fees paid since launch (Malik, 26 Dec 2026: "in the DEX part aswell add a field fee paid"), in dollars and then the
   // network's coin in brackets (Malik: "eg $50(0.5 sol)"). The last 24 hours only when the whole history is not known.
-  const paid = (usd, coin) => `**${money(usd)}**${coin != null && x.nativeSymbol ? ` (${coins(coin)} ${x.nativeSymbol})` : ''}`;
+  // The coin as a whole number (Malik, 28 Dec 2026: "500 sol instead of 500.234"); under one coin, two digits that count.
+  const paid = (usd, coin) => `**${money(usd)}**${coin != null && x.nativeSymbol ? ` (${wholeCoins(coin)} ${x.nativeSymbol})` : ''}`;
   const fees = x.feesTotal != null ? `{e:fee} Fees paid: ${paid(x.feesTotal, x.feesTotalNative)}` : x.fees24 != null ? `{e:fee} Fees paid 24h: ${paid(x.fees24, x.fees24Native)}` : null;
   // Each field on a line of its own (Malik, 26 Dec 2026: "Every other field after the quote should be on a straight line").
   return [

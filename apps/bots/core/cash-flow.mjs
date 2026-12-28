@@ -142,6 +142,8 @@ export function installCash(Engine) {
         buttons.push([{ label: `Move from ${r.net.name.replace(/ Chain$/, '')}`, data: `cm:${r.net.key}`, icon: 'bridge' }]);
       }
     }
+    // Every network at once (Malik, 28 Dec 2026: rewards paid in EVM wallets, "add a button").
+    if (movable.length > 1) buttons.push([{ label: 'Move all to cash', data: 'cma', icon: 'bridge', style: 'primary' }]);
     buttons.push([{ label: 'Refresh', data: 'cash:r', icon: 'refresh' }, { label: 'Home', data: 'menu', icon: 'home' }]);
     return this.show(io, { text: lines.join('\n'), buttons }, replace);
   };
@@ -164,6 +166,11 @@ export function installCash(Engine) {
     if (!this.relayFeeAddress) throw new Error('Trading this token with cash needs Elpida\'s Relay fee address set up on this server. Nothing was sent.');
     return { bps: OUTSIDE_FEE_BPS, recipient: this.relayFeeAddress };
   };
+  /** Elpida's fee on Move rewards to cash, as a Relay app fee to the fee address. */
+  P.moveFee = function () {
+    if (!this.relayFeeAddress) throw new Error('Moving rewards into cash needs Elpida\'s Relay fee address set up on this server. Nothing was sent.');
+    return { bps: ELPIDA_BOT_FEE_BPS, recipient: this.relayFeeAddress };
+  };
   P.needSol = async function (userId) {
     const { sol } = await this.cashBalances(userId);
     if (sol == null) throw new Error('Solana did not answer. Try again shortly.');
@@ -174,7 +181,7 @@ export function installCash(Engine) {
    * Plans one cash trade and quotes it. kind: 'buy' (units of USDC), 'sell' (units of the token), 'move' (USDC units
    * on `chain`). Returns what the review shows and what the run needs. Called again at Confirm with fresh quotes.
    */
-  P.cashPlan = async function (userId, { kind, card, units, chain, keep = false, address = null, need = null }) {
+  P.cashPlan = async function (userId, { kind, card, units, chain, keep = false, address = null, need = null, moveFee = false }) {
     if (kind === 'fuel') return this.fuelPlan(userId, { chain, address, need, units, keep });
     const sol = this.wallets.defaultWallet(userId, 'solana'), evm = this.wallets.defaultWallet(userId, 'evm'), slippageBps = this.slippageOf(userId);
     const t = this.anyTools();
@@ -196,7 +203,8 @@ export function installCash(Engine) {
     const net = this.netByKey(kind === 'move' ? chain : card.chain), other = net && chains.get(Number(net.chainId));
     if (!net || !other || other.disabled) throw new RelayError(`Relay does not carry ${net?.name ?? 'that network'} right now.`);
     // The reward share of Elpida's fee is a second app fee, to the rewards wallet (22 Dec 2026).
-    const fee = kind === 'move' ? null : this.relayFeeFor(card), split = fee && this.relayRewardFees ? this.relayRewardFees(userId, fee) : null;
+    // A move carries no fee, except Move rewards to cash: Elpida's 1% (Malik, 28 Dec 2026: "take the 1%").
+    const fee = kind === 'move' ? (moveFee ? this.moveFee() : null) : this.relayFeeFor(card), split = kind === 'move' ? null : fee && this.relayRewardFees ? this.relayRewardFees(userId, fee) : null;
     const appFees = split ? split.appFees : fee ? [{ recipient: fee.recipient, fee: String(fee.bps) }] : [];
     const common = { tradeType: 'EXACT_INPUT', amount: units.toString(), slippageTolerance: String(slippageBps), ...(appFees.length ? { appFees } : {}) };
     if (kind === 'buy') {
@@ -211,7 +219,7 @@ export function installCash(Engine) {
     const body = { ...common, user: evm.address, recipient: sol.address, refundTo: evm.address, originChainId: Number(net.chainId), destinationChainId: RELAY_SOLANA_ID,
       originCurrency: token, destinationCurrency: USDC_MINT };
     const q = checkRelayQuote(await relay.quote(body), { originChainId: Number(net.chainId), user: evm.address, currency: token, amount: units, targets: other.targets });
-    return { route: 'relay-evm', kind, card, chain: net.key, units: units.toString(), fee, body, wallet: evm.id, reward: this.relayReward?.(split, null, q.inUsd), ...summary(q), ...(keep ? { checked: q } : {}) };
+    return { route: 'relay-evm', kind, card, chain: net.key, units: units.toString(), fee, ...(moveFee ? { moveFee: true } : {}), body, wallet: evm.id, reward: this.relayReward?.(split, null, q.inUsd), ...summary(q), ...(keep ? { checked: q } : {}) };
   };
   const summary = q => {
     const kept = keptBps(q);
@@ -339,7 +347,7 @@ export function installCash(Engine) {
     const kind = p.kind, card = p.card, units = BigInt(p.units), w = this.store.wallet(userId, p.wallet);
     if (!w) throw new Error('That wallet is no longer available.');
     // The fee must still be the one shown.
-    const feeNow = kind === 'move' || kind === 'fuel' ? null : card.chain === SOLANA && p.route === 'jupiter' ? this.tradeFee(card) : this.relayFeeFor(card);
+    const feeNow = kind === 'move' ? (p.moveFee ? this.moveFee() : null) : kind === 'fuel' ? null : card.chain === SOLANA && p.route === 'jupiter' ? this.tradeFee(card) : this.relayFeeFor(card);
     if (JSON.stringify(feeNow) !== JSON.stringify(p.fee ?? null)) throw new Error('The fee changed since your review. Nothing was sent; start again.');
     const nat = kind === 'fuel' ? this.nativeOf(p.chain) : null;
     await io.send({ text: `{e:pending} ${kind === 'buy' ? 'Buying with cash' : kind === 'sell' ? 'Selling to cash' : kind === 'fuel' ? `Getting ${nat.symbol} with cash` : 'Moving USDC into cash'}…` });
@@ -370,7 +378,7 @@ export function installCash(Engine) {
       return io.send({ text: `${text}\n${this.txLink(SOLANA, r.signature)}`, buttons: this.afterCashButtons(userId, card) });
     }
     // Relay: quote again (checked the same way) and hold it to the review: no less out, no more cash in.
-    const fresh = await this.cashPlan(userId, { kind, card, units, chain: p.chain, address: p.address, need: p.need != null ? BigInt(p.need) : null, keep: true }), q = fresh.checked;
+    const fresh = await this.cashPlan(userId, { kind, card, units, chain: p.chain, address: p.address, need: p.need != null ? BigInt(p.need) : null, keep: true, moveFee: !!p.moveFee }), q = fresh.checked;
     if (q.out < BigInt(p.minOut ?? p.out) || (p.cap && BigInt(fresh.units) > BigInt(p.cap))) throw new Error('The price moved since your review. Nothing was sent; review it again.');
     if (fresh.wallet !== w.id) throw new Error('Your default wallet changed since your review. Nothing was sent; review it again.');
     let hash, origin;

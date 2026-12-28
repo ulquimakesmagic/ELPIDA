@@ -273,12 +273,16 @@ export class SolanaV2Keeper {
       await this.sendTx(this.connection, this.payer, [this.client.computeBudget(), this.client.postV2Root({ operator: this.payer.publicKey, kind, round, asset: wsol, root: list.root, total: list.total, recipients: list.recipients, manifestUri: uri })]);
     }
     let paid = 0, failed = 0;
+    const label = Number(kind) === V2_DIST.airdrop ? 'airdrop' : 'holder';
     for (const r of list.rows) {
-      try { await this.sendTx(this.connection, this.payer, [this.client.claimV2({ payer: this.payer.publicKey, kind, round, asset: wsol, index: r.index, account: r.account, amount: r.amount, proof: r.proof })]); paid++; }
+      try { const tx = await this.sendTx(this.connection, this.payer, [this.client.claimV2({ payer: this.payer.publicKey, kind, round, asset: wsol, index: r.index, account: r.account, amount: r.amount, proof: r.proof })]); paid++; this.tellPaid({ kind: label, round, asset: wsol.toBase58(), tx: typeof tx === 'string' ? tx : null, payments: [{ account: r.account.toBase58(), amount: r.amount.toString() }] }); }
       catch (e) { if (/0x179d|already claimed/i.test(`${e.message} ${(e.logs ?? []).join(' ')}`)) paid++; else failed++; }
     }
     return { posted: true, recipients: list.recipients, total: list.total, paid, failed };
   }
+
+  /** Tells `onPaid` (the chat bots) about a payment that went through, without waiting or failing the payout. */
+  tellPaid(e) { if (!this.onPaid) return; try { Promise.resolve(this.onPaid({ network: 'solana', ...e })).catch(() => {}); } catch { /* the bots never stop a payout */ } }
 
   manifest(kind, round) { const r = this.db.prepare('SELECT data FROM sv2_manifests WHERE kind=? AND round=?').get(Number(kind), Number(round)); return r ? JSON.parse(r.data) : null; }
 
@@ -435,7 +439,7 @@ export class SolanaV2Keeper {
     await this.sendTx(this.connection, this.payer, [this.client.computeBudget(), this.client.postCreatorRoot({ operator: this.payer.publicKey, mint: v.mint, payoutMint: v.payoutMint, payoutProgram, round, root: list.root, total: list.total, recipients: list.recipients, manifestUri: uri })]);
     let paid = 0, failed = 0;
     for (const r of list.rows) {
-      try { await this.sendTx(this.connection, this.payer, [this.client.claimCreator({ payer: this.payer.publicKey, mint: v.mint, payoutMint: v.payoutMint, payoutProgram, round, index: r.index, account: r.account, amount: r.amount, proof: r.proof })]); paid++; }
+      try { const tx = await this.sendTx(this.connection, this.payer, [this.client.claimCreator({ payer: this.payer.publicKey, mint: v.mint, payoutMint: v.payoutMint, payoutProgram, round, index: r.index, account: r.account, amount: r.amount, proof: r.proof })]); paid++; this.tellPaid({ kind: 'token', token: v.mint.toBase58(), round, asset: v.payoutMint.toBase58(), tx: typeof tx === 'string' ? tx : null, payments: [{ account: r.account.toBase58(), amount: r.amount.toString() }] }); }
       catch (e) { if (/0x179d|already/i.test(`${e.message} ${(e.logs ?? []).join(' ')}`)) paid++; else failed++; }
     }
     return { round, recipients: list.recipients, total: list.total, paid, failed };

@@ -361,6 +361,7 @@ export class LaunchLabKeeper {
     }
     const signature = await this.sendOnce(`creator:${row.id}`, this.pay(this.quote(row.asset), row.wallet, row.lamports));
     this.db.prepare('UPDATE creator_payouts SET signature=? WHERE id=?').run(signature, row.id);
+    this.tellPaid({ kind: 'creator', token: mint, round: `creator:${row.id}`, quote: this.quote(row.asset), tx: signature, payments: [{ account: row.wallet, amount: String(row.lamports) }] });
     this.log({ event: 'launchlab_creator_paid', network: this.network?.key, mint, row: idx, asset: row.asset, amount: row.lamports, signature });
     return { mint, row: idx, wallet: row.wallet, lamports: row.lamports, amount: row.lamports, asset: row.asset, decimals: this.quote(row.asset).decimals, signature };
   }
@@ -491,6 +492,7 @@ export class LaunchLabKeeper {
         }
         const sig = await this.sendOnce(key, batch.flatMap(r => this.pay(pay, r.wallet, r.amount)));
         this.db.prepare('UPDATE holder_sends SET signature=? WHERE round=? AND batch=?').run(sig, round.id, b);
+        this.tellPaid({ kind: 'token', token: mint, round: round.id, quote: pay, tx: sig, payments: batch.map(r => ({ account: r.wallet, amount: String(r.amount) })) });
       }
       this.db.prepare("UPDATE holder_rounds SET status='paid' WHERE id=?").run(round.id);
       this.log({ event: 'launchlab_holders_paid', network: this.network?.key, mint, round: round.n, asset: pay.symbol, recipients: round.recipients });
@@ -745,6 +747,16 @@ export class LaunchLabKeeper {
    * The previous month's trader airdrop, one round per asset (SOL rounds keep the month as their id): planned once
    * (after the month settles), then sent in journaled batches.
    */
+  /**
+   * Tells `onPaid` (the chat bots, 28 Dec 2026: "for every payout round user gets notified") about a send that went
+   * through. It never waits for the bots and never lets them fail a payout.
+   */
+  tellPaid({ quote, ...e }) {
+    if (!this.onPaid) return;
+    const asset = quote?.wsol ? 'native' : quote?.mint ?? null;
+    try { Promise.resolve(this.onPaid({ network: 'solana', ...e, asset, symbol: quote?.wsol ? 'SOL' : quote?.symbol ?? null, decimals: quote?.decimals ?? null })).catch(() => {}); } catch { /* the bots never stop a payout */ }
+  }
+
   async airdrop() {
     const month = previousMonth(this.now());
     if (this.now() < month.end + this.settleSeconds) return;
@@ -766,6 +778,7 @@ export class LaunchLabKeeper {
         }
         const sig = await this.sendOnce(key, batch.flatMap(r => this.pay(q, r.wallet, r.lamports)));
         this.db.prepare('UPDATE sends SET signature=? WHERE month=? AND batch=?').run(sig, id, b);
+        this.tellPaid({ kind: 'airdrop', round: id, quote: q, tx: sig, payments: batch.map(r => ({ account: r.wallet, amount: String(r.lamports) })) });
         recipients += batch.length;
       }
       this.db.prepare("UPDATE rounds SET status='paid' WHERE month=?").run(id);

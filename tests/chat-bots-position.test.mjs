@@ -54,7 +54,7 @@ test('details: unknown figures are left out, a zero tax is shown', () => {
   assert.match(text, /Token tax: \*\*0% buy \/ 5% sell/); assert.match(text, /DEX: \*\*NOT PAID\*\*\n\{e:fee\} Fees paid 24h: \*\*\$320\.00\*\*\n/);
   // One field to a line (Malik, 26 Dec 2026), and the last day's fees in the coin too when it is known.
   assert.equal(text.split('\n').length, 5); assert.ok(text.split('\n').every(l => !l.includes(' · ')));
-  assert.match(detailLines({ fees24: 320, fees24Native: 2.5, nativeSymbol: 'SOL' })[0], /Fees paid 24h: \*\*\$320\.00\*\* \(2\.5 SOL\)/);
+  assert.match(detailLines({ fees24: 320, fees24Native: 2.5, nativeSymbol: 'SOL' })[0], /Fees paid 24h: \*\*\$320\.00\*\* \(3 SOL\)/);
   assert.match(detailLines({ buyTax: 0, sellTax: 0 })[0], /Token tax: \*\*0%\*\*/);
 });
 
@@ -84,8 +84,11 @@ test('pool tax and fees paid: measured from what traders paid, exact to the cent
   assert.match(body.query, /life:getTokenBars\(symbol:\$symbol,from:0.*resolution:"1D"/); assert.match(body.query, /recent:getTokenBars.*resolution:"60"/);
   assert.deepEqual([body.variables.symbol, body.variables.now, body.variables.day], ['G8GPqV87VZBTTSueNFujM9BKcHUPr1zPJbjpTuUhpump:1399811149', 1_800_000_000, 1_800_000_000 - 86_400]);
   const text = detailLines({ ...d, dexPaid: false, volume24: 4000, nativeSymbol: 'SOL' }).join('\n');
-  assert.match(text, /DEX: \*\*NOT PAID\*\*\n\{e:fee\} Fees paid: \*\*\$812\.40\*\* \(5\.936\d SOL\)/);
+  assert.match(text, /DEX: \*\*NOT PAID\*\*\n\{e:fee\} Fees paid: \*\*\$812\.40\*\* \(6 SOL\)/);
   assert.match(detailLines({ feesTotal: 812.4 })[0], /Fees paid: \*\*\$812\.40\*\*/, 'dollars alone without a coin figure');
+  assert.match(detailLines({ feesTotal: 90000, feesTotalNative: 500.234, nativeSymbol: 'SOL' })[0], /\(500 SOL\)/, 'whole coins, no decimals');
+  assert.match(detailLines({ feesTotal: 1e6, feesTotalNative: 4321.9, nativeSymbol: 'SOL' })[0], /\(4,322 SOL\)/);
+  assert.match(detailLines({ feesTotal: 50, feesTotalNative: 0.4231, nativeSymbol: 'SOL' })[0], /\(0\.42 SOL\)/, 'under one coin keeps two digits');
   const unpriced = await codexDetails('G8GPqV87VZBTTSueNFujM9BKcHUPr1zPJbjpTuUhpump', { chain: 'solana', apiKey: 'k', fetchImpl: async () => ({ ok: true, json: async () => ({ data: { life: { totalFees: ['5'], volume: ['0'], volumeNativeToken: ['0'] } } }) }) });
   assert.equal(unpriced.feesTotal, 5); assert.equal(unpriced.feesTotalNative, null, 'no price that day: unknown, not guessed'); assert.match(text, /Pool tax: \*\*1\.25%\*\*/);
   // A token that takes 5% on sells adds to the pool's fee on that side; too little volume measures no pool fee at all.
