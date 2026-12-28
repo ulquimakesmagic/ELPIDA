@@ -50,7 +50,7 @@ export async function fetchStockIcons({ site, tickers, issuers = stockIssuers(),
   if (!/^https?:\/\/[^/\s]+$/.test(base)) throw new Error('Give the Elpida server as a plain address, like http://127.0.0.1:3000 or https://elpida.fun.');
   const icons = new Map(), missing = [];
   let reached = false;
-  for (const ticker of tickers) {
+  const one = async ticker => {
     let found = null;
     for (const { path, source } of stockIconPaths(ticker, issuers.get(ticker) ?? [])) {
       let r; try { r = await fetchImpl(`${base}${path}`, { redirect: 'error', signal: AbortSignal.timeout(timeoutMs) }); } catch { continue; }
@@ -60,7 +60,12 @@ export async function fetchStockIcons({ site, tickers, issuers = stockIssuers(),
       if (bytes.length < 64 || bytes.length > MAX_ICON_BYTES || !sniffImage(bytes)) continue;
       found = { bytes, source }; break;
     }
-    if (found) icons.set(ticker, found); else missing.push(ticker);
+    return found;
+  };
+  // Four at a time: about 500 stocks (Ulquiorra, 28 Dec 2026) one by one would take minutes.
+  for (let i = 0; i < tickers.length; i += 4) {
+    const part = tickers.slice(i, i + 4), got = await Promise.all(part.map(one));
+    part.forEach((t, k) => { if (got[k]) icons.set(t, got[k]); else missing.push(t); });
   }
   return { icons, missing, unreachable: !reached && tickers.length > 0 };
 }

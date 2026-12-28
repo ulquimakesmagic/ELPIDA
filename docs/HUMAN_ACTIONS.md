@@ -40,7 +40,9 @@ account that owns the bot, send `/myid` to the bot, then on the server in the El
 2. `node --env-file=.env scripts/bot-emoji-pack.mjs --owner <your id> --dir /tmp/elpida-icons --preview` (it takes the
    bot token from `.env`, so you never paste it): the bot
    sends you the preview pages, stocks first. No pack is made yet.
-3. If they look right, run the same command without `--preview` to make the pack. Commit the `config/bot-emoji.json`
+3. If they look right, run the same command without `--preview` to make the packs (add `--replace` when they already
+   exist). There are about 760 icons in five packs, so it takes a while; Telegram makes it wait at times. If it stops
+   partway, run it again without `--replace` and it carries on. Commit the `config/bot-emoji.json`
    it writes on a branch (or paste it into `ELPIDA_BOT_EMOJI` on both servers) and restart.
 Details: docs/CHAT_BOTS.md, "Elpida's custom emoji pack".
 

@@ -138,8 +138,9 @@ bot sends it again with plain emoji and keeps plain emoji for an hour before try
    Tokenized stocks (Malik, 21 Dec 2026: "use the actual token icons in the case of tokenized stocks") use the token
    icon Elpida's site shows for that company, read from the running Elpida server
    (`apps/bots/telegram/stock-icons.mjs`): Ondo's icon for the company first, then Coinbase's or Robinhood's own for
-   their tokens, the same order as the site. AAPLon, AAPLc and AAPL share one emoji. A stock with no icon keeps
-   Elpida's ticker badge; the script names those, and `stock-icons.json` and `preview-stocks.png` in the folder show
+   their tokens, the same order as the site. AAPLon, AAPLc and AAPL share one emoji. A logo in
+   `apps/bots/telegram/stock-logos/` comes first (`README.md` there). A stock with no icon keeps
+   Elpida's ticker badge; the script names those, and `stock-icons.json` and the `preview-stocks` pages in the folder show
    where each icon came from. Run it with Elpida running (`--site <address>` if it is not on port 3000).
    Telegram allows 200 emoji in one pack. `--list` on the pack script prints the names; your own 100×100 PNGs
    (under 64 KB) with those names work too, and any icon without a file keeps its plain emoji.
@@ -598,19 +599,30 @@ paid, age, 24h volume, buyers/sellers for 1h and 5m, fees paid, ATH, links, imag
   |---|---|
   | Dev wallet, age, description, image, banner, website/X/GitHub/Telegram | Codex `token` (links and pictures fall back to DexScreener) |
   | Launchpad and migration | Codex `token.launchpad`, DexScreener `dexId` |
-  | Holders, 24h change, buyers/sellers 1h | Codex `filterTokens` |
+  | Holders, 24h change, buyers/sellers 1h | Codex `filterTokens`; without it, DexScreener's 1h and 5m trade counts, shown as "Buys/sells" |
   | Buyers/sellers 5m | Codex `filterTokens` (`uniqueBuys5m`, asked alone) |
-  | Bundles, snipers, insiders, dev hold | Codex `filterTokens` held percentages; dev hold falls back to the chain's balance |
+  | Bundles, snipers, insiders, dev hold | Codex `tokenWalletStats` amounts over the supply, when it covers the token; then `filterTokens` percentages of 0 or above 1 (Codex does not say whether they run to 1 or 100). Dev hold falls back to the chain's balance |
   | Top 10 and each wallet's share | Codex `holders`, over total supply |
-  | Renounced, freeze revoked | The chain: Solana mint and freeze authority; EVM `owner()` |
-  | Honeypot | The sell tax Codex measured: Yes at 50% or more (no sale is simulated) |
+  | Renounced, freeze revoked | The chain: Solana mint and freeze authority; EVM `owner()`. A contract without `owner()` reads "Owner: none in the contract", not renounced |
+  | Honeypot | honeypot.is simulates a buy and a sell on Ethereum, BNB Chain and Base. A sell tax of 50% or more reads "Likely". Otherwise "not checked" |
   | DEX paid, 24h volume, fees paid | The card's existing details (DexScreener, Codex) |
   | All-time high | Codex daily bars' highs, as a market cap over total supply |
-  | LP locked | Elpida's own EVM tokens only (locked at launch); no source measures burn or locks for other tokens |
+  | LP burned or locked | The main pool (DexScreener's deepest) on the chain: V2 pairs' LP at the dead addresses; PumpSwap, Raydium AMM and CPMM LP issued less LP left, plus Raydium's locker for CPMM. V3/V4 pools, Meteora and bonding curves read "not available". Elpida's own EVM tokens are locked at launch |
   | Bubblemaps | A link for Solana, BNB, Base, Ethereum and Arbitrum |
 
   Each Codex part is asked alone, so one a plan does not carry leaves the rest. `/admin → Data sources` lists the
   info parts as "Info: …" with whether each answers.
+
+- **Honeypot, LP and bundles/snipers always show a line**, which says "not checked" or "not available" when nothing measured
+  them (`core/token-safety.mjs`). People trade on these, so a blank or failed answer is never shown as a pass.
+- **Sources looked at and not used** (28 Dec 2026, after Malik asked for "other sources for data not available on codex prolly
+  gmgn"). Each has the data, but not on free terms a bot that charges a fee may use:
+  - GMGN's OpenAPI (free key, 5 requests a second): its terms, section 13.2, ask for GMGN's prior written consent for
+    commercial use or redistribution of its data.
+  - GoPlus (free, 30 calls a minute): its API licence, section 6, asks for written permission for commercial use. It also flags
+    clean Uniswap UERC20 tokens on Robinhood Chain as honeypots (Uniswap/uerc20-factory issue 69).
+  - GeckoTerminal: CoinGecko says its free and keyless APIs need a paid plan in a commercial product. **The trade replay
+    already falls back to it** (`core/price-history.mjs`), so that needs a paid plan, or to be removed.
 
 ## Chains and protocols emoji, Rewards tiers (28 December 2026)
 
@@ -628,10 +640,20 @@ protocols as possible expansion/inclusion could still happen".
     Story and Hyperliquid. A network key starting with one of these names gets its icon.
   - Bridges, aggregators and sites: Relay, Wormhole, deBridge, Across, LayerZero, Mayan, Stargate, LI.FI, KyberSwap,
     1inch, Odos, OKX DEX, 0x, CoW Swap, ParaSwap, DexScreener, Birdeye, Bubblemaps, GMGN and Codex.
-- `scripts/bot-icons-draw.mjs --style elpida` draws each one as an Elpida badge with its short name in its colour.
-  Elpida doesn't ship other projects' logos: put a logo at `apps/web/assets/venues/<name>.png` (or `.svg`) and it is used
-  in place of the badge. Then make the pack again with `scripts/bot-emoji-pack.mjs` (needs the bot token, on Malik's
-  machine) and commit the new `config/bot-emoji.json`.
+- `scripts/bot-icons-draw.mjs --style elpida` draws each one from its own logo (Ulquiorra, 28 Dec 2026: "use the actual
+  icons of the stocks/protocols and not just text in a square"). The logos and where each came from are in
+  `apps/web/assets/venues/` (`README.md` there). Boop and Story have no confirmed logo, so they show a plain emoji until
+  one is added. The `preview-protocols` and `preview-stocks` pages show them on Telegram's dark theme, and the `-light`
+  ones on its light theme. Then make the pack again with `scripts/bot-emoji-pack.mjs` (needs the bot token, on Malik's machine) and
+  commit the new `config/bot-emoji.json`.
+- **More stocks** (Ulquiorra, 28 Dec 2026: "more stock icons, as much as possible or check stonkfun and other stock
+  launchpads for top 100 stock launches"): `config/bot-stock-icons.json` lists 533 stocks with an emoji, whether or not
+  Elpida pairs with them. No launchpad publishes a top 100, so the list takes the stocks named with launch or pool counts
+  for [StonkFun](https://bitquery.io/investigations/stonkfun-launchpad), [After Hours](https://after-hour.net/curves) and
+  [Robinhood Chain's launchpads](https://defiprime.com/stock-paired-memecoins), pump.fun's stock pairs, most of Robinhood
+  Chain's stock tokens, and every stock Ondo lists. They fill three packs (Telegram allows 200 in one): `stocks`,
+  `stocksb` and `stocksc`. A ticker without an issuer's ending (RUN, not RUNon) gets the icon only on a chain that lists
+  that stock, so a coin with the same name isn't shown as the company.
 - **Rewards:** each tier has its icon (Standard, Gold, Platinum). Progress to the next tier is a bar in the pack's own
   pieces, from the tier you're in to the one you're reaching. In the tier lists, tiers you passed are checked, yours is in
   bold and the ones above are locked.

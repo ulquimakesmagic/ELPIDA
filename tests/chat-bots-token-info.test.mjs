@@ -12,12 +12,12 @@ import { linkPreview } from '../apps/bots/telegram/bot.mjs';
 const MINT = Keypair.generate().publicKey.toBase58(), DEV = Keypair.generate().publicKey.toBase58();
 const W1 = Keypair.generate().publicKey.toBase58(), W2 = Keypair.generate().publicKey.toBase58();
 
-function harness({ codex = {}, chain = {}, details = {}, dex = {} } = {}) {
+function harness({ codex = {}, chain = {}, details = {}, dex = {}, sale = null, lp = null } = {}) {
   const t = Date.parse('2026-12-28T12:00:00Z');
   const store = new BotStore(':memory:', { now: () => t }), wallets = new WalletService({ store, masterKey: Buffer.alloc(32, 3) }), codes = new CodeGuard({ store, masterKey: Buffer.alloc(32, 3), now: () => t });
   const engine = new BotEngine({ store, wallets, codes, networks: [], providerFor: () => ({}), now: () => t, solanaConnection: () => ({}), eventsPerMinute: 1000, publishMetadata: async () => 'ipfs://x', codexKey: 'k' });
   engine.anyTokenTools = { lookup: async () => [{ chain: 'solana', dexId: 'pumpswap', priceUsd: 0.0005, website: 'https://edger.example', ...dex }], details: async () => ({ dexPaid: true, sellTax: 0, feesTotal: 12345, volume24: 50_000, launchpad: { name: 'Pump.fun', migrated: true }, ...details }) };
-  engine.tokenInfoTools = { codexInfo: async () => codex, chainFacts: async () => ({ renounced: true, freezeRevoked: true, supply: 1_000_000_000n * 10n ** 6n, devUnits: 20_000_000n * 10n ** 6n, ...chain }) };
+  engine.tokenInfoTools = { codexInfo: async () => codex, chainFacts: async () => ({ renounced: true, freezeRevoked: true, supply: 1_000_000_000n * 10n ** 6n, devUnits: 20_000_000n * 10n ** 6n, ...chain }), simulateSale: async () => sale, lpBurned: async () => lp };
   const sent = [], io = { send: async m => { sent.push(m); return {}; }, replace: async m => { sent.push({ ...m, replaced: true }); return {}; } };
   const card = { chain: 'solana', address: MINT, symbol: 'EDGER', name: 'EdgerOne', decimals: 6, program: null, taxBps: null, elpida: null, dex: { chain: 'solana', priceUsd: 0.0005, mcap: 500_000, liquidityUsd: 40_000, dexId: 'pumpswap' } };
   const id = engine.keepCard('tg:1', card);
@@ -65,7 +65,7 @@ test('the (i) card: every field a source answered, with links, the banner above,
     top: { count: 1234, items: [{ address: W1, shiftedBalance: '22000000' }, { address: W2, shiftedBalance: '34000000' }] },
     ath: { t: [1766600000], h: ['0.0012', '0.0009'] },
   };
-  const h = harness({ codex });
+  const h = harness({ codex, lp: { burned: 100, locked: null } });
   await h.engine.detailsOf(h.card);
   await h.engine.handle?.bind(h.engine);
   await h.engine.showTokenInfo('tg:1', h.io, h.id);
@@ -78,7 +78,8 @@ test('the (i) card: every field a source answered, with links, the banner above,
   assert.match(text, new RegExp(`Top 10: \\*\\*5\\.60%\\*\\* · \\[2\\.2\\]\\(https://solscan\\.io/account/${W1}\\), \\[3\\.4\\]`));
   assert.match(text, /Bundles: \*\*4\.10%\*\* · Snipers: \*\*2\.00%\*\*/);
   assert.match(text, /Renounced: \*\*Yes\*\* · Freeze revoked: \*\*Yes\*\*/);
-  assert.match(text, /Honeypot: \*\*No\*\* \(sell tax 0\.00%\)/);
+  assert.match(text, /Honeypot: not checked on this network · sell tax 0\.00%/);
+  assert.match(text, /LP burned: \*\*100\.0%\*\* \(main pool\)/);
   assert.match(text, /DEX paid: \*\*Yes\*\*/);
   assert.match(text, /Age: \*\*3d 4h\*\*/);
   assert.match(text, /24h volume: \*\*\$50\.0K\*\* · 24h: \*\*\+12\.3%\*\*/);
@@ -97,7 +98,8 @@ test('the (i) card leaves off what no source answered, and never guesses', async
   await h.engine.detailsOf(h.card);
   await h.engine.showTokenInfo('tg:1', h.io, h.id);
   const text = h.sent.at(-1).text;
-  for (const gone of ['Dev:', 'Holders', 'Top 10', 'Bundles', 'Renounced', 'Honeypot', 'DEX paid', 'Age', 'ATH', 'Fees paid', 'Website']) assert.ok(!text.includes(gone), gone);
+  for (const gone of ['Dev:', 'Holders', 'Top 10', 'Renounced', 'DEX paid', 'Age', 'ATH', 'Fees paid', 'Website']) assert.ok(!text.includes(gone), gone);
+  assert.match(text, /Bundles, snipers: not available/); assert.match(text, /LP burned or locked: not available/); assert.match(text, /Honeypot: not checked/);
   assert.match(text, /Bubblemaps/, 'a link that needs no data');
 });
 
@@ -115,4 +117,28 @@ test('Telegram: no link previews unless a message asks for a picture, and then o
   assert.deepEqual(linkPreview(null), { disable_web_page_preview: true });
   assert.deepEqual(linkPreview('http://img.example/b.png'), { disable_web_page_preview: true });
   assert.deepEqual(linkPreview('https://img.example/b.png'), { link_preview_options: { url: 'https://img.example/b.png', prefer_large_media: true, show_above_text: true } });
+});
+
+test('bundles and snipers: raw amounts over supply win; an uncovered token or a percentage with an unclear unit is not shown', async () => {
+  const show = async codex => { const h = harness({ codex }); await h.engine.detailsOf(h.card); await h.engine.showTokenInfo('tg:1', h.io, h.id); return h.sent.at(-1).text; };
+  const wallets = { covered: true, tokenTotalSupply: '1000000', sniperHeldAmount: '4000', bundlerHeldAmount: '0', insiderHeldAmount: '120000', devHeldAmount: '5000' };
+  assert.match(await show({ wallets, traders: { results: [{ sniperHeldPercentage: 0.4 }] } }), /Bundles: \*\*0\.00%\*\* · Snipers: \*\*0\.40%\*\* · Insiders: \*\*12\.0%\*\*/);
+  assert.match(await show({ wallets: { ...wallets, covered: false } }), /Bundles, snipers: not available/, 'zeros that were never measured');
+  assert.match(await show({ traders: { results: [{ sniperHeldPercentage: 0.4 }] } }), /Bundles, snipers: not available/, '0.4 could be 0.4% or 40%');
+  const over = await show({ about: { info: { totalSupply: '1000' } }, top: { count: 5, items: [{ address: W1, shiftedBalance: '18160' }] } });
+  assert.ok(!over.includes('Top 10'), 'more than the whole supply is a wrong supply, not a share');
+});
+
+test('trades from DexScreener fill in for buyers and sellers, under their own name', async () => {
+  const trades = { h1: { buys: 30, sells: 12 }, m5: { buys: 4, sells: 1 } };
+  const show = async o => { const h = harness({ dex: { trades }, ...o }); await h.engine.detailsOf(h.card); await h.engine.showTokenInfo('tg:1', h.io, h.id); return h.sent.at(-1).text; };
+  assert.match(await show({}), /Buys\/sells: 1h \*\*30\/12\*\* · 5m \*\*4\/1\*\*/);
+  const both = await show({ codex: { stats: { results: [{ uniqueBuys1: 9, uniqueSells1: 5 }] } } });
+  assert.match(both, /Buyers\/sellers: 1h \*\*9\/5\*\*/); assert.match(both, /Buys\/sells: 5m \*\*4\/1\*\*/);
+});
+
+test('a contract with no owner() is not called renounced', async () => {
+  const h = harness({ chain: { renounced: 'none', freezeRevoked: null } });
+  await h.engine.detailsOf(h.card); await h.engine.showTokenInfo('tg:1', h.io, h.id);
+  assert.match(h.sent.at(-1).text, /Owner: \*\*none in the contract\*\*/); assert.ok(!/Renounced/.test(h.sent.at(-1).text));
 });

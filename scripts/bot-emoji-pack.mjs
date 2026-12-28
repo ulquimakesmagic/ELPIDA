@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Makes Elpida's two custom emoji packs (interface icons, tokenized stocks) for the Telegram bot and saves its ids to config/bot-emoji.json
+// Makes Elpida's custom emoji packs (interface icons, tokenized stocks, chains and protocols) for the Telegram bot and saves its ids to config/bot-emoji.json
 // (apps/bots/telegram/emoji-pack.mjs). Run on a machine with the bot token, from the repository folder:
 //
 //   node --env-file=.env scripts/bot-emoji-pack.mjs --owner <your numeric Telegram id> --dir <folder of 100x100 PNGs> [--replace]
@@ -20,7 +20,7 @@ if (!dir || !owner) { console.error('Usage: node scripts/bot-emoji-pack.mjs --ow
 if (!process.env.TELEGRAM_BOT_TOKEN) { console.error('No TELEGRAM_BOT_TOKEN. Run it as node --env-file=.env scripts/bot-emoji-pack.mjs … in the Elpida folder.'); process.exit(2); }
 try {
   if (args.includes('--preview')) {
-    const order = f => f === 'preview-stocks.png' ? 0 : f === 'preview-light.png' ? 99 : Number(f.match(/\d+/)?.[0] ?? 50);
+    const order = f => f.startsWith('preview-stocks') ? 0 : f === 'preview-light.png' ? 99 : Number(f.match(/\d+/)?.[0] ?? 50);
     const pages = readdirSync(dir).filter(f => /^preview-[a-z0-9-]+\.png$/.test(f)).sort((a, b) => order(a) - order(b)).map(f => ({ filename: f, bytes: readFileSync(join(dir, f)) }));
     const sent = await sendPreview({ api: new TelegramApi(process.env.TELEGRAM_BOT_TOKEN), ownerId: owner, pages, log: m => console.log(m) });
     console.log(`Sent ${sent} preview pages to your Telegram. No pack was made; run again without --preview to make it.`);
@@ -30,7 +30,7 @@ try {
   const icons = packFiles(files), missing = ICON_NAMES.filter(n => !icons.some(i => i.name === n));
   console.log(`Found ${icons.length} of ${ICON_NAMES.length} icons.${missing.length ? ` Plain emoji stay for: ${missing.join(', ')}.` : ''}`);
   const api = new TelegramApi(process.env.TELEGRAM_BOT_TOKEN), packs = [], ids = {};
-  // Two packs: the interface icons and the tokenized stocks (apps/bots/telegram/emoji-pack.mjs PACKS).
+  // The packs, in parts of 200 at most (apps/bots/telegram/emoji-pack.mjs PACKS).
   for (const part of splitPacks(icons)) {
     const pack = await createEmojiPack({ api, ownerId: owner, icons: part.icons, pack: part.pack, title: part.title, replace: args.includes('--replace'), log: m => console.log(m) });
     packs.push({ set: pack.set, title: pack.title, link: pack.link });
