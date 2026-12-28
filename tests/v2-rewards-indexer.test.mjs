@@ -175,6 +175,8 @@ test('the public service: hidden without a pinned V2 deployment, live with one, 
   assert.equal(service.summary({}, undefined, () => [{ pair: 'xstock', quoteAddress: stockAddr, quoteSymbol: 'tNVDAon', quoteDecimals: 18 }]).chains[0].assets[stockAddr.toLowerCase()].usd, 180);
   assert.throws(() => service.payouts('nope'), /wallet address/);
   assert.deepEqual(service.payouts(f.addresses[1]).chains[0].payouts, []);
+  const chain = service.payouts(f.addresses[1]).chains[0];
+  assert.ok('stable' in chain && 'nativeSymbol' in chain && 'explorer' in chain, 'payouts name the network\'s dollar, coin and explorer');
 });
 
 test('public RPCs that cap eth_getLogs ranges: the index halves its range and carries on', async t => {
