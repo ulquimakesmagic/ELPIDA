@@ -4,6 +4,7 @@ import { assetIcon, chainIcon } from './chain-ui.mjs';
 // Guided token creation: details → network and trading pair → creator rewards → first purchase →
 // review. The draft survives step changes, failed requests and page reloads (session storage).
 import { h, icon, short, number, compact, metadataLinks, callout, field, setError, errorText, storage, artStore, toast } from './ui.mjs';
+import { tr } from './i18n.mjs';
 import { normalizeMetadata } from './metadata.mjs';
 import { artworkEditor, cropPreview } from './branding-editor.mjs';
 import { DEFAULT_CROP } from './branding-spec.mjs';
@@ -341,7 +342,7 @@ export function renderLaunch(ctx) {
       if (!draft.name.trim()) fail(name, 'Enter a token name.');
       else if (new TextEncoder().encode(draft.name.trim()).length > profile().maxNameBytes) fail(name, `Use at most ${profile().maxNameBytes} characters.`);
       if (!/^[A-Za-z0-9]{1,10}$/.test(draft.symbol.trim())) fail(symbol, 'Use 1–10 letters or numbers, with no spaces.');
-      if (!draft.image) { logoError.textContent = 'Upload a token icon.'; if (ok) file.focus(); return false; }
+      if (!draft.image) { logoError.textContent = tr('Upload a token icon.'); if (ok) file.focus(); return false; }
       draft.brandingCrop.image ??= { ...DEFAULT_CROP };
       try { normalizeMetadata(draft); } catch (e) { logoError.textContent = errorText(e); ok = false; }
       return ok;
@@ -479,14 +480,14 @@ export function renderLaunch(ctx) {
           : `Verified launch pricing is pending configuration on this network.${simulationAllowed ? ' Use simulation to test creation.' : ''}`) : null,
       error,
     ], validate: () => {
-      if (!draft.chain) { error.textContent = 'Choose a network.'; return false; }
+      if (!draft.chain) { error.textContent = tr('Choose a network.'); return false; }
       if (v2Missing()) { error.textContent = `ELPIDA V2 is not on ${net()?.name ?? 'this network'} yet. Choose another network.`; return false; }
       if (!connected()) { error.textContent = draft.chain === 'local' ? 'The local simulation is not running.' : 'Connect your wallet to continue.'; return false; }
       if (!ready()) { error.textContent = solana()?(!solanaPriced()?'USD pricing is not active on this Solana cluster yet. Use simulation, or ask the team to run the Solana upgrade.':'The on-chain SOL/USD price is stale right now. Wait a moment, then refresh.'):!ctx.config.oracles?.[draft.chain]?.available?'A verified USD feed has not been configured for this network.':!ctx.wallet.deployment?'This network is not set up for launches yet. Choose another network.':'Launch pricing is not active on this network yet. Choose another network, or try again later.'; return false; }
-      if (ctx.wallet.beta?.enabled && !ctx.wallet.beta.allowed) { error.textContent = 'This wallet is not on the beta launch list yet.'; return false; }
+      if (ctx.wallet.beta?.enabled && !ctx.wallet.beta.allowed) { error.textContent = tr('This wallet is not on the beta launch list yet.'); return false; }
       const group = pairOptions()?.[draft.pair];
       if (!group?.assets.length) { error.textContent = group?.unavailable ?? 'Choose a trading pair.'; return false; }
-      if (v4Chosen() && !V4_PAIRS.includes(draft.pair)) { error.textContent = 'Model 11 test launches pair with the native coin, USDC or a test stock.'; return false; }
+      if (v4Chosen() && !V4_PAIRS.includes(draft.pair)) { error.textContent = tr('Model 11 test launches pair with the native coin, USDC or a test stock.'); return false; }
       if (draft.pair === 'xstock' && !solana() && stockPairsBlocked(net()?.chainId)) { error.textContent = stockPairsBlocked(net()?.chainId); return false; }
       if (v2Chosen() && !v2Pairs().includes(draft.pair)) { error.textContent = solana() ? solanaV2Only() : 'V2 test launches pair with the native coin, USDC or a test stock approved for V2.'; return false; }
       if (v2Chosen() && !(Number.isInteger(draft.feeBps ?? V2.defaultFeeBps) && (draft.feeBps ?? V2.defaultFeeBps) >= minFeeBps() && (draft.feeBps ?? V2.defaultFeeBps) <= V2.maxFeeBps)) { error.textContent = `Choose a trading fee from ${(minFeeBps() / 100).toFixed(2)}% to 4.00%.`; return false; }

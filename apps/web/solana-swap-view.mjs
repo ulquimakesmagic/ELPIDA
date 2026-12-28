@@ -4,6 +4,7 @@
 // Stocks follow the same region rule as everywhere else: buying is off where stock pairs are; selling stays open.
 import { sellPresets } from './sell-presets.mjs';
 import { h, icon, callout, number, errorText, toast } from './ui.mjs';
+import { tr } from './i18n.mjs';
 import { stockPicker, loadStockCatalog } from './stock-picker.mjs';
 import { stockRegionOff } from '/pairs.mjs';
 import { swapTransactionProblems, fromUnits, toUnitsText, solanaPortion } from './solana-swap-check.mjs';
@@ -77,7 +78,7 @@ export function renderSolanaSwap(ctx, root, net) {
     busy = true; button.disabled = true; error.textContent = '';
     try {
       w.checkWallet();
-      button.textContent = 'Preparing the swap…';
+      button.textContent = tr('Preparing the swap…');
       const r = await fetch(orderUrl(current.want, w.address), { headers: { accept: 'application/json' } });
       const order = await r.json();
       if (!r.ok || !order.transaction) throw new Error(order.error ?? 'Jupiter could not build this swap. Try again shortly.');
@@ -85,9 +86,9 @@ export function renderSolanaSwap(ctx, root, net) {
       // The new order must not give less than the quote the visitor saw, beyond the slippage they chose.
       const floor = BigInt(current.outAmount) * BigInt(10_000 - current.want.slippageBps) / 10_000n;
       if (String(order.inAmount) !== String(current.want.units) || BigInt(order.outAmount) < floor) throw new Error('The price moved. Review the new quote and try again.');
-      button.textContent = 'Confirm the swap in your wallet…';
+      button.textContent = tr('Confirm the swap in your wallet…');
       const signedTransaction = await w.signVersioned(order.transaction, bytes => swapTransactionProblems(globalThis.solanaWeb3, bytes, w.address));
-      button.textContent = 'Sending the swap…';
+      button.textContent = tr('Sending the swap…');
       const done = await ctx.api('solana-swap/execute', { signedTransaction, requestId: order.requestId });
       const got = /^\d+$/.test(String(done.outAmount)) ? ` for ${unitsText(output, BigInt(done.outAmount))}` : ` for ${output.symbol}`;
       toast(`Swapped ${shown} ${input.symbol}${got}.`, { kind: 'success', link: { href: w.txUrl(done.signature), label: 'View transaction' } });
