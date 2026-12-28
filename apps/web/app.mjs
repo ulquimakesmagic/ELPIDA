@@ -181,6 +181,9 @@ async function connect(key, walletId, {silent=false}={}) {
     try { localStorage.setItem('elpida:network', key); } catch {}
     state = {wallet:wallet.address,balance:'0',tokens:previousKey===key?state?.tokens??[]:[],activity:[]};
     await refresh({walletRead:true});
+    // A notification for each reward payment this browser hasn't shown yet (Malik, 28 December 2026: "for every payout
+    // round user gets notifed").
+    if(!sol)import('./rewards-cash-view.mjs').then(m=>m.payoutNotices(ctx)).catch(()=>{});
     return true;
   } finally {
     // Let in-flight reads finish before releasing a replaced or rejected EVM connection.

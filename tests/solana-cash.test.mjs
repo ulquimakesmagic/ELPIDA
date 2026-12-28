@@ -7,6 +7,7 @@ import './helpers/browser-modules.mjs';
 import {
   relayChain, relayAddresses, cashNetworks, cashInRequest, cashOutRequest, checkCashIn, checkCashOut, solanaProblems, quotedInstructions,
   transactionProblems, usdcText, cashFee, CASH_FEE_BPS, SOLANA_RELAY_ID, SOLANA_USDC, MAX_LAMPORTS,
+  stableOf, moveRequest, checkMove, payoutRows, decimalText,
 } from '../apps/web/solana-cash.mjs';
 import { solanaUsdc } from '../apps/api/wallet-data.mjs';
 
@@ -165,4 +166,53 @@ test('the 1% cash fee is in the Terms (version 9, everyone accepts again) and in
   assert.match(text, /costs an Elpida fee of 1% of the trade, in addition to the fees above/);
   const docs = readFileSync(new URL('../apps/web/docs-view.mjs', import.meta.url), 'utf8');
   assert.match(docs, /costs a 1% Elpida fee on top of the token’s own fee/);
+});
+
+test('moving rewards to cash: the network\'s dollar in, Solana USDC out, no Elpida fee, approval rewritten to the amount', () => {
+  const usdc = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', amount = 12_340_000n;
+  assert.deepEqual(stableOf(base, { 'base-mainnet': { usdc } }), { address: usdc, symbol: 'USDC', decimals: 6 });
+  assert.deepEqual(stableOf({ key: 'rh', payoutStable: { address: '0x5555555555555555555555555555555555555555', symbol: 'USDG', decimals: 6 } }), { address: '0x5555555555555555555555555555555555555555', symbol: 'USDG', decimals: 6 });
+  assert.equal(stableOf({ key: 't', payoutStable: { address: '0x5555555555555555555555555555555555555555', symbol: 'tUSDC', test: true } }), null, 'a test dollar is never moved');
+  const req = moveRequest({ solana: user, evm, chainId: 8453, token: usdc, amount });
+  assert.deepEqual(req, { user: evm, recipient: user, originChainId: 8453, destinationChainId: SOLANA_RELAY_ID, originCurrency: usdc, destinationCurrency: SOLANA_USDC, amount: '12340000', tradeType: 'EXACT_INPUT' });
+  assert.equal(req.appFees, undefined);
+  const approve = spender => '0x095ea7b3' + '0'.repeat(24) + spender.slice(2) + 'f'.repeat(64);
+  const q = ({ items, over = {} } = {}) => ({ steps: [
+    { id: 'approve', kind: 'transaction', items: items ?? [{ data: { chainId: 8453, from: evm, to: usdc, value: '0', data: approve(depository) } }] },
+    { id: 'deposit', kind: 'transaction', requestId: REQ, items: [{ data: { chainId: 8453, from: evm, to: depository, value: '0', data: '0xabcd', ...over } }] }],
+    details: { currencyIn: { currency: { chainId: 8453, address: usdc }, amount: '12340000', amountUsd: '12.34' },
+      currencyOut: { currency: { chainId: SOLANA_RELAY_ID, address: SOLANA_USDC }, amount: '12300000', amountUsd: '12.3' }, recipient: user } });
+  const opts = { solana: user, evm, chainId: 8453, token: usdc, amount, targets: new Set([depository]) };
+  const ok = checkMove(q(), opts);
+  assert.deepEqual(ok.transactions.map(t => t.kind), ['approve', 'deposit']);
+  assert.equal(ok.transactions[0].data, '0x095ea7b3' + '0'.repeat(24) + depository.slice(2) + amount.toString(16).padStart(64, '0'), 'an unlimited approval becomes exactly the amount');
+  assert.equal(ok.usdcOut, 12_300_000n); assert.equal(ok.requestId, REQ);
+  assert.throws(() => checkMove(q({ items: [{ data: { chainId: 8453, from: evm, to: usdc, value: '0', data: approve('0x3333333333333333333333333333333333333333') } }] }), opts), /approve an address/);
+  assert.throws(() => checkMove(q({ items: [{ data: { chainId: 8453, from: evm, to: '0x3333333333333333333333333333333333333333', value: '0', data: '0x' } }] }), opts), /does not trust/);
+  assert.throws(() => checkMove(q({ over: { value: '1' } }), opts), /did not match/);
+  assert.throws(() => checkMove(q({ over: { from: '0x2222222222222222222222222222222222222222' } }), opts), /did not match/);
+  assert.throws(() => checkMove(q(), { ...opts, amount: 1n }), /not for this amount/);
+  const elsewhere = q(); elsewhere.details.recipient = other;
+  assert.throws(() => checkMove(elsewhere, opts), /another wallet/);
+  const view = readFileSync(new URL('../apps/web/rewards-cash-view.mjs', import.meta.url), 'utf8');
+  assert.match(view, /const q = await getQuote\(\); \/\/ fresh, right before signing/);
+  assert.match(view, /checkMove\(body, \{ \.\.\.args, targets \}\)/);
+});
+
+test('reward payments: named in the network\'s dollar, one notice each, shown on the Portfolio and after connecting', () => {
+  const usdc = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
+  const rows = payoutRows([{ network: 'base-mainnet', name: 'Base', explorer: 'https://basescan.org', nativeSymbol: 'ETH', stable: { address: usdc, symbol: 'USDC', decimals: 6 }, payouts: [
+    { kind: 'airdrop', round: 2, asset: usdc, amount: '12345678', time: 200, tx: REQ },
+    { kind: 'holder', round: 0, asset: '0x0000000000000000000000000000000000000000', amount: '1500000000000000', time: 300, tx: '0x' + 'cd'.repeat(32) },
+    { kind: 'airdrop', round: 1, asset: usdc, amount: '0', time: 100, tx: REQ }] }]);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].text, '0.0015 ETH'); assert.equal(rows[0].kind, 'holder');
+  assert.equal(rows[1].text, '12.35 USDC'); assert.equal(rows[1].key, `base-mainnet:${REQ}:airdrop:2`);
+  assert.equal(decimalText(500_000_000n, 6), '500'); assert.equal(decimalText(1_999_999n, 6), '2');
+  const app = readFileSync(new URL('../apps/web/app.mjs', import.meta.url), 'utf8');
+  assert.match(app, /import\('\.\/rewards-cash-view\.mjs'\)\.then\(m=>m\.payoutNotices\(ctx\)\)/);
+  const portfolio = readFileSync(new URL('../apps/web/portfolio-view.mjs', import.meta.url), 'utf8');
+  assert.match(portfolio, /crossChain && evmAddr \? rewardsBox\(ctx\) : null/);
+  const server = readFileSync(new URL('../apps/api/server.mjs', import.meta.url), 'utf8');
+  assert.match(server, /resources\.set\('\/rewards-cash-view\.mjs'/);
 });

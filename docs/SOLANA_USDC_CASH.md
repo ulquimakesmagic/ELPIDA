@@ -37,6 +37,22 @@ together, with the Solana wallet's USDC as **Cash (Solana USDC)** in the totals.
 beside an EVM wallet. `/api/public/balances` takes `owner` (EVM), `solana` (base58) or both; the Solana part is cached
 for 30 seconds per wallet and limited to 120 reads a minute.
 
+## Rewards into cash, and payment notices
+
+Malik, 28 December 2026, on rewards staying in the EVM wallet: "add a button and also for every payout round user gets
+notifed even for send aswell". The trader airdrop and holder rewards are paid in each network's dollar (USDC, or USDG
+on Robinhood Chain) to the EVM wallet that traded; cash trades don't change that, because the buy or sell on the curve
+is still made from that wallet.
+
+- **Your rewards** on Portfolio lists the last payments to the connected EVM wallet (from
+  `/api/public/v2-rewards/payouts`, which now names each network's dollar, coin and explorer).
+- **Move rewards to cash** moves that dollar from the wallet on the active network into USDC in the Solana wallet
+  through Relay (`moveRequest`, `checkMove`). Like the bot's "Move into cash", Elpida takes no fee on it; Relay charges
+  its own. An approval Relay asks for is rewritten to exactly the amount. Rewards on another network move from that
+  network.
+- **Notices:** each payment this browser hasn't shown yet appears once as a notification, after the wallet connects and
+  on Portfolio (on the first visit, only payments from the last week). A finished move shows one too.
+
 ## Safety checks (apps/web/solana-cash.mjs)
 
 - A quote must be for this Solana wallet's USDC, this EVM wallet, this chain, the native coin and at least the

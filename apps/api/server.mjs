@@ -169,6 +169,7 @@ resources.set('/hype-bridge.mjs', ['hype-bridge.mjs', 'text/javascript']);
 resources.set('/relay-bridge.mjs', ['relay-bridge.mjs', 'text/javascript']);
 resources.set('/solana-cash.mjs', ['solana-cash.mjs', 'text/javascript']);
 resources.set('/solana-cash-view.mjs', ['solana-cash-view.mjs', 'text/javascript']);
+resources.set('/rewards-cash-view.mjs', ['rewards-cash-view.mjs','text/javascript']);
 resources.set('/launch-countdown.mjs', ['launch-countdown.mjs', 'text/javascript']);
 resources.set('/v2-rewards-view.mjs', ['v2-rewards-view.mjs', 'text/javascript']);
 resources.set('/analytics-figures.mjs', ['analytics-figures.mjs', 'text/javascript']);
