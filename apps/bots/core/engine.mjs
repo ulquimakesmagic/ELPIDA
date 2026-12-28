@@ -24,6 +24,7 @@ import { installAnyToken } from './any-token-flow.mjs';
 import { installPosition } from './position.mjs';
 import { installAdmin } from './admin.mjs';
 import { installCash } from './cash-flow.mjs';
+import { installPayouts } from './payouts.mjs';
 import { installOrders } from './orders.mjs';
 import { installAlerts } from './alerts.mjs';
 import { installNav, navKind, fitsRow } from './nav.mjs';
@@ -964,6 +965,7 @@ export class BotEngine {
       case 'stt': case 'stc': case 'rwl': return this.statsButton(key, arg, event, io);
       case 'trd': return this.tradesButton(key, arg, event, io);
       case 'cash': case 'cb': case 'cx': case 'cs': case 'cm': return this.cashButton(key, arg, event, io);
+      case 'cma': return this.moveAllReview(userId, io);
       case 'cf': return this.fundLaunchFromCash(userId, io);
       case 'orders': case 'xo': case 'oc': case 'os': case 'ox': return this.orderButton(key, arg, event, io);
       case 'alerts': case 'xa': case 'al': case 'alx': return this.alertButton(key, arg, event, io);
@@ -1101,6 +1103,7 @@ export class BotEngine {
       if (p.action === 'xtrade') { const out = await this.runCardTrade(userId, io, p.payload); if (p.payload.side === 'sell') await this.afterSale(userId, io, p.payload.card); return out; }
       if (p.action === 'xmulti') { const out = await this.runMultiTrade(userId, io, p.payload); if (p.payload.side === 'sell') await this.afterSale(userId, io, p.payload.card); return out; }
       if (p.action === 'cash') { const out = await this.runCash(userId, io, p.payload); if (p.payload.kind === 'sell') await this.afterSale(userId, io, p.payload.card); return out; }
+      if (p.action === 'cashall') return await this.runMoveAll(userId, io, p.payload);
       if (p.action === 'order') return await this.runOrder(userId, io, p.payload);
       if (p.action === 'rclaim') return await this.runClaim(userId, io, p.payload);
       if (['broadcast', 'admindm', 'adminban', 'adminunban'].includes(p.action)) return await this.runAdmin(userId, io, p.action, p.payload);
@@ -1264,3 +1267,4 @@ installStats(BotEngine);
 installTranslate(BotEngine);
 installTrades(BotEngine);
 installSendUser(BotEngine);
+installPayouts(BotEngine);

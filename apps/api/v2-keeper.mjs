@@ -315,18 +315,38 @@ export class V2Keeper {
     const key = [w.chain, lower(contract.target), Number(m.round), lower(m.asset)];
     this.db.prepare('INSERT OR IGNORE INTO v2k_pushes VALUES(?,?,?,?,?,0)').run(...key, kind);
     let next = this.db.prepare('SELECT next FROM v2k_pushes WHERE chain=? AND distributor=? AND round=? AND asset=?').get(...key)?.next ?? 0, pushed = 0;
+    const told = (entries, receipt) => this.tellPaid({ network: w.chain, kind: this.payoutKind(w, contract, kind), round: Number(m.round), asset: m.asset, vault: kind === 'vault' ? contract : null, tx: receipt?.hash ?? null, payments: entries.map(e => ({ account: e.account, amount: String(e.amount) })) });
     for (; next < m.entries.length; next += BATCH) {
       const slice = m.entries.slice(next, next + BATCH), batch = slice.map(e => [e.account, e.amount, e.proof]);
-      try { await this.send(w, () => kind === 'vault' ? contract.claimMany(m.round, batch) : contract.claimMany(m.round, m.asset, batch)); }
+      try { told(slice, await this.send(w, () => kind === 'vault' ? contract.claimMany(m.round, batch) : contract.claimMany(m.round, m.asset, batch))); }
       catch (e) {
         if (e.code === 'lease_lost' || e.code === 'budget_reached') throw e;
-        for (const x of slice) { try { await this.send(w, () => kind === 'vault' ? contract.claim(m.round, x.account, x.amount, x.proof) : contract.claim(m.round, m.asset, x.account, x.amount, x.proof)); } catch (err) { if (err.code === 'lease_lost' || err.code === 'budget_reached') throw err; } }
+        for (const x of slice) { try { told([x], await this.send(w, () => kind === 'vault' ? contract.claim(m.round, x.account, x.amount, x.proof) : contract.claim(m.round, m.asset, x.account, x.amount, x.proof))); } catch (err) { if (err.code === 'lease_lost' || err.code === 'budget_reached') throw err; } }
       }
       pushed += slice.length;
       this.db.prepare('UPDATE v2k_pushes SET next=? WHERE chain=? AND distributor=? AND round=? AND asset=?').run(next + BATCH, ...key);
     }
     this.db.prepare('DELETE FROM v2k_pushes WHERE chain=? AND distributor=? AND round=? AND asset=?').run(...key);
     return pushed;
+  }
+
+  /** What a pushed round pays, for the bots' payout messages: the trader airdrop, holder rewards, or a token's rewards. */
+  payoutKind(w, contract, kind) {
+    if (kind === 'vault') return 'token';
+    const at = lower(contract.target), d = w.deployment ?? {};
+    return [d.airdrop, d.usdcAirdrop].some(a => a && lower(a) === at) ? 'airdrop' : [d.holder, d.usdcHolder].some(a => a && lower(a) === at) ? 'holder' : 'rewards';
+  }
+  /**
+   * Tells `onPaid` (the chat bots, 28 Dec 2026: "for every payout round user gets notified") about payments that went
+   * through. It never waits for the bots and never lets them fail a payout. A creator vault's token is read for the name.
+   */
+  tellPaid(e) {
+    if (!this.onPaid) return;
+    (async () => {
+      const { vault, ...rest } = e;
+      const token = vault ? await vault.token().catch(() => null) : null;
+      await this.onPaid({ ...rest, ...(token ? { token } : {}) });
+    })().catch(() => {});
   }
 
   /** Finishes pushes a previous tick or process left half done. */
