@@ -194,8 +194,8 @@ export function checkCashOut(quote, { solana, evm, chainId, amount, targets }) {
 /**
  * Moving rewards into cash (Malik, 28 December 2026: "add a button"): the trader airdrop and holder rewards are paid in
  * each network's dollar (USDC, or USDG on Robinhood Chain) to the EVM wallet that traded; this turns that dollar into
- * USDC in the visitor's Solana wallet through Relay. Like the bot's "Move into cash", Elpida takes no fee on it; Relay
- * charges its own. `stableOf(net, oracles)`: the network's payout dollar { address, symbol, decimals } or null, from its
+ * USDC in the visitor's Solana wallet through Relay, with Elpida's 1% cash fee as a Relay app fee (Malik: "Keep it
+ * free", then "or actually take the 1%"); Relay charges its own. `stableOf(net, oracles)`: the network's payout dollar { address, symbol, decimals } or null, from its
  * pinned `payoutStable` or else its USDC in the site config's `oracles` (as payout-stable.mjs picks it on the server).
  */
 export function stableOf(net, oracles = {}) {
@@ -205,10 +205,10 @@ export function stableOf(net, oracles = {}) {
   return usdc && ADDRESS.test(usdc) && usdc !== NATIVE ? { address: usdc, symbol: 'USDC', decimals: 6 } : null;
 }
 
-/** The body of a Relay quote: exactly `amount` of the network's dollar `token` in, Solana USDC out, no Elpida fee. */
-export function moveRequest({ solana, evm, chainId, token, amount }) {
+/** The body of a Relay quote: exactly `amount` of the network's dollar `token` in, Solana USDC out, with Elpida's fee. */
+export function moveRequest({ solana, evm, chainId, token, amount, fee = null }) {
   return { user: evm, recipient: solana, originChainId: Number(chainId), destinationChainId: SOLANA_RELAY_ID,
-    originCurrency: token, destinationCurrency: SOLANA_USDC, amount: amount.toString(), tradeType: 'EXACT_INPUT' };
+    originCurrency: token, destinationCurrency: SOLANA_USDC, amount: amount.toString(), tradeType: 'EXACT_INPUT', ...appFees(fee) };
 }
 
 const APPROVE = '0x095ea7b3';

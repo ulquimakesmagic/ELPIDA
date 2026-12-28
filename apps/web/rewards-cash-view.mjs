@@ -3,14 +3,14 @@
 // - Notices: each trader airdrop or holder reward payment to the connected EVM wallet shows once as a notification,
 //   on any page after the wallet connects and on the Portfolio. Payments already seen in this browser are remembered.
 // - Move rewards to cash: the network's dollar (USDC, or USDG on Robinhood Chain) in this wallet goes into USDC in the
-//   visitor's Solana wallet through Relay (solana-cash.mjs, checkMove), with a notice when it lands. Elpida takes no
-//   fee on it, as the bot's "Move into cash" takes none; Relay charges its own.
+//   visitor's Solana wallet through Relay (solana-cash.mjs, checkMove), with a notice when it lands. Elpida takes its
+//   1% cash fee on it (Malik: "or actually take the 1%"); Relay charges its own.
 import { Contract } from '/vendor/ethers.js';
 import { h, errorText, short, toast } from './ui.mjs';
 import { tr } from './i18n.mjs';
 import { ensureSolanaWeb3, solanaWallets } from './solana-wallet.mjs';
 import { relayChains, cashPanelApplies } from './solana-cash-view.mjs';
-import { relayJson, relayChain, relayAddresses, cashNetworks, moveRequest, checkMove, stableOf, payoutRows, decimalText, relayPhase, usdcText } from './solana-cash.mjs';
+import { relayJson, relayChain, relayAddresses, cashNetworks, moveRequest, checkMove, stableOf, payoutRows, decimalText, relayPhase, usdcText, cashFee } from './solana-cash.mjs';
 
 const doFetch = (...a) => fetch(...a);
 const SEEN_KEY = address => `elpida:payouts-seen:${address.toLowerCase()}`;
@@ -62,7 +62,7 @@ const etaText = s => !s ? 'in a few minutes' : s < 90 ? `in about ${Math.max(5, 
 /** "Move rewards to cash" for the active EVM network: null where cash doesn't apply or the network has no dollar. */
 export function moveRewardsPanel(ctx, { fetchFn = doFetch, onDone = () => {} } = {}) {
   if (!cashPanelApplies(ctx)) return null;
-  const w = ctx.wallet, net = w.net, stable = stableOf(net, ctx.config?.oracles), sol = ctx.solWallet;
+  const w = ctx.wallet, net = w.net, stable = stableOf(net, ctx.config?.oracles), sol = ctx.solWallet, fee = cashFee(ctx.config);
   if (!stable) return null;
   const status = h('p.small', { role: 'status', 'aria-live': 'polite' }), error = h('p.error-text', { role: 'alert' }), balanceNote = h('p.small.muted');
   const input = h('input.input', { inputmode: 'decimal', autocomplete: 'off', placeholder: '0.00', 'aria-label': tr('Amount to move') });
@@ -101,7 +101,7 @@ export function moveRewardsPanel(ctx, { fetchFn = doFetch, onDone = () => {} } =
     const targets = relayAddresses(relayChain(chains, net.chainId));
     if (!targets.size) throw new Error(tr('Relay does not list its contracts on this network right now. Try again later.'));
     const args = { solana: solAddress(), evm: evmAddress(), chainId: net.chainId, token: stable.address, amount };
-    const body = await relayJson(fetchFn, '/quote/v2', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(moveRequest(args)) });
+    const body = await relayJson(fetchFn, '/quote/v2', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(moveRequest({ ...args, fee })) });
     return { ...checkMove(body, { ...args, targets }), amount };
   }
 
@@ -110,7 +110,7 @@ export function moveRewardsPanel(ctx, { fetchFn = doFetch, onDone = () => {} } =
     pending = true; quoted = null; error.textContent = ''; status.textContent = ''; draw();
     try {
       quoted = await getQuote();
-      status.textContent = `You send ${decimalText(quoted.amount, stable.decimals)} ${stable.symbol} and receive about ${usdcText(quoted.usdcOut)} USDC at ${short(solAddress())} on Solana, ${etaText(quoted.seconds)}. Relay's fee is taken out; Elpida takes none.${quoted.transactions.length > 1 ? ' Your wallet asks twice: once to approve this amount, once to send it.' : ''}`;
+      status.textContent = `You send ${decimalText(quoted.amount, stable.decimals)} ${stable.symbol} and receive about ${usdcText(quoted.usdcOut)} USDC at ${short(solAddress())} on Solana, ${etaText(quoted.seconds)}. Elpida's 1% fee and Relay's fee are taken out.${quoted.transactions.length > 1 ? ' Your wallet asks twice: once to approve this amount, once to send it.' : ''}`;
     } catch (e) { error.textContent = errorText(e); }
     finally { pending = false; draw(); }
   });
@@ -154,7 +154,7 @@ export function moveRewardsPanel(ctx, { fetchFn = doFetch, onDone = () => {} } =
   const details = h('details.solana-cash', { on: { toggle: e => { if (e.target.open) refreshBalance(); } } },
     h('summary', tr('Move rewards to cash')),
     h('div.stack',
-      h('p.small.muted', `Rewards are paid in ${stable.symbol} to the wallet that traded. Move the ${stable.symbol} in this wallet on ${net.name} into USDC in your Solana wallet through Relay. Elpida takes no fee; Relay charges a small one.`),
+      h('p.small.muted', `Rewards are paid in ${stable.symbol} to the wallet that traded. Move the ${stable.symbol} in this wallet on ${net.name} into USDC in your Solana wallet through Relay. Elpida takes a 1% fee and Relay a small fee.`),
       balanceNote, connectRow, input, quoteButton, status, confirm, error));
   draw();
   return details;

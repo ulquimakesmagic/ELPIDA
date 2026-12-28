@@ -47,8 +47,8 @@ is still made from that wallet.
 - **Your rewards** on Portfolio lists the last payments to the connected EVM wallet (from
   `/api/public/v2-rewards/payouts`, which now names each network's dollar, coin and explorer).
 - **Move rewards to cash** moves that dollar from the wallet on the active network into USDC in the Solana wallet
-  through Relay (`moveRequest`, `checkMove`). Like the bot's "Move into cash", Elpida takes no fee on it; Relay charges
-  its own. An approval Relay asks for is rewritten to exactly the amount. Rewards on another network move from that
+  through Relay (`moveRequest`, `checkMove`), with Elpida's 1% cash fee as a Relay app fee (Malik: "or actually take
+  the 1%"); Relay charges its own. An approval Relay asks for is rewritten to exactly the amount. Rewards on another network move from that
   network.
 - **Notices:** each payment this browser hasn't shown yet appears once as a notification, after the wallet connects and
   on Portfolio (on the first visit, only payments from the last week). A finished move shows one too.

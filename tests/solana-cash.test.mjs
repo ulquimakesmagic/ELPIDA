@@ -168,14 +168,17 @@ test('the 1% cash fee is in the Terms (version 9, everyone accepts again) and in
   assert.match(docs, /costs a 1% Elpida fee on top of the token’s own fee/);
 });
 
-test('moving rewards to cash: the network\'s dollar in, Solana USDC out, no Elpida fee, approval rewritten to the amount', () => {
+test('moving rewards to cash: the network\'s dollar in, Solana USDC out, Elpida\'s 1% fee, approval rewritten to the amount', () => {
   const usdc = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', amount = 12_340_000n;
   assert.deepEqual(stableOf(base, { 'base-mainnet': { usdc } }), { address: usdc, symbol: 'USDC', decimals: 6 });
   assert.deepEqual(stableOf({ key: 'rh', payoutStable: { address: '0x5555555555555555555555555555555555555555', symbol: 'USDG', decimals: 6 } }), { address: '0x5555555555555555555555555555555555555555', symbol: 'USDG', decimals: 6 });
   assert.equal(stableOf({ key: 't', payoutStable: { address: '0x5555555555555555555555555555555555555555', symbol: 'tUSDC', test: true } }), null, 'a test dollar is never moved');
   const req = moveRequest({ solana: user, evm, chainId: 8453, token: usdc, amount });
   assert.deepEqual(req, { user: evm, recipient: user, originChainId: 8453, destinationChainId: SOLANA_RELAY_ID, originCurrency: usdc, destinationCurrency: SOLANA_USDC, amount: '12340000', tradeType: 'EXACT_INPUT' });
-  assert.equal(req.appFees, undefined);
+  assert.equal(req.appFees, undefined, 'no fee address, no app fee');
+  const fee = { address: '0x77cc0d45ad157411daac79dbff2b34809ffe4790', bps: 100 };
+  assert.deepEqual(moveRequest({ solana: user, evm, chainId: 8453, token: usdc, amount, fee }).appFees, [{ recipient: fee.address, fee: '100' }]);
+  assert.match(readFileSync(new URL('../apps/web/rewards-cash-view.mjs', import.meta.url), 'utf8'), /moveRequest\(\{ \.\.\.args, fee \}\)/);
   const approve = spender => '0x095ea7b3' + '0'.repeat(24) + spender.slice(2) + 'f'.repeat(64);
   const q = ({ items, over = {} } = {}) => ({ steps: [
     { id: 'approve', kind: 'transaction', items: items ?? [{ data: { chainId: 8453, from: evm, to: usdc, value: '0', data: approve(depository) } }] },
