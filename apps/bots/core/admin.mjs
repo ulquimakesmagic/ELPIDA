@@ -53,7 +53,7 @@ export function installAdmin(Engine) {
       const rows = [...card, ...info.map(r => ({ ...r, part: `info:${r.part}` }))];
       const what = { lookup: 'Market cap, price, liquidity', stats: '24h volume', holders: 'Top 10 holders', risk: 'Token tax', life: 'Fees paid since launch', recent: 'Pool tax', bars: 'Price history for replays',
         'info:about': 'Info: dev, age, description, image, links', 'info:launch': 'Info: launchpad and migration', 'info:stats': 'Info: holders, 24h change, buyers/sellers 1h',
-        'info:flow5m': 'Info: buyers/sellers 5m', 'info:traders': 'Info: bundles, snipers, dev hold', 'info:top': 'Info: top 10 wallets', 'info:ath': 'Info: all-time high' };
+        'info:flow5m': 'Info: buyers/sellers 5m', 'info:traders': 'Info: bundles, snipers, dev hold (percentages)', 'info:wallets': 'Info: bundles, snipers, dev hold (amounts)', 'info:top': 'Info: top 10 wallets', 'info:ath': 'Info: all-time high' };
       const all = rows.every(r => r.ok), none = rows.every(r => !r.ok);
       return io.send({ text: ['{e:info} **Data sources: Codex**', this.codexKey ? 'A key is set on this server.' : '**No CODEX_API_KEY on this server.** Without it the card shows no fees paid, pool tax or top 10, and replays use GeckoTerminal.', '',
         ...rows.map(r => `{e:${r.ok ? 'yes' : 'no'}} ${what[r.part] ?? r.part}${r.ok ? '' : `: ${r.why}`}`), '',

@@ -44,6 +44,8 @@ export function iconUrl(v) {
   if (u.protocol !== 'https:' || u.username || u.password || u.port || /^(localhost|\d+\.\d+\.\d+\.\d+|\[.*\])$/i.test(u.hostname) || !u.hostname.includes('.')) return null;
   return u.href.length <= 500 ? u.href : null;
 }
+const tradesOf = tx => Object.fromEntries(['m5', 'h1'].map(k => { const b = tx?.[k]?.buys, s = tx?.[k]?.sells; return [k, Number.isInteger(b) && Number.isInteger(s) && b >= 0 && s >= 0 ? { buys: b, sells: s } : null]; }));
+const addTrades = (a, b) => Object.fromEntries(['m5', 'h1'].map(k => [k, a?.[k] && b?.[k] ? { buys: a[k].buys + b[k].buys, sells: a[k].sells + b[k].sells } : a?.[k] ?? b?.[k] ?? null]));
 /** DexScreener's view of a token: [{ chain (Elpida key), symbol, name, priceUsd, mcap, liquidityUsd, url }], best pair per chain. */
 export async function dexLookup(address, { fetchImpl = fetch } = {}) {
   let json = null;
@@ -56,10 +58,11 @@ export async function dexLookup(address, { fetchImpl = fetch } = {}) {
       // 2026: "some tokens show as $0 liquidity even when they have liquidity").
       liquidityUsd: Number.isFinite(Number(p.liquidity?.usd)) && p.liquidity?.usd != null ? Number(p.liquidity.usd) : null, volume24Usd: p.volume?.h24 != null && Number.isFinite(Number(p.volume.h24)) ? Number(p.volume.h24) : null, url: /^https:\/\/dexscreener\.com\/[a-z0-9]+\/[A-Za-z0-9]+$/.test(String(p.url ?? '')) ? p.url : null, icon: iconUrl(p.info?.imageUrl),
       // The pool's DEX (where a migrated token trades now) and the token's own links and banner, for the info card (28 Dec 2026).
-      dexId: clean(p.dexId, 24) || null, quoteSymbol: clean(p.quoteToken?.symbol, 12) || null, header: iconUrl(p.info?.header), website: iconUrl((p.info?.websites ?? [])[0]?.url), twitter: iconUrl((p.info?.socials ?? []).find(x => x?.type === 'twitter')?.url), telegram: iconUrl((p.info?.socials ?? []).find(x => x?.type === 'telegram')?.url) };
-    const prev = byChain.get(chain), sum = (a, b) => (a == null && b == null ? null : (a ?? 0) + (b ?? 0));
+      dexId: clean(p.dexId, 24) || null, pool: /^(0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$/.test(String(p.pairAddress ?? '')) ? p.pairAddress : null, trades: tradesOf(p.txns), quoteSymbol: clean(p.quoteToken?.symbol, 12) || null, header: iconUrl(p.info?.header), website: iconUrl((p.info?.websites ?? [])[0]?.url), twitter: iconUrl((p.info?.socials ?? []).find(x => x?.type === 'twitter')?.url), telegram: iconUrl((p.info?.socials ?? []).find(x => x?.type === 'telegram')?.url) };
+    const prev = byChain.get(chain); if (prev) row.trades = addTrades(prev.trades, row.trades);
+    const sum = (a, b) => (a == null && b == null ? null : (a ?? 0) + (b ?? 0));
     if (!prev || (row.liquidityUsd ?? -1) > (prev.liquidityUsd ?? -1)) byChain.set(chain, { ...row, liquidityUsd: sum(prev?.liquidityUsd ?? null, row.liquidityUsd), volume24Usd: sum(prev?.volume24Usd ?? null, row.volume24Usd), mcap: row.mcap ?? prev?.mcap ?? null, url: row.url ?? prev?.url ?? null, icon: row.icon ?? prev?.icon ?? null });
-    else { prev.liquidityUsd = sum(prev.liquidityUsd, row.liquidityUsd); prev.volume24Usd = sum(prev.volume24Usd, row.volume24Usd); prev.icon ??= row.icon; }
+    else { prev.trades = row.trades; prev.liquidityUsd = sum(prev.liquidityUsd, row.liquidityUsd); prev.volume24Usd = sum(prev.volume24Usd, row.volume24Usd); prev.icon ??= row.icon; }
   }
   return [...byChain.values()];
 }

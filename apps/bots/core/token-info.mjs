@@ -10,15 +10,13 @@
 //   description, image, banner, website/X/GitHub/Telegram, launchpad and whether it migrated, holder count and the top 10
 //   wallets, buyers and sellers in the last hour and five minutes, 24h volume and change, bundled/sniper/insider/dev
 //   shares where Codex measures them, and daily highs for the all-time high.
-// - DexScreener: the pool's DEX (the migration target, PumpSwap or Raydium), paid status, and image, banner and links when
-//   Codex has none.
+
 // - The chain itself: renounced (Solana: no mint authority; EVM: owner() is zero), freeze revoked (Solana: no freeze
 //   authority), total supply, and the dev's own holding when Codex has no figure.
-// - Honeypot: from the sell tax Codex measured (the bot does not simulate a sale): Yes at 50% or more.
-// - Burned / LP locked: Elpida's own EVM tokens lock their liquidity at launch (100%); for other tokens no source
-//   measures it, so the line is left off.
+// - Honeypot and burned/locked liquidity: token-safety.mjs. These two lines always show, and say so when not measured.
 import { Contract, getAddress } from 'ethers';
 import { CODEX_NETWORKS, DEX_CHAINS, SOL_MINT } from './any-token.mjs';
+import { simulateSale, lpBurned, honeypotLine, lpLine } from './token-safety.mjs';
 import { chainIcon, quoteIcon, STOCK_ICON_NAMES } from './icons.mjs';
 
 const SOLANA = 'solana';
@@ -74,6 +72,8 @@ const INFO_PARTS = {
   stats: ['filterTokens(tokens:$ids,useAggregatedStats:true){results{holders change24 volume24 uniqueBuys1 uniqueSells1}}', ['ids']],
   flow5m: ['filterTokens(tokens:$ids,useAggregatedStats:true){results{uniqueBuys5m uniqueSells5m}}', ['ids']],
   traders: ['filterTokens(tokens:$ids,useAggregatedStats:true){results{sniperHeldPercentage bundlerHeldPercentage insiderHeldPercentage devHeldPercentage}}', ['ids']],
+  // The same wallets as raw amounts over the supply, so the unit is certain, and `covered` tells zero from not measured.
+  wallets: ['tokenWalletStats(input:{tokenAddress:$address,networkId:$network}){covered tokenTotalSupply sniperHeldAmount bundlerHeldAmount insiderHeldAmount devHeldAmount}', ['address', 'network']],
   top: ['holders(input:{tokenId:$tokenId}){count items{address shiftedBalance}}', ['tokenId']],
   ath: ['getTokenBars(symbol:$symbol,from:$past,to:$now,resolution:"1D",removeEmptyBars:true){t h}', ['symbol', 'past', 'now']],
 };
@@ -126,9 +126,9 @@ export async function chainFacts({ chain, address, decimals, dev, connection = n
   }
   if (!provider) return out;
   const c = new Contract(getAddress(address), OWNER, provider);
-  const [owner, supply, devUnits] = await Promise.all([cap(c.owner()).catch(e => (e?.code === 'CALL_EXCEPTION' ? 'none' : null)), cap(c.totalSupply()).catch(() => null), dev ? cap(c.balanceOf(getAddress(dev))).catch(() => null) : null]);
-  // No owner() at all means there is no owner to renounce: shown as renounced.
-  out.renounced = owner === 'none' ? true : owner == null ? null : /^0x0{40}$/i.test(String(owner)) || String(owner).toLowerCase() === '0x000000000000000000000000000000000000dead';
+  const [owner, supply, devUnits] = await Promise.all([cap(c.owner()).catch(e => (['CALL_EXCEPTION', 'BAD_DATA'].includes(e?.code) ? 'none' : null)), cap(c.totalSupply()).catch(() => null), dev ? cap(c.balanceOf(getAddress(dev))).catch(() => null) : null]);
+  // No owner() is not proof of a renounced contract (it may use roles or a proxy admin), so it has its own answer.
+  out.renounced = owner === 'none' ? 'none' : owner == null ? null : /^0x0{40}$/i.test(String(owner)) || String(owner).toLowerCase() === '0x000000000000000000000000000000000000dead';
   out.supply = supply == null ? null : BigInt(supply); out.devUnits = devUnits == null ? null : BigInt(devUnits);
   void decimals;
   return out;
@@ -142,7 +142,7 @@ export function installTokenInfo(Engine) {
     if (chain === SOLANA) return `https://solscan.io/account/${address}`;
     const ex = this.netByKey(chain)?.explorer; return ex ? `${ex.replace(/\/$/, '')}/address/${address}` : null;
   };
-  P.infoTools = function () { return { codexInfo, chainFacts, ...(this.tokenInfoTools ?? {}) }; };
+  P.infoTools = function () { return { codexInfo, chainFacts, simulateSale, lpBurned, ...(this.tokenInfoTools ?? {}) }; };
 
   /** Everything the info card shows, from every source at once, each capped in time. */
   P.tokenFacts = async function (card) {
@@ -153,8 +153,13 @@ export function installTokenInfo(Engine) {
       this.anyTools().lookup(card.address, { fetchImpl: this.fetchImpl, codexKey: null }).then(rows => rows.find(r => r.chain === card.chain) ?? null).catch(() => null),
     ]);
     const about = cx.about ?? {}, dev = about.creatorAddress ?? null;
-    const chain = await t.chainFacts({ chain: card.chain, address: card.address, decimals: card.decimals, dev, connection: card.chain === SOLANA ? this.solanaConnection() : null, provider: card.chain === SOLANA ? null : this.providerFor(this.netByKey(card.chain)) }).catch(() => ({}));
-    return { cx, about, dev, chain, dex, details: this.detailsNow(card), fetchedDetails: details };
+    const node = card.chain === SOLANA ? { connection: this.solanaConnection() } : { provider: this.providerFor(this.netByKey(card.chain)) };
+    const [chain, sale, lp] = await Promise.all([
+      t.chainFacts({ chain: card.chain, address: card.address, decimals: card.decimals, dev, ...node }).catch(() => ({})),
+      card.elpida ? null : t.simulateSale(card.address, { chain: card.chain, fetchImpl: this.fetchImpl }).catch(() => null),
+      card.elpida && card.chain !== SOLANA ? null : t.lpBurned({ chain: card.chain, pool: dex?.pool ?? null, ...node }).catch(() => null),
+    ]);
+    return { cx, about, dev, chain, sale, lp, dex, details: this.detailsNow(card), fetchedDetails: details };
   };
 
   /** The (i) card: one fact to a line, with links, the banner above when there is one, and Refresh. */
@@ -166,28 +171,31 @@ export function installTokenInfo(Engine) {
     const desc = String(about.info?.description ?? '').replace(/\s+/g, ' ').trim();
     if (desc) lines.push('', esc(desc.length > 280 ? `${desc.slice(0, 277)}…` : desc));
     lines.push('');
-    const pct = v => `${v >= 10 ? v.toFixed(1) : v.toFixed(2)}%`, share = v => (v == null ? null : v <= 1 ? v * 100 : v);
+    const pct = v => `${v >= 10 ? v.toFixed(1) : v.toFixed(2)}%`, ws = cx.wallets?.covered ? cx.wallets : null;
+    // Codex does not say whether its percentages run to 1 or to 100, so only a figure that reads one way is used.
+    const share = v => (v === 0 || (v > 1 && v <= 100) ? v : null);
+    const heldBy = (raw, v) => { try { const all = BigInt(ws.tokenTotalSupply), part = BigInt(raw); if (all > 0n && part <= all) return Number(part * 1_000_000n / all) / 10_000; } catch { /* not measured */ } return share(num(v)); };
     const total = (() => { const ts = num(about.info?.totalSupply); if (ts) return ts; if (chain.supply != null && card.decimals != null) return Number(chain.supply) / 10 ** card.decimals; return null; })();
     // Dev, with the share of supply the dev wallet holds: Codex's figure, or the chain's balance over supply.
     if (f.dev) {
-      const url = this.walletUrl(card.chain, f.dev), codexDev = share(num(tr.devHeldPercentage));
+      const url = this.walletUrl(card.chain, f.dev), codexDev = heldBy(ws?.devHeldAmount, tr.devHeldPercentage);
       const held = codexDev ?? (chain.devUnits != null && chain.supply ? Number(chain.devUnits * 1_000_000n / chain.supply) / 10_000 : null);
       lines.push(`{e:user} Dev: ${url ? `[${short(f.dev)}](${url})` : `\`${short(f.dev)}\``}${held != null ? ` · Dev hold: **${pct(held)}**` : ''}`);
     }
     const holders = num(s.holders) ?? num(cx.top?.count);
     if (holders != null) lines.push(`{e:holders} Holders: **${Math.round(holders).toLocaleString('en-US')}**`);
-    const items = (cx.top?.items ?? []).filter(x => x?.address).slice(0, 10);
-    if (items.length && total) {
-      const shares = items.map(x => ({ a: x.address, p: (num(x.shiftedBalance) ?? 0) / total * 100 }));
+    const items = (cx.top?.items ?? []).filter(x => x?.address).slice(0, 10), shares = total ? items.map(x => ({ a: x.address, p: (num(x.shiftedBalance) ?? 0) / total * 100 })) : [];
+    // Ten wallets cannot hold more than there is: a stale supply, not a share.
+    if (shares.length && shares.reduce((a, b) => a + b.p, 0) <= 100.5) {
       lines.push(`{e:trophy} Top 10: **${pct(shares.reduce((a, b) => a + b.p, 0))}** · ${shares.map(x => { const u = this.walletUrl(card.chain, x.a); return u ? `[${x.p.toFixed(1)}](${u})` : x.p.toFixed(1); }).join(', ')}`);
     } else if (details.top10 != null) lines.push(`{e:trophy} Top 10: **${pct(details.top10)}**`);
-    const parts = [['Bundles', share(num(tr.bundlerHeldPercentage))], ['Snipers', share(num(tr.sniperHeldPercentage))], ['Insiders', share(num(tr.insiderHeldPercentage))]].filter(([, v]) => v != null);
-    if (parts.length) lines.push(`{e:eye} ${parts.map(([k, v]) => `${k}: **${pct(v)}**`).join(' · ')}`);
-    if (card.elpida && card.chain !== SOLANA) lines.push('{e:lock} LP locked: **100%** (locked at launch)');
+    const parts = [['Bundles', heldBy(ws?.bundlerHeldAmount, tr.bundlerHeldPercentage)], ['Snipers', heldBy(ws?.sniperHeldAmount, tr.sniperHeldPercentage)], ['Insiders', heldBy(ws?.insiderHeldAmount, tr.insiderHeldPercentage)]].filter(([, v]) => v != null);
+    lines.push(`{e:eye} ${parts.length ? parts.map(([k, v]) => `${k}: **${pct(v)}**`).join(' · ') : 'Bundles, snipers: not available'}`);
+    lines.push(lpLine({ elpida: !!card.elpida && card.chain !== SOLANA, lp: f.lp }));
     const yn = v => (v ? 'Yes' : 'No');
-    const flags = [chain.renounced != null && `Renounced: **${yn(chain.renounced)}**`, chain.freezeRevoked != null && `Freeze revoked: **${yn(chain.freezeRevoked)}**`].filter(Boolean);
+    const flags = [chain.renounced != null && (chain.renounced === 'none' ? (card.elpida ? 'Renounced: **Yes**' : 'Owner: **none in the contract**') : `Renounced: **${yn(chain.renounced)}**`), chain.freezeRevoked != null && `Freeze revoked: **${yn(chain.freezeRevoked)}**`].filter(Boolean);
     if (flags.length) lines.push(`{e:key} ${flags.join(' · ')}`);
-    if (details.sellTax != null) lines.push(`{e:shield} Honeypot: **${details.sellTax >= 50 ? 'Yes' : 'No'}** (sell tax ${pct(details.sellTax)})`);
+    if (!card.elpida) lines.push(honeypotLine({ chain: card.chain, sale: f.sale, sellTax: details.sellTax ?? null }));
     if (details.dexPaid != null) lines.push(`{e:check} DEX paid: **${yn(details.dexPaid)}**`);
     const created = num(about.createdAt) ?? (cx.ath?.t?.[0] != null ? num(cx.ath.t[0]) : null);
     if (created) lines.push(`{e:calendar} Age: **${ageText(this.now() / 1000 - created)}**`);
@@ -195,6 +203,9 @@ export function installTokenInfo(Engine) {
     if (vol != null || ch != null) lines.push(`{e:volume} 24h volume: **${vol != null ? usdShort(vol) : '?'}**${ch != null ? ` · 24h: **${ch >= 0 ? '+' : ''}${ch.toFixed(1)}%**` : ''}`);
     const bs = (b, x) => (num(b) != null && num(x) != null ? `${num(b)}/${num(x)}` : null), h1 = bs(s.uniqueBuys1, s.uniqueSells1), m5 = bs(s5.uniqueBuys5m, s5.uniqueSells5m);
     if (h1 || m5) lines.push(`{e:swap} Buyers/sellers: ${[h1 && `1h **${h1}**`, m5 && `5m **${m5}**`].filter(Boolean).join(' · ')}`);
+    // DexScreener counts trades, not wallets, so it has its own name and fills only what Codex left out.
+    const t1 = !h1 && bs(dex?.trades?.h1?.buys, dex?.trades?.h1?.sells), t5 = !m5 && bs(dex?.trades?.m5?.buys, dex?.trades?.m5?.sells);
+    if (t1 || t5) lines.push(`{e:swap} Buys/sells: ${[t1 && `1h **${t1}**`, t5 && `5m **${t5}**`].filter(Boolean).join(' · ')}`);
     if (details.feesTotal != null) lines.push(`{e:fee} Fees paid: **${usdShort(details.feesTotal)}**`);
     // All-time high: the highest daily high as a market cap, against the price now.
     const highs = (cx.ath?.h ?? []).map(num).filter(v => v != null), price = card.dex?.priceUsd ?? dex?.priceUsd ?? null;
