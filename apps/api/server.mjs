@@ -167,6 +167,8 @@ resources.set('/solana-swap-view.mjs', ['solana-swap-view.mjs', 'text/javascript
 resources.set('/solana-swap-check.mjs', ['solana-swap-check.mjs', 'text/javascript']);
 resources.set('/hype-bridge.mjs', ['hype-bridge.mjs', 'text/javascript']);
 resources.set('/relay-bridge.mjs', ['relay-bridge.mjs', 'text/javascript']);
+resources.set('/solana-cash.mjs', ['solana-cash.mjs', 'text/javascript']);
+resources.set('/solana-cash-view.mjs', ['solana-cash-view.mjs', 'text/javascript']);
 resources.set('/launch-countdown.mjs', ['launch-countdown.mjs', 'text/javascript']);
 resources.set('/v2-rewards-view.mjs', ['v2-rewards-view.mjs', 'text/javascript']);
 resources.set('/analytics-figures.mjs', ['analytics-figures.mjs', 'text/javascript']);
@@ -606,7 +608,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
     networks:[...evmNetworks,...(solana.disabled?[]:[solanaNet])],mainnet:evm.mode==='mainnet'||!!solana.mainnet,restricted:consentConfig.restricted});
   const nativeBalance=nativeBalanceReader({publicIndex,solanaIndex,priceSnapshot});
   const profileLimits=new Map();
-  const connectSources = [...evmNetworks.flatMap(net => [net.rpcUrl,...(net.rpcFallbacks??[])]), solana.rpcUrl, solana.wsUrl, ...(evmNetworks.some(net => net.key === 'elysium-mainnet') ? ['https://api.relay.link'] : [])].filter(url => /^(https?|wss?):/.test(url ?? '')).join(' ');
+  const connectSources = [...evmNetworks.flatMap(net => [net.rpcUrl,...(net.rpcFallbacks??[])]), solana.rpcUrl, solana.wsUrl, ...(evmNetworks.some(net => net.key === 'elysium-mainnet' || (net.mainnet && solana.mainnet && !solana.disabled)) ? ['https://api.relay.link'] : [])].filter(url => /^(https?|wss?):/.test(url ?? '')).join(' ');
   const rpcProxy = solana.mainnet ? createRpcProxy(solanaRpcList(process.env).urls) : null;
   const operationsStartedAt=Date.now();
   const backupRunner=configuredBackup({env:port===0?{}:process.env,dataDir,walletPath:port===0?undefined:dataFile('wallet-profiles.sqlite'),statePath:port===0?null:dataFile('ops-backup-state.json'),workDir:process.env.ELPIDA_BACKUP_WORK_DIR??resolve(tmpdir(),'elpida-backups-'+dataPrefix.replace(/[^a-z0-9-]/gi,'')),log:console.log});

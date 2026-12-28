@@ -8,6 +8,7 @@ import { assetIcon, chainIcon, pairAssetIcon } from './chain-ui.mjs';
 // graduation actions, creator-fee summary and technical details.
 import { h, icon, short, number, compact, avatar, tokenBanner, fmtValue, progressOf, lifecycle, copyButton, errorText, toast, usdRate, formatPrice, bar } from './ui.mjs';
 import { tr } from './i18n.mjs';
+import { solanaCashPanel } from './solana-cash-view.mjs';
 import { withWalletTimeout, walletErrorText } from './wallet.mjs';
 import { compactTradeAmount, exceedsRemaining } from './amounts.mjs';
 import { workspaceChart } from './token-workspace-chart.mjs';
@@ -406,6 +407,7 @@ export function tradePanel(ctx, token, { dex, solana }) {
   const routed=()=>settlement==='native'&&token.pair!=='native';
   const currency=()=>routed()?native:q;
   let side = 'buy', revision = 0, timer, quoteReady = false, submitting = false;
+  let syncCash = () => {};
   const amount = h('input.input#trade-amount', { type: 'number', min: '0', step: 'any', inputmode: 'decimal', placeholder: '0.00', required: true, 'aria-describedby': 'trade-balance' });
   const unit=h('div.swap-asset-slot'),receiveUnit=h('div.swap-asset-slot'),routeLabel=h('p.swap-route');
   const currencyIcon = symbol => symbol === q ? pairAssetIcon(token, q) : assetIcon(symbol);
@@ -459,6 +461,7 @@ export function tradePanel(ctx, token, { dex, solana }) {
     if(submitting)return; side = next; amount.dataset.settlement=settlement;amount.dataset.context=[ctx.mode,token.network??ctx.wallet?.net?.key,token.address,ctx.wallet?.address??ctx.state.wallet??''].join(':').toLowerCase(); nativeQuote=null; slippage.disabled=routed();if(routed())slippage.value='1'; revision++; clearTimeout(timer);
     form?.querySelectorAll('.swap-slippage button').forEach(b=>{b.disabled=routed();b.setAttribute('aria-pressed',String(b.dataset.value===slippage.value));});
     quoteReady = false; updateSubmit(); useRemaining.hidden = true; remainingHint.hidden = side !== 'buy' || routed();
+    syncCash();
     tabs.querySelectorAll('button').forEach(b => { b.setAttribute('aria-selected', String(b.dataset.side === side)); b.tabIndex = b.dataset.side === side ? 0 : -1; });
     form?.querySelector('label[for=trade-amount]')?.replaceChildren(tr('You pay'));
     unit.replaceChildren(side==='buy'?picker():chip('$'+token.symbol,true));receiveUnit.replaceChildren(side==='buy'?chip('$'+token.symbol,true):picker());routeLabel.textContent=side==='buy'?`${currency()} → $${token.symbol}`:`$${token.symbol} → ${currency()}`;
@@ -583,6 +586,16 @@ export function tradePanel(ctx, token, { dex, solana }) {
     form,ondoNotice(token, q),
     // EVM V2 tokens show no fee note under the swap (Malik, 20 Nov): the fee and its split are in the header tag and Info.
     isV2Token(token) && !token.solanaV2 ? null : h('p.small.muted.tk-trade-note', token.solanaV2 ? `ELPIDA V2 test on Solana (not audited). Every trade pays this token's ${((token.v2FeeBps ?? token.feeBps ?? 125) / 100).toFixed(2)}% fee, on the curve and ${token.lockedPool ? 'in Elpida\u2019s locked pool' : 'after graduation'} (higher in the first minute, which locks extra liquidity). Each fee is shared: 30% creator, 30% traders' monthly airdrop, 10% flywheel buy-and-burn, 10% holder rewards, 20% treasury.` : isV2Token(token) ? `ELPIDA V2 ${ctx.wallet?.net?.mainnet ? 'mainnet beta' : 'test'} (Uniswap v4, not audited). Every trade pays this token's ${(ownFeeBps(token) / 100).toFixed(2)}% fee, before and after graduation (higher in the first minute, which locks extra liquidity). Each fee is shared: ${v2DeploymentOf(ctx.wallet?.net, token)?.model === 'v2.3-hook' ? "50% traders' monthly airdrop, 30% creator, 20% Elpida" : "30% creator, 30% traders' monthly airdrop, 10% flywheel buy-and-burn, 10% holder rewards, 20% treasury"}. Liquidity is locked from launch.` : isV4Token(token) ? (token.graduated ? 'Model 11 test (Uniswap v4, not audited). Past the milestone: a 1% fee in the pair asset on every trade, split as before. The liquidity has been locked since launch.' : 'Model 11 test (Uniswap v4, not audited). The curve runs inside its v4 pool and the liquidity is locked from launch: there is no graduation step. 1.25% fee (higher in the first minute, which locks extra liquidity), split 50/50.') : token.tax ? `Buy tax ${token.tax.buyBps/100}% / sell tax ${token.tax.sellBps/100}%, fixed at launch. Tax revenue: 30% Elpida / 70% creator allocations. ${token.graduated?'The V2 pool fee is additional; the curve fee has stopped. LP fees compound in locked liquidity. Creator tax claims are paid in this token.':'The 1.25% curve fee remains additional, split 50/50. First-minute protection adds locked liquidity.'}` : token.launchlab ? launchlabTradeNote(token) : token.graduated ? `Trading on ${dex === 'test' ? 'the locked test pool' : dex}. Liquidity is locked permanently. The curve fee has stopped; the DEX pool fee applies.${token.venue === 'PumpSwap' ? ' Pool trading fees pay the creator share and any buyback when they are harvested.' : ''}` : 'Trades on the bonding curve. Each trade pays 1.25%, plus a higher launch-protection fee during the first minute.'));
+  // Solana USDC as cash (solana-cash-view.mjs): pay a native-pair buy from Solana USDC, or send the coin back after a sell.
+  if (token.pair === 'native') {
+    const cashIn = solanaCashPanel(ctx, { mode: 'in', amount: () => amount.value, symbol: q });
+    const cashOut = solanaCashPanel(ctx, { mode: 'out', symbol: q });
+    if (cashIn || cashOut) {
+      form.after(...[cashIn, cashOut].filter(Boolean));
+      syncCash = () => { if (cashIn) cashIn.hidden = side !== 'buy'; if (cashOut) cashOut.hidden = side !== 'sell'; };
+      syncCash();
+    }
+  }
   // Preserve the selected trade side and currency during background refreshes.
   section.selectCurrency = value => {if(!['native','pair'].includes(value)||submitting)return;settlement=value;setSide(side);};
   section.selectSide = (next,{focus=true}={}) => { if (next !== side) setSide(next); if(focus)amount.focus({ preventScroll: true }); };
