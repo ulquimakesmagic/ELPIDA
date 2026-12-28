@@ -16,9 +16,10 @@ import { swapTransactionProblems } from '../../web/solana-swap-check.mjs';
 import { SolanaMover } from './transfers.mjs';
 
 export const OUTSIDE_FEE_BPS = 100;
-/** The bot's fee on Elpida's own tokens (Malik, 21 Dec 2026: "elpida tokens in bot only trade with a 0.45% fee while external
- * tokens retain their 1% fee"). It comes on top of the token's own trading fee, which the launchpad contract charges. */
-export const ELPIDA_BOT_FEE_BPS = 45;
+/** The bot's fee on Elpida's own tokens: 1%, like other tokens (Malik, 28 Dec 2026: "also make fees of elpida's token as
+ * 1% aswell"; it was 0.45% from 21 Dec 2026). It comes on top of the token's own trading fee, which the launchpad
+ * contract charges and the bot does not change. */
+export const ELPIDA_BOT_FEE_BPS = 100;
 export const SOL_MINT = 'So11111111111111111111111111111111111111112';
 export const JUPITER_API = 'https://api.jup.ag';
 const DEX_API = 'https://api.dexscreener.com/latest/dex/tokens/';

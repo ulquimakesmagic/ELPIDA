@@ -3,7 +3,7 @@
 // partners admin should be able to help them jumpstart to gold or platinum"), then the rates he chose, cashback/referral:
 // "Let's make it 30/30, 40/40 and 55/45". The rates are also settings (admin: Rewards → Change rates).
 // "Paid inside each trade but claimed later, balance should be visible and available to claim".
-// - Shares are of Elpida's own bot fee on a trade (1% on outside tokens, 0.45% on Elpida's tokens), never of a token's
+// - Shares are of Elpida's own bot fee on a trade (1% on every token), never of a token's
 //   own trading fee, so the creators' and the monthly airdrop's shares are untouched.
 // - A user's tier comes from their own lifetime trading volume in dollars, or the tier an admin started them at if that
 //   is higher. The trader's tier sets their cashback; the referrer's tier sets the referral share (one level).

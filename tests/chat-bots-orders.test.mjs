@@ -1,5 +1,5 @@
 // Take profit, stop loss and trailing stop orders in the bot (Malik, 21 Dec 2026: "for trades add trailing stop
-// loss/take profits"), and the 0.45% bot fee on Elpida's own tokens ("elpida tokens in bot only trade with a 0.45% fee").
+// loss/take profits"), and the bot fee on Elpida's own tokens (0.45% from 21 Dec 2026, 1% from 28 Dec 2026).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BotStore } from '../apps/bots/core/store.mjs';

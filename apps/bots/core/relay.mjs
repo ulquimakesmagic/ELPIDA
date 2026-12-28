@@ -131,10 +131,15 @@ export class RelayClient {
 }
 
 /**
- * Checks a Relay quote for a trade from the user's ERC-20 on `originChainId`. Returns { transactions, requestId,
+ * Checks a Relay quote for a trade from the user's wallet on `originChainId`. Returns { transactions, requestId,
  * out, minOut, inUsd, outUsd, seconds }, transactions in order. Throws on anything this bot did not ask for.
+ * An ERC-20 in: only an exact approval of a Relay contract and transactions to Relay's own contracts, with no coin
+ * sent. The network's coin in (`currency` RELAY_NATIVE): no approval, and the coin sent to Relay's contracts adds up
+ * to no more than `amount`.
  */
 export function checkRelayQuote(quote, { originChainId, user, currency, amount, targets }) {
+  const native = String(currency).toLowerCase() === RELAY_NATIVE;
+  let sent = 0n;
   const steps = (Array.isArray(quote?.steps) ? quote.steps : []).filter(s => Array.isArray(s?.items) && s.items.length);
   if (!steps.length || steps.length > 2) throw new RelayError('Relay offered a route this bot does not support.');
   const transactions = [];
@@ -143,8 +148,15 @@ export function checkRelayQuote(quote, { originChainId, user, currency, amount, 
     if (step.kind !== 'transaction') throw new RelayError('Relay asked for a signature this bot does not give.');
     for (const item of step.items) {
       const d = item?.data ?? {}, value = big(d.value ?? 0);
-      if (Number(d.chainId) !== Number(originChainId) || !same(d.from, user) || !ADDRESS.test(d.to ?? '') || value !== 0n || typeof d.data !== 'string' || !HEX.test(d.data)) throw new RelayError('Relay\'s transaction did not match this trade, so it was not sent.');
+      if (Number(d.chainId) !== Number(originChainId) || !same(d.from, user) || !ADDRESS.test(d.to ?? '') || value == null || value < 0n || (!native && value !== 0n) || typeof d.data !== 'string' || !HEX.test(d.data)) throw new RelayError('Relay\'s transaction did not match this trade, so it was not sent.');
       let to = getAddress(d.to), data = d.data;
+      if (native) {
+        if (!targets.has(to.toLowerCase())) throw new RelayError('Relay\'s transaction went somewhere this bot does not trust, so it was not sent.');
+        sent += value;
+        if (sent > amount) throw new RelayError('Relay\'s transaction sends more than you chose, so it was not sent.');
+        transactions.push({ kind: 'deposit', to, data, value, gasLimit: big(d.gas) });
+        continue;
+      }
       if (!targets.has(to.toLowerCase())) {
         // The one other thing allowed: approving a Relay contract to take the origin token, for exactly this amount.
         if (!same(to, currency) || !data.toLowerCase().startsWith(APPROVE.getFunction('approve').selector)) throw new RelayError('Relay\'s transaction went somewhere this bot does not trust, so it was not sent.');
@@ -203,7 +215,8 @@ export async function sendRelayTransactions(signer, transactions, { progress = (
   let hash = null;
   for (const t of transactions) {
     if (t.kind === 'approve') progress('Approving exactly this amount for Relay…');
-    const tx = await signer.sendTransaction({ to: t.to, data: t.data, value: 0n, ...(t.gasLimit ? { gasLimit: t.gasLimit } : {}) });
+    // Coin goes only with a deposit that checkRelayQuote allowed (a quote that starts from the network's coin).
+    const tx = await signer.sendTransaction({ to: t.to, data: t.data, value: t.kind === 'deposit' ? BigInt(t.value ?? 0n) : 0n, ...(t.gasLimit ? { gasLimit: t.gasLimit } : {}) });
     const r = await tx.wait();
     if (!r || r.status !== 1) throw Object.assign(new RelayError(t.kind === 'approve' ? 'The approval failed on chain. Nothing was moved.' : 'The transfer failed on chain. Your cash stays in your wallet.'), { hash: tx.hash });
     hash = tx.hash;

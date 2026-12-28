@@ -4,7 +4,7 @@
 import { getAddress } from 'ethers';
 import { RelayClient, RelayError, RELAY_SOLANA_ID, RELAY_NATIVE, RELAY_REFUSE_BPS, RELAY_WARN_BPS, checkRelayQuote, keptBps, waitForRelay, sendRelayTransactions, relayEta } from './relay.mjs';
 import { USDC_MINT, USDC_DECIMALS, SOL_LOW, SOL_SUGGESTED, MOVE_EXCLUDED, CASH_BUYS, TOPUP_MIN_USD, usdcMover, dollars, parseDollars, checkSolanaRelayQuote, sendSolanaItems, sendCashFee, sendCashFees } from './cash.mjs';
-import { OUTSIDE_FEE_BPS, SOL_MINT } from './any-token.mjs';
+import { OUTSIDE_FEE_BPS, SOL_MINT, ELPIDA_BOT_FEE_BPS } from './any-token.mjs';
 import { GAS_RESERVE as SOL_LAUNCH_RESERVE } from './solana-flow.mjs';
 import { SolanaMover } from './transfers.mjs';
 import { chainIcon } from './icons.mjs';
@@ -23,6 +23,12 @@ export const MOVABLE_DOLLARS = new Set(['USDC', 'USDG']);
 /** Share of the delivered coin a cash buy of an Elpida EVM token spends; the rest stays for the trade's gas. */
 export const FUEL_SPEND_BPS = 9700n;
 const big = v => { try { return v == null ? null : BigInt(v); } catch { return null; } };
+/** How long a network that failed the admin's Relay check stays without cash buttons (28 Dec 2026). */
+export const CHECK_HOLD_MS = 6 * 60 * 60_000;
+/** The coin left in the EVM wallet after an Elpida token's sale to cash, for the Relay transaction's gas. */
+export const CURVE_CASH_GAS_RESERVE = 3n * 10n ** 14n;
+/** Cash spent on each network in the admin's Relay check. */
+export const CHECK_USD = 5;
 
 export const defaultCashTools = {
   client: engine => (engine.relayClient ??= new RelayClient({ fetchImpl: engine.fetchImpl, apiKey: engine.relayKey, backupKey: engine.relayBackupKey,
@@ -37,6 +43,59 @@ export const defaultCashTools = {
 export function installCash(Engine) {
   const P = Engine.prototype;
   P.cashOn = function () { return !!this.solanaConnection(); };
+  /**
+   * Relay's networks as last read, refreshed in the background every ten minutes; null until the first answer (28 Dec
+   * 2026: "test a Relay quote per chain, skip chains that fail"). Only on a server with a Relay key or test tools.
+   */
+  P.relayKnown = function () {
+    const seen = this.relayChainsSeen;
+    if ((this.relayKey || this.cashTools) && (!seen || this.now() - seen.at > 10 * 60_000) && !this.relayChainsAsking) {
+      this.relayChainsAsking = Promise.resolve().then(() => this.relay().chains()).then(map => { this.relayChainsSeen = { at: this.now(), map }; }, () => {}).finally(() => { this.relayChainsAsking = null; });
+    }
+    return seen?.map ?? null;
+  };
+  /**
+   * Whether cash reaches `chain`: Solana always; another network unless Relay does not list it, lists it as off, or the
+   * admin's Relay check failed there in the last CHECK_HOLD_MS. Unknown yet counts as yes (the trade checks again).
+   */
+  P.cashReaches = function (chain) {
+    if (chain === SOLANA) return true;
+    const net = this.netByKey(chain), mark = this.cashChecks?.get(chain);
+    if (!net?.chainId) return false;
+    if (mark && !mark.ok && this.now() - mark.at < CHECK_HOLD_MS) return false;
+    const map = this.relayKnown(); if (!map) return true;
+    const c = map.get(Number(net.chainId));
+    return !!c && !c.disabled;
+  };
+  /**
+   * The admin's Relay check: on each EVM network, a quote for $CHECK_USD of cash into its coin, and for the same value of
+   * its coin back into cash, with the admin's own wallets (nothing is sent). A network that fails loses its cash buttons
+   * for CHECK_HOLD_MS. [{ key, name, buy: { ok, why }, sell: { ok, why } }].
+   */
+  P.cashCheck = async function (userId) {
+    const sol = this.wallets.defaultWallet(userId, 'solana'), evm = this.wallets.defaultWallet(userId, 'evm'), relay = this.relay();
+    let chains; try { chains = await relay.chains(); } catch (e) { return this.networks.filter(n => n.kind !== 'solana' && n.chainId).map(n => ({ key: n.key, name: n.name, buy: { ok: false, why: e.message }, sell: { ok: false, why: e.message } })); }
+    this.relayChainsSeen = { at: this.now(), map: chains }; this.cashChecks ??= new Map();
+    const solChain = chains.get(RELAY_SOLANA_ID), why = e => String(e?.message ?? e).replace(/^Relay: /, '').replace(/[*`{}]/g, '').slice(0, 90);
+    return Promise.all(this.networks.filter(n => n.kind !== 'solana' && n.chainId).map(async net => {
+      const other = chains.get(Number(net.chainId)), row = { key: net.key, name: net.name, buy: { ok: false, why: null }, sell: { ok: false, why: null } };
+      if (!solChain || solChain.disabled) { row.buy.why = row.sell.why = 'Relay is not carrying Solana'; }
+      else if (!other || other.disabled) { row.buy.why = row.sell.why = other ? 'Relay has this network switched off' : 'Relay does not list this network'; }
+      else {
+        const usdc = BigInt(CHECK_USD) * 1_000_000n;
+        try {
+          const raw = await relay.quote({ tradeType: 'EXACT_INPUT', amount: usdc.toString(), slippageTolerance: '100', user: sol.address, recipient: evm.address, refundTo: sol.address, originChainId: RELAY_SOLANA_ID, destinationChainId: Number(net.chainId), originCurrency: USDC_MINT, destinationCurrency: RELAY_NATIVE });
+          checkSolanaRelayQuote(raw, { user: sol.address, amount: usdc, targets: solChain.targets }); row.buy.ok = true;
+          const coin = big(raw?.details?.currencyOut?.amount);
+          if (!coin) throw new RelayError('Relay gave no amount to check the way back');
+          const back = await relay.quote({ tradeType: 'EXACT_INPUT', amount: coin.toString(), slippageTolerance: '100', user: evm.address, recipient: sol.address, refundTo: evm.address, originChainId: Number(net.chainId), destinationChainId: RELAY_SOLANA_ID, originCurrency: RELAY_NATIVE, destinationCurrency: USDC_MINT });
+          checkRelayQuote(back, { originChainId: Number(net.chainId), user: evm.address, currency: RELAY_NATIVE, amount: coin, targets: other.targets }); row.sell.ok = true;
+        } catch (e) { if (!row.buy.ok) row.buy.why = why(e); else row.sell.why = why(e); if (!row.sell.ok && !row.sell.why) row.sell.why = 'not checked: the buy failed'; }
+      }
+      this.cashChecks.set(net.key, { ok: row.buy.ok && row.sell.ok, at: this.now() });
+      return row;
+    }));
+  };
   /** The main Relay key was refused: the client now uses the backup key. Logged, and every admin is told once. */
   P.relayKeyFailed = function (status) {
     this.log({ event: 'bot_relay_key_failover', status });
@@ -87,14 +146,13 @@ export function installCash(Engine) {
     return this.show(io, { text: lines.join('\n'), buttons }, replace);
   };
 
-  /** Cash buttons for a token card, or none when cash cannot trade it (Elpida's own EVM tokens). */
+  /**
+   * Cash buttons for a token card, or none when cash cannot reach its network. Elpida's own EVM tokens trade on their
+   * curve against the network's coin: a cash buy gets that coin first, and a sale to cash sells on the curve and then
+   * sends the coin back into cash through Relay (28 Dec 2026).
+   */
   P.cashCardRows = function (card, id) {
-    if (!this.cashOn()) return [];
-    const buys = [CASH_BUYS.slice(0, 3).map(a => ({ label: `$${a}`, data: `cb:${id}:${a}`, icon: 'usdc', style: 'primary' })),
-      [{ label: `$${CASH_BUYS[3]}`, data: `cb:${id}:${CASH_BUYS[3]}`, icon: 'usdc', style: 'primary' }, { label: '$ X', data: `cx:${id}`, icon: 'usdc', style: 'primary' }]];
-    // Elpida's own EVM tokens trade on their curve against the native coin: cash buys that coin first, then the buy is
-    // reviewed as usual. Selling them into cash is not offered yet.
-    if (card.elpida && card.chain !== SOLANA) return buys;
+    if (!this.cashOn() || !this.cashReaches(card.chain)) return [];
     return [CASH_BUYS.slice(0, 3).map(a => ({ label: `$${a}`, data: `cb:${id}:${a}`, icon: 'usdc', style: 'primary' })),
       [{ label: `$${CASH_BUYS[3]}`, data: `cb:${id}:${CASH_BUYS[3]}`, icon: 'usdc', style: 'primary' }, { label: '$ X', data: `cx:${id}`, icon: 'usdc', style: 'primary' }],
       // Any share into cash (Malik, 26 Dec 2026: "for sell to cash there should be 25%,50% and X(custom)"), on one row like
@@ -220,7 +278,11 @@ export function installCash(Engine) {
   P.cashReview = async function (userId, io, { kind, id = null, units = null, pct = null, chain = null, address = null, need = null, purpose = null }) {
     if (!this.cashOn()) throw new Error('Cash needs Solana, which is not connected on this server right now.');
     const card = id ? this.cardOf(userId, id) : null;
+    const reach = card?.chain ?? (kind === 'move' || kind === 'fuel' ? chain : null);
+    if (reach && !this.cashReaches(reach)) throw new Error(`Cash cannot reach ${this.chainName(reach)} right now: Relay is not carrying it. Nothing was sent.`);
     if (card && card.elpida && card.chain !== SOLANA) {
+      // A sale: on the curve for the network's coin, then that coin into cash through Relay.
+      if (kind === 'sell') return this.curveCashReview(userId, io, { id, card, pct });
       // Two steps: cash buys the network's coin into the default EVM wallet, then the curve buy is reviewed as usual.
       if (kind !== 'buy') throw new Error(`$${esc(card.symbol)} trades on its Elpida curve. Sell it for ${this.nativeOf(card.chain).symbol} on its card.`);
       return this.cashReview(userId, io, { kind: 'fuel', chain: card.chain, address: this.wallets.defaultWallet(userId, 'evm').address, units, purpose: { card } });
@@ -282,6 +344,7 @@ export function installCash(Engine) {
     const nat = kind === 'fuel' ? this.nativeOf(p.chain) : null;
     await io.send({ text: `{e:pending} ${kind === 'buy' ? 'Buying with cash' : kind === 'sell' ? 'Selling to cash' : kind === 'fuel' ? `Getting ${nat.symbol} with cash` : 'Moving USDC into cash'}…` });
     const conn = this.solanaConnection(), t = this.anyTools(), c = this.cash();
+    if (p.route === 'curve-relay') return this.runCurveCash(userId, io, p);
     if (p.route === 'jupiter') {
       const keypair = this.wallets.solanaKeypair(userId, w.id), swapIn = BigInt(p.swapIn), buying = kind === 'buy' || kind === 'fuel';
       const outMint = kind === 'fuel' ? SOL_MINT : buying ? card.address : USDC_MINT;
@@ -323,6 +386,62 @@ export function installCash(Engine) {
     await io.send({ text: `{e:pending} Sent. Relay is delivering it now, usually in ${relayEta(p.seconds)}. I will message you when it lands.\n${this.txLink(origin, hash)}` });
     this.watchRelay(userId, io, q.requestId, { kind, card, units, origin, plan: p, reward: fresh.reward });
     return undefined;
+  };
+  /** A quote for `units` of `chain`'s coin from the default EVM wallet into Solana cash, checked (nothing is sent). */
+  P.nativeCashPlan = async function (userId, { chain, units, keep = false }) {
+    const relay = this.relay(), chains = await relay.chains(), solChain = chains.get(RELAY_SOLANA_ID), net = this.netByKey(chain), other = net && chains.get(Number(net.chainId));
+    if (!solChain || solChain.disabled) throw new RelayError('Relay is not carrying Solana right now. Try again later.');
+    if (!net || !other || other.disabled) throw new RelayError(`Relay does not carry ${net?.name ?? 'that network'} right now.`);
+    const sol = this.wallets.defaultWallet(userId, 'solana'), evm = this.wallets.defaultWallet(userId, 'evm');
+    const body = { tradeType: 'EXACT_INPUT', amount: units.toString(), slippageTolerance: String(this.slippageOf(userId)), user: evm.address, recipient: sol.address, refundTo: evm.address,
+      originChainId: Number(net.chainId), destinationChainId: RELAY_SOLANA_ID, originCurrency: RELAY_NATIVE, destinationCurrency: USDC_MINT };
+    const q = checkRelayQuote(await relay.quote(body), { originChainId: Number(net.chainId), user: evm.address, currency: RELAY_NATIVE, amount: units, targets: other.targets });
+    return { body, wallet: evm.id, ...summary(q), ...(keep ? { checked: q } : {}) };
+  };
+  /**
+   * The review of an Elpida EVM token's sale to cash: `pct` of what the default EVM wallet holds, sold on the token's
+   * curve (with the bot's fee, as on its card), then the coin it brings sent into cash through Relay.
+   */
+  P.curveCashReview = async function (userId, io, { id, card, pct }) {
+    const net = this.netByKey(card.chain), provider = this.providerFor(net), w = this.wallets.defaultWallet(userId, 'evm'), nat = this.nativeOf(card.chain), t = this.tools();
+    if (!card.elpida.native) throw new Error(`$${esc(card.symbol)} trades against a token, not ${nat.symbol}. Trade it on elpida.fun.`);
+    const token = await t.findToken(net, provider, card.address), held = BigInt(await t.tokenBalance(provider, token.address, w.address));
+    if (!held) throw new Error(`Your default EVM wallet holds no $${esc(card.symbol)}.`);
+    const units = shareOf(held, pct); if (units <= 0n) throw new Error('That share is too small to sell.');
+    if (!(await withTimeout(provider.getBalance(w.address), 6000).catch(() => 0n))) throw new Error(`Selling on ${net.name} needs a little ${nat.symbol} there for the network fee.`);
+    const botFee = this.outsideFee(net.key, ELPIDA_BOT_FEE_BPS), slippageBps = this.slippageOf(userId);
+    const q = await t.quoteTrade({ provider, token, side: 'sell', amountIn: units, slippageBps }), est = q.out - q.out * BigInt(botFee.bps) / 10000n;
+    if (est <= 0n) throw new Error('That sale brings too little to move into cash.');
+    const plan = await this.nativeCashPlan(userId, { chain: net.key, units: est });
+    const lines = ['{e:sell} **Review your sale to cash**', '', `Sell ${fmt(units, 18, 2)} $${esc(card.symbol)} on its Elpida curve on ${net.name}`,
+      `Then about ${fmt(est, nat.decimals, 6)} ${nat.symbol} goes into your cash through Relay`, `You get about ${dollars(BigInt(plan.out))} in cash`,
+      ...(plan.kept != null && plan.kept < RELAY_WARN_BPS ? [`{e:warning} About ${((10000 - plan.kept) / 100).toFixed(1)}% of the value goes to fees and price impact.`] : []),
+      `Arrives in ${relayEta(plan.seconds)} after the sale`, `If Relay cannot take it, the ${nat.symbol} stays in your wallet.`];
+    return this.ask(io, userId, { action: 'cash', payload: { route: 'curve-relay', kind: 'sell', card: { ...card, dex: null }, cardId: id, chain: net.key, wallet: w.id, token, units: units.toString(), est: est.toString(), botFee, slippageBps, fee: null, out: plan.out, minOut: plan.minOut, seconds: plan.seconds }, text: lines.join('\n') });
+  };
+  /** Runs it: the curve sale first (its own receipt), then whatever coin it brought into cash, held to the review. */
+  P.runCurveCash = async function (userId, io, p) {
+    const net = this.netByKey(p.chain), provider = this.providerFor(net), w = this.store.wallet(userId, p.wallet), nat = this.nativeOf(p.chain), card = p.card;
+    if (!w || w.id !== this.wallets.defaultWallet(userId, 'evm').id) throw new Error('Your default EVM wallet changed since your review. Nothing was sent; review it again.');
+    const before = BigInt(await provider.getBalance(w.address));
+    await this.runTokenAction(userId, io, 'sell', { chain: p.chain, wallet: p.wallet, token: p.token, amount: p.units, botFee: p.botFee, slippageBps: p.slippageBps });
+    const after = BigInt(await provider.getBalance(w.address).catch(() => before)), got = after > before ? after - before : 0n;
+    const send = got < after - CURVE_CASH_GAS_RESERVE ? got : after - CURVE_CASH_GAS_RESERVE;
+    const left = text => io.send({ text: `{e:warning} You sold $${esc(card.symbol)}, but ${text} The ${nat.symbol} is in your wallet on ${net.name}.`, buttons: this.afterCashButtons(userId, card) });
+    if (send <= 0n) return left(`it brought too little ${nat.symbol} to move into cash after gas.`);
+    try {
+      const fresh = await this.nativeCashPlan(userId, { chain: p.chain, units: send, keep: true }), q = fresh.checked;
+      // The same price as the review, for what the sale actually brought.
+      if (q.out < BigInt(p.minOut) * send / BigInt(p.est)) throw new RelayError('Relay\'s price moved since your review.');
+      const hash = await this.cash().sendEvm(this.wallets.evmSigner(userId, w.id, provider), q.transactions, { progress: text => { io.send({ text }).catch(() => {}); } });
+      this.store.audit(userId, 'cash_sell', { network: p.chain, token: card.address, units: p.units, coin: send.toString(), fee: p.botFee?.bps ?? 0, tx: hash });
+      await io.send({ text: `{e:pending} Sent ${fmt(send, nat.decimals, 6)} ${nat.symbol} to Relay. It lands in your cash, usually in ${relayEta(fresh.seconds)}. I will message you when it does.\n${this.txLink(p.chain, hash)}` });
+      this.watchRelay(userId, io, q.requestId, { kind: 'sell', card, units: BigInt(p.units), origin: p.chain, plan: p });
+      return undefined;
+    } catch (e) {
+      this.log({ event: 'bot_curve_cash_failed', chain: p.chain, code: String(e.code ?? e.name ?? 'Error').slice(0, 40) });
+      return left(`moving it into cash did not go through (${String(e.message ?? e).replace(/[*`{}]/g, '').slice(0, 120)}).`);
+    }
   };
   /** Waits for Relay in the background and reports the outcome (this.relayWatch is the last one, for tests). */
   P.watchRelay = function (userId, io, requestId, { kind, card, units, origin, plan = null, reward = null }) {

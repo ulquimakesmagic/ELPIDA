@@ -181,9 +181,9 @@ one row of Cash 25%/50%/100%/X% buttons that sell into it.
 
 ## Fees, orders and token data (21 December 2026)
 
-- **Bot fee:** Elpida's own tokens carry a 0.45% bot fee on every trade in the bot, on top of the token's own trading fee
-  (which the launchpad contract charges and the bot cannot change). Tokens Elpida did not launch keep the 1% fee. Both
-  go to the network's treasury, the 0.45% taken from what is spent on a buy and from what comes back on a sale.
+- **Bot fee:** Elpida's own tokens carry a 1% bot fee on every trade in the bot (0.45% until 28 Dec 2026), on top of the
+  token's own trading fee (which the launchpad contract charges and the bot cannot change). Tokens Elpida did not launch
+  carry 1% too. Both go to the network's treasury, taken from what is spent on a buy and from what comes back on a sale.
 - **Orders (`apps/bots/core/orders.mjs`):** TP / SL on a token card sets a take profit, stop loss or trailing stop that
   sells 50% or 100% for the network's coin. The price is what the wallet's holding would sell for now; trailing stops
   follow the highest price since they were set. The server holding the failover lock checks every 30 seconds and sells
@@ -278,7 +278,7 @@ later, balance should be visible and available to claim". Code: `apps/bots/core/
 | Gold | $500K | 40% | 40% |
 | Platinum | $1M | 55% | 45% |
 
-- Shares are of Elpida's bot fee only (1% on outside tokens, 0.45% on Elpida's tokens). A token's own trading fee, and
+- Shares are of Elpida's bot fee only (1% on every token). A token's own trading fee, and
   with it the creators' and the monthly airdrop's shares, is untouched.
 - The trader's tier sets their cashback; the referrer's tier sets the referral share (one level). A tier comes from the
   user's own trading volume in dollars, or from the tier an admin started them at if that is higher (they move up from
@@ -504,6 +504,26 @@ user shouls be able to see stats of daily active users, total users and many mor
   last 7 UTC days and where the last week's new users came from. Active means the user did anything in the bot; it is
   counted per UTC day in `bot_activity` from this release on.
 - `/admin` → New users: the latest 15 with when they joined, where from and their trade count.
+
+## Cash on every Elpida network (28 December 2026)
+
+Malik: "Yes, add to bot" (a Solana USDC cash balance to launch and trade on any Elpida chain), and "also make fees of
+elpida's token as 1% aswell". Cash itself (USDC in the default Solana wallet, Jupiter on Solana, Relay elsewhere, launch
+top-ups, moving USDC in) has been in the bot since 21 December; this round fills the gaps.
+
+- Networks Relay cannot route lose their cash buttons (and the launch's Pay from cash): the bot reads Relay's network
+  list every 10 minutes and hides cash where a network is missing or switched off. Unknown yet counts as available; the
+  trade checks again. Solana cash always works.
+- `/admin` → Cash routes asks Relay, on each EVM network, for a $5 quote from cash into the network's coin and back,
+  with the admin's own wallets. Nothing is sent. A network that fails loses its cash buttons for 6 hours.
+- Elpida's own EVM tokens now sell into cash: the sale runs on the token's curve (with the bot's fee, and its own
+  receipt), then the coin it brought goes into cash through Relay, held to the review's price for the amount that
+  actually came in. 0.0003 of the coin stays for gas. If Relay cannot take it, the coin stays in the wallet and the user
+  is told.
+- A quote that starts from the network's coin is checked before signing: only deposits to Relay's own contracts, no
+  approvals, and the coin sent adds up to no more than the amount chosen (`checkRelayQuote`).
+- The bot's fee on Elpida's own tokens is 1%, like every other token (it was 0.45%). The token's own trading fee, which
+  the launchpad contract charges, is unchanged and still comes on top.
 
 ## Risks to keep in mind
 

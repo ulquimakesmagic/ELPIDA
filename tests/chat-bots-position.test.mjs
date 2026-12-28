@@ -13,7 +13,7 @@ import { positionsOf, figuresOf, justClosed } from '../apps/bots/core/trades.mjs
 import { TelegramBot, toEvent } from '../apps/bots/telegram/bot.mjs';
 
 const KEY = Buffer.alloc(32, 6), E18 = 10n ** 18n, TOKEN = '0x04f23F6510664a154a54dB920C910f9116C37777', OTHER = '0x14f23F6510664a154a54dB920C910f9116C37777';
-const NET = { key: 'bnb-mainnet', name: 'BNB Chain', kind: 'evm', mainnet: true, explorer: 'https://bscscan.com', nativeCurrency: { symbol: 'BNB', decimals: 18 }, v2: { shared: { treasury: '0x' + 'f'.repeat(40) } } };
+const NET = { key: 'bnb-mainnet', name: 'BNB Chain', kind: 'evm', chainId: 56, mainnet: true, explorer: 'https://bscscan.com', nativeCurrency: { symbol: 'BNB', decimals: 18 }, v2: { shared: { treasury: '0x' + 'f'.repeat(40) } } };
 const buy = (tokens, native, usd) => ({ side: 'buy', tokens: String(tokens), native: String(native), usd }), sell = (tokens, native, usd) => ({ ...buy(tokens, native, usd), side: 'sell' });
 const base = { decimals: 18, nativeDecimals: 18, nativeUsd: 500, mcap: 2_000_000, priceUsd: 2 };
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} is not ${b}`);

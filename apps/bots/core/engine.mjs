@@ -592,7 +592,7 @@ export class BotEngine {
       d.description ? `{e:description} Description: ${esc(d.description).slice(0, 140)}${d.description.length > 140 ? '…' : ''}` : null,
       ...['twitter', 'telegram', 'discord', 'website'].filter(k => d[k]).map(k => `${k[0].toUpperCase()}${k.slice(1)}: ${d[k]}`),
       '', 'Token details are fixed at launch and cannot be changed afterwards.'].filter(v => v !== null).join('\n');
-    if (short) return io.send({ text: `${text}\n\nThis wallet holds ${fmt(q.balance, dec)} ${sym}, which is not enough. Send more ${sym} on ${net.name} to \`${w.address}\`${this.cashOn() ? ', or pay the rest from your cash' : ''}, then tap Check again.`, buttons: [[{ label: 'Check again', data: 'lreview', icon: 'refresh', style: 'primary' }, CANCEL], ...(this.cashOn() ? [[{ label: 'Pay from cash', data: 'cf', icon: 'usdc', style: 'primary' }]] : [])] });
+    if (short) return io.send({ text: `${text}\n\nThis wallet holds ${fmt(q.balance, dec)} ${sym}, which is not enough. Send more ${sym} on ${net.name} to \`${w.address}\`${this.cashOn() && this.cashReaches(net.key) ? ', or pay the rest from your cash' : ''}, then tap Check again.`, buttons: [[{ label: 'Check again', data: 'lreview', icon: 'refresh', style: 'primary' }, CANCEL], ...(this.cashOn() && this.cashReaches(net.key) ? [[{ label: 'Pay from cash', data: 'cf', icon: 'usdc', style: 'primary' }]] : [])] });
     await this.ask(io, userId, { action: 'launch', payload: { ...d }, text });
   }
   async runLaunch(userId, io, d) {
@@ -1242,7 +1242,7 @@ export const HELP = ['{e:docs} **What I can do**', '',
   '/2fa: set up an authenticator code. Recommended: I then ask for it before every withdrawal. Exporting a key needs it, from 24 hours after you turn it on',
   '/docs and /support: the docs and how to reach Elpida',
   '/cancel: stop what you are doing', '',
-  '{e:fee} **Fees:** 1% of each trade on tokens Elpida did not launch; on Elpida tokens their own trading fee plus a 0.45% bot fee. 30% or more of the fee comes back to you as cashback, more as your volume grows (/rewards).',
+  '{e:fee} **Fees:** 1% of each trade; on Elpida tokens their own trading fee comes on top. 30% or more of the fee comes back to you as cashback, more as your volume grows (/rewards).',
   '{e:usdc} **Blue buttons** on a token card buy with your cash (USDC); its last row sells into cash.',
   '**Slippage:** how far the price may move before a trade stops. Set it in /settings.', '',
   'Every launch, trade and transfer shows a review first and needs your Confirm. Wallets here are held by Elpida for you: keep only what you need.'].join('\n');

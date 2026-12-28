@@ -38,7 +38,7 @@ export function installAnyToken(Engine) {
     if (!/^0x[0-9a-fA-F]{40}$/.test(String(receiver ?? ''))) throw new Error(`Trading on ${this.chainName(chain)} through the bot needs Elpida's treasury set up for that network. Nothing was sent.`);
     return { bps, receiver };
   };
-  /** The bot's fee on a trade: 1% on outside tokens, 0.45% on Elpida's own (on top of the token's own trading fee). */
+  /** The bot's fee on a trade: 1% on every token, on top of an Elpida token's own trading fee. */
   P.tradeFee = function (card) { return this.outsideFee(card.chain, card.elpida ? ELPIDA_BOT_FEE_BPS : OUTSIDE_FEE_BPS); };
   P.nativeOf = function (chain) { return chain === SOLANA ? { symbol: 'SOL', decimals: 9 } : { symbol: this.netByKey(chain).nativeCurrency.symbol, decimals: this.netByKey(chain).nativeCurrency.decimals ?? 18 }; };
 
