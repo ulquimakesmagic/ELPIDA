@@ -6,8 +6,9 @@ import * as web3 from '@solana/web3.js';
 import './helpers/browser-modules.mjs';
 import {
   relayChain, relayAddresses, cashNetworks, cashInRequest, cashOutRequest, checkCashIn, checkCashOut, solanaProblems, quotedInstructions,
-  transactionProblems, usdcText, SOLANA_RELAY_ID, SOLANA_USDC, MAX_LAMPORTS,
+  transactionProblems, usdcText, cashFee, CASH_FEE_BPS, SOLANA_RELAY_ID, SOLANA_USDC, MAX_LAMPORTS,
 } from '../apps/web/solana-cash.mjs';
+import { solanaUsdc } from '../apps/api/wallet-data.mjs';
 
 const user = web3.Keypair.generate().publicKey.toBase58();
 const other = web3.Keypair.generate().publicKey.toBase58();
@@ -122,4 +123,37 @@ test('wiring: served, allowed by the CSP, and shown beside native-pair buys and 
   const view = readFileSync(new URL('../apps/web/solana-cash-view.mjs', import.meta.url), 'utf8');
   assert.match(view, /A fresh quote right before signing/);
   assert.match(view, /sol\.signVersioned\(btoa\(text\), check\)/, 'the wallet signs only after the bytes are checked, and again after it signs');
+});
+
+test('Elpida takes 1% on every cash trade as a Relay app fee to its fee address; no address, no panel', () => {
+  const fee = cashFee({ cashFee: { address: depository, bps: 100 } });
+  assert.deepEqual(fee, { address: depository, bps: CASH_FEE_BPS });
+  assert.equal(cashFee({ cashFee: { address: depository, bps: 50 } }), null, 'only the 1% Malik set');
+  assert.equal(cashFee({ cashFee: null }), null);
+  assert.deepEqual(cashInRequest({ solana: user, evm, chainId: 8453, amount: 5n, fee }).appFees, [{ recipient: depository, fee: '100' }]);
+  assert.deepEqual(cashOutRequest({ solana: user, evm, chainId: 8453, amount: 5n, fee }).appFees, [{ recipient: depository, fee: '100' }]);
+  assert.equal('appFees' in cashInRequest({ solana: user, evm, chainId: 8453, amount: 5n }), false);
+  const view = readFileSync(new URL('../apps/web/solana-cash-view.mjs', import.meta.url), 'utf8');
+  assert.match(view, /!ctx\.config\.solana\.disabled && !!cashFee\(ctx\.config\)/, 'hidden until the server has a fee address');
+  assert.match(view, /This includes Elpida's 1% fee and Relay's fee/);
+  const server = readFileSync(new URL('../apps/api/server.mjs', import.meta.url), 'utf8');
+  assert.match(server, /process\.env\.ELPIDA_RELAY_FEE_ADDRESS[^\n]*bps: 100 \} : null;/);
+  assert.match(server, /cashFee: cashFeeConfig, consent:/);
+});
+
+test('one portfolio: the balances API takes an EVM owner, a Solana owner or both, and returns the Solana USDC cash', async () => {
+  const server = readFileSync(new URL('../apps/api/server.mjs', import.meta.url), 'utf8');
+  assert.match(server, /solOwner=String\(url\.searchParams\.get\('solana'\)\?\?''\)/);
+  assert.match(server, /cash=\{network:solanaNet\.key,symbol:'USDC',amount:sol\.usdc\}/);
+  const connection = { getParsedTokenAccountsByOwner: async (_owner, filter) => {
+    assert.equal(filter.mint.toBase58(), SOLANA_USDC);
+    return { value: [{ account: { data: { parsed: { info: { tokenAmount: { amount: '12500000' } } } } } }, { account: { data: { parsed: { info: { tokenAmount: { amount: '250000' } } } } } }] };
+  } };
+  assert.equal(await solanaUsdc({ connection }, user), '12.75');
+  const view = readFileSync(new URL('../apps/web/portfolio-view.mjs', import.meta.url), 'utf8');
+  assert.match(view, /public\/balances\?\$\{balancesQuery\}/);
+  assert.match(view, /'Cash \(Solana USDC\)'/);
+  assert.match(view, /'Add Solana wallet'/);
+  const app = readFileSync(new URL('../apps/web/app.mjs', import.meta.url), 'utf8');
+  assert.match(app, /get evmWallet\(\) \{ return evmWallet; \}/);
 });

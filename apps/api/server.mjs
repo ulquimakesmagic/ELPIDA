@@ -71,7 +71,7 @@ import {OperationsMonitor,evaluateOperations} from './operations-health.mjs';
 import {tmpdir} from 'node:os';
 import {Contract,keccak256,formatUnits,parseUnits,Network} from 'ethers';
 import {HolderTheses,thesisIdentity} from './holder-theses.mjs';
-import {walletData,nativeBalanceReader} from './wallet-data.mjs';
+import {walletData,nativeBalanceReader,solBalances,solanaUsdc} from './wallet-data.mjs';
 import {WalletProfiles} from './wallet-profiles.mjs';
 import {HolderChat} from './holder-chat.mjs';
 import {positionSummary,reconcileFills} from '../../packages/core/position.mjs';
@@ -604,6 +604,10 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   let diagnosticWindow=Date.now(),diagnosticCount=0;
   let metadataWindow=Date.now(),metadataCount=0;
   const solana = solanaConfig();
+  const solanaBalancesCache=new Map();let solanaBalancesWindow=0,solanaBalancesCount=0;
+  // Elpida's 1% fee on Solana USDC cash trades on the site (apps/web/solana-cash.mjs), paid as a Relay app fee to the same
+  // EVM address the bot uses (Malik, 28 December 2026). Without it the site's cash panel stays hidden.
+  const cashFeeConfig = /^0x[0-9a-fA-F]{40}$/.test(String(process.env.ELPIDA_RELAY_FEE_ADDRESS ?? '').trim()) ? { address: String(process.env.ELPIDA_RELAY_FEE_ADDRESS).trim(), bps: 100 } : null;
   const profiles=new WalletProfiles({path:port===0?':memory:':dataFile('wallet-profiles.sqlite'),
     networks:[...evmNetworks,...(solana.disabled?[]:[solanaNet])],mainnet:evm.mode==='mainnet'||!!solana.mainnet,restricted:consentConfig.restricted});
   const nativeBalance=nativeBalanceReader({publicIndex,solanaIndex,priceSnapshot});
@@ -899,12 +903,32 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
         // One wallet's indexed balances on every EVM testnet, for the cross-chain Portfolio. Balances come from Transfer
         // events, like holders; `networks` says which ones answered and whether their index is fresh.
         if(url.pathname==='/api/public/balances'){
-          const owner=String(url.searchParams.get('owner')??'');if(!/^0x[0-9a-fA-F]{40}$/.test(owner))return send(400,{error:'Invalid owner address.'});
-          const balances=[],networks=[];
-          for(const net of evmNetworks){const e=publicIndex.entries.get(net.key);if(!e)continue;
+          // One portfolio across chains (Malik, 28 December 2026): an EVM owner, a Solana owner (?solana=), or both. The
+          // Solana side adds the wallet's Elpida tokens and, on mainnet, its USDC as the cash balance.
+          const owner=String(url.searchParams.get('owner')??''),solOwner=String(url.searchParams.get('solana')??'');
+          const evmOk=/^0x[0-9a-fA-F]{40}$/.test(owner),solOk=/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(solOwner);
+          if(!evmOk&&!solOk)return send(400,{error:'Invalid owner address.'});
+          if(owner&&!evmOk||solOwner&&!solOk)return send(400,{error:'Invalid owner address.'});
+          const balances=[],networks=[];let cash=null;
+          if(evmOk)for(const net of evmNetworks){const e=publicIndex.entries.get(net.key);if(!e)continue;
             const fresh=!!(e.validated&&!e.error&&e.lastSuccess&&Date.now()-Date.parse(e.lastSuccess)<=180000);
             try{balances.push(...publicIndex.balancesOf(net.key,owner));networks.push({network:net.key,fresh});}catch{networks.push({network:net.key,fresh:false,error:'unavailable'});}}
-          return send(200,{owner:owner.toLowerCase(),balances,networks});
+          if(solOk&&solanaIndex){
+            const hit=solanaBalancesCache.get(solOwner);
+            let sol=hit&&Date.now()-hit.at<30_000?hit.value:null;
+            if(!sol){
+              if(Date.now()-solanaBalancesWindow>=60000){solanaBalancesWindow=Date.now();solanaBalancesCount=0;}
+              if(++solanaBalancesCount>120)networks.push({network:solanaNet.key,fresh:false,error:'busy'});
+              else{
+                try{const [rows,usdc]=await Promise.all([solBalances(solanaIndex,solOwner),solanaNet.mainnet?solanaUsdc(solanaIndex,solOwner).catch(()=>null):Promise.resolve(null)]);
+                  sol={rows:rows.filter(t=>!isHiddenToken(solanaNet.key,t.address)).map(t=>({...t,network:solanaNet.key})),usdc};
+                  solanaBalancesCache.set(solOwner,{at:Date.now(),value:sol});if(solanaBalancesCache.size>500)solanaBalancesCache.delete(solanaBalancesCache.keys().next().value);}
+                catch{networks.push({network:solanaNet.key,fresh:false,error:'unavailable'});}
+              }
+            }
+            if(sol){balances.push(...sol.rows);networks.push({network:solanaNet.key,fresh:!solanaIndex.lastError});if(sol.usdc!=null)cash={network:solanaNet.key,symbol:'USDC',amount:sol.usdc};}
+          }
+          return send(200,{owner:evmOk?owner.toLowerCase():null,solana:solOk?solOwner:null,balances,networks,cash});
         }
         const publicMatch=url.pathname.match(/^\/api\/public\/tokens(?:\/(0x[a-fA-F0-9]{40})(?:\/(trades|candles|holders))?)?$/);
         if(publicMatch){
@@ -933,7 +957,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
         if (url.pathname === '/api/test-dex-artifacts') return send(200, testDexArtifacts());
         if (url.pathname === '/api/v4-artifacts') return send(200, v4Artifacts());
         if (url.pathname === '/api/prelaunch') return send(200, { launchAt: prelaunch.launchAt(), allowed: prelaunch.allowed(url.searchParams.get('address')) });
-        if (url.pathname === '/api/config') return send(200, { ...runtime.config, serverTime: Date.now()/1000, launchAt: prelaunch.launchAt(), vanity: vanity.status(), circle: circle.status(), prices:priceSnapshot(), hostedSimulation:Boolean(publicUrl), metadataPublishing:metadataStore.status(), solana: solanaConfig(), relay: feedRelay.publicConfig(), v2Keeper: v2Keeper.address?{address:v2Keeper.address,active:Boolean(v2Keeper.enabled),distributions:Boolean(v2Keeper.distributions)}:null,v2Identities:{x:v2Identities.xEnabled}, launchlabHolders: launchlabKeeper ? { swap: Boolean(launchlabKeeper.swapper) } : null, consent: consentConfig, stockRegion: stockRegionStatus(req.headers['cf-ipcountry'], stockBlockedCountries), csrf });
+        if (url.pathname === '/api/config') return send(200, { ...runtime.config, serverTime: Date.now()/1000, launchAt: prelaunch.launchAt(), vanity: vanity.status(), circle: circle.status(), prices:priceSnapshot(), hostedSimulation:Boolean(publicUrl), metadataPublishing:metadataStore.status(), solana: solanaConfig(), relay: feedRelay.publicConfig(), v2Keeper: v2Keeper.address?{address:v2Keeper.address,active:Boolean(v2Keeper.enabled),distributions:Boolean(v2Keeper.distributions)}:null,v2Identities:{x:v2Identities.xEnabled}, launchlabHolders: launchlabKeeper ? { swap: Boolean(launchlabKeeper.swapper) } : null, cashFee: cashFeeConfig, consent: consentConfig, stockRegion: stockRegionStatus(req.headers['cf-ipcountry'], stockBlockedCountries), csrf });
         if(url.pathname==='/api/metadata/resolve')return send(200,await metadataStore.resolve(url.searchParams.get('uri')));
         if (url.pathname.startsWith('/api/content/')) {
           const cid = url.pathname.slice('/api/content/'.length);

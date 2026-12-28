@@ -6,7 +6,7 @@ import { tr } from './i18n.mjs';
 import { ensureSolanaWeb3, solanaWallets } from './solana-wallet.mjs';
 import {
   relayJson, relayChain, relayAddresses, cashNetworks, cashInRequest, cashOutRequest, checkCashIn, checkCashOut, solanaProblems,
-  quotedInstructions, transactionProblems, relayPhase, usdcText, SOLANA_RELAY_ID, SOLANA_USDC,
+  quotedInstructions, transactionProblems, relayPhase, usdcText, cashFee, SOLANA_RELAY_ID, SOLANA_USDC,
 } from './solana-cash.mjs';
 
 const doFetch = (...a) => fetch(...a);
@@ -23,10 +23,10 @@ const coinText = wei => { const [i, f = ''] = formatEther(wei).split('.'); const
 const etaText = s => !s ? 'in a few minutes' : s < 90 ? `in about ${Math.max(5, Math.round(s / 5) * 5)} seconds` : `in about ${Math.round(s / 60)} minutes`;
 const parseCoin = text => { const t = String(text ?? '').trim(); if (!/^\d+(\.\d{1,18})?$/.test(t)) return null; const v = parseEther(t); return v > 0n ? v : null; };
 
-/** Whether the panel can appear for the active network: an EVM mainnet, with Solana configured on this site. */
+/** Whether the panel can appear for the active network: an EVM mainnet, with Solana and Elpida's fee address configured. */
 export function cashPanelApplies(ctx) {
   const net = ctx.wallet?.net;
-  return ctx.mode === 'testnet' && net?.kind === 'evm' && !!net.mainnet && !!ctx.config?.solana?.mainnet && !ctx.config.solana.disabled;
+  return ctx.mode === 'testnet' && net?.kind === 'evm' && !!net.mainnet && !!ctx.config?.solana?.mainnet && !ctx.config.solana.disabled && !!cashFee(ctx.config);
 }
 
 async function solanaUsdcBalance(sol) {
@@ -41,7 +41,7 @@ async function solanaUsdcBalance(sol) {
  */
 export function solanaCashPanel(ctx, { mode = 'in', amount = () => '', symbol, onDone = () => {}, fetchFn = doFetch } = {}) {
   if (!cashPanelApplies(ctx)) return null;
-  const w = ctx.wallet, net = w.net, coin = symbol ?? net.nativeCurrency?.symbol ?? 'ETH';
+  const w = ctx.wallet, net = w.net, coin = symbol ?? net.nativeCurrency?.symbol ?? 'ETH', fee = cashFee(ctx.config);
   const sol = ctx.solWallet;
   const status = h('p.small', { role: 'status', 'aria-live': 'polite' }), error = h('p.error-text', { role: 'alert' });
   const balanceNote = h('p.small.muted');
@@ -84,7 +84,7 @@ export function solanaCashPanel(ctx, { mode = 'in', amount = () => '', symbol, o
     if (mode === 'in') {
       const programs = relayAddresses(relayChain(chains, SOLANA_RELAY_ID), { svm: true });
       if (!programs.size) throw new Error(tr('Relay does not list its Solana programs right now. Try again later.'));
-      const body = await relayJson(fetchFn, '/quote/v2', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(cashInRequest({ solana: s, evm: e, chainId: net.chainId, amount: value })) });
+      const body = await relayJson(fetchFn, '/quote/v2', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(cashInRequest({ solana: s, evm: e, chainId: net.chainId, amount: value, fee })) });
       const q = checkCashIn(body, { solana: s, evm: e, chainId: net.chainId, amount: value, maxUsdc: usdcBalance });
       const problems = solanaProblems(quotedInstructions(q.instructions), { solana: s, programs, maxUsdc: q.usdcIn });
       if (problems.length) throw new Error(`${tr('Relay\'s transaction was refused before signing:')} ${problems.join('; ')}.`);
@@ -92,7 +92,7 @@ export function solanaCashPanel(ctx, { mode = 'in', amount = () => '', symbol, o
     }
     const targets = relayAddresses(relayChain(chains, net.chainId));
     if (!targets.size) throw new Error(tr('Relay does not list its contracts on this network right now. Try again later.'));
-    const body = await relayJson(fetchFn, '/quote/v2', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(cashOutRequest({ solana: s, evm: e, chainId: net.chainId, amount: value })) });
+    const body = await relayJson(fetchFn, '/quote/v2', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(cashOutRequest({ solana: s, evm: e, chainId: net.chainId, amount: value, fee })) });
     return { ...checkCashOut(body, { solana: s, evm: e, chainId: net.chainId, amount: value, targets }), value };
   }
 
@@ -102,8 +102,8 @@ export function solanaCashPanel(ctx, { mode = 'in', amount = () => '', symbol, o
     try {
       quoted = await getQuote();
       status.textContent = mode === 'in'
-        ? `You pay ${usdcText(quoted.usdcIn)} USDC from Solana and receive ${coinText(quoted.value)} ${coin} at ${short(evmAddress())}, ${etaText(quoted.seconds)}. Relay's fee is included.`
-        : `You send ${coinText(quoted.value)} ${coin} and receive about ${usdcText(quoted.usdcOut)} USDC at ${short(solAddress())} on Solana, ${etaText(quoted.seconds)}. Relay's fee is included.`;
+        ? `You pay ${usdcText(quoted.usdcIn)} USDC from Solana and receive ${coinText(quoted.value)} ${coin} at ${short(evmAddress())}, ${etaText(quoted.seconds)}. This includes Elpida's 1% fee and Relay's fee.`
+        : `You send ${coinText(quoted.value)} ${coin} and receive about ${usdcText(quoted.usdcOut)} USDC at ${short(solAddress())} on Solana, ${etaText(quoted.seconds)}. Elpida's 1% fee and Relay's fee are taken out.`;
     } catch (e) { error.textContent = errorText(e); }
     finally { pending = false; draw(); }
   });
@@ -183,8 +183,8 @@ export function solanaCashPanel(ctx, { mode = 'in', amount = () => '', symbol, o
     h('summary', mode === 'in' ? tr('Pay from Solana USDC') : tr('Send to Solana USDC')),
     h('div.stack',
       h('p.small.muted', mode === 'in'
-        ? `Use the USDC in your Solana wallet: Relay delivers ${coin} to this wallet in seconds, then you continue here. Add a little extra for gas.`
-        : `Turn ${coin} from this wallet back into USDC in your Solana wallet through Relay.`),
+        ? `Use the USDC in your Solana wallet: Relay delivers ${coin} to this wallet in seconds, then you continue here. Elpida takes a 1% fee and Relay a small fee. Add a little extra for gas.`
+        : `Turn ${coin} from this wallet back into USDC in your Solana wallet through Relay. Elpida takes a 1% fee and Relay a small fee.`),
       balanceNote, connectRow, input, quoteButton, status, confirm, error));
   draw();
   return details;

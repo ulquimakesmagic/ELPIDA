@@ -64,15 +64,27 @@ export function cashNetworks(chains, networks) {
   return (networks ?? []).filter(n => n?.kind === 'evm' && n.mainnet && Number.isInteger(Number(n.chainId)) && relayChain(chains, n.chainId));
 }
 
+/**
+ * Elpida's fee on a cash trade (Malik, 28 December 2026: "make fees of elpida's token as 1% aswell", as the bot takes
+ * on cash trades): a Relay app fee of `bps` to `address`, the EVM address in ELPIDA_RELAY_FEE_ADDRESS (Relay pays app
+ * fees only to an EVM address, as USDC claimed later). Null when the server has no fee address; the panel is then hidden.
+ */
+export const CASH_FEE_BPS = 100;
+export function cashFee(config) {
+  const f = config?.cashFee;
+  return f && ADDRESS.test(f.address ?? '') && Number(f.bps) === CASH_FEE_BPS ? { address: f.address, bps: CASH_FEE_BPS } : null;
+}
+const appFees = fee => (fee ? { appFees: [{ recipient: fee.address, fee: String(fee.bps) }] } : {});
+
 /** The body of a Relay quote: Solana USDC in, exactly `amount` (smallest units) of the chain's coin out. */
-export function cashInRequest({ solana, evm, chainId, amount }) {
+export function cashInRequest({ solana, evm, chainId, amount, fee = null }) {
   return { user: solana, recipient: evm, originChainId: SOLANA_RELAY_ID, destinationChainId: Number(chainId),
-    originCurrency: SOLANA_USDC, destinationCurrency: NATIVE, amount: amount.toString(), tradeType: 'EXACT_OUTPUT' };
+    originCurrency: SOLANA_USDC, destinationCurrency: NATIVE, amount: amount.toString(), tradeType: 'EXACT_OUTPUT', ...appFees(fee) };
 }
 /** The body of a Relay quote: exactly `amount` of the chain's coin in, Solana USDC out. */
-export function cashOutRequest({ solana, evm, chainId, amount }) {
+export function cashOutRequest({ solana, evm, chainId, amount, fee = null }) {
   return { user: evm, recipient: solana, originChainId: Number(chainId), destinationChainId: SOLANA_RELAY_ID,
-    originCurrency: NATIVE, destinationCurrency: SOLANA_USDC, amount: amount.toString(), tradeType: 'EXACT_INPUT' };
+    originCurrency: NATIVE, destinationCurrency: SOLANA_USDC, amount: amount.toString(), tradeType: 'EXACT_INPUT', ...appFees(fee) };
 }
 
 function oneStep(quote) {

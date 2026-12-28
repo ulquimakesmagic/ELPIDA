@@ -23,6 +23,20 @@ The launch or buy itself still needs the EVM wallet, because Elpida's factories 
 creator and buyer (`ElpidaV2Factory.launch`, the curves' `buy`). One signature in total would need "launch for" and
 "buy for" in a future contract version; no contract changes here.
 
+## Elpida's fee
+
+Malik, 28 December 2026: "make fees of elpida's token as 1% aswell". Every cash trade on the site, in or out, carries a
+1% Relay app fee to `ELPIDA_RELAY_FEE_ADDRESS`, the same EVM address the bot uses. Relay credits it as USDC that is
+claimed later. The quote the visitor sees already includes it, and the panel says so. Without that address the panel
+stays hidden. No contract fee changes.
+
+## One portfolio
+
+Portfolio shows the connected EVM wallet's tokens on every EVM network and the connected Solana wallet's Elpida tokens
+together, with the Solana wallet's USDC as **Cash (Solana USDC)** in the totals. **Add Solana wallet** connects one
+beside an EVM wallet. `/api/public/balances` takes `owner` (EVM), `solana` (base58) or both; the Solana part is cached
+for 30 seconds per wallet and limited to 120 reads a minute.
+
 ## Safety checks (apps/web/solana-cash.mjs)
 
 - A quote must be for this Solana wallet's USDC, this EVM wallet, this chain, the native coin and at least the
