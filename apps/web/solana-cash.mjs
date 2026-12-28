@@ -1,0 +1,213 @@
+// Solana USDC as a cash balance for launching and trading on Elpida's EVM chains (Malik, 28 December 2026: "integrate
+// launching and trading on any chain with a sol usdc as cash balance to launch and trade"; he chose Relay over Circle
+// Gateway, whose deposits wait 13 to 19 minutes on Ethereum, Base and Arbitrum).
+//
+// In: the visitor's USDC in their Solana wallet pays Relay, and Relay's solver delivers the chain's coin to their EVM
+// wallet in seconds. They then launch or buy as usual, so the EVM wallet still signs that step (Elpida's contracts
+// take the sender as the creator and buyer). Out: the chain's coin goes back to Solana USDC the same way.
+//
+// Nothing from Relay is signed without checks: the quote must be for this wallet, this chain, this coin and this
+// amount; a Solana transaction may call only the system, token and compute-budget programs and the programs Relay's
+// own chain list names for Solana; an EVM transaction must go to an address Relay's chain list names for that chain.
+// A chain is offered only while Relay lists it; a route Relay can't quote shows its reason and sends nothing.
+
+export const RELAY_API = 'https://api.relay.link';
+export const SOLANA_RELAY_ID = 792703809;
+export const SOLANA_USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+export const USDC_DECIMALS = 6;
+const NATIVE = '0x0000000000000000000000000000000000000000';
+const ADDRESS = /^0x[0-9a-fA-F]{40}$/, HEX = /^0x[0-9a-fA-F]*$/, REQUEST = /^0x[0-9a-fA-F]{64}$/;
+const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/, HEX_DATA = /^(0x)?[0-9a-fA-F]*$/;
+const same = (a, b) => typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase();
+const big = v => { try { return v == null || v === '' ? null : BigInt(v); } catch { return null; } };
+
+// Programs a Relay deposit may use besides Relay's own: the system program (rent for a new account), compute budget
+// (priority fee), SPL Token, Token-2022, associated token accounts and memo.
+export const SOLANA_BASE_PROGRAMS = Object.freeze([
+  '11111111111111111111111111111111', 'ComputeBudget111111111111111111111111111111', 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
+  'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb', 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL',
+  'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr', 'Memo1UhkJRfHyvLMcVucJwxXeuD728EqVDDwQDxFMNo',
+]);
+const SYSTEM = SOLANA_BASE_PROGRAMS[0], TOKEN_PROGRAMS = new Set(SOLANA_BASE_PROGRAMS.slice(2, 4));
+/** SOL a deposit may move with plain system transfers (rent for a token account is about 0.002 SOL). */
+export const MAX_LAMPORTS = 10_000_000n;
+/** A quote whose output is worth less than this share of its input (by Relay's own dollar figures) is refused. */
+export const MIN_VALUE_BPS = 9000n;
+
+/** Relay's chain entry for `id`, or null while Relay doesn't list it or has it switched off. */
+export function relayChain(chains, id) {
+  const chain = (Array.isArray(chains?.chains) ? chains.chains : []).find(c => Number(c?.id) === Number(id));
+  return chain && !chain.disabled ? chain : null;
+}
+
+/**
+ * Every address Relay's chain entry names in its own contract sections (depositories, routers, solvers): 0x addresses
+ * on an EVM chain, base58 ones on Solana. Token lists hold token addresses, never deposit targets, so they're skipped.
+ */
+export function relayAddresses(chain, { svm = false } = {}) {
+  const out = new Set();
+  if (!chain) return out;
+  const pattern = svm ? BASE58 : ADDRESS;
+  const walk = (v, depth) => {
+    if (depth > 6 || v == null) return;
+    if (typeof v === 'string') { if (pattern.test(v) && v !== NATIVE) out.add(svm ? v : v.toLowerCase()); return; }
+    if (Array.isArray(v)) { for (const x of v) walk(x, depth + 1); return; }
+    if (typeof v === 'object') for (const x of Object.values(v)) walk(x, depth + 1);
+  };
+  for (const section of ['contracts', 'protocol', 'solverAddresses']) walk(chain[section], 0);
+  return out;
+}
+
+/** The EVM networks (from `networks`) Relay can reach from Solana right now: mainnets only, Solana listed too. */
+export function cashNetworks(chains, networks) {
+  if (!relayChain(chains, SOLANA_RELAY_ID)) return [];
+  return (networks ?? []).filter(n => n?.kind === 'evm' && n.mainnet && Number.isInteger(Number(n.chainId)) && relayChain(chains, n.chainId));
+}
+
+/**
+ * Elpida's fee on a cash trade (Malik, 28 December 2026: "make fees of elpida's token as 1% aswell", as the bot takes
+ * on cash trades): a Relay app fee of `bps` to `address`, the EVM address in ELPIDA_RELAY_FEE_ADDRESS (Relay pays app
+ * fees only to an EVM address, as USDC claimed later). Null when the server has no fee address; the panel is then hidden.
+ */
+export const CASH_FEE_BPS = 100;
+export function cashFee(config) {
+  const f = config?.cashFee;
+  return f && ADDRESS.test(f.address ?? '') && Number(f.bps) === CASH_FEE_BPS ? { address: f.address, bps: CASH_FEE_BPS } : null;
+}
+const appFees = fee => (fee ? { appFees: [{ recipient: fee.address, fee: String(fee.bps) }] } : {});
+
+/** The body of a Relay quote: Solana USDC in, exactly `amount` (smallest units) of the chain's coin out. */
+export function cashInRequest({ solana, evm, chainId, amount, fee = null }) {
+  return { user: solana, recipient: evm, originChainId: SOLANA_RELAY_ID, destinationChainId: Number(chainId),
+    originCurrency: SOLANA_USDC, destinationCurrency: NATIVE, amount: amount.toString(), tradeType: 'EXACT_OUTPUT', ...appFees(fee) };
+}
+/** The body of a Relay quote: exactly `amount` of the chain's coin in, Solana USDC out. */
+export function cashOutRequest({ solana, evm, chainId, amount, fee = null }) {
+  return { user: evm, recipient: solana, originChainId: Number(chainId), destinationChainId: SOLANA_RELAY_ID,
+    originCurrency: NATIVE, destinationCurrency: SOLANA_USDC, amount: amount.toString(), tradeType: 'EXACT_INPUT', ...appFees(fee) };
+}
+
+function oneStep(quote) {
+  const steps = (Array.isArray(quote?.steps) ? quote.steps : []).filter(s => Array.isArray(s?.items) && s.items.length);
+  if (steps.length !== 1 || steps[0].kind !== 'transaction' || steps[0].items.length !== 1) throw new Error('Relay offered a route this page does not support.');
+  if (!REQUEST.test(steps[0].requestId ?? '')) throw new Error('Relay\'s quote had no request id.');
+  return steps[0];
+}
+function currency(side) { return { chainId: Number(side?.currency?.chainId), address: side?.currency?.address, amount: big(side?.amount), usd: Number(side?.amountUsd) }; }
+function fairValue(inSide, outSide) {
+  // Relay's own dollar values; a missing figure is not a reason to refuse, a lopsided one is.
+  if (Number.isFinite(inSide.usd) && Number.isFinite(outSide.usd) && inSide.usd > 0 && outSide.usd * 10_000 < inSide.usd * Number(MIN_VALUE_BPS))
+    throw new Error('Relay\'s fee is unusually high for this amount. Try a larger amount or try later.');
+}
+const eta = quote => { const s = Number(quote?.details?.timeEstimate); return Number.isFinite(s) && s > 0 ? s : null; };
+
+/**
+ * Checks a Solana USDC to EVM quote. `maxUsdc` caps what the visitor agreed to spend (their balance, in smallest units).
+ * Returns { instructions, lookupTables, usdcIn, out, requestId, seconds } or throws.
+ */
+export function checkCashIn(quote, { solana, evm, chainId, amount, maxUsdc }) {
+  const step = oneStep(quote), d = step.items[0]?.data ?? {};
+  const inSide = currency(quote?.details?.currencyIn), outSide = currency(quote?.details?.currencyOut);
+  if (inSide.chainId !== SOLANA_RELAY_ID || inSide.address !== SOLANA_USDC || !(inSide.amount > 0n)) throw new Error('Relay\'s quote was not for your Solana USDC.');
+  if (maxUsdc != null && inSide.amount > maxUsdc) throw new Error('This needs more USDC than your Solana wallet holds.');
+  if (outSide.chainId !== Number(chainId) || !same(outSide.address, NATIVE) || outSide.amount == null || outSide.amount < amount) throw new Error('Relay\'s quote did not deliver the amount you asked for.');
+  const recipient = quote?.details?.recipient;
+  if (recipient != null && !same(recipient, evm)) throw new Error('Relay\'s quote was for another wallet, so nothing was sent.');
+  fairValue(inSide, outSide);
+  const instructions = Array.isArray(d.instructions) ? d.instructions : null;
+  if (!instructions?.length) throw new Error('Relay offered a route this page does not support.');
+  const lookupTables = Array.isArray(d.addressLookupTableAddresses) ? d.addressLookupTableAddresses : [];
+  if (!lookupTables.every(a => BASE58.test(a ?? ''))) throw new Error('Relay\'s transaction did not match this transfer, so it was not sent to your wallet.');
+  for (const ix of instructions) {
+    if (!BASE58.test(ix?.programId ?? '') || !Array.isArray(ix?.keys) || typeof ix?.data !== 'string' || !HEX_DATA.test(ix.data)
+      || !ix.keys.every(k => BASE58.test(k?.pubkey ?? ''))) throw new Error('Relay\'s transaction did not match this transfer, so it was not sent to your wallet.');
+    if (ix.keys.some(k => k.isSigner && k.pubkey !== solana)) throw new Error('Relay\'s transaction asked for another signer, so it was not sent to your wallet.');
+  }
+  return { instructions, lookupTables, usdcIn: inSide.amount, out: outSide.amount, requestId: step.requestId, seconds: eta(quote) };
+}
+
+const hexBytes = s => { const t = s.replace(/^0x/, ''); const out = new Uint8Array(t.length / 2); for (let i = 0; i < out.length; i++) out[i] = parseInt(t.slice(i * 2, i * 2 + 2), 16); return out; };
+const u64 = (bytes, at) => { let v = 0n; for (let i = 7; i >= 0; i--) v = (v << 8n) | BigInt(bytes[at + i] ?? 0); return v; };
+
+/**
+ * What a Solana deposit does, from its instructions ({ programId, keys: [{ pubkey, isSigner }], data: Uint8Array }):
+ * a list of problems, empty when it only calls allowed programs, signs as `solana` alone, moves at most `maxUsdc` of
+ * USDC out by plain token transfers, never hands token authority to anyone, and spends at most MAX_LAMPORTS of SOL
+ * by plain transfers. The same check runs on Relay's instructions and on the transaction the wallet signed.
+ */
+export function solanaProblems(instructions, { solana, programs, maxUsdc }) {
+  const problems = [];
+  const allowed = new Set([...SOLANA_BASE_PROGRAMS, ...programs]);
+  let lamports = 0n, tokens = 0n;
+  for (const ix of instructions) {
+    const program = String(ix.programId), data = ix.data ?? new Uint8Array();
+    if (!allowed.has(program)) { problems.push(`it calls a program Relay does not list (${program.slice(0, 6)}…)`); continue; }
+    if (program === SYSTEM && data[0] === 2 && data.length >= 12) {
+      // SystemProgram transfer: [2,0,0,0, lamports u64]
+      if (String(ix.keys?.[0]?.pubkey) === solana) lamports += u64(data, 4);
+    }
+    if (TOKEN_PROGRAMS.has(program)) {
+      const op = data[0];
+      if ([4, 6, 13].includes(op)) problems.push('it would give another account control of your tokens');
+      if (op === 3) tokens += u64(data, 1);       // Transfer
+      if (op === 12) tokens += u64(data, 1);      // TransferChecked
+    }
+  }
+  if (lamports > MAX_LAMPORTS) problems.push('it sends more SOL than a token account needs');
+  if (maxUsdc != null && tokens > maxUsdc) problems.push('it moves more USDC than the quote');
+  return problems;
+}
+/** Relay's quoted instructions in the shape solanaProblems reads. */
+export const quotedInstructions = list => list.map(ix => ({ programId: ix.programId, keys: ix.keys, data: hexBytes(ix.data) }));
+
+/** Problems with a signed or unsigned Solana transaction (bytes), read back from the bytes themselves. */
+export function transactionProblems(web3, bytes, { solana, programs, maxUsdc }) {
+  let tx;
+  try { tx = web3.VersionedTransaction.deserialize(bytes); } catch { return ['it could not be read']; }
+  const m = tx.message, keys = m.staticAccountKeys.map(k => k.toBase58());
+  if (m.header.numRequiredSignatures !== 1 || keys[0] !== solana) return ['it needs another signer'];
+  const out = [];
+  const instructions = m.compiledInstructions.map(ix => {
+    if (ix.programIdIndex >= keys.length) { out.push('it calls a program from a lookup table'); return null; }
+    return { programId: keys[ix.programIdIndex], keys: ix.accountKeyIndexes.map(i => ({ pubkey: keys[i] ?? '' })), data: ix.data };
+  }).filter(Boolean);
+  return [...out, ...solanaProblems(instructions, { solana, programs, maxUsdc })];
+}
+
+/** Checks a chain's coin to Solana USDC quote; returns { transaction, usdcOut, requestId, seconds } or throws. */
+export function checkCashOut(quote, { solana, evm, chainId, amount, targets }) {
+  const step = oneStep(quote), d = step.items[0]?.data ?? {};
+  const inSide = currency(quote?.details?.currencyIn), outSide = currency(quote?.details?.currencyOut);
+  if (inSide.chainId !== Number(chainId) || !same(inSide.address, NATIVE) || inSide.amount !== amount) throw new Error('Relay\'s quote was not for this amount.');
+  if (outSide.chainId !== SOLANA_RELAY_ID || outSide.address !== SOLANA_USDC || !(outSide.amount > 0n)) throw new Error('Relay\'s quote did not pay out in Solana USDC.');
+  const recipient = quote?.details?.recipient;
+  if (recipient != null && recipient !== solana) throw new Error('Relay\'s quote paid another wallet, so nothing was sent.');
+  fairValue(inSide, outSide);
+  const value = big(d.value ?? 0);
+  if (Number(d.chainId) !== Number(chainId) || !same(d.from, evm) || !ADDRESS.test(d.to ?? '') || !targets.has(d.to.toLowerCase())
+    || value !== amount || typeof d.data !== 'string' || !HEX.test(d.data)) throw new Error('Relay\'s transaction did not match this transfer, so it was not sent to your wallet.');
+  const gas = big(d.gas);
+  return { transaction: { from: evm, to: d.to, data: d.data, value, chainId: Number(chainId), ...(gas ? { gasLimit: gas } : {}) },
+    usdcOut: outSide.amount, requestId: step.requestId, seconds: eta(quote) };
+}
+
+const PHASES = { waiting: 'pending', pending: 'pending', submitted: 'pending', delayed: 'pending', success: 'delivered', refund: 'refunded', failure: 'failed' };
+export const relayPhase = status => PHASES[status] ?? 'pending';
+
+/** USDC smallest units as text with up to 2 decimals ("12.5"). */
+export function usdcText(units) {
+  const v = BigInt(units), whole = v / 1_000_000n, cents = (v % 1_000_000n + 5_000n) / 10_000n;
+  const [w, c] = cents >= 100n ? [whole + 1n, 0n] : [whole, cents];
+  return c ? `${w.toLocaleString('en-US')}.${String(c).padStart(2, '0').replace(/0$/, '')}` : w.toLocaleString('en-US');
+}
+
+/** One JSON call to Relay with readable errors. */
+export async function relayJson(fetchFn, path, init) {
+  let res;
+  try { res = await fetchFn(`${RELAY_API}${path}`, init); } catch { throw new Error('Relay is unreachable right now. Try again shortly.'); }
+  let body = null;
+  try { body = await res.json(); } catch { /* handled below */ }
+  if (!res.ok) throw new Error(typeof body?.message === 'string' && body.message.length < 200 ? `Relay: ${body.message}` : 'Relay could not quote this transfer.');
+  if (!body || typeof body !== 'object') throw new Error('Relay sent an unreadable answer.');
+  return body;
+}

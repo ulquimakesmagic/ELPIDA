@@ -4,7 +4,7 @@ import {formatUnits} from 'ethers';
 import {TOKEN_PROGRAM,TOKEN_2022_PROGRAM} from '../../packages/solana/client.mjs';
 import {isHiddenToken} from '../../packages/core/hidden-tokens.mjs';
 
-async function solBalances(index,owner){
+export async function solBalances(index,owner){
   const listed=new Set(index.listings().map(t=>t.address));
   const accounts=await Promise.all([TOKEN_PROGRAM,TOKEN_2022_PROGRAM].map(program=>
     index.connection.getParsedTokenAccountsByOwner(new PublicKey(owner),{programId:new PublicKey(program)},'confirmed')));
@@ -15,6 +15,13 @@ async function solBalances(index,owner){
     sums.set(mint,{amount:(sums.get(mint)?.amount??0n)+BigInt(tokenAmount.amount),decimals:tokenAmount.decimals});
   }
   return [...sums].filter(([,v])=>v.amount>0n).map(([address,v])=>({address,balance:formatUnits(v.amount,v.decimals)}));
+}
+
+const SOLANA_USDC='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+/** A Solana wallet's USDC (its cash balance on the site and the bot), as decimal text. */
+export async function solanaUsdc(index,owner){
+  const r=await index.connection.getParsedTokenAccountsByOwner(new PublicKey(owner),{mint:new PublicKey(SOLANA_USDC)},'confirmed');
+  return formatUnits(r.value.reduce((sum,{account})=>sum+BigInt(account.data.parsed.info.tokenAmount.amount),0n),6);
 }
 
 export async function walletData({op,network,owner,publicIndex,solanaIndex}){

@@ -5,6 +5,7 @@ import { assetIcon, chainIcon } from './chain-ui.mjs';
 // review. The draft survives step changes, failed requests and page reloads (session storage).
 import { h, icon, short, number, compact, metadataLinks, callout, field, setError, errorText, storage, artStore, toast } from './ui.mjs';
 import { tr } from './i18n.mjs';
+import { solanaCashPanel } from './solana-cash-view.mjs';
 import { normalizeMetadata } from './metadata.mjs';
 import { artworkEditor, cropPreview } from './branding-editor.mjs';
 import { DEFAULT_CROP } from './branding-spec.mjs';
@@ -660,6 +661,7 @@ export function renderLaunch(ctx) {
       amountField,
       estBox,
       draft.pair==='native'?usdcFunding(ctx,{amount:()=>String(draft.firstBuy),symbol:nativeSymbol()}):null,
+      draft.pair==='native'&&!solana()?solanaCashPanel(ctx,{amount:()=>String(draft.firstBuy),symbol:nativeSymbol()}):null,
       callout('', 'info', 'Native payment uses the on-chain price at execution, rounded up by at most one smallest unit. A 1% fee cap protects your total; unused native funds are refunded. The oracle price can differ from the live market. USDC payment is exactly 10 USDC, whose dollar value can move.'),
       callout('', 'info', `This is the first trade on the virtual bonding curve. The curve is not a funded pool: your purchase starts the trading reserve, which moves into a locked ${dexName()} pool when the curve sells out.${solana() ? ' Your first purchase pays the normal 1.25% fee; other buyers pay a higher launch-protection fee during the first minute.' : ''}`),
     ], validate: () => {

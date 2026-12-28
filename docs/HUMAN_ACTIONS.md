@@ -75,7 +75,9 @@ the bot shows it and warns under 0.005 SOL. Cash buys any token on any network a
    second key as `RELAY_API_KEY_BACKUP=`: the bot uses it only if Relay refuses the main key, and messages both admin
    accounts when that happens. It never switches keys to get past Relay's rate limits; if volume grows, ask Relay to
    raise your key's limit.
-2. Add `ELPIDA_RELAY_FEE_ADDRESS=` with an EVM address you control. Relay only pays app fees to an EVM address, even
+2. Add `ELPIDA_RELAY_FEE_ADDRESS=0x77cc0d45ad157411daac79dbff2b34809ffe4790` (Elpida's Relay fee wallet, chosen by Malik on
+   28 December 2026; the website's cash panel and the bot both read it, and the site hides the panel without it).
+   Relay only pays app fees to an EVM address, even
    for Solana trades; Elpida's 1% builds up there as USDC and you claim it from Relay with that wallet. Without it, the
    bot refuses outside EVM tokens with cash rather than trade without the fee. Solana tokens bought with cash send the
    1% in USDC to the Solana launch-fee treasury instead (the first such trade creates its USDC account).

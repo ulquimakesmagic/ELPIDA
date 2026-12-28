@@ -1,4 +1,5 @@
-import { h, icon, short, number, compact, avatar, pricing, fmtMarketCap, fmtValue, progressOf, usdRate, bar, storage } from './ui.mjs';
+import { h, icon, short, number, compact, avatar, pricing, fmtMarketCap, fmtValue, progressOf, usdRate, bar, storage, toast, errorText } from './ui.mjs';
+import { ensureSolanaWeb3, solanaWallets } from './solana-wallet.mjs';
 import { chainIcon } from './chain-ui.mjs';
 import { holdingRows, withPosition, summarize, sumFees, crossChainTokens, networkCounts } from './portfolio-model.mjs';
 
@@ -40,13 +41,20 @@ export function portfolioView(ctx, { connect, rerender }) {
   const params = new URLSearchParams(location.hash.split('?')[1] ?? '');
   // EVM wallets on public testnets see every EVM network: indexed balances joined to Explore's token list. Solana
   // and the local simulation keep the selected network only.
-  const crossChain = mode === 'testnet' && ctx.wallet !== ctx.solWallet && /^0x[0-9a-fA-F]{40}$/.test(author ?? '');
+  // One portfolio across chains (Malik, 28 December 2026: "profile will therefor be unified holdings are shown across
+  // all chains"): the connected EVM wallet's tokens on every EVM network, the connected Solana wallet's Elpida tokens,
+  // and that Solana wallet's USDC as the cash balance. Either wallet alone works; both together show everything.
+  const evmAddr = mode === 'testnet' && /^0x[0-9a-fA-F]{40}$/.test(ctx.evmWallet?.address ?? '') ? ctx.evmWallet.address : null;
+  const solAddr = mode === 'testnet' && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(ctx.solWallet?.address ?? '') ? ctx.solWallet.address : null;
+  const crossChain = mode === 'testnet' && signedIn && (!!evmAddr || !!solAddr);
+  const ownerFor = t => String(t?.network ?? network ?? '').startsWith('solana') ? (solAddr ?? author) : (evmAddr ?? author);
   const everyToken = crossChain ? (ctx.allTokens?.() ?? []) : [];
-  const balancesKey = crossChain ? `balances:${author.toLowerCase()}` : null, balancesHit = balancesKey ? cache.get(balancesKey) : null;
+  const balancesKey = crossChain ? `balances:${evmAddr?.toLowerCase() ?? ''}:${solAddr ?? ''}` : null, balancesHit = balancesKey ? cache.get(balancesKey) : null;
+  const balancesQuery = [evmAddr && `owner=${encodeURIComponent(evmAddr)}`, solAddr && `solana=${encodeURIComponent(solAddr)}`].filter(Boolean).join('&');
   const live = (state?.tokens ?? []).map(t => ({ ...t, network: t.network ?? network }));
   const tokens = crossChain && balancesHit && everyToken.length ? crossChainTokens(balancesHit.value.balances, everyToken, { network, tokens: live }) : live;
-  const ownerKey = String(state.wallet ?? author ?? '').toLowerCase();
-  const allCreated = signedIn && ownerKey ? (crossChain && everyToken.length ? everyToken : live).filter(t => t.creator?.toLowerCase() === ownerKey) : [];
+  const ownerKeys = new Set([state.wallet, author, evmAddr, solAddr].filter(Boolean).map(a => String(a).toLowerCase()));
+  const allCreated = signedIn && ownerKeys.size ? (crossChain && everyToken.length ? everyToken : live).filter(t => ownerKeys.has(String(t.creator ?? '').toLowerCase())) : [];
   const allRows = signedIn ? holdingRows(tokens, { price: t => pricing(t).price, rate: usdRate }) : [];
   const nets = networkCounts([...allRows.map(r => r.token), ...allCreated]);
   const chosenNet = nets.some(n => n.network === params.get('net')) ? params.get('net') : 'all';
@@ -56,7 +64,7 @@ export function portfolioView(ctx, { connect, rerender }) {
   if (crossChain && (!balancesHit || Date.now() - balancesHit.at >= BALANCES_TTL)) {
     // Fetch once, then draw again from the cache. A failure keeps the selected network's own figures.
     queueMicrotask(async () => {
-      try { await cached(balancesKey, BALANCES_TTL, () => ctx.api(`public/balances?owner=${encodeURIComponent(author)}`)); if (document.querySelector('.pf-v2')) rerender(); } catch {}
+      try { await cached(balancesKey, BALANCES_TTL, () => ctx.api(`public/balances?${balancesQuery}`)); if (document.querySelector('.pf-v2')) rerender(); } catch {}
     });
   }
   // Solana: every token the wallet traded, with realized P&L on closed positions (the server reads the trades).
@@ -179,7 +187,8 @@ export function portfolioView(ctx, { connect, rerender }) {
   if (signedIn && rows.length) queueMicrotask(() => each(rows.slice(0, LOAD_LIMIT), 4, async row => {
     const t = row.token, cells = posCells.get(`${t.network}:${t.address.toLowerCase()}`);
     try {
-      const data = await cached(`position:${t.network}:${t.address.toLowerCase()}:${String(author).toLowerCase()}`, POSITION_TTL, () => ctx.api(`terminal?network=${encodeURIComponent(t.network ?? network)}&token=${t.address}${author ? `&author=${encodeURIComponent(author)}` : ''}`));
+      const who = ownerFor(t);
+      const data = await cached(`position:${t.network}:${t.address.toLowerCase()}:${String(who).toLowerCase()}`, POSITION_TTL, () => ctx.api(`terminal?network=${encodeURIComponent(t.network ?? network)}&token=${t.address}${who ? `&author=${encodeURIComponent(who)}` : ''}`));
       if (!strip.isConnected) return;
       const p = data.position?.balance != null && Number(data.position.balance) !== row.balance ? null : data.position;
       rows = withPosition(rows, t.address, p, t.network);
@@ -199,20 +208,31 @@ export function portfolioView(ctx, { connect, rerender }) {
   }));
 
   const netName = key => ctx.networkByKey?.(key)?.name ?? key;
-  const where = mode === 'local' ? ctx.envLabel() : !signedIn ? 'Not connected' : crossChain ? `${short(author)} · every EVM ${ctx.config?.siteMode === 'mainnet' ? 'network' : 'testnet'}` : `${short(author)} · ${ctx.envLabel()}`;
+  const where = mode === 'local' ? ctx.envLabel() : !signedIn ? 'Not connected' : crossChain ? `${[evmAddr, solAddr].filter(Boolean).map(short).join(' + ')} · every ${ctx.config?.siteMode === 'mainnet' ? 'network' : 'testnet'}` : `${short(author)} · ${ctx.envLabel()}`;
   const tabHref = (key, net) => `#/portfolio?tab=${key}${net && net !== 'all' ? `&net=${encodeURIComponent(net)}` : ''}`;
   const chips = nets.length > 1 ? h('div.pf-nets', { role: 'group', 'aria-label': 'Filter by network' },
     h('a.pf-net', { href: tabHref(tab, 'all'), 'aria-current': chosenNet === 'all' ? 'true' : null }, 'All networks', h('span.tk-count', String(nets.reduce((n, x) => n + x.count, 0)))),
     ...nets.map(n => h('a.pf-net', { href: tabHref(tab, n.network), 'aria-current': chosenNet === n.network ? 'true' : null }, chainIcon(n.network), netName(n.network), h('span.tk-count', String(n.count))))) : null;
   const balancesStatus = crossChain && balancesHit ? balancesHit.value.networks ?? [] : [];
   const behind = balancesStatus.filter(n => !n.fresh).map(n => netName(n.network));
+  const kindWord = ctx.config?.siteMode === 'mainnet' ? 'network' : 'testnet';
+  const missing = !solAddr && ctx.config?.solana && !ctx.config.solana.disabled ? ' Add a Solana wallet to include its tokens and USDC.' : !evmAddr ? ' Connect an EVM wallet to include its tokens on every EVM network.' : '';
   const scope = mode !== 'testnet' ? null : crossChain
-    ? (balancesHit ? `Indexed balances on ${balancesStatus.length} EVM ${ctx.config?.siteMode === 'mainnet' ? 'network' : 'testnet'}${balancesStatus.length === 1 ? '' : 's'}${behind.length ? `; ${behind.join(', ')} ${behind.length === 1 ? 'is' : 'are'} catching up` : ''}. ${ctx.wallet.net.name} reads your wallet directly. Solana holdings show when a Solana wallet is connected.` : `Loading balances on every EVM ${ctx.config?.siteMode === 'mainnet' ? 'network' : 'testnet'}. Showing ${ctx.wallet.net.name} meanwhile.`)
+    ? (balancesHit ? `Indexed balances on ${balancesStatus.length} ${kindWord}${balancesStatus.length === 1 ? '' : 's'}${behind.length ? `; ${behind.join(', ')} ${behind.length === 1 ? 'is' : 'are'} catching up` : ''}. ${ctx.wallet.net.name} reads your wallet directly.${missing}` : `Loading balances on every ${kindWord}. Showing ${ctx.wallet.net.name} meanwhile.`)
     : `Showing ${ctx.wallet.net.name}. Switch the network to see tokens on other chains.`;
+  // A second wallet joins the same portfolio: a Solana wallet beside the EVM one (it also holds the USDC cash balance).
+  const addSolana = mode === 'testnet' && signedIn && evmAddr && !solAddr && ctx.config?.solana && !ctx.config.solana.disabled
+    ? h('button.btn.btn-secondary.btn-sm', { type: 'button', on: { click: async e => {
+      const button = e.currentTarget; button.disabled = true;
+      try { await ensureSolanaWeb3(); const list = solanaWallets(ctx.config.solana.mainnet ? 'solana:mainnet' : 'solana:devnet'); await ctx.solWallet.connect(list.length === 1 ? list[0].id : undefined); rerender(); }
+      catch (err) { button.disabled = false; toast(errorText(err), { kind: 'error' }); }
+    } } }, icon('plus', 'icon-sm'), 'Add Solana wallet') : null;
+  const cashAmount = crossChain && balancesHit?.value?.cash?.amount != null ? Number(balancesHit.value.cash.amount) : null;
+  if (cashAmount != null) strip.prepend(h('div.tk-strip-tile', h('span', 'Cash (Solana USDC)'), h('strong.pf-sum', h('strong', usd(cashAmount)))));
   return h('div.pf.pf-v2',
     h('header.pf-top',
       h('div.pf-title', h('h1', 'Portfolio'), h('span.tk-chain', { title: ctx.envLabel() }, crossChain ? icon('layers', 'icon-sm') : chainIcon(network), h('span', where))),
-      h('div.pf-top-actions', h('a.tk-pill', { href: '#/rewards' }, icon('gift', 'icon-sm'), 'Rewards'), h('a.btn-accent.btn-accent-sm', { href: '#/launch' }, icon('plus', 'icon-sm'), 'New token'))),
+      h('div.pf-top-actions', addSolana, h('a.tk-pill', { href: '#/rewards' }, icon('gift', 'icon-sm'), 'Rewards'), h('a.btn-accent.btn-accent-sm', { href: '#/launch' }, icon('plus', 'icon-sm'), 'New token'))),
     strip,
     h('div.pf-bar', h('div.pf-tabs', { role: 'tablist', 'aria-label': 'Portfolio sections' }, tabs.map(([key, label]) => h('a', { role: 'tab', href: tabHref(key, chosenNet), 'aria-selected': String(key === tab) }, label, h('span.tk-count', String(counts[key]))))), tab === 'drafts' ? null : chips),
     body,
