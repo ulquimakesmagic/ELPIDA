@@ -138,10 +138,9 @@ bot sends it again with plain emoji and keeps plain emoji for an hour before try
    Tokenized stocks (Malik, 21 Dec 2026: "use the actual token icons in the case of tokenized stocks") use the token
    icon Elpida's site shows for that company, read from the running Elpida server
    (`apps/bots/telegram/stock-icons.mjs`): Ondo's icon for the company first, then Coinbase's or Robinhood's own for
-   their tokens, the same order as the site. AAPLon, AAPLc and AAPL share one emoji. Robinhood's own icon is
-   its feather for every token, so a company known only there uses its logo from `apps/bots/telegram/stock-logos/`
-   (CleanSpark). A stock with no icon keeps
-   Elpida's ticker badge; the script names those, and `stock-icons.json` and `preview-stocks.png` in the folder show
+   their tokens, the same order as the site. AAPLon, AAPLc and AAPL share one emoji. A logo in
+   `apps/bots/telegram/stock-logos/` comes first (`README.md` there). A stock with no icon keeps
+   Elpida's ticker badge; the script names those, and `stock-icons.json` and the `preview-stocks` pages in the folder show
    where each icon came from. Run it with Elpida running (`--site <address>` if it is not on port 3000).
    Telegram allows 200 emoji in one pack. `--list` on the pack script prints the names; your own 100×100 PNGs
    (under 64 KB) with those names work too, and any icon without a file keeps its plain emoji.
@@ -644,9 +643,17 @@ protocols as possible expansion/inclusion could still happen".
 - `scripts/bot-icons-draw.mjs --style elpida` draws each one from its own logo (Ulquiorra, 28 Dec 2026: "use the actual
   icons of the stocks/protocols and not just text in a square"). The logos and where each came from are in
   `apps/web/assets/venues/` (`README.md` there). Boop and Story have no confirmed logo, so they show a plain emoji until
-  one is added. `preview-protocols.png` and `preview-stocks.png` show them on Telegram's dark theme, `-light.png` on its
-  light one. Then make the pack again with `scripts/bot-emoji-pack.mjs` (needs the bot token, on Malik's machine) and
+  one is added. The `preview-protocols` and `preview-stocks` pages show them on Telegram's dark theme, and the `-light`
+  ones on its light theme. Then make the pack again with `scripts/bot-emoji-pack.mjs` (needs the bot token, on Malik's machine) and
   commit the new `config/bot-emoji.json`.
+- **More stocks** (Ulquiorra, 28 Dec 2026: "more stock icons, as much as possible or check stonkfun and other stock
+  launchpads for top 100 stock launches"): `config/bot-stock-icons.json` lists 533 stocks with an emoji, whether or not
+  Elpida pairs with them. No launchpad publishes a top 100, so the list takes the stocks named with launch or pool counts
+  for [StonkFun](https://bitquery.io/investigations/stonkfun-launchpad), [After Hours](https://after-hour.net/curves) and
+  [Robinhood Chain's launchpads](https://defiprime.com/stock-paired-memecoins), pump.fun's stock pairs, most of Robinhood
+  Chain's stock tokens, and every stock Ondo lists. They fill three packs (Telegram allows 200 in one): `stocks`,
+  `stocksb` and `stocksc`. A ticker without an issuer's ending (RUN, not RUNon) gets the icon only on a chain that lists
+  that stock, so a coin with the same name isn't shown as the company.
 - **Rewards:** each tier has its icon (Standard, Gold, Platinum). Progress to the next tier is a bar in the pack's own
   pieces, from the tier you're in to the one you're reaching. In the tier lists, tiers you passed are checked, yours is in
   bold and the ones above are locked.

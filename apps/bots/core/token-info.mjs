@@ -232,7 +232,7 @@ export function installTokenInfo(Engine) {
   };
   /** The icons in a token's header: its network, and the tokenized stock it is paired with, if any (28 Dec 2026). */
   P.headerIcons = function (card) {
-    const pair = quoteIcon(card.quoteSymbol ?? card.dex?.quoteSymbol ?? null);
+    const pair = quoteIcon(card.quoteSymbol ?? card.dex?.quoteSymbol ?? null, card.chain);
     return `{e:${chainIcon(card.chain)}}${pair && STOCK_ICON_NAMES.includes(pair) ? `{e:${pair}}` : ''}`;
   };
 }

@@ -8,7 +8,10 @@ import { fileURLToPath } from 'node:url';
 /** The underlying ticker of a tokenized stock symbol: AAPLon, AAPLc, AAPLx and AAPL are all AAPL. */
 export const underlying = symbol => String(symbol ?? '').match(/^([A-Z0-9.]+?)(on|c|x)?$/)?.[1] ?? null;
 /** The icon name of a stock's badge: t and the ticker in lower case, without dots (BRK.B is tbrkb). */
-export const stockIconName = ticker => `t${String(ticker).toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+export const stockIconName = ticker => {
+  const n = `t${String(ticker).toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+  return Object.hasOwn(BASE_ICONS, n) ? `${n}stock` : n; // ON Semiconductor would be ton, which is TON's icon
+};
 /** Every stock ticker listed in config/stocks/*.json, once each, in order. */
 export function stockTickers(dir = fileURLToPath(new URL('../../../config/stocks/', import.meta.url))) {
   const out = new Set();
@@ -19,6 +22,16 @@ export function stockTickers(dir = fileURLToPath(new URL('../../../config/stocks
   }
   return [...out];
 }
+
+/**
+ * More stocks with an emoji (Ulquiorra, 28 Dec 2026: "more stock icons, as much as possible", "top 100 stock launches"):
+ * the stocks launchpads pair with and every stock Ondo lists. They are not pairs on Elpida, so a bare ticker (AI, RUN)
+ * is taken for the stock only on a chain where it is listed under that name.
+ */
+const MORE = (() => {
+  try { return JSON.parse(readFileSync(new URL('../../../config/bot-stock-icons.json', import.meta.url), 'utf8')); } catch { return {}; }
+})();
+export const MORE_STOCKS = Object.freeze([...(MORE.tickers ?? [])]);
 
 /**
  * Launchpads, DEXes and other protocols (Malik, 28 Dec 2026: the token header's launchpad, "should also change when
@@ -65,15 +78,19 @@ const BASE_ICONS = {
   // config/stocks, whichever issuer (AAPLon, AAPLc and AAPL share the AAPL emoji). In the pack each is the token's own
   // icon as Elpida's site shows it ("use the actual token icons", apps/bots/telegram/stock-icons.mjs).
 };
-// A ticker whose badge name matches an icon above (RASH would be trash) keeps the icon and gets no badge.
-export const ICONS = Object.freeze({ ...BASE_ICONS, ...Object.fromEntries(stockTickers().map(t => [stockIconName(t), '📈']).filter(([n]) => !Object.hasOwn(BASE_ICONS, n))) });
+const LISTED = new Set(stockTickers());
+export const ICONS = Object.freeze({ ...BASE_ICONS, ...Object.fromEntries([...LISTED, ...MORE_STOCKS].map(t => [stockIconName(t), '📈'])) });
 const COINS = { USDC: 'usdc', USDG: 'usdg', ETH: 'ethereum', WETH: 'ethereum', BNB: 'bnb', WBNB: 'bnb', SOL: 'solana', WSOL: 'solana', HYPE: 'hyperevm', WHYPE: 'hyperevm', OKB: 'xlayer', WOKB: 'xlayer' };
-/** The icon for a quote coin or pair (USDC, ETH, a tokenized stock), or null when there is none. */
-export function quoteIcon(symbol) {
+/**
+ * The icon for a quote coin or pair (USDC, ETH, a tokenized stock), or null when there is none. `chain` (a network key)
+ * settles a bare ticker that is not on Elpida's own list: RUN is Sunrun on Robinhood Chain and may be any coin elsewhere.
+ */
+export function quoteIcon(symbol, chain = null) {
   const s = String(symbol ?? '');
   if (COINS[s.toUpperCase()]) return COINS[s.toUpperCase()];
-  const t = underlying(s), name = t && stockIconName(t);
-  return name && Object.hasOwn(ICONS, name) ? name : null;
+  const bare = underlying(s); if (!bare) return null;
+  const t = MORE.aliases?.[bare] ?? bare, listed = MORE.bare?.[String(chain ?? '').split('-')[0]] ?? [];
+  return LISTED.has(bare) || (bare !== s && MORE_STOCKS.includes(t)) || listed.includes(t) ? stockIconName(t) : null;
 }
 /** The rank icon for a place in a list (1 to 25), or null past that. */
 export const rankIcon = i => (i >= 0 && i < 25 ? `n${i + 1}` : null);

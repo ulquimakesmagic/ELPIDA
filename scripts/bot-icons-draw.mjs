@@ -11,14 +11,14 @@
 // tile with a top light, a lime rim and a soft glow behind the glyph; the set chosen for the pack.
 // Tokenized stocks (Malik, 21 Dec 2026: "use the actual token icons in the case of tokenized stocks"): each stock's
 // emoji is the token icon Elpida's site shows for it, read from the running Elpida server (apps/bots/telegram/stock-icons.mjs)
-// and cut to a circle. A stock with no icon keeps Elpida's ticker badge and is named at the end. preview-stocks.png shows
-// them all with where each came from, and stock-icons.json lists the same.
+// and cut to a circle. A stock with no icon keeps Elpida's ticker badge and is named at the end. The preview-stocks
+// pages show them all, and stock-icons.json lists where each came from.
 // Usage: node scripts/bot-icons-draw.mjs <output folder> [--style line|glass|elpida] [--site http://127.0.0.1:3000]
 // --site is the Elpida server to read the stock icons from (default: this machine's, on $PORT or 3000).
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
-import { ICON_NAMES, stockIconName, VENUE_ICON_NAMES } from '../apps/bots/core/icons.mjs';
+import { ICON_NAMES, MORE_STOCKS, stockIconName, VENUE_ICON_NAMES } from '../apps/bots/core/icons.mjs';
 import { existsSync } from 'node:fs';
 import { fetchStockIcons, stockIssuers } from '../apps/bots/telegram/stock-icons.mjs';
 
@@ -236,43 +236,43 @@ mkdirSync(out, { recursive: true });
 // The stocks' own token icons, read from the Elpida server (the line and glass drafts have no stock icons).
 const STOCK_LOGOS = new Map(), stockReport = [];
 if (STYLE === 'elpida') {
-  const issuers = stockIssuers(), tickers = [...issuers.keys()].filter(t => ICON_NAMES.includes(stockIconName(t)));
+  const issuers = stockIssuers(), tickers = [...new Set([...issuers.keys(), ...MORE_STOCKS])].filter(t => ICON_NAMES.includes(stockIconName(t)));
+  // A logo kept in apps/bots/telegram/stock-logos (README.md there says why and from where) comes before the site's.
+  const own = new Map(tickers.map(t => [t, ['svg', 'png'].map(x => new URL(`../apps/bots/telegram/stock-logos/${t}.${x}`, import.meta.url)).find(u => existsSync(u))]).filter(([, u]) => u));
   const site = process.argv.includes('--site') ? process.argv[process.argv.indexOf('--site') + 1] : `http://127.0.0.1:${process.env.PORT || 3000}`;
-  const got = await fetchStockIcons({ site, tickers, issuers });
+  const got = await fetchStockIcons({ site, tickers: tickers.filter(t => !own.has(t)), issuers });
   if (got.unreachable) { console.error(`Could not reach the Elpida server at ${site}. Start Elpida, or pass --site with its address.`); process.exit(1); }
-  // Robinhood's own icon is its feather for every token, so a company known only there uses the logo kept in
-  // apps/bots/telegram/stock-logos/<TICKER>.svg.
-  for (const t of tickers) {
-    const own = new URL(`../apps/bots/telegram/stock-logos/${t}.svg`, import.meta.url);
-    if ((got.icons.get(t)?.source ?? 'Robinhood') === 'Robinhood' && existsSync(own)) got.icons.set(t, { bytes: await sharp(readFileSync(own), { density: 300 }).png().toBuffer(), source: 'Company' });
-  }
+  for (const [t, file] of own) got.icons.set(t, { bytes: await sharp(readFileSync(file), { density: 300 }).png().toBuffer(), source: 'Company' });
   for (const [t, icon] of got.icons) STOCK_LOGOS.set(stockIconName(t), icon);
-  for (const t of tickers) stockReport.push({ ticker: t, icon: `${stockIconName(t)}.png`, source: got.icons.get(t)?.source ?? 'none (Elpida badge)', tokens: issuers.get(t).map(x => x.symbol) });
+  for (const t of tickers) stockReport.push({ ticker: t, icon: `${stockIconName(t)}.png`, source: got.icons.get(t)?.source ?? 'none (Elpida badge)', tokens: (issuers.get(t) ?? []).map(x => x.symbol) });
   writeFileSync(join(out, 'stock-icons.json'), `${JSON.stringify(stockReport, null, 2)}\n`);
 }
 const drawn = [];
 for (const name of ICON_NAMES) { if (noLogo.includes(name)) continue; if (STYLE !== 'elpida' && !GLYPHS[name] && !CHAINS[name] && name !== 'home') continue; const png = await draw(name); writeFileSync(join(out, `${name}.png`), png); drawn.push({ name, png }); }
-// Preview sheets of 48 icons each on Telegram's dark background, and the first page, the stocks and the chains and
-// protocols on its light one too.
-const cols = 8, cell = 130, page = 48;
-const sheet = async (items, bg) => {
-  const rows = Math.ceil(items.length / cols), w = cols * cell, h = rows * cell;
+// Preview sheets on Telegram's dark background and its light one: preview-N the interface icons, preview-protocols and
+// preview-stocks-N the logos (120 stocks a page), each with a -light twin.
+const sheet = async (items, bg, cols) => {
+  const cell = 130, rows = Math.ceil(items.length / cols), w = cols * cell, h = rows * cell;
   const labels = items.map((d, i) => `<text x="${(i % cols) * cell + cell / 2}" y="${Math.floor(i / cols) * cell + 122}" font-family="sans-serif" font-size="13" text-anchor="middle" fill="${bg === '#ffffff' ? '#333' : '#bbb'}">${d.name}</text>`).join('');
   return sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="100%" height="100%" fill="${bg}"/>${labels}</svg>`))
     .composite(items.map((d, i) => ({ input: d.png, left: (i % cols) * cell + 15, top: Math.floor(i / cols) * cell + 6 }))).png().toBuffer();
 };
-const pages = Math.ceil(drawn.length / page);
-for (let p = 0; p < pages; p++) writeFileSync(join(out, `preview-${p + 1}.png`), await sheet(drawn.slice(p * page, (p + 1) * page), '#17212b'));
-writeFileSync(join(out, 'preview-light.png'), await sheet(drawn.slice(0, page), '#ffffff'));
-const stocks = drawn.filter(d => stockReport.some(r => r.icon === `${d.name}.png`)).map(d => { const r = stockReport.find(x => x.icon === `${d.name}.png`); return { ...d, name: `${r.ticker} · ${r.source.split(' ')[0]}` }; });
-const venues = drawn.filter(d => VENUE_ICON_NAMES.includes(d.name));
-for (const [n, items] of [['stocks', stocks], ['protocols', venues]]) if (items.length) {
-  writeFileSync(join(out, `preview-${n}.png`), await sheet(items, '#17212b'));
-  writeFileSync(join(out, `preview-${n}-light.png`), await sheet(items, '#ffffff'));
-}
+let pages = 0;
+const sheets = async (label, items, page = 48, cols = 8) => {
+  for (let p = 0; p * page < items.length; p++) {
+    const name = `preview-${[label, label !== 'protocols' && p + 1].filter(Boolean).join('-')}`, part = items.slice(p * page, (p + 1) * page);
+    writeFileSync(join(out, `${name}.png`), await sheet(part, '#17212b', cols));
+    writeFileSync(join(out, `${name}-light.png`), await sheet(part, '#ffffff', cols));
+    pages += 2;
+  }
+};
+const ofStock = new Map(stockReport.map(r => [r.icon, r.ticker]));
+await sheets('stocks', drawn.filter(d => ofStock.has(`${d.name}.png`)).map(d => ({ ...d, name: ofStock.get(`${d.name}.png`) })), 120, 10);
+await sheets('protocols', drawn.filter(d => VENUE_ICON_NAMES.includes(d.name)), 200);
+await sheets('', drawn.filter(d => !ofStock.has(`${d.name}.png`) && !VENUE_ICON_NAMES.includes(d.name)));
 if (STYLE === 'elpida' && noLogo.length) console.log(`No logo in apps/web/assets/venues, so the plain emoji stays for: ${noLogo.join(', ')}.`);
 console.log(`Drew ${drawn.length} icons and ${pages} preview pages in ${out}`);
 if (stockReport.length) {
   const none = stockReport.filter(r => r.source.startsWith('none')).map(r => r.ticker);
-  console.log(`Stock icons: ${stockReport.length - none.length} of ${stockReport.length} are the tokens' own (preview-stocks.png).${none.length ? ` No icon found, so Elpida's badge stays for: ${none.join(', ')}.` : ''}`);
+  console.log(`Stock icons: ${stockReport.length - none.length} of ${stockReport.length} are the tokens' own (preview-stocks-1.png on).${none.length ? ` No icon found, so Elpida's badge stays for: ${none.join(', ')}.` : ''}`);
 }

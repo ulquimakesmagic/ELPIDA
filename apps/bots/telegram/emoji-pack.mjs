@@ -15,8 +15,16 @@ export const PACKS = Object.freeze([
   Object.freeze({ pack: 'stocks', title: 'Elpida stocks', has: name => STOCK_ICON_NAMES.includes(name) }),
   Object.freeze({ pack: 'venues', title: 'Elpida chains and protocols', has: name => VENUE_ICON_NAMES.includes(name) }),
 ]);
-/** The icons found, split into the packs above (a pack with no icon is left out): [{ pack, title, icons }]. */
-export const splitPacks = icons => PACKS.map(p => ({ pack: p.pack, title: p.title, icons: icons.filter(i => p.has(i.name)) })).filter(p => p.icons.length);
+/** Telegram's limit for one custom emoji set. */
+export const PACK_LIMIT = 200;
+/**
+ * The icons found, split into the packs above (a pack with no icon is left out): [{ pack, title, icons }]. One with more
+ * than Telegram's 200 goes on in further packs: stocks, stocksb ("Elpida stocks 2"), stocksc …
+ */
+export const splitPacks = icons => PACKS.flatMap(p => {
+  const mine = icons.filter(i => p.has(i.name));
+  return Array.from({ length: Math.ceil(mine.length / PACK_LIMIT) }, (_, k) => ({ pack: k ? `${p.pack}${String.fromCharCode(97 + k)}` : p.pack, title: k ? `${p.title} ${k + 1}` : p.title, icons: mine.slice(k * PACK_LIMIT, (k + 1) * PACK_LIMIT) }));
+});
 
 export const PACK_SIZE = 100, FIRST_BATCH = 50, MAX_FILE_BYTES = 64 * 1024;
 
@@ -121,7 +129,7 @@ export async function sendPreview({ api, ownerId, pages, log = () => {} }) {
   if (!/^\d{3,20}$/.test(String(ownerId ?? ''))) throw new Error('Give the owner\'s numeric Telegram user id (send /myid to the bot to see it).');
   if (!pages.length) throw new Error('No preview pages found. Run node scripts/bot-icons-draw.mjs first.');
   for (const page of pages) {
-    const caption = page.filename === 'preview-stocks.png' ? 'Elpida emoji preview: the tokenized stocks, with where each icon came from.' : `Elpida emoji preview: ${page.filename.replace(/\.png$/, '')}`;
+    const caption = page.filename.startsWith('preview-stocks') ? 'Elpida emoji preview: the tokenized stocks.' : `Elpida emoji preview: ${page.filename.replace(/\.png$/, '')}`;
     await api.callForm('sendPhoto', { chat_id: String(ownerId), caption }, { photo: { bytes: page.bytes, filename: page.filename, type: 'image/png' } });
     log(`Sent ${page.filename}.`);
   }

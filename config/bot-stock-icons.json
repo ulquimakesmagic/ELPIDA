@@ -1,0 +1,62 @@
+{
+  "about": "Stocks with an emoji in the Telegram bot, besides those in config/stocks (Ulquiorra, 28 Dec 2026). The most launched first, then Robinhood Chain's and Ondo's lists. Display only: it does not make a stock a pair on Elpida. bare: tickers without an issuer's ending (NVDA, not NVDAon) that are taken for the stock on that chain.",
+  "tickers": [
+    "ANT", "SPCX", "TTWO", "NVDA", "SPY", "TSLA", "AAPL", "GLD", "META", "MCD", "GME", "MSTR", "GOOGL", "QQQ",
+    "AMZN", "HOOD", "MSFT", "MU", "COIN", "CRCL", "HIMS", "AMC", "KO", "BABA", "PLTR", "AMD", "RACE", "NFLX",
+    "SKHY", "BRK.B", "DKNG", "GRND", "STRC", "IBM", "SNDK", "AVGO", "INTC", "RBLX", "LMT", "IONQ", "OPENAI", "XAI",
+    "POLYMARKET", "BA", "BULL", "COST", "DELL", "JNJ", "LULU", "MGM", "PFE", "QUBT", "RDDT", "RIVN", "SHOP",
+    "SNAP", "UPS", "CRM", "CIEN", "ON", "APLD", "AEHR", "TEAM", "QBTS", "SATS", "FIX", "MTSI", "SMCI", "V", "MXL",
+    "RUN", "GLXY", "CRWD", "CCL", "SNOW", "FICO", "PR", "MNST", "WYFI", "JPM", "NNE", "GE", "CBRS", "FUTU", "TSM",
+    "NU", "RCAT", "RGTI", "DASH", "VICR", "TSEM", "GLW", "PANW", "LHX", "FLY", "INTU", "ELF", "GDX", "PYPL",
+    "USAR", "VST", "CSCO", "FISV", "BB", "CVNA", "AXTI", "MOD", "HAS", "INFQ", "SGOV", "DPZ", "OUST", "IREN",
+    "MRNA", "LRCX", "BND", "CEG", "ALAB", "TEM", "UNH", "CLOV", "SIMO", "WDC", "CLSK", "ASTS", "CMG", "SBUX",
+    "POWL", "VTI", "RKLB", "TER", "CRWV", "CLS", "FIG", "EWY", "SLS", "CRDO", "SMH", "VRT", "NOW", "XLK", "AMBA",
+    "JOBY", "USO", "PWR", "F", "ZS", "XOM", "NBIS", "SHY", "SMR", "SOUN", "POET", "APP", "AAOI", "LITE", "AEIS",
+    "KTOS", "AMAT", "MRVL", "JBL", "LLY", "QCOM", "BMNR", "AAL", "AAON", "ABBV", "ABNB", "ABT", "ACHR", "ACLS",
+    "ACMR", "ACN", "ADBE", "ADI", "AGG", "AG", "AI", "AIP", "AIQ", "ALB", "ALOY", "AME", "AMGN", "AMKR", "ANET",
+    "AOSL", "APH", "APO", "ARGT", "ARM", "ARQQ", "ASML", "ASST", "ATKR", "AUR", "AXP", "BAC", "BAI", "BBAI", "BE",
+    "BIDU", "BILI", "BIL", "BINC", "BITA", "BKCH", "BLCR", "BLK", "BLSH", "BMRN", "BNO", "BNTX", "BOT", "BOTZ",
+    "BRHY", "BRLN", "BRTR", "BTDR", "BTG", "BTGO", "BWET", "BZ", "CAI", "CAMT", "CAPR", "CAT", "CCJ", "CEVA",
+    "CIBR", "CIFR", "CLF", "CLOA", "CLOI", "COF", "COHR", "COHU", "C", "COP", "COPX", "CORO", "CORZ", "CPER",
+    "CPNG", "CVX", "DBC", "DE", "DGRW", "DGXX", "DIS", "DNN", "DRAM", "DRS", "DTCR", "DYNF", "ECH", "ECO", "EEM",
+    "EFA", "EFV", "EMR", "ENB", "ENLV", "ENPH", "ENTG", "EQIX", "EQT", "ERAS", "ETHA", "ETN", "EUHY", "EWJ", "EWZ",
+    "EXOD", "EXTR", "FBEQ", "FCEL", "FCX", "FFOG", "FGDL", "FIGR", "FLCB", "FLEX", "FLGV", "FLHY", "FLNC", "FLQL",
+    "FN", "FORM", "FPS", "FSOL", "FTGC", "FXI", "GD", "GEMI", "GEV", "GFS", "GGOV", "GLTR", "GNRC", "GOOG", "GRAB",
+    "GS", "HAL", "HD", "HII", "HIMX", "HIVE", "HLIT", "HPE", "HSAI", "HTZ", "HUBB", "HUT", "HYDB", "HYG", "HYGW",
+    "HYS", "IALT", "IAU", "IBIT", "ICHR", "IDEF", "IEFA", "IEF", "IEI", "IEMG", "IGEB", "IGV", "IJH", "IJS",
+    "INCE", "INDA", "INOD", "INRO", "INSM", "INSW", "IRDM", "ISRG", "ITA", "ITOT", "IVV", "IWF", "IWM", "IWN",
+    "IYW", "JAAA", "JD", "KEEL", "KEYS", "KLAC", "KOPN", "KWEB", "LASR", "LECO", "LEMB", "LIN", "LI", "LIT", "LOW",
+    "LPTH", "LSCC", "LUNR", "LWLG", "MA", "MARA", "MBLY", "MEI", "MELI", "MKSI", "MP", "MRK", "MTZ", "MYRG", "NAT",
+    "NEAR", "NEE", "NEM", "NET", "NIKL", "NIO", "NKE", "NOC", "NOK", "NTES", "NTRA", "NUE", "NVMI", "NVO", "NVT",
+    "NVTS", "OIH", "OII", "OKLO", "ONDS", "ONTO", "OPEN", "OPRA", "ORBX", "ORCL", "OSCR", "OXY", "PALL", "PAVE",
+    "PBR", "PCG", "PDBC", "PDD", "PENG", "PEP", "PG", "PINS", "PL", "PLUG", "POWI", "PPLT", "PRIM", "PSQ", "PTGX",
+    "PURR", "QLTA", "QTUM", "QYLD", "RDW", "REGN", "REMX", "RIOT", "RMBS", "ROIV", "ROK", "RTX", "RXRX", "SAP",
+    "SATA", "SBET", "SCCO", "SCHW", "SECU", "SEDG", "SHLD", "SIL", "SLB", "SLV", "SOFI", "SO", "SOXL", "SOXQ",
+    "SOXS", "SOXX", "SPGI", "SPOT", "SQQQ", "STLD", "STM", "STNG", "STX", "SWKS", "SYM", "SYSB", "TASK", "TCOM",
+    "TEL", "TEN", "TIP", "TLN", "TLT", "TM", "TMO", "TMUS", "TNK", "T", "TQQQ", "TTMI", "TT", "TWST", "TXN",
+    "UAMY", "UBER", "UCTT", "UEC", "UMC", "UNG", "UNP", "URA", "URNM", "USFR", "USHY", "USPX", "UUUU", "VCX",
+    "VDE", "VFS", "VNQ", "VPG", "VRSN", "VRTX", "VSH", "VTV", "VZ", "WCC", "WEN", "WFC", "WLK", "WMB", "WM", "WMT",
+    "WOLF", "WS", "WULF", "XYLD", "XYZ", "YEAR", "ZAPR", "ZAUG", "ZDEK", "ZFEB", "ZJAN", "ZJUL", "ZJUN", "ZMAR",
+    "ZMAY", "ZNOV", "ZOCT", "ZSEP", "CMCSA", "DFDV", "SCHF", "TBLL", "VOO", "VT", "VXUS", "XLE", "XOP"
+  ],
+  "bare": {
+   "robinhood": [
+    "CRM", "CIEN", "ON", "APLD", "AEHR", "TEAM", "DKNG", "QBTS", "SATS", "FIX", "MTSI", "SMCI", "V", "DELL", "MXL",
+    "RUN", "SPCX", "GLXY", "CRWD", "AVGO", "SPY", "CCL", "GLD", "SNOW", "FICO", "PR", "MNST", "QQQ", "WYFI", "JPM",
+    "NNE", "GE", "SNAP", "SKHY", "CBRS", "FUTU", "TSM", "NU", "INTC", "MSFT", "RCAT", "RGTI", "DASH", "TTWO",
+    "META", "VICR", "TSEM", "RDDT", "GLW", "UPS", "PANW", "LHX", "MCD", "FLY", "SNDK", "BA", "KO", "INTU", "ELF",
+    "GDX", "AMZN", "NFLX", "CRCL", "PYPL", "USAR", "VST", "CSCO", "FISV", "GOOGL", "BB", "CVNA", "AXTI", "MOD",
+    "LULU", "HAS", "LMT", "INFQ", "SGOV", "DPZ", "OUST", "IREN", "MRNA", "LRCX", "BND", "CEG", "ALAB", "TEM",
+    "BULL", "UNH", "CLOV", "BABA", "SIMO", "WDC", "CLSK", "PLTR", "MU", "ASTS", "CMG", "SBUX", "POWL", "VTI",
+    "RKLB", "TER", "CRWV", "CLS", "FIG", "AMD", "EWY", "SLS", "CRDO", "SMH", "VRT", "NOW", "XLK", "AMBA", "NVDA",
+    "JOBY", "QUBT", "USO", "PWR", "F", "ZS", "COIN", "XOM", "NBIS", "SHY", "SMR", "SOUN", "POET", "APP", "AAOI",
+    "LITE", "AEIS", "KTOS", "AMAT", "MRVL", "JBL", "LLY", "QCOM", "BMNR", "HIMS", "MSTR", "RBLX", "TSLA", "GME",
+    "AAPL", "AMC", "IONQ", "IBM", "GRND", "BRK.B", "RACE", "HOOD", "STRC"
+   ],
+   "solana": [
+    "ANT", "OPENAI", "XAI", "POLYMARKET", "SPCX", "MU", "SKHY", "BA", "BABA", "BULL", "COST", "DELL", "HIMS",
+    "IBM", "JNJ", "LMT", "LULU", "MGM", "PFE", "QUBT", "RBLX", "RDDT", "RIVN", "SHOP", "SNAP", "UPS", "TTWO"
+   ]
+  },
+  "aliases": { "ANTHROPIC": "ANT", "SPACEX": "SPCX" }
+}

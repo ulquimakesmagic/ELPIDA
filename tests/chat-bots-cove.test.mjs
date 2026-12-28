@@ -314,16 +314,17 @@ test('a pack of more than 50 icons is made in one call, then the rest one by one
   assert.ok(ICON_NAMES.length >= 90, 'the icons');
 });
 
-test('three packs: the interface icons, the tokenized stocks, and chains and protocols, each its own Telegram set', async () => {
+test('the packs: the interface icons, the tokenized stocks (as many packs as they need), and chains and protocols', async () => {
   const { splitPacks, PACKS } = await import('../apps/bots/telegram/emoji-pack.mjs');
   const { STOCK_ICON_NAMES, VENUE_ICON_NAMES } = await import('../apps/bots/core/icons.mjs');
   assert.deepEqual(PACKS.map(p => p.pack), ['icons', 'stocks', 'venues']);
   assert.ok(STOCK_ICON_NAMES.length >= 40 && STOCK_ICON_NAMES.every(n => /^t[a-z0-9]+$/.test(n)));
   const all = packFiles(new Map(ICON_NAMES.map(n => [`${n}.png`, png(100, 100)])));
-  const [ui, stocks, venues] = splitPacks(all);
+  const parts = splitPacks(all), ui = parts[0], venues = parts.at(-1), stockParts = parts.slice(1, -1), stocks = { icons: stockParts.flatMap(p => p.icons) };
+  assert.deepEqual(stockParts.map(p => [p.pack, p.title]), [['stocks', 'Elpida stocks'], ['stocksb', 'Elpida stocks 2'], ['stocksc', 'Elpida stocks 3']]);
   assert.equal(ui.icons.length + stocks.icons.length + venues.icons.length, ICON_NAMES.length);
   assert.ok(ui.icons.every(i => !STOCK_ICON_NAMES.includes(i.name)) && stocks.icons.every(i => STOCK_ICON_NAMES.includes(i.name)) && venues.icons.every(i => VENUE_ICON_NAMES.includes(i.name)));
-  assert.ok(ui.icons.length <= 200 && stocks.icons.length <= 200 && venues.icons.length <= 200, 'each fits one Telegram pack');
+  assert.ok(parts.every(p => p.icons.length <= 200), 'each fits one Telegram pack');
   assert.deepEqual(splitPacks(all.filter(i => i.name === 'launch')).map(p => p.pack), ['icons'], 'an empty pack is left out');
   const sets = [];
   const api = { call: async (m, p) => { if (m === 'getMe') return { username: 'ElpidaBot' }; if (m === 'getStickerSet') { if (!sets.includes(p.name)) throw new Error('STICKERSET_INVALID'); return { stickers: [{ custom_emoji_id: '5000000000000000009' }] }; } return true; },
@@ -363,6 +364,10 @@ test('pairs: USDC, USDG, native coins and every tokenized stock in config/stocks
   const { quoteIcon, underlying, stockIconName, stockTickers } = await import('../apps/bots/core/icons.mjs');
   assert.equal(underlying('AAPLon'), 'AAPL'); assert.equal(underlying('AAPLc'), 'AAPL'); assert.equal(underlying('TSLAx'), 'TSLA'); assert.equal(underlying('NVDA'), 'NVDA');
   assert.equal(quoteIcon('USDC'), 'usdc'); assert.equal(quoteIcon('USDG'), 'usdg'); assert.equal(quoteIcon('BNB'), 'bnb'); assert.equal(quoteIcon('MSTRon'), 'tmstr'); assert.equal(quoteIcon('NOPE'), null);
+  // The further stocks: with an issuer's ending anywhere, bare only on a chain that lists them.
+  assert.equal(quoteIcon('MCDx'), 'tmcd'); assert.equal(quoteIcon('RUN'), null); assert.equal(quoteIcon('RUN', 'robinhood-mainnet'), 'trun');
+  assert.equal(quoteIcon('ANTHROPIC', 'solana'), 'tant'); assert.equal(quoteIcon('ANTHROPIC'), null); assert.equal(quoteIcon('BRK.Bx'), 'tbrkb');
+  assert.equal(quoteIcon('ONon'), 'tonstock', 'ON Semiconductor, not TON'); assert.equal(quoteIcon('TON'), null);
   const tickers = stockTickers();
   assert.ok(tickers.length >= 40);
   for (const t of tickers) assert.ok(ICONS[stockIconName(t)], t);
