@@ -754,7 +754,7 @@ export class LaunchLabKeeper {
   tellPaid({ quote, ...e }) {
     if (!this.onPaid) return;
     const asset = quote?.wsol ? 'native' : quote?.mint ?? null;
-    try { Promise.resolve(this.onPaid({ network: 'solana', ...e, asset, symbol: quote?.wsol ? 'SOL' : quote?.symbol ?? null, decimals: quote?.decimals ?? null })).catch(() => {}); } catch { /* the bots never stop a payout */ }
+    try { Promise.resolve(this.onPaid({ network: 'solana', ...e, asset, symbol: quote?.wsol ? 'SOL' : quote?.symbol ?? null, decimals: quote?.decimals ?? null, stock: !!quote?.stock })).catch(() => {}); } catch { /* the bots never stop a payout */ }
   }
 
   async airdrop() {

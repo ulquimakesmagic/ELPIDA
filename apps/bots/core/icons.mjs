@@ -29,7 +29,7 @@ const BASE_ICONS = {
   base: '🔵', bnb: '🟡', robinhood: '🏹', ethereum: '💎', hyperevm: '🌊', elysium: '✨', solana: '🟣', arbitrum: '🔷', xlayer: '⬛', ink: '🟪',
   // Added with the glass set (Malik, 21 Dec 2026: "Set a as glass but more icons needed").
   n1: '🥇', n2: '🥈', n3: '🥉', n4: '4️⃣', n5: '5️⃣', n6: '6️⃣', n7: '7️⃣', n8: '8️⃣', n9: '9️⃣', n10: '🔟',
-  swap: '🔃', bridge: '🌉', import: '📂', export: '📤', generate: '✨', new: '🆕', pending: '⏳', failed: '❗', info: 'ℹ️',
+  swap: '🔃', bridge: '🌉', mute: '🔕', import: '📂', export: '📤', generate: '✨', new: '🆕', pending: '⏳', failed: '❗', info: 'ℹ️',
   help: '❓', pnl: '🕯️', fee: '💸', receipt: '🧾', history: '🕘', star: '⭐', verified: '☑️', user: '👤', holders: '👥',
   liquidity: '💧', mcap: '💲', volume: '📊', graduated: '⛰️', sprout: '🌱', pin: '📌', link: '🔗', external: '↗️', bell: '🔔',
   unlock: '🔓', trash: '🗑️', edit: '✏️', plus: '➕', minus: '➖', next: '▶️', back: '◀️', menu: '📋', gem: '💎', fuel: '⛽',

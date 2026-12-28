@@ -142,11 +142,11 @@ export function installOrders(Engine) {
       }
     } finally { this.orderTicking = false; }
   };
-  P.notifyOrder = function (userId, text, buttons) { return this.deliver?.(userId, { text, ...(buttons ? { buttons } : {}) })?.catch?.(() => {}); };
+  P.notifyOrder = function (userId, text, buttons, kind = 'orders') { return this.deliver ? this.deliverAs(userId, kind, { text, ...(buttons ? { buttons } : {}) }).catch(() => {}) : undefined; };
   /** Sells for a reached order, through the same code a confirmed sale uses, and tells the user. */
   P.fireOrder = async function (o, q) {
     // Discord users cannot be messaged first: their sale still runs, and the result shows in /orders.
-    const io = { send: m => Promise.resolve(this.deliver?.(o.user_id, m)).catch(() => null), deleteIncoming: async () => {} };
+    const io = { send: m => (this.deliver ? this.deliverAs(o.user_id, 'orders', m) : Promise.resolve(null)).catch(() => null), deleteIncoming: async () => {} };
     const amount = q.held * BigInt(o.sell_pct) / 100n, slippageBps = this.slippageOf(o.user_id);
     try {
       await io.send({ text: `{e:bell} Your ${NAMES[o.kind].toLowerCase()} on $${esc(o.card.symbol)} was reached. Selling ${o.sell_pct}%…` }).catch(() => {});

@@ -146,7 +146,7 @@ export class TelegramApi {
 export const COMMANDS = [
   ['home', 'Addresses, balances and positions'], ['launch', 'Launch a token'], ['buy', 'Buy a token'], ['sell', 'Sell a token'], ['positions', 'Your open positions and profit'], ['trades', 'Past trades and their PnL'],
   ['trending', 'Most traded Elpida tokens'], ['runners', 'Fastest-rising Elpida tokens'], ['s', 'Search a token by ticker, name or address'],
-  ['cash', 'Your USDC cash: buy and launch on any chain'], ['orders', 'Take profit, stop loss and trailing stops'], ['alerts', 'Alerts when a position moves'], ['rewards', 'Your tier, cashback and referral rewards'], ['referrals', 'People you referred'], ['stats', 'Your volume, PnL and stats card'], ['deposit', 'Where to send coins'], ['withdraw', 'Send coins out'], ['wallets', 'Your wallets'], ['profiles', 'Wallet sets to trade with'], ['generate', 'Make new wallets'], ['balance', 'Balances on every network'],
+  ['cash', 'Your USDC cash: buy and launch on any chain'], ['swap', 'Swap any coin into any other, on any network'], ['orders', 'Take profit, stop loss and trailing stops'], ['alerts', 'Which messages reach you, and price alerts'], ['rewards', 'Your tier, cashback and referral rewards'], ['referrals', 'People you referred'], ['stats', 'Your volume, PnL and stats card'], ['deposit', 'Where to send coins'], ['withdraw', 'Send coins out'], ['wallets', 'Your wallets'], ['profiles', 'Wallet sets to trade with'], ['generate', 'Make new wallets'], ['balance', 'Balances on every network'],
   ['split', 'Split funds across your wallets'], ['consolidate', 'Gather funds into one wallet'], ['send', 'Send to a Telegram @username'], ['burn', 'Burn a token'], ['lock', 'Lock a token'],
   ['launches', 'Tokens you launched'], ['chains', 'Networks and what each supports'], ['settings', 'Slippage and authenticator code'], ['import', 'Import a wallet'],
   ['export', 'Show a private key'], ['2fa', 'Set up your authenticator code'], ['docs', 'How Elpida works'], ['support', 'Get help'], ['myid', 'Your Telegram user id'], ['help', 'What I can do'], ['cancel', 'Stop what you are doing']];
@@ -167,8 +167,9 @@ export class TelegramBot {
   /** Custom emoji ids to use now: none while Telegram is refusing them. */
   customEmoji() { return this.now() < this.customOffUntil ? {} : this.emoji; }
   /** sendMessage, and once more with plain emoji if Telegram refuses the custom ones. */
-  async sendMessage(chatId, { text, buttons, secret }) {
-    const body = emoji => ({ chat_id: chatId, text: toHtml(String(text ?? '').slice(0, 3900), emoji), parse_mode: 'HTML', disable_web_page_preview: true, ...(secret ? { protect_content: true } : {}), ...(keyboard(buttons, emoji) ? { reply_markup: keyboard(buttons, emoji) } : {}) });
+  async sendMessage(chatId, { text, buttons, secret, silent = false }) {
+    // Silent: the message arrives without a sound (a kind the user set to Silent in /alerts).
+    const body = emoji => ({ chat_id: chatId, text: toHtml(String(text ?? '').slice(0, 3900), emoji), parse_mode: 'HTML', disable_web_page_preview: true, ...(secret ? { protect_content: true } : {}), ...(silent ? { disable_notification: true } : {}), ...(keyboard(buttons, emoji) ? { reply_markup: keyboard(buttons, emoji) } : {}) });
     const emoji = this.customEmoji();
     try { return await this.api.call('sendMessage', body(emoji)); }
     catch (error) {

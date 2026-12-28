@@ -82,7 +82,7 @@ test('a custom loss alert, the alerts list and removing one', async () => {
   h.state.price = 85n * 10n ** 13n;
   await h.engine.alertsTick();
   assert.match(h.delivered[0][1], /\$FOMO is down 15%/);
-  m = await h.say('command', { command: 'alerts' });
+  m = await h.say('button', { data: 'alerts' });
   const remove = data(m).find(d => d.startsWith('alx:'));
   m = await h.say('button', { data: remove });
   assert.match(h.sent.at(-2).text, /Removed your \+50% alert/);

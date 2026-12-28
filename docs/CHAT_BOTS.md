@@ -551,6 +551,33 @@ sol shouldn't be decimated e.g 500 sol instead of 500.234".
 - Sends between users already message the receiver (`notifyReceived` in `core/send-user.mjs`); withdrawals report in
   the sender's chat when they confirm.
 
+## Swap, stock payouts and message settings (28 December 2026)
+
+Malik: "a swap for bridging across chains and that tokenized stocks is also seen in cases of tokens that pay users out
+in the stock pair so users should get that alert and also be able to swap stocks to native token/usdc and also capable
+of swapping to all supported asset/chain and also a command called alerts for all alert bot sends for user to decide if
+they want it on, silent or mute".
+
+- **/swap** (`core/swap.mjs`, also a Home button): from network → coin or token → amount → to network → coin or token →
+  review. It uses the default wallet of each kind, and Elpida's 1% is charged once:
+  - From an EVM network: one Relay quote straight to the coin or token asked for, on any network (Solana included),
+    checked like a cash sale (`checkRelayQuote`). The 1% is a Relay app fee.
+  - From Solana USDC to another network: one Relay quote, checked like a cash buy (`checkSolanaRelayQuote`).
+  - From another Solana coin or token to another network: Jupiter into USDC, then Relay. The second step is quoted
+    again with what the first step gave and held to the review. If it no longer holds, the USDC stays in cash and the
+    user is told.
+  - Solana to Solana: Jupiter, through USDC unless one side is USDC. The 1% is taken in USDC as the cash fee (cashback
+    and referral shares apply as on any Solana cash trade).
+  - A network's coin keeps its network fee behind (0.01 SOL, or 0.0003 of an EVM coin). Elpida's own EVM tokens trade
+    on their curves, which no aggregator routes, so those are traded from their token card.
+- **Stock payouts**: a payout in a token or tokenized stock (`config/stocks/<network>.json`, or a LaunchLab stock quote)
+  says it is a stock and carries a Swap button. The button opens /swap with that asset picked, at the amount step.
+- **/alerts** (`core/notify.mjs`): each kind of message is On (with sound), Silent (no sound, Telegram's
+  `disable_notification`) or Off. The kinds are payouts, transfers to you, price alerts, orders, Elpida announcements,
+  and new users (admins only). Orders and announcements can be Silent but not Off, so a sale made for the user is never
+  hidden. Defaults: Silent for announcements and new users, On for the rest. The price alerts the user set are listed
+  below, and "Price alerts" opens the list to remove them. Payouts that are Off still count in /stats.
+
 ## Risks to keep in mind
 
 - The bot holds users' keys. Anyone with both the database and `ELPIDA_BOT_WALLET_KEY` can take every bot wallet's

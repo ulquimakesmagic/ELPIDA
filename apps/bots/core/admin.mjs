@@ -108,7 +108,7 @@ export function installAdmin(Engine) {
       ...(st ? [`Users now: **${st.users.toLocaleString('en-US')}** · ${st.newUsers[0]} new in 24 h`] : [])].join('\n');
     for (const id of this.admins ?? []) {
       if (!String(id).startsWith('tg:') || !this.newUserAlertsOn(id)) continue;
-      Promise.resolve().then(() => this.deliver(id, { text })).catch(() => {});
+      Promise.resolve().then(() => this.deliverAs(id, 'admin', { text })).catch(() => {});
     }
   };
   /** /admin → Stats: one figure to a line, over 24 hours, 7 days, 30 days and all time. */
@@ -217,7 +217,7 @@ export function installAdmin(Engine) {
     const r = { sent: 0, blocked: 0, failed: 0 }, gap = Math.ceil(1000 / BROADCAST_PER_SECOND);
     for (const id of ids) {
       for (let attempt = 0; attempt < 3; attempt++) {
-        try { await this.deliver(id, { text }); r.sent++; break; }
+        try { await this.deliverAs(id, 'notices', { text }); r.sent++; break; }
         catch (e) {
           if (Number(e.code) === 429 && attempt < 2) { await sleep(Math.min(60, Number(e.retryAfter) || 5) * 1000); continue; }
           if (Number(e.code) === 403 || /blocked|deactivated|chat not found/i.test(String(e.message))) r.blocked++; else r.failed++;

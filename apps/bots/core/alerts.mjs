@@ -97,13 +97,13 @@ export function installAlerts(Engine) {
         let q = quotes.get(key);
         if (!q) { q = await this.positionQuote(a.user_id, a.card, a.wallet).catch(e => ({ error: e })); quotes.set(key, q); }
         if (q.error) continue;
-        if (q.held <= 0n) { if (this.store.setAlertState(a.id, 'active', 'cancelled')) this.notifyOrder(a.user_id, `{e:info} Your ${signed(a.bps)} alert on $${esc(a.card.symbol)} was removed: the wallet no longer holds it.`); continue; }
+        if (q.held <= 0n) { if (this.store.setAlertState(a.id, 'active', 'cancelled')) this.notifyOrder(a.user_id, `{e:info} Your ${signed(a.bps)} alert on $${esc(a.card.symbol)} was removed: the wallet no longer holds it.`, undefined, 'price'); continue; }
         if (!alertReached(a.bps, BigInt(a.ref_price), q.price)) continue;
         if (!this.store.setAlertState(a.id, 'active', 'done')) continue;
         const nat = this.nativeOf(a.chain), move = Number((q.price - BigInt(a.ref_price)) * 10000n / BigInt(a.ref_price)) / 100;
         this.notifyOrder(a.user_id, [`{e:bell} **$${esc(a.card.symbol)} is ${move >= 0 ? 'up' : 'down'} ${Math.abs(move)}%** since you set your ${signed(a.bps)} alert (${this.chainName(a.chain)}).`,
           `Your holding would sell for about ${fmt(q.out, nat.decimals, 6)} ${nat.symbol} now. It was about ${fmt(BigInt(a.ref_value), nat.decimals, 6)} ${nat.symbol} then.`,
-          'Paste the token address to open it and trade.'].join('\n'), [[{ label: 'My alerts', data: 'alerts', icon: 'bell' }, { label: 'Home', data: 'menu', icon: 'home' }]]);
+          'Paste the token address to open it and trade.'].join('\n'), [[{ label: 'My alerts', data: 'alerts', icon: 'bell' }, { label: 'Home', data: 'menu', icon: 'home' }]], 'price');
         this.store.audit(a.user_id, 'alert_fired', { id: a.id });
       }
     } finally { this.alertTicking = false; }
