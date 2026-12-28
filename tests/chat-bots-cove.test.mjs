@@ -193,8 +193,8 @@ test('icons: plain emoji by default, Elpida\'s custom emoji on Telegram when set
   assert.deepEqual(kb.inline_keyboard[0][0], { text: 'Buy', icon_custom_emoji_id: '5368324170671202286', style: 'success', callback_data: 'go:buy' });
   assert.deepEqual(kb.inline_keyboard[0][1], { text: '📘 Docs', url: 'https://elpida.fun/#/docs' });
   assert.deepEqual(kb.inline_keyboard[0][2], { text: 'Copy', copy_text: { text: '0xabc' } });
-  assert.deepEqual(loadCustomEmoji({ env: { ELPIDA_BOT_EMOJI: JSON.stringify({ ids: { launch: '5368324170671202286', nope: '1234567', buy: 'x' } }) }, file: '/nonexistent' }), { launch: '5368324170671202286' });
-  assert.deepEqual(loadCustomEmoji({ env: {}, file: '/nonexistent' }), {});
+  assert.deepEqual(loadCustomEmoji({ env: { ELPIDA_BOT_EMOJI: JSON.stringify({ ids: { launch: '5368324170671202286', nope: '1234567', buy: 'x' } }) }, file: '/nonexistent', more: '/nonexistent' }), { launch: '5368324170671202286' });
+  assert.deepEqual(loadCustomEmoji({ env: {}, file: '/nonexistent', more: '/nonexistent' }), {});
 });
 
 test('Telegram falls back to plain emoji when it refuses the custom ones, and takes a question\'s buttons away once pressed', async () => {
