@@ -191,6 +191,100 @@ export function checkCashOut(quote, { solana, evm, chainId, amount, targets }) {
     usdcOut: outSide.amount, requestId: step.requestId, seconds: eta(quote) };
 }
 
+/**
+ * Moving rewards into cash (Malik, 28 December 2026: "add a button"): the trader airdrop and holder rewards are paid in
+ * each network's dollar (USDC, or USDG on Robinhood Chain) to the EVM wallet that traded; this turns that dollar into
+ * USDC in the visitor's Solana wallet through Relay. Like the bot's "Move into cash", Elpida takes no fee on it; Relay
+ * charges its own. `stableOf(net, oracles)`: the network's payout dollar { address, symbol, decimals } or null, from its
+ * pinned `payoutStable` or else its USDC in the site config's `oracles` (as payout-stable.mjs picks it on the server).
+ */
+export function stableOf(net, oracles = {}) {
+  const pinned = net?.payoutStable;
+  if (pinned?.address && ADDRESS.test(pinned.address) && !pinned.test) return { address: pinned.address, symbol: pinned.symbol ?? 'USD', decimals: Number(pinned.decimals ?? 6) };
+  const usdc = oracles?.[net?.key]?.usdc ?? net?.usd?.usdc;
+  return usdc && ADDRESS.test(usdc) && usdc !== NATIVE ? { address: usdc, symbol: 'USDC', decimals: 6 } : null;
+}
+
+/** The body of a Relay quote: exactly `amount` of the network's dollar `token` in, Solana USDC out, no Elpida fee. */
+export function moveRequest({ solana, evm, chainId, token, amount }) {
+  return { user: evm, recipient: solana, originChainId: Number(chainId), destinationChainId: SOLANA_RELAY_ID,
+    originCurrency: token, destinationCurrency: SOLANA_USDC, amount: amount.toString(), tradeType: 'EXACT_INPUT' };
+}
+
+const APPROVE = '0x095ea7b3';
+const word = v => BigInt(v).toString(16).padStart(64, '0');
+
+/**
+ * Checks a quote from moveRequest, as the bot checks its own (apps/bots/core/relay.mjs): every transaction is on this
+ * chain, from this wallet, with no coin attached, and goes to an address Relay's chain list names; the one exception is
+ * an approve() on `token` for a Relay address, which is rewritten to approve exactly `amount`. Returns
+ * { transactions: [{ kind: 'approve' | 'deposit', to, data, value: 0n, gasLimit? }], usdcOut, requestId, seconds }.
+ */
+export function checkMove(quote, { solana, evm, chainId, token, amount, targets }) {
+  const steps = (Array.isArray(quote?.steps) ? quote.steps : []).filter(s => Array.isArray(s?.items) && s.items.length);
+  if (!steps.length || steps.length > 2) throw new Error('Relay offered a route this page does not support.');
+  const inSide = currency(quote?.details?.currencyIn), outSide = currency(quote?.details?.currencyOut);
+  if (inSide.chainId !== Number(chainId) || !same(inSide.address, token) || inSide.amount !== amount) throw new Error('Relay\'s quote was not for this amount.');
+  if (outSide.chainId !== SOLANA_RELAY_ID || outSide.address !== SOLANA_USDC || !(outSide.amount > 0n)) throw new Error('Relay\'s quote did not pay out in Solana USDC.');
+  const recipient = quote?.details?.recipient;
+  if (recipient != null && recipient !== solana) throw new Error('Relay\'s quote paid another wallet, so nothing was sent.');
+  fairValue(inSide, outSide);
+  const transactions = [];
+  let requestId = null;
+  for (const step of steps) {
+    if (step.kind !== 'transaction') throw new Error('Relay asked for a signature this page does not give.');
+    for (const item of step.items) {
+      const d = item?.data ?? {}, value = big(d.value ?? 0);
+      if (Number(d.chainId) !== Number(chainId) || !same(d.from, evm) || !ADDRESS.test(d.to ?? '') || value !== 0n || typeof d.data !== 'string' || !HEX.test(d.data))
+        throw new Error('Relay\'s transaction did not match this transfer, so it was not sent to your wallet.');
+      const gas = big(d.gas), extra = gas ? { gasLimit: gas } : {};
+      if (targets.has(d.to.toLowerCase())) { transactions.push({ kind: 'deposit', to: d.to, data: d.data, value: 0n, ...extra }); continue; }
+      const data = d.data.toLowerCase();
+      if (!same(d.to, token) || !data.startsWith(APPROVE) || data.length !== 138) throw new Error('Relay\'s transaction went somewhere this page does not trust, so it was not sent.');
+      const spender = `0x${data.slice(34, 74)}`;
+      if (!/^0{24}$/.test(data.slice(10, 34)) || !targets.has(spender)) throw new Error('Relay asked to approve an address this page does not trust, so it was not sent.');
+      transactions.push({ kind: 'approve', to: d.to, data: `${APPROVE}${word(BigInt(spender))}${word(amount)}`, value: 0n, ...extra });
+    }
+    if (step.requestId != null) {
+      if (!REQUEST.test(String(step.requestId))) throw new Error('Relay\'s quote had no request id.');
+      requestId = step.requestId;
+    }
+  }
+  if (!transactions.some(t => t.kind === 'deposit')) throw new Error('Relay\'s quote had no transfer in it.');
+  if (!requestId) throw new Error('Relay\'s quote had no request id.');
+  return { transactions, usdcOut: outSide.amount, requestId, seconds: eta(quote) };
+}
+
+/**
+ * Rewards paid to a wallet (from /api/public/v2-rewards/payouts), newest first, each with its network's name and an
+ * amount in words where the asset is the network's dollar or coin. `chains`: that answer's `chains`.
+ */
+export function payoutRows(chains) {
+  const rows = [];
+  for (const c of Array.isArray(chains) ? chains : []) {
+    const stable = c?.stable && ADDRESS.test(c.stable.address ?? '') ? c.stable : null;
+    for (const p of Array.isArray(c?.payouts) ? c.payouts : []) {
+      const asset = String(p?.asset ?? '').toLowerCase(), raw = big(p?.amount);
+      if (raw == null || raw <= 0n || !REQUEST.test(String(p?.tx ?? ''))) continue;
+      const unit = stable && same(asset, stable.address) ? { symbol: stable.symbol, decimals: Number(stable.decimals ?? 6), dollar: true }
+        : asset === NATIVE ? { symbol: c.nativeSymbol ?? 'coin', decimals: 18, dollar: false } : null;
+      rows.push({ network: c.network, name: c.name ?? c.network, kind: p.kind === 'holder' ? 'holder' : 'airdrop', round: Number(p.round), tx: p.tx,
+        time: Number(p.time) || 0, raw, unit, text: unit ? `${decimalText(raw, unit.decimals, unit.dollar ? 2 : 6)} ${unit.symbol}` : null,
+        key: `${c.network}:${p.tx}:${p.kind}:${p.round}`, explorer: c.explorer ?? null });
+    }
+  }
+  return rows.sort((a, b) => b.time - a.time);
+}
+
+/** Base units as decimal text with at most `places` decimals, trailing zeros dropped ("12.5"). */
+export function decimalText(raw, decimals, places = 2) {
+  const v = BigInt(raw), d = BigInt(decimals), scale = 10n ** d;
+  const cut = d > BigInt(places) ? 10n ** (d - BigInt(places)) : 1n;
+  const rounded = (v + cut / 2n) / cut * cut, whole = rounded / scale;
+  const frac = (rounded % scale).toString().padStart(Number(d), '0').slice(0, Math.min(places, Number(d))).replace(/0+$/, '');
+  return frac ? `${whole}.${frac}` : `${whole}`;
+}
+
 const PHASES = { waiting: 'pending', pending: 'pending', submitted: 'pending', delayed: 'pending', success: 'delivered', refund: 'refunded', failure: 'failed' };
 export const relayPhase = status => PHASES[status] ?? 'pending';
 

@@ -133,6 +133,11 @@ export class V2RewardsService {
 
   payouts(wallet) {
     if (!/^0x[0-9a-fA-F]{40}$/.test(String(wallet ?? ''))) throw new Error('Enter a wallet address.');
-    return { wallet: wallet.toLowerCase(), chains: this.entries.map(({ net, index, key, label }) => ({ key, network: net.key, name: label, payouts: toJson(index.payoutsOf(wallet)) })) };
+    // The network's payout dollar, coin and explorer come along, so the Portfolio can name amounts and link payments.
+    return { wallet: wallet.toLowerCase(), chains: this.entries.map(({ net, index, key, label }) => {
+      const stable = payoutStable(net, this.oracles);
+      return { key, network: net.key, name: label, mainnet: !!net.mainnet, explorer: net.explorer ?? null, nativeSymbol: net.nativeCurrency?.symbol ?? null,
+        stable: stable ? { address: stable.address.toLowerCase(), symbol: stable.symbol, decimals: stable.decimals } : null, payouts: toJson(index.payoutsOf(wallet)) };
+    }) };
   }
 }

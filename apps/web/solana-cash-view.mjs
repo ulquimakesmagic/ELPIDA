@@ -11,7 +11,7 @@ import {
 
 const doFetch = (...a) => fetch(...a);
 let chainCache = null;
-async function relayChains(fetchFn) {
+export async function relayChains(fetchFn) {
   if (chainCache && Date.now() - chainCache.at < 10 * 60_000) return chainCache.body;
   const body = await relayJson(fetchFn, '/chains');
   chainCache = { at: Date.now(), body };

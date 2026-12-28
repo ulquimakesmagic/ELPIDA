@@ -2,6 +2,7 @@ import { h, icon, short, number, compact, avatar, pricing, fmtMarketCap, fmtValu
 import { ensureSolanaWeb3, solanaWallets } from './solana-wallet.mjs';
 import { chainIcon } from './chain-ui.mjs';
 import { holdingRows, withPosition, summarize, sumFees, crossChainTokens, networkCounts } from './portfolio-model.mjs';
+import { rewardsBox } from './rewards-cash-view.mjs';
 
 // Portfolio: one summary bar, then Holdings (value, entry and P&L per token), Launched (curve, market cap and
 // lifetime creator fees per launch) and Drafts. Every figure comes from the indexed state, `/api/terminal`
@@ -234,6 +235,8 @@ export function portfolioView(ctx, { connect, rerender }) {
       h('div.pf-title', h('h1', 'Portfolio'), h('span.tk-chain', { title: ctx.envLabel() }, crossChain ? icon('layers', 'icon-sm') : chainIcon(network), h('span', where))),
       h('div.pf-top-actions', addSolana, h('a.tk-pill', { href: '#/rewards' }, icon('gift', 'icon-sm'), 'Rewards'), h('a.btn-accent.btn-accent-sm', { href: '#/launch' }, icon('plus', 'icon-sm'), 'New token'))),
     strip,
+    // Rewards paid to this wallet and "Move rewards to cash" (Malik, 28 December 2026: "add a button").
+    crossChain && evmAddr ? rewardsBox(ctx) : null,
     h('div.pf-bar', h('div.pf-tabs', { role: 'tablist', 'aria-label': 'Portfolio sections' }, tabs.map(([key, label]) => h('a', { role: 'tab', href: tabHref(key, chosenNet), 'aria-selected': String(key === tab) }, label, h('span.tk-count', String(counts[key]))))), tab === 'drafts' ? null : chips),
     body,
     scope ? h('p.meta.pf-scope', scope) : null);
