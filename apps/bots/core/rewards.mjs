@@ -18,7 +18,7 @@
 //   the owner signs, so a "Cash via Relay" claim is Relay paying the user's EVM wallet straight from that balance.
 import { randomBytes, createHash } from 'node:crypto';
 import { fmt, parseNative } from './evm-launch.mjs';
-import { chainIcon } from './icons.mjs';
+import { chainIcon, barIcons } from './icons.mjs';
 import { SOL_RENT_FLOOR } from './transfers.mjs';
 import { usdcMover } from './cash.mjs';
 import { MOVE_ALL_BUTTON } from './payouts.mjs';
@@ -231,13 +231,16 @@ export function installRewards(Engine) {
   P.tierLines = function (t, which = null) {
     const rate = which === 'cash' ? `${pct(t.cashBps)} cashback` : which === 'ref' ? `${pct(t.refBps)} referral` : `${pct(t.cashBps)} cashback, ${pct(t.refBps)} referral`;
     const nextRate = !t.next ? '' : which === 'cash' ? `${pct(t.next.cashBps)} cashback` : which === 'ref' ? `${pct(t.next.refBps)} referral` : `${pct(t.next.cashBps)} cashback, ${pct(t.next.refBps)} referral`;
-    return [`{e:gem} Tier: **${t.name}**${t.partner ? ' (partner)' : ''}, ${rate}`,
-      `${progressBar(t.progress)} ${Math.floor(t.progress * 100)}%`,
+    // The tier's own icon, and the progress to the next tier as a bar in the pack's pieces (Malik, 28 Dec 2026: "the rewards
+    // menu can also be made better with emoji's in terms of indicating tier and progress to next tier").
+    return [`{e:tier${t.key}} Tier: **${t.name}**${t.partner ? ' (partner)' : ''}, ${rate}`,
+      t.next ? `{e:tier${t.key}} ${barIcons(t.progress, 8)} {e:tier${t.next.key}} ${Math.floor(t.progress * 100)}% to **${t.next.name}**` : `{e:tier${t.key}} ${barIcons(1, 8)} top tier`,
       t.next ? `${usdText(t.volumeUsd)} traded. ${usdText(t.toNextUsd)} more reaches **${t.next.name}**: ${nextRate}.` : `${usdText(t.volumeUsd)} traded. You're at the top tier.`];
   };
   /** Every tier for one kind of reward, the user's own marked. */
   P.tierLadder = function (t, which) {
-    return this.tierLevels().map((l, i) => `${i === t.index ? '▸ **' : '  '}${l.name}${l.minUsd ? ` (${usdText(l.minUsd)})` : ''}: ${pct(which === 'cash' ? l.cashBps : l.refBps)}${i === t.index ? '**' : ''}`);
+    // Each tier with its icon: reached tiers checked, the user's own in bold, the ones above locked.
+    return this.tierLevels().map((l, i) => `${i < t.index ? '{e:check}' : i === t.index ? `{e:tier${l.key}}` : '{e:tierlocked}'} ${i === t.index ? '**' : ''}${l.name}${l.minUsd ? ` (${usdText(l.minUsd)})` : ''}: ${pct(which === 'cash' ? l.cashBps : l.refBps)}${i === t.index ? '**' : ''}`);
   };
   P.claimButtons = function (balances) {
     const buttons = balances.filter(b => b.available >= this.minClaim(b.chain)).map(b => ({ label: `Claim ${b.chain === CASH_RELAY ? 'Relay' : this.rewardAsset(b.chain).symbol}`, data: `rw:c:${b.chain}`, icon: 'withdraw', style: 'success' }));

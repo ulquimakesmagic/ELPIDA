@@ -78,7 +78,7 @@ const GLYPHS = {
   on: ['toggle-right', LIME], off: ['toggle-left', GREY], yes: ['square-check', LIME], no: ['square-x', RED],
   caretup: ['chevron-up', LIME], caretdown: ['chevron-down', RED], hidden: ['eye-off', LIME], filter: ['funnel', LIME],
   telegram: ['telegram', LIME], website: ['globe', LIME], refer: ['user-plus', LIME], lowcap: ['gem', AMBER], standard: ['gem', LIME],
-  mute: ['bell-off', GREY],
+  mute: ['bell-off', GREY], tierstandard: ['gem', LIME], tiergold: ['trophy', AMBER], tierplatinum: ['crown', '#dfe6ee'], tierlocked: ['lock', GREY],
 };
 // Rank badges 1 to 10: gold, silver and bronze for the top three, lime after.
 const RANKS = { n1: '#ffd54a', n2: '#dfe6ee', n3: '#e8a066' };
@@ -150,8 +150,18 @@ const VENUE_BADGES = {
   uniswap: ['UNI', '#ff007a'], aerodrome: ['AERO', '#3b82f6'], clanker: ['CLNK', '#a78bfa'], zora: ['ZORA', '#ffffff'], virtuals: ['VIRT', '#4ade80'],
   sushiswap: ['SUSHI', '#fa52a0'], curvefi: ['CRV', '#f59e0b'], hyperswap: ['HSWP', '#5eead4'], kittenswap: ['KTN', '#f9a8d4'], velodrome: ['VELO', '#ef4444'],
   traderjoe: ['JOE', '#f87171'],
+  optimism: ['OP', '#ff0420'], polygon: ['POL', '#8247e5'], avalanche: ['AVAX', '#e84142'], sui: ['SUI', '#4da2ff'], aptos: ['APT', '#ffffff'],
+  ton: ['TON', '#0098ea'], tron: ['TRX', '#ff060a'], sonic: ['S', '#ff8b3d'], blast: ['BLST', '#fcfc03'], linea: ['LIN', '#61dfff'], scroll: ['SCR', '#ffeeda'],
+  zksync: ['ZK', '#8c8dfc'], mantle: ['MNT', '#65b3ae'], sei: ['SEI', '#9e1f19'], monad: ['MON', '#836ef9'], berachain: ['BERA', '#f7931a'],
+  unichain: ['UNI', '#f50db4'], abstract: ['ABS', '#00c26e'], megaeth: ['MEGA', '#ffffff'], bitcoin: ['BTC', '#f7931a'], near: ['NEAR', '#00ec97'],
+  starknet: ['STRK', '#ec796b'], celo: ['CELO', '#fcff52'], gnosis: ['GNO', '#3e6957'], cronos: ['CRO', '#1199fa'], plasma: ['XPL', '#58e3c2'],
+  story: ['IP', '#ffffff'], hyperliquid: ['HL', '#97fce4'],
+  relay: ['RLY', '#7b61ff'], wormhole: ['W', '#ffffff'], debridge: ['DBR', '#ffd600'], across: ['ACX', '#6cf9d8'], layerzero: ['L0', '#ffffff'],
+  mayan: ['MAY', '#4c8bf5'], stargate: ['STG', '#ffffff'], lifi: ['LIFI', '#f5b5ff'], kyberswap: ['KNC', '#31cb9e'], oneinch: ['1IN', '#94a6c3'],
+  odos: ['ODOS', '#ff6b00'], okxdex: ['OKX', '#ffffff'], zerox: ['0X', '#ffffff'], cowswap: ['COW', '#65d9ff'], paraswap: ['PSP', '#3a7aff'],
+  dexscreener: ['DEX', '#ffffff'], birdeye: ['BIRD', '#ff8a2a'], bubblemaps: ['BUB', '#df5fff'], gmgn: ['GMGN', '#7cf06b'], codex: ['CDX', '#adff45'],
 };
-const SHADES = { [LIME]: ['#eaffa3', '#8fe022'], [RED]: ['#ffb3bd', '#ee4f69'], [AMBER]: ['#ffe9a3', '#f2a81f'], [GREY]: ['#d6dbd6', '#7d857d'] };
+const SHADES = { [LIME]: ['#eaffa3', '#8fe022'], [RED]: ['#ffb3bd', '#ee4f69'], [AMBER]: ['#ffe9a3', '#f2a81f'], [GREY]: ['#d6dbd6', '#7d857d'], '#dfe6ee': ['#ffffff', '#9fb3c8'] };
 async function drawElpida(name) {
   if (name === 'home') {
     const mark = readFileSync(new URL('brand/favicon.svg', ROOT), 'utf8').match(/<g fill="#adff45"([^>]*)>([\s\S]*?)<\/g>/);

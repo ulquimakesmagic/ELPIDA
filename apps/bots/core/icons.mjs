@@ -28,6 +28,14 @@ export const VENUE_ICONS = Object.freeze({
   pumpfun: '💊', pumpswap: '💊', launchlab: '🧪', letsbonk: '🐕', raydium: '🌀', meteora: '☄️', moonshot: '🌙', believe: '🙏', boop: '🫧',
   heaven: '😇', bags: '👜', orca: '🐋', jupiter: '🪐', fourmeme: '🍀', pancakeswap: '🥞', uniswap: '🦄', aerodrome: '🛩️', clanker: '🤖', zora: '🌕',
   virtuals: '🧬', sushiswap: '🍣', curvefi: '🌈', hyperswap: '🌊', kittenswap: '🐱', velodrome: '🚲', traderjoe: '☕', elpida: '🌟',
+  // Chains Elpida may add (Malik, 28 Dec 2026: "add emojis for all related trading chains and protocols as possible
+  // expansion/inclusion could still happen"). A network key starting with one of these names gets its icon.
+  optimism: '🔴', polygon: '🟪', avalanche: '🔺', sui: '💧', aptos: '🅰️', ton: '💎', tron: '♦️', sonic: '🦔', blast: '💥', linea: '📏',
+  scroll: '📜', zksync: '↔️', mantle: '🧥', sei: '🌊', monad: '🟣', berachain: '🐻', unichain: '🦄', abstract: '🔳', megaeth: '⚡', bitcoin: '🟠',
+  near: '🌐', starknet: '🌟', celo: '🟡', gnosis: '🦉', cronos: '🌘', plasma: '🔋', story: '📖', hyperliquid: '🌊',
+  // Bridges, aggregators and the data and analytics sites the bot links to.
+  relay: '🔁', wormhole: '🌀', debridge: '🌉', across: '➡️', layerzero: '0️⃣', mayan: '🗿', stargate: '🌠', lifi: '🔗', kyberswap: '🟩', oneinch: '🦄',
+  odos: '🧭', okxdex: '⬛', zerox: '🔣', cowswap: '🐄', paraswap: '🪂', dexscreener: '🦅', birdeye: '🐦', bubblemaps: '🫧', gmgn: '🐸', codex: '📚',
 });
 export const VENUE_ICON_NAMES = Object.freeze(Object.keys(VENUE_ICONS));
 /** Every icon the bots use, with the plain emoji shown when there is no custom one. The pack's files use these names. */
@@ -49,7 +57,7 @@ const BASE_ICONS = {
   ...Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`s${i}`, i >= 7 ? '🟩' : i >= 4 ? '🟨' : '🟥'])),
   pct99: '💯', pct100: '💯', on: '🟢', off: '⚪', yes: '✅', no: '❌', caretup: '🔼', caretdown: '🔽', hidden: '🙈',
   filter: '🗂️', telegram: '✈️', website: '🌐', refer: '🤝', usdc: '💵', lowcap: '💠', standard: '💎',
-  segfull: '🟩', seghalf: '🟨', segempty: '⬛', brand1: '', brand2: '', brand3: '', usdg: '💵',
+  segfull: '🟩', seghalf: '🟨', segempty: '⬛', tierstandard: '🔹', tiergold: '🥇', tierplatinum: '💠', tierlocked: '🔒', brand1: '', brand2: '', brand3: '', usdg: '💵',
   // Launchpads and DEXes for the token header (Malik, 28 Dec 2026: "launchpad the coin was launched on ... should also
   // change when migrated e.g pumpfun-pumpswap, meteora, launchlabs so we also need to make emoji").
   ...VENUE_ICONS,

@@ -81,7 +81,7 @@ test('a Standard trader gets 30% cashback inside the trade, booked to claim late
   assert.equal(b.cash, 30n * 10n ** 13n);
   const m = await h.say('tg:1', 'command', { command: 'rewards' });
   assert.match(m.text, /Tier: \*\*Standard\*\*, 30% cashback, 30% referral/);
-  assert.match(m.text, /▱▱▱▱▱▱▱▱▱▱ 0%/);
+  assert.match(m.text, /(\{e:segempty\}){8} \{e:tiergold\} 0% to \*\*Gold\*\*/);
   assert.match(m.text, /more reaches \*\*Gold\*\*: 40% cashback, 40% referral/);
   assert.match(m.text, /BNB Chain: \*\*0\.0003 BNB\*\*/);
   assert.match(m.text, /https:\/\/t\.me\/ElpidaLaunchBot\?start=ref_[a-z0-9]{6,}/);
@@ -118,12 +118,13 @@ test('volume moves a trader up a tier, and the referral share follows the referr
   assert.deepEqual(trade.fee.parts.map(x => x.bps), [15, 85], 'Gold cashback 40% plus Platinum referral 45%');
   let m = await h.say('tg:1', 'command', { command: 'rewards' });
   assert.match(m.text, /Tier: \*\*Gold\*\*, 40% cashback, 40% referral/);
-  assert.match(m.text, /▰▰▰▰▰▰▱▱▱▱ 62%/);
+  assert.match(m.text, /\{e:tiergold\} (\{e:seg(full|half|empty)\}){8} \{e:tierplatinum\} 62% to \*\*Platinum\*\*/);
   assert.match(m.text, /\$380K more reaches \*\*Platinum\*\*/);
   m = await h.say('tg:2', 'command', { command: 'referral' });
   assert.match(m.text, /You get \*\*45%\*\* of Elpida's bot fee on every trade by people you refer/);
   assert.match(m.text, /You're at the top tier/);
-  assert.match(m.text, /▸ \*\*Platinum \(\$1M\): 45%\*\*/);
+  assert.match(m.text, /\{e:tierplatinum\} \*\*Platinum \(\$1M\): 45%\*\*/);
+  assert.match(m.text, /\{e:check\} Standard: 30%/, 'a tier passed is checked');
   assert.match(m.text, /Referral earned/);
   assert.ok(data(m).includes('rw'), 'Back to Rewards');
   m = await h.say('tg:1', 'button', { data: 'rw:cb' });
