@@ -26,6 +26,9 @@
 .lk .step-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .lk .step-nav .btn-primary { margin-left: auto; }
 .lk-saved { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+/* Translated labels (Chinese, Japanese) are short but must not break inside a button; the saved note wraps instead. */
+.lk .step-nav .btn { white-space: nowrap; }
+.lk .step-nav .lk-saved { flex: 1 1 0; min-width: 0; }
 
 .lk .preview { position: sticky; top: 80px; }
 .lk .preview-card { border-radius: var(--r-card); padding: 16px; gap: 12px; }

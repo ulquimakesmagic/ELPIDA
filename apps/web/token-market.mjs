@@ -1,4 +1,5 @@
 import { h, icon, fmtPrice, fmtValue, formatPrice, number, pricing } from './ui.mjs';
+import { tr } from './i18n.mjs';
 import { odometer } from './odometer.mjs';
 
 const WINDOWS = [['5m', '5 minutes'], ['1h', '1 hour'], ['6h', '6 hours'], ['24h', '24 hours']];
@@ -16,7 +17,7 @@ export function tokenMarket(token, quote, { priceSource, liquidityNote, liquidit
     token.stale ? h('p.callout.callout-warn.small', 'Indexed market data is delayed.') : null,
     h('div.tk-market-prices',
       metric('Price USD', odometer(fmtPrice(token), 'tk-price-value'), priceSource),
-      metric(`Price ${quote}`, h('strong.tk-price-value', formatPrice(price.price, '')), 'Spot price in the trading pair')),
+      metric(`${tr('Price')} ${quote}`, h('strong.tk-price-value', formatPrice(price.price, '')), 'Spot price in the trading pair')),
     h('div.tk-market-key-values',
       // The pair asset actually in the pool, $0 on a new token (Malik, 7 December 2026: the token side at today's price misled).
       // A Solana token still on its LaunchLab curve shows the SOL in the curve, labelled as such (Malik, 22 Dec 2026: a

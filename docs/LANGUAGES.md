@@ -30,6 +30,12 @@ that every file has the same strings and that each string is still used somewher
 ## What is translated so far
 
 Navigation, header and footer, Explore and its token cards, wallet connection, the Terms notice and the cookie
-banner. The token page, the launch flow, Swap and the other pages are still in English.
+banner (first round, 23 December 2026). The token page, the five launch steps and Swap followed on 28 December 2026:
+their headings, buttons, labels, hints, errors and the token safety checks.
+
+Still in English: the price chart's own toolbar and legend, some long computed sentences (for example the bonding
+curve progress line and the launch-fee summary under the launch preview), messages that come from the server, and
+the other pages (Portfolio, Rewards, Analytics, Academy, docs). Text set with `textContent` must go through `tr()`
+to be translated; text passed to `h()` is translated automatically.
 
 The translations were written by Claude, not by native speakers, so a native speaker should check them.

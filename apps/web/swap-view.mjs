@@ -5,6 +5,7 @@
 import { sellPresets } from './sell-presets.mjs';
 import { Contract, parseUnits, formatUnits } from '/vendor/ethers.js';
 import { h, icon, callout, number, errorText, toast } from './ui.mjs';
+import { tr } from './i18n.mjs';
 import { chainLabel } from './chain-ui.mjs';
 import { renderHypeBridge } from './hype-bridge.mjs';
 import { stockPicker, stockDirectory, loadStockCatalog } from './stock-picker.mjs';
@@ -160,9 +161,9 @@ export function renderSwap(ctx, { bridge = false } = {}) {
       if (value !== (same(input.address, NATIVE) ? units : 0n)) throw new Error('The swap amount changed. Get a new quote.');
       await w.checkNetwork();
       ensureCurrent();
-      button.textContent = 'Confirm the swap in your wallet…';
+      button.textContent = tr('Confirm the swap in your wallet…');
       const sent = await signer.sendTransaction({ to: KYBER_ROUTER, data: tx.data, value, chainId: net.chainId });
-      button.textContent = 'Waiting for confirmation…';
+      button.textContent = tr('Waiting for confirmation…');
       await sent.wait();
       toast(`Swapped ${displayAmount} ${input.symbol} for ${output.symbol}.`, { kind: 'success', link: { href: `${net.explorer}/tx/${sent.hash}`, label: 'View transaction' } });
       amount = ''; discardQuote(); await loadBalances();

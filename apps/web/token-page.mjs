@@ -7,6 +7,7 @@ import { assetIcon, chainIcon, pairAssetIcon } from './chain-ui.mjs';
 // Token detail page: market figures with plain definitions, bonding-curve progress, trade panel,
 // graduation actions, creator-fee summary and technical details.
 import { h, icon, short, number, compact, avatar, tokenBanner, fmtValue, progressOf, lifecycle, copyButton, errorText, toast, usdRate, formatPrice, bar } from './ui.mjs';
+import { tr } from './i18n.mjs';
 import { withWalletTimeout, walletErrorText } from './wallet.mjs';
 import { compactTradeAmount, exceedsRemaining } from './amounts.mjs';
 import { workspaceChart } from './token-workspace-chart.mjs';
@@ -179,7 +180,7 @@ export function renderToken(ctx, address, { previousPage } = {}) {
     const image=tokenWalletImage(walletToken,location.origin);
     const status=h('p.small.muted',{role:'status','aria-live':'polite'});
     const add=h('button.btn.btn-secondary.btn-sm',{type:'button',disabled:!ctx.wallet.address,on:{click:async()=>{
-      add.disabled=true;status.textContent='Waiting for your wallet…';
+      add.disabled=true;status.textContent=tr('Waiting for your wallet…');
       try{
         const result=await withWalletTimeout(watchEvmToken({provider:ctx.wallet.eth,chainId:ctx.wallet.net.chainId,token:walletToken,origin:location.origin}),ctx.wallet.walletName);
         status.textContent=result.status==='added'?'Wallet accepted the token request. Image display depends on the wallet.':result.status==='unsupported'?'This wallet does not support adding tokens by request. Its own token-data service controls discovery and logos.':'Token request cancelled or not accepted.';
@@ -239,7 +240,7 @@ export function renderToken(ctx, address, { previousPage } = {}) {
   }
   page.querySelector('.hub-trade')?.remove();
   page.append(mobileTrade(trade,chart));
-  async function loadCreatorFees(){if(!creatorFeesStat.isConnected)return;try{const result=await ctx.api(`creator-fees?network=${encodeURIComponent(token.network??ctx.currentChain())}&token=${encodeURIComponent(token.address)}`);if(!creatorFeesStat.isConnected)return;if(result.status==='ready'){creatorFeesTotal.textContent=result.assets.filter(a=>Number(a.amount)>0).map(a=>`${number(a.amount,6)} ${a.symbol}`).join(' + ')||`0 ${q}`;creatorFeesStat.title=`Lifetime creator fees through indexed block ${result.indexedBlock}, including claimed amounts. Token and quote assets are shown separately.`;}else{creatorFeesTotal.textContent=result.status==='loading'?'Loading…':'Unavailable';}}catch{creatorFeesTotal.textContent='Unavailable';}if(creatorFeesStat.isConnected)setTimeout(loadCreatorFees,15000);}
+  async function loadCreatorFees(){if(!creatorFeesStat.isConnected)return;try{const result=await ctx.api(`creator-fees?network=${encodeURIComponent(token.network??ctx.currentChain())}&token=${encodeURIComponent(token.address)}`);if(!creatorFeesStat.isConnected)return;if(result.status==='ready'){creatorFeesTotal.textContent=result.assets.filter(a=>Number(a.amount)>0).map(a=>`${number(a.amount,6)} ${a.symbol}`).join(' + ')||`0 ${q}`;creatorFeesStat.title=`Lifetime creator fees through indexed block ${result.indexedBlock}, including claimed amounts. Token and quote assets are shown separately.`;}else{creatorFeesTotal.textContent=tr(result.status==='loading'?'Loading…':'Unavailable');}}catch{creatorFeesTotal.textContent=tr('Unavailable');}if(creatorFeesStat.isConnected)setTimeout(loadCreatorFees,15000);}
   queueMicrotask(loadCreatorFees);
   return page;
 }
@@ -303,7 +304,7 @@ function marketActivity(ctx,token,q,{addressUrl,isCreator,me,info,onCounts,onHol
       if(count!==null&&counts[kind]!==count){counts={...counts,[kind]:count};onCounts({trades:counts.trades,holders:counts.holders});drawTabs();}
       if(selected==='trades'){onTrades?.(fetched);
         const all=filterTrades(filterByWho(fetched,who,{creator:token.creator,me}),side),nav=pager(all.length,'trades'),rows=all.slice(pageNo*PAGE_SIZE,(pageNo+1)*PAGE_SIZE);
-        total.textContent=`${all.length} of ${fetched.length}${fetched.length>=100?'+':''} recent trades`;
+        total.textContent=tr(`${all.length} of ${fetched.length}${fetched.length>=100?'+':''} recent trades`);
         const table=h('table.market-table.tk-table',h('thead',h('tr',...['Time','Type','$'+token.symbol,'Amount','Trader','Price'].map((l,i)=>h('th',{scope:'col',class:i===0||i===1||i===4?'':'num'},l)))),h('tbody',rows.map(row=>h('tr',{class:`tk-row tk-row-${row.side==='buy'?'buy':'sell'}`},
             h('td.tk-time',txLink(row)?h('a',{href:txLink(row),target:'_blank',rel:'noopener noreferrer',title:new Date(row.timestamp*1000).toLocaleString()},ago(row.timestamp)+' ago'):ago(row.timestamp)+' ago'),
             h('td',h(`span.tk-badge.tk-${row.side==='buy'?'buy':'sell'}`,row.side==='buy'?'Buy':'Sell')),
@@ -312,12 +313,12 @@ function marketActivity(ctx,token,q,{addressUrl,isCreator,me,info,onCounts,onHol
         content.replaceChildren(...[rows.length?h('div.table-scroll',table):h('p.muted.small.tk-empty',empty),nav].filter(Boolean));
       }else if(selected==='traders'){onTrades?.(fetched);
         const rows=topTraders(fetched,20);
-        total.textContent=`From the ${fetched.length}${fetched.length>=100?'+':''} most recent trades`;
+        total.textContent=tr(`From the ${fetched.length}${fetched.length>=100?'+':''} most recent trades`);
         const table=h('table.market-table.tk-table',h('thead',h('tr',...['#','Trader','Bought','Sold','Net','Trades'].map((l,i)=>h('th',{scope:'col',class:i>1?'num':''},l)))),h('tbody',rows.map((row,i)=>h('tr',{class:'tk-row'},h('td',String(i+1)),h('td',trader(row.account)),h('td.num',money(row.bought)),h('td.num',money(row.sold)),h('td.num',{class:row.net>0?'up':row.net<0?'down':''},money(row.net)),h('td.num',h('span.up',String(row.buys)),' / ',h('span.down',String(row.sells)))))));
         content.replaceChildren(rows.length?h('div.table-scroll',table):h('p.muted.small.tk-empty','No trades yet.'),h('p.meta','Net is what a wallet took out minus what it put in. Tokens still held are not counted.'));
       }else{onHolders?.(fetched);
         const listed=withPool(fetched),nav=pager(listed.length,'holders'),rows=listed.slice(pageNo*PAGE_SIZE,(pageNo+1)*PAGE_SIZE);
-        total.textContent=`${holderCount(fetched)}${fetched.length>=50?'+':''} holders`;
+        total.textContent=tr(`${holderCount(fetched)}${fetched.length>=50?'+':''} holders`);
         const table=h('table.market-table.tk-table',h('thead',h('tr',...['#','Holder','Balance','Share'].map((l,i)=>h('th',{scope:'col',class:i>1?'num':''},l)))),h('tbody',rows.map((row,i)=>{const share=Number(row.supplyShare)*100,r=role(row.address);return h('tr',{class:'tk-row'},h('td',String(pageNo*PAGE_SIZE+i+1)),h('td',r&&r!=='Creator'?h('a.tk-trader',{href:addressUrl(row.address),target:'_blank',rel:'noopener noreferrer'},short(row.address)):trader(row.address),r?h('span.tk-role',r):null),h('td.num',compact(row.balance)),h('td.num.tk-share',h('span',number(share,2)+'%'),h('span.tk-minibar',{'aria-hidden':'true'},h('i',{style:{width:`${Math.min(100,Math.max(1,Number(row.supplyShare)*400))}%`}}))));})));
         content.replaceChildren(...[rows.length?h('div.table-scroll',table):h('p.muted.small.tk-empty','No holders yet.'),nav,h('p.meta',poolRow()?'Wallets and the locked Uniswap v4 pool. The burn address is not counted. Shares use the full 1B supply.':'Wallets only: the curve, the DEX pool and the burn address are not counted. Shares use the full 1B supply.')].filter(Boolean));
       }
@@ -395,7 +396,7 @@ export function tradePanel(ctx, token, { dex, solana }) {
     const progress = h('p.muted', {role:'status'}, automatic ? 'Checking automatic graduation…' : `Curve trading has stopped. ${label} to open the DEX pool. ${solana ? token.dex === 'Raydium' ? 'You lend about 0.19 SOL for Raydium\'s pool fee and rent; the raised SOL repays all of it in the same transaction.' : 'You advance about 0.05 SOL of account rent; the unused part is refunded in the same transaction.' : 'You pay the network fee.'}`);
     if(automatic)fetch('/api/graduation/status').then(r=>{if(!r.ok)throw new Error();return r.json();}).then(s=>{
       progress.textContent = token.factory && s.factory && token.factory.toLowerCase() !== s.factory.toLowerCase() ? 'This legacy token is outside the automatic graduation service. Manual graduation remains available below.' : !s.enabled ? 'Automatic graduation is awaiting operator setup. No further purchase is needed.' : s.reason === 'needs_gas' || s.reason === 'daily_budget' ? 'Graduation is waiting for the operator to replenish its gas budget. No payment is required from you.' : s.state === 'retrying' || s.reason ? 'Automatic graduation encountered a delay. The operator will retry; no payment is required from you.' : 'Graduation is processed automatically. Elpida pays the network fee; no action is required from you.';
-    }).catch(()=>{progress.textContent='Graduation status is temporarily unavailable. No further purchase is needed.';});
+    }).catch(()=>{progress.textContent=tr('Graduation status is temporarily unavailable. No further purchase is needed.');});
     const manual = h('button.btn.btn-secondary.btn-block', { type: 'button', 'data-busy-disable': '', on: { click: async () => { error.textContent = ''; try { await ctx.run('graduate', { token: token.address }); } catch (e) { error.textContent = errorText(e); } } } }, label);
     return h('section.panel.trade-panel', h('h2', automatic ? 'Graduation pending' : 'Curve complete'), progress,
       automatic ? h('details',h('summary.small.muted','Manual fallback'),h('p.small.muted','Optional: submit graduation yourself and pay network gas.'),manual) : manual, reopenNote, reopen, error);
@@ -425,7 +426,7 @@ export function tradePanel(ctx, token, { dex, solana }) {
   let feeTicks = 0;
   const tickFeeWindow = () => {
     const label = token.launchedAt && !token.complete && !token.graduated ? snipeLabel(token.launchedAt, nowSeconds(), token.feeSchedule ?? (token.feeBps ? { base: Number(token.feeBps) } : {})) : null;
-    feeWindow.textContent = label ?? ''; feeWindow.hidden = !label;
+    feeWindow.textContent = label ? tr(label) : ''; feeWindow.hidden = !label;
     if (label) {
       feeTicks++;
       // Refresh an entered quote every 5 s while the fee falls; stop once the panel leaves the page.
@@ -459,14 +460,14 @@ export function tradePanel(ctx, token, { dex, solana }) {
     form?.querySelectorAll('.swap-slippage button').forEach(b=>{b.disabled=routed();b.setAttribute('aria-pressed',String(b.dataset.value===slippage.value));});
     quoteReady = false; updateSubmit(); useRemaining.hidden = true; remainingHint.hidden = side !== 'buy' || routed();
     tabs.querySelectorAll('button').forEach(b => { b.setAttribute('aria-selected', String(b.dataset.side === side)); b.tabIndex = b.dataset.side === side ? 0 : -1; });
-    form?.querySelector('label[for=trade-amount]')?.replaceChildren('You pay');
+    form?.querySelector('label[for=trade-amount]')?.replaceChildren(tr('You pay'));
     unit.replaceChildren(side==='buy'?picker():chip('$'+token.symbol,true));receiveUnit.replaceChildren(side==='buy'?chip('$'+token.symbol,true):picker());routeLabel.textContent=side==='buy'?`${currency()} → $${token.symbol}`:`$${token.symbol} → ${currency()}`;
-    submit.textContent = connected ? `${side === 'buy' ? 'Buy' : 'Sell'} $${token.symbol}` : 'Connect wallet';
+    submit.textContent = connected ? `${tr(side === 'buy' ? 'Buy' : 'Sell')} $${token.symbol}` : tr('Connect wallet');
     submit.type = connected ? 'submit' : 'button';
     submit.className = `btn btn-block btn-lg ${!connected ? 'btn-accent' : side === 'buy' ? 'btn-buy' : 'btn-sell'}`;
     amount.value = ''; out.textContent = '0.00'; fee.textContent = '—'; minOut.textContent = '—'; feeNote.textContent = ''; error.textContent = '';
     const qb=routed()?`${number(ctx.state.nativeBalance??0,6)} ${native}`:quoteBalance();
-    balance.textContent = side === 'buy' ? (qb ? `Available: ${qb}` : '') : `Available: ${number(token.balance, 4)} $${token.symbol}`;
+    balance.textContent = tr(side === 'buy' ? (qb ? `Available: ${qb}` : '') : `Available: ${number(token.balance, 4)} $${token.symbol}`);
     // 25/50/75/Max of the spendable balance. Buys keep a small native reserve for network fees.
     const decimals = side === 'buy' ? (routed() || token.pair === 'native' ? (solana ? 9 : 18) : (token.quoteDecimals ?? 18)) : (token.decimals ?? 18);
     const available = side === 'buy' ? (routed() || token.pair === 'native' ? ctx.state.nativeBalance : Object.entries(ctx.state.pairBalances ?? {}).find(([k]) => k.toLowerCase() === String(token.quoteAddress).toLowerCase() || k === token.config)?.[1] ?? null) : token.balance;
@@ -516,12 +517,12 @@ export function tradePanel(ctx, token, { dex, solana }) {
     if (!connected || !(Number(value) > 0)) { out.textContent = '0.00'; fee.textContent = '—'; minOut.textContent = '—'; feeNote.textContent = ''; return; }
     // A curve reopened after its graduation grace is fully sold: selling works, buying resumes once a holder sells.
     if (side === 'buy' && token.soldOut && !token.complete && !token.graduated) {
-      out.textContent = 'Nothing left to buy'; fee.textContent = '—'; minOut.textContent = '—'; feeNote.textContent = '';
-      error.textContent = 'Every curve token is sold. This curve was reopened after graduation did not happen, so holders can sell now; buying resumes as soon as someone sells.';
+      out.textContent = tr('Nothing left to buy'); fee.textContent = '—'; minOut.textContent = '—'; feeNote.textContent = '';
+      error.textContent = tr('Every curve token is sold. This curve was reopened after graduation did not happen, so holders can sell now; buying resumes as soon as someone sells.');
       return;
     }
     if (!routed() && side === 'buy' && remaining && exceedsRemaining(value,token.remainingBuy) && !solana && !token.partialFill) {
-      out.textContent = 'Amount exceeds the curve limit'; fee.textContent = '—'; minOut.textContent = '—'; feeNote.textContent = '';
+      out.textContent = tr('Amount exceeds the curve limit'); fee.textContent = '—'; minOut.textContent = '—'; feeNote.textContent = '';
       error.textContent = `About ${number(token.remainingBuy,8)} ${q} remains on the bonding curve. Use the remaining-amount button to fill the exact limit, then graduate to the locked pool.`;
       useRemaining.hidden = false; return;
     }
@@ -534,7 +535,7 @@ export function tradePanel(ctx, token, { dex, solana }) {
         if (rev !== revision) return;
         nativeQuote=routed()?result:null; quoteReady = true; updateSubmit();
         out.textContent = compactTradeAmount(routed()?result.output:result.out);out.title=String(routed()?result.output:result.out);
-        fee.textContent=routed()?'Included in route':`${compactTradeAmount(result.fee)} ${result.feeSymbol??q}`;
+        fee.textContent=routed()?tr('Included in route'):`${compactTradeAmount(result.fee)} ${result.feeSymbol??q}`;
         minOut.textContent = `${compactTradeAmount(Number(routed()?result.output:result.out) * (1 - (routed()?1:Number(slippage.value)) / 100))} ${side === 'buy' ? '$' + token.symbol : currency()}`;
         feeNote.textContent = routed() ? (result.twoStep ? (side === 'buy' ? `Two confirmations: SOL swaps into ${q} through Jupiter, then buys on ${token.complete ? 'the pool' : 'the curve'}. If the buy stops, the ${q} stays in your wallet.` : `Two confirmations: the sale pays ${q}, then Jupiter swaps it into SOL. If the swap stops, the ${q} stays in your wallet.`) : solana ? `One transaction: SOL converts through ${result.via ?? 'the conversion pool'}, then trades. Each hop keeps a 1% margin; any unused ${q} stays in your wallet.` : (result.execution==='v4'?`${native} converts through the conversion pool, then trades on the Uniswap v4 pool. Each hop keeps a 1% margin. One confirmation if your wallet batches calls, otherwise separate steps; any extra ${q} stays in your wallet.`:'Native routes protect each hop with 1% slippage. Any unused pair asset stays in your wallet. Requires funded conversion liquidity and a verified native router or atomic-capable wallet.')) : result.antiSnipeActive ? `Launch protection is active: the fee is ${number(result.feeBps / 100, 2)}% right now and falls to this token's ${number(ownFeeBps(token) / 100, 2)}% by the end of the first minute. The amount above ${number(ownFeeBps(token) / 100, 2)}% is added to the token's locked liquidity.` : result.completesCurve ? `This purchase completes the curve. Only ${number(result.spend, 4)} ${q} will be charged.` : '';
       } catch (e) {
@@ -548,9 +549,9 @@ export function tradePanel(ctx, token, { dex, solana }) {
   slippage.addEventListener('change', () => { if (Number(amount.value) > 0) quote(); });
   const form = h('form', { class: 'stack', on: { submit: async event => {
     event.preventDefault(); error.textContent = '';
-    if (!(Number(amount.value) > 0)) { error.textContent = 'Enter an amount greater than zero.'; amount.focus(); return; }
+    if (!(Number(amount.value) > 0)) { error.textContent = tr('Enter an amount greater than zero.'); amount.focus(); return; }
     if (!quoteReady || submitting) { quote(); return; }
-    if (ctx.mode === 'testnet' && !ctx.wallet.address) { error.textContent = 'Connect your wallet first.'; return; }
+    if (ctx.mode === 'testnet' && !ctx.wallet.address) { error.textContent = tr('Connect your wallet first.'); return; }
     // Issuer eligibility: a visitor in a blocked region may sell but not buy into a stock-paired token.
     if (side === 'buy' && token.pair === 'xstock' && stockRegionOff()) { error.textContent = `${stockRegionOff()} Selling stays open.`; return; }
     submitting = true; updateSubmit();
@@ -569,7 +570,7 @@ export function tradePanel(ctx, token, { dex, solana }) {
   settings.append(h('div.swap-slippage',['0.1','0.5','1','3'].map(value=>h('button',{type:'button','data-value':value,'aria-pressed':String(value===slippage.value),on:{click:()=>{slippage.value=value;settings.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.value===value)));quote();}}},value+'%'))),h('p.hint','Swaps revert if output is below the minimum. Native routes use 1% protection per hop.'));
   form.insertBefore(settings,tabs.nextSibling);
   form.querySelector('label[for=trade-amount]').dataset.dynamic = 'true';
-  tabs.addEventListener('click', () => { form.querySelector('label[for=trade-amount]').textContent = 'You pay'; });
+  tabs.addEventListener('click', () => { form.querySelector('label[for=trade-amount]').textContent = tr('You pay'); });
   tabs.addEventListener('keydown', event => {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
