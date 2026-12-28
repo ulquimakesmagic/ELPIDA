@@ -104,6 +104,7 @@ export class BotStore {
     // Each payout a user received, with its dollar value when known, for /stats and the admin's stats.
     this.db.exec('CREATE TABLE IF NOT EXISTS bot_payouts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, chain TEXT NOT NULL, kind TEXT NOT NULL, symbol TEXT, amount TEXT NOT NULL, usd REAL, tx TEXT, at INTEGER NOT NULL)');
     this.db.exec('CREATE INDEX IF NOT EXISTS bot_payouts_user ON bot_payouts (user_id, at)');
+    if (!this.db.prepare('PRAGMA table_info(bot_payouts)').all().some(c => c.name === 'asset')) this.db.exec('ALTER TABLE bot_payouts ADD COLUMN asset TEXT');
     this.db.exec('CREATE INDEX IF NOT EXISTS bot_users_created ON bot_users (created_at)');
   }
   /** Counts one use of the bot by a user on today's UTC date. */
@@ -297,9 +298,11 @@ export class BotStore {
     return kind === 'evm' ? this.db.prepare('SELECT * FROM bot_wallets WHERE kind = ? AND lower(address) = lower(?)').all(kind, String(address))
       : this.db.prepare('SELECT * FROM bot_wallets WHERE kind = ? AND address = ?').all(kind, String(address));
   }
-  recordPayout({ userId, chain, kind, symbol, amount, usd = null, tx = null }) {
-    this.db.prepare('INSERT INTO bot_payouts (user_id, chain, kind, symbol, amount, usd, tx, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(userId, chain, kind, symbol ?? null, String(amount), usd == null || !Number.isFinite(usd) ? null : usd, tx ?? null, this.now());
+  recordPayout({ userId, chain, kind, symbol, asset = null, amount, usd = null, tx = null }) {
+    return Number(this.db.prepare('INSERT INTO bot_payouts (user_id, chain, kind, symbol, asset, amount, usd, tx, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(userId, chain, kind, symbol ?? null, asset, String(amount), usd == null || !Number.isFinite(usd) ? null : usd, tx ?? null, this.now()).lastInsertRowid);
   }
+  /** One of a user's payouts, by id (a payout message's Swap button). */
+  payoutRow(userId, id) { return this.db.prepare('SELECT * FROM bot_payouts WHERE id = ? AND user_id = ?').get(Number(id), userId) ?? null; }
   /** A user's payouts since `since`: { count, usd, unpriced, byKind: [{ kind, n, usd }], last: row | null }. */
   payoutStats(userId, since = 0) {
     const t = this.db.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(usd), 0) AS usd, SUM(usd IS NULL) AS unpriced FROM bot_payouts WHERE user_id = ? AND at >= ?').get(userId, since);

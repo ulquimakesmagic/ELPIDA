@@ -278,7 +278,8 @@ export function installSendUser(Engine) {
     // A token's name proves nothing (anyone can call one USDC), so one Elpida does not know comes with its address.
     const lines = ['{e:gift} **You received a transfer**', '', `**${what}** on ${this.chainName(p.chain)}`, `From: ${name ? `**@${name}**` : 'another Elpida user'}`, `To: your wallet${wallet ? ` ${esc(wallet.label)}` : ''}`, this.txLink(p.chain, hash)];
     if (p.asset && !p.known) lines.push('', `{e:warning} Elpida does not know this token. Anyone can make a token with any name, so check its address before you trade it: \`${p.asset.address}\``);
-    await withTimeout(this.deliver(p.user.id, { text: lines.join('\n'), buttons: [[{ label: 'Balances', data: 'bal', icon: 'balance' }, HOME]] }), 15_000);
+    // The receiver may have turned these off in /alerts: that is their choice, not a failed message.
+    await withTimeout(this.deliverAs(p.user.id, 'received', { text: lines.join('\n'), buttons: [[{ label: 'Balances', data: 'bal', icon: 'balance' }, HOME]] }), 15_000);
     return true;
   };
 }

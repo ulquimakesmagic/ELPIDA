@@ -454,13 +454,13 @@ export function installCash(Engine) {
   /** Waits for Relay in the background and reports the outcome (this.relayWatch is the last one, for tests). */
   P.watchRelay = function (userId, io, requestId, { kind, card, units, origin, plan = null, reward = null }) {
     const what = kind === 'buy' ? `Your $${esc(card.symbol)} from ${dollars(units)} of cash` : kind === 'sell' ? `Your cash from selling $${esc(card.symbol)}`
-      : kind === 'fuel' ? `Your ${this.nativeOf(plan.chain).symbol} on ${this.chainName(plan.chain)}` : 'Your USDC';
+      : kind === 'fuel' ? `Your ${this.nativeOf(plan.chain).symbol} on ${this.chainName(plan.chain)}` : kind === 'swap' ? `Your ${esc(plan.toLabel)}` : 'Your USDC';
     this.relayWatch = this.cash().wait(this.relay(), requestId, { now: this.now }).then(async r => {
       this.store.audit(userId, 'cash_relay', { requestId, phase: r.phase });
       // Relay charged the app fees only on a trade that went through: the rewards are booked then.
       if (r.phase === 'done' && reward) this.creditRewards(userId, { chain: 'cash-relay', amount: BigInt(reward.units), plan: reward.plan, tx: requestId });
       if (r.phase === 'done' && kind === 'fuel') { await io.send({ text: `{e:check} ${what} arrived.` }); return this.afterFuel(userId, io, plan); }
-      const text = r.phase === 'done' ? `{e:check} ${what} arrived.${(card && kind === 'buy') ? '' : ' It is in your cash now.'}`
+      const text = r.phase === 'done' ? `{e:check} ${what} arrived.${(card && kind === 'buy') ? '' : kind === 'swap' ? ' It is in your wallet now.' : ' It is in your cash now.'}`
         : r.phase === 'refunded' ? `{e:warning} Relay could not complete this and refunded it to your wallet on ${this.chainName(origin)}.`
           : `{e:clock} Relay has not finished yet. It refunds anything it cannot deliver. Your request id is \`${requestId}\`.`;
       await io.send({ text, buttons: this.afterCashButtons(userId, card) });

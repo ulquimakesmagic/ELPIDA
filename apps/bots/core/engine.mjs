@@ -25,6 +25,8 @@ import { installPosition } from './position.mjs';
 import { installAdmin } from './admin.mjs';
 import { installCash } from './cash-flow.mjs';
 import { installPayouts } from './payouts.mjs';
+import { installSwap } from './swap.mjs';
+import { installNotify } from './notify.mjs';
 import { installOrders } from './orders.mjs';
 import { installAlerts } from './alerts.mjs';
 import { installNav, navKind, fitsRow } from './nav.mjs';
@@ -294,13 +296,15 @@ export class BotEngine {
       case 'launch': return this.startLaunch(userId, io);
       case 'launches': return this.showLaunches(userId, io);
       case 'send': return this.startSend(userId, io, event.args?.[0]);
+      case 'swap': case 'bridge': return this.startSwap(userId, io);
       case 'buy': case 'sell': case 'burn': case 'lock': return this.startTokenFlow(userId, io, name, event.args?.[0]);
       case 'tokens': case 'holdings': case 'pnl': case 'positions': return this.showTokens(userId, io);
       case 'trades': case 'history': return this.showTrades(userId, io, 0);
       case 'deposit': return this.showDeposit(userId, io);
       case 'cash': return this.showCash(userId, io);
       case 'orders': return this.showOrders(userId, io);
-      case 'alerts': return this.showAlerts(userId, io);
+      // /alerts: how each kind of message reaches you, with the price alerts below (28 Dec 2026).
+      case 'alerts': case 'notifications': return this.showMessageSettings(userId, io);
       case 'trending': return this.showMarket(userId, io, { kind: 'trending', window: WINDOWS.includes(event.args?.[0]) ? event.args[0] : '1h' });
       case 'runners': return this.showMarket(userId, io, { kind: 'runners', window: WINDOWS.includes(event.args?.[0]) ? event.args[0] : '1h' });
       case 's': case 'search': return this.searchTokens(userId, io, (event.args ?? []).join(' '));
@@ -957,6 +961,8 @@ export class BotEngine {
       case 'cd': { if (s.flow !== 'consolidate' || s.step !== 'dest') return undefined; const w = this.store.wallet(userId, arg); if (!w) throw new Error('Wallet not found.'); d.dest = w.id; s.step = 'review'; return this.transferStep(userId, io); }
       case 'kc': case 'kt': case 'kw': case 'ka': case 'kd': return this.tokenButton(key, arg, event, io);
       case 'sn': return this.sendButton(arg, event, io);
+      case 'sw': return this.swapButton(arg, event, io);
+      case 'nt': return this.messageButton(arg, event, io);
       case 'xc': case 'xb': case 'xs': case 'xr': case 'xx': return this.cardButton(key, arg, event, io);
       case 'wc': return this.walletChooser(userId, io, arg);
       case 'prf': return this.profilesButton(arg, event, io);
@@ -1025,6 +1031,7 @@ export class BotEngine {
     if (s.flow === 'admin') return this.adminInput(userId, io, text);
     if (s.flow === 'launch') return this.launchInput(event, io);
     if (s.flow === 'send') return this.sendInput(userId, io, text);
+    if (s.flow === 'swap') return this.swapInput(userId, io, text);
     if (TOKEN_FLOWS.has(s.flow)) return this.tokenInput(event, io);
     if (['split', 'consolidate'].includes(s.flow) && s.step === 'assetAddress') {
       d.asset = await this.tokenInfo(d.chain, text);
@@ -1111,6 +1118,7 @@ export class BotEngine {
       if (p.action === 'split') return await this.runSplit(userId, io, p.payload);
       if (p.action === 'consolidate') return await this.runConsolidate(userId, io, p.payload);
       if (p.action === 'send') return await this.runSend(userId, io, p.payload);
+      if (p.action === 'swap') return await this.runSwap(userId, io, p.payload);
       if (TOKEN_FLOWS.has(p.action)) {
         const out = await this.runTokenAction(userId, io, p.action, p.payload);
         if (p.action === 'sell' && p.payload?.token?.address) { const net = this.netByKey(p.payload.chain); if (net) await this.afterSale(userId, io, { chain: net.key, address: p.payload.token.address, symbol: p.payload.token.symbol, name: p.payload.token.name ?? '', decimals: 18, program: null, elpida: { feeBps: p.payload.token.feeBps, native: p.payload.token.native }, dex: null }); }
@@ -1207,7 +1215,7 @@ export const MENU = [
   [{ label: 'Launch', data: 'go:launch', icon: 'launch', style: 'success' }, { label: 'Rewards', data: 'rw', icon: 'gem', style: 'primary' }],
   [{ label: 'Buy', data: 'go:buy', icon: 'buy', style: 'success' }, { label: 'Sell', data: 'go:sell', icon: 'sell', style: 'danger' }, { label: 'Positions', data: 'go:positions', icon: 'positions' }],
   [{ label: 'Trending', data: 'mk:t:1h:all', icon: 'trending' }, { label: 'Runners', data: 'mk:r:1h:all', icon: 'runners' }, { label: 'Search', data: 'go:search', icon: 'search' }],
-  [{ label: 'Cash', data: 'cash', icon: 'usdc', style: 'primary' }, { label: 'Send', data: 'go:send', icon: 'send', style: 'primary' }],
+  [{ label: 'Cash', data: 'cash', icon: 'usdc', style: 'primary' }, { label: 'Swap', data: 'go:swap', icon: 'swap', style: 'primary' }, { label: 'Send', data: 'go:send', icon: 'send', style: 'primary' }],
   [{ label: 'Deposit', data: 'go:deposit', icon: 'deposit' }, { label: 'Withdraw', data: 'go:withdraw', icon: 'withdraw' }],
   [{ label: 'Split', data: 'go:split', icon: 'split' }, { label: 'Consolidate', data: 'go:consolidate', icon: 'consolidate' }],
   [{ label: 'Wallets', data: 'wal', icon: 'wallets' }, { label: 'Settings', data: 'go:settings', icon: 'settings' }],
@@ -1226,7 +1234,6 @@ export const HELP = ['{e:docs} **What I can do**', '',
   '/rewards: your tier, cashback and referral balances to claim; /referrals: the people you referred',
   '/stats: your volume, buys, sells and PnL for 24h, 7d, 30d and all time, and a stats card to share',
   '/orders: your take profit, stop loss and trailing stop orders (set them from a token card with TP / SL)',
-  '/alerts: messages when a position you hold moves up or down by your level (set them from a token card with Alert)',
   'PnL card: on any token you bought here, a 4K picture or a short video to share (switch artwork, glow, shade and shape on the card)',
   '/cash: one USDC balance (in your Solana wallet) that buys any token on any network, and takes sales back in',
   '/deposit: where to send coins on each network',
@@ -1237,6 +1244,8 @@ export const HELP = ['{e:docs} **What I can do**', '',
   '/split: send the same amount of a coin or any token (launched tokens, stocks, stablecoins) from one wallet to several of yours',
   '/consolidate: gather a coin or any token from your other wallets into one',
   '/send: send any coin or token you hold to someone by their Telegram @username',
+  '/swap: swap any coin or token into any other, on any network (1% fee)',
+  '/alerts: choose which messages reach you: On, Silent or Off, and see your price alerts',
   '/burn and /lock: burn a token for good, or lock it until a date',
   '/launches: tokens you launched here',
   '/chains: the networks and what each one supports',
@@ -1268,3 +1277,5 @@ installTranslate(BotEngine);
 installTrades(BotEngine);
 installSendUser(BotEngine);
 installPayouts(BotEngine);
+installSwap(BotEngine);
+installNotify(BotEngine);
