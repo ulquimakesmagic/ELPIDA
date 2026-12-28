@@ -80,7 +80,7 @@ export function installOrders(Engine) {
       kind === 'trail' ? `Sells if the price falls ${pctText(bps)} from its highest point after now (today that is about ${fmt(at * q.held / unit, nat.decimals, 6)} ${nat.symbol} for this holding)`
         : `Sells when the price is ${kind === 'tp' ? 'up' : 'down'} ${pctText(bps)}: this holding worth about ${fmt(at * q.held / unit, nat.decimals, 6)} ${nat.symbol}`,
       `Sells: ${sellPct}% of what the wallet holds then, for ${nat.symbol}`,
-      `${card.elpida ? 'The token\'s own trading fee and the 0.45% bot fee apply' : 'The 1% Elpida fee applies'}, and your ${this.slippageOf(userId) / 100}% slippage.`,
+      `${card.elpida ? 'The token\'s own trading fee and the 1% bot fee apply' : 'The 1% Elpida fee applies'}, and your ${this.slippageOf(userId) / 100}% slippage.`,
       '', 'By confirming you let the bot make this sale by itself when the level is reached. A fast move can fill below the level. Cancel any time in /orders.'].join('\n') });
   };
   P.runOrder = async function (userId, io, p) {

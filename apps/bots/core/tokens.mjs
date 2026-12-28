@@ -121,7 +121,7 @@ export function installTokenTools(Engine) {
     const s = this.session(userId), d = s.draft, op = s.flow, net = this.netByKey(d.chain), provider = this.providerFor(net), w = this.store.wallet(userId, d.wallet), sym = net.nativeCurrency.symbol, t = this.tools();
     const amount = BigInt(d.amount), tok = esc(d.token.symbol), lines = [];
     if (op === 'buy' || op === 'sell') {
-      // The bot's 0.45% (Malik, 21 Dec 2026), on top of the token's own trading fee: taken from what is spent on a buy,
+      // The bot's 1% (0.45% from 21 Dec 2026, 1% from 28 Dec 2026), on top of the token's own trading fee: taken from what is spent on a buy,
       // from what comes back on a sell, and sent to the treasury the launchpad's fees go to.
       const botFee = this.outsideFee(net.key, ELPIDA_BOT_FEE_BPS), slippageBps = this.slippageOf(userId);
       const feeIn = op === 'buy' ? amount * BigInt(botFee.bps) / 10000n : 0n;

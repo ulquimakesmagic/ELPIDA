@@ -37,7 +37,8 @@ export function installAdmin(Engine) {
       [{ label: `New user alerts: ${this.newUserAlertsOn(userId) ? 'on' : 'off'}`, data: 'ad:alerts', icon: 'bell' }, { label: 'Broadcast', data: 'ad:bc', icon: 'bell' }],
       [{ label: 'Message user', data: 'ad:dm', icon: 'send' }, { label: 'Ban', data: 'ad:ban', icon: 'no' }],
       [{ label: 'Unban', data: 'ad:unban', icon: 'yes' }, { label: 'Rewards', data: 'ad:rw', icon: 'gem' }],
-      [{ label: 'Data sources', data: 'ad:data', icon: 'info' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
+      [{ label: 'Data sources', data: 'ad:data', icon: 'info' }, { label: 'Cash routes', data: 'ad:cash', icon: 'usdc' }],
+      [{ label: 'Home', data: 'menu', icon: 'home' }]] });
   };
 
   P.adminButton = async function (arg, event, io) {
@@ -53,6 +54,16 @@ export function installAdmin(Engine) {
         ...rows.map(r => `{e:${r.ok ? 'yes' : 'no'}} ${what[r.part] ?? r.part}${r.ok ? '' : `: ${r.why}`}`), '',
         all ? 'Everything answers.' : none && this.codexKey ? 'Nothing answers: the key may be wrong or expired. Check it at codex.io.' : 'A part that does not answer is left off the card; the others still show.'].join('\n'),
         buttons: [[{ label: 'Check again', data: 'ad:data', icon: 'refresh' }, { label: 'Admin', data: 'ad:menu', icon: 'shield' }]] });
+    }
+    // Cash on each network (28 Dec 2026): a Relay quote each way per network with the admin's wallets; nothing is sent.
+    if (arg === 'cash') {
+      if (!this.cashOn?.()) return io.send({ text: 'Cash needs Solana, which is not connected on this server.', buttons: [[{ label: 'Admin', data: 'ad:menu', icon: 'shield' }]] });
+      await io.send({ text: '{e:pending} Asking Relay about each network…', deleteAfterMs: 15_000 });
+      const rows = await this.cashCheck(userId), bad = rows.filter(r => !r.buy.ok || !r.sell.ok);
+      return io.send({ text: ['{e:usdc} **Cash routes through Relay**', `A $5 quote from cash into each network's coin and back, with your wallets. Nothing was sent.${this.relayKey ? '' : ' **No RELAY_API_KEY on this server:** Relay may limit it.'}`, '',
+        ...rows.map(r => `{e:${r.buy.ok && r.sell.ok ? 'yes' : 'no'}} ${r.name}${r.buy.ok && r.sell.ok ? '' : `: ${!r.buy.ok ? `buy: ${r.buy.why}` : `sell: ${r.sell.why}`}`}`), '',
+        bad.length ? `Cash buttons are hidden on ${bad.map(r => r.name).join(', ')} for 6 hours, then checked again by Relay's own list. Solana cash always works.` : 'Cash works on every network.'].join('\n'),
+        buttons: [[{ label: 'Check again', data: 'ad:cash', icon: 'refresh' }, { label: 'Admin', data: 'ad:menu', icon: 'shield' }]] });
     }
     if (arg === 'stats') return this.adminStatsScreen(userId, io);
     if (arg === 'users') return this.adminNewestUsers(userId, io);
