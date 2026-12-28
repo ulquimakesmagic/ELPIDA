@@ -612,6 +612,30 @@ paid, age, 24h volume, buyers/sellers for 1h and 5m, fees paid, ATH, links, imag
   Each Codex part is asked alone, so one a plan does not carry leaves the rest. `/admin → Data sources` lists the
   info parts as "Info: …" with whether each answers.
 
+## Chains and protocols emoji, Rewards tiers (28 December 2026)
+
+Malik: "make sure the elpida emoji packs cover as much as possible and the rewards menu can also be made better with
+emoji's in terms of indicating tier and progress to next tier", and "add emojis for all related trading chains and
+protocols as possible expansion/inclusion could still happen".
+
+- A third Telegram pack, **Elpida chains and protocols** (`VENUE_ICONS` in `core/icons.mjs`), next to the icons and
+  stocks packs, so neither goes past Telegram's 200 per pack. It covers:
+  - Launchpads and DEXes: Pump.fun, PumpSwap, LaunchLab, LetsBonk, Raydium, Meteora, Moonshot, Believe, Boop, Heaven,
+    Bags, Orca, Jupiter, Four.meme, PancakeSwap, Uniswap, Aerodrome, Clanker, Zora, Virtuals, SushiSwap, Curve,
+    HyperSwap, KittenSwap, Velodrome, Trader Joe and Elpida.
+  - Chains Elpida may add: Optimism, Polygon, Avalanche, Sui, Aptos, TON, Tron, Sonic, Blast, Linea, Scroll, zkSync,
+    Mantle, Sei, Monad, Berachain, Unichain, Abstract, MegaETH, Bitcoin, NEAR, Starknet, Celo, Gnosis, Cronos, Plasma,
+    Story and Hyperliquid. A network key starting with one of these names gets its icon.
+  - Bridges, aggregators and sites: Relay, Wormhole, deBridge, Across, LayerZero, Mayan, Stargate, LI.FI, KyberSwap,
+    1inch, Odos, OKX DEX, 0x, CoW Swap, ParaSwap, DexScreener, Birdeye, Bubblemaps, GMGN and Codex.
+- `scripts/bot-icons-draw.mjs --style elpida` draws each one as an Elpida badge with its short name in its colour.
+  Elpida doesn't ship other projects' logos: put a logo at `apps/web/assets/venues/<name>.png` (or `.svg`) and it is used
+  in place of the badge. Then make the pack again with `scripts/bot-emoji-pack.mjs` (needs the bot token, on Malik's
+  machine) and commit the new `config/bot-emoji.json`.
+- **Rewards:** each tier has its icon (Standard, Gold, Platinum). Progress to the next tier is a bar in the pack's own
+  pieces, from the tier you're in to the one you're reaching. In the tier lists, tiers you passed are checked, yours is in
+  bold and the ones above are locked.
+
 ## Risks to keep in mind
 
 - The bot holds users' keys. Anyone with both the database and `ELPIDA_BOT_WALLET_KEY` can take every bot wallet's
