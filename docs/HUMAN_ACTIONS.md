@@ -69,6 +69,18 @@ Since 26 December 2026 the same key also fills top 10 holders, fees paid and EVM
 lines are left out. Codex's docs say holder data needs its Growth plan; check the log for `bot_codex_details_missing`.
 To see what your key gets, open `/admin` → Data sources in the bot: each part shows whether Codex answers, and why not.
 
+## Bot token data: GMGN (28 December 2026, optional, off until the key is set)
+
+GMGN fills the token card's gaps: honeypot and burned LP where nothing else can tell, snipers, insiders and bundled
+volume. Its terms (section 13.2) ask for its written consent for commercial use, so keep GMGN's reply somewhere safe.
+1. Use a GMGN API key you already have, or make one at https://gmgn.ai/ai with reading only (leave swap off). A key of its
+   own is better: GMGN counts its request limit by key. The private key GMGN pairs with it stays with you; Elpida never needs it.
+2. In the Altare console, open Files, then `elpida-prod-standby.env`, and add a line: `GMGN_API_KEY=` with the key
+   straight after it. Do the same on any other server that runs the bot. Never paste the key in chat.
+3. Restart, then open `/admin` → Data sources in the bot. The GMGN line shows whether it answers. If it says refused,
+   check the key first, then whether the server reaches the internet over IPv6, which GMGN does not accept.
+To turn it off, remove the line and restart.
+
 ## Bot cash: one USDC balance on Solana (21 December 2026)
 
 Cash is USDC in each user's own default Solana wallet. Users keep a little SOL there for fees (your choice, 21 Dec);
