@@ -141,26 +141,11 @@ const dark = (inner, { rim = LIME, glow = LIME } = {}) => `<svg xmlns="http://ww
 <filter id="gl" filterUnits="userSpaceOnUse" x="0" y="0" width="100" height="100"><feGaussianBlur in="SourceGraphic" stdDeviation="2.6" result="b"/><feComponentTransfer in="b" result="b2"><feFuncA type="linear" slope=".7"/></feComponentTransfer><feMerge><feMergeNode in="b2"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>
 <rect x="3" y="3" width="94" height="94" rx="28" fill="url(#t)"/><rect x="3" y="3" width="94" height="94" rx="28" fill="url(#o)"/>
 <rect x="3" y="3" width="94" height="94" rx="28" fill="url(#h)"/><rect x="4" y="4" width="92" height="92" rx="27" fill="none" stroke="url(#r)" stroke-width="2"/>${inner}</svg>`;
-// Chains and protocols (28 Dec 2026): the protocol's own logo when one is put in apps/web/assets/venues/<name>.png or
-// .svg (Elpida does not ship other projects' logos), otherwise an Elpida badge with its short name, in its colour.
-const VENUE_BADGES = {
-  pumpfun: ['PF', '#53d769'], pumpswap: ['PS', '#53d769'], launchlab: ['LL', '#8a7dff'], letsbonk: ['BONK', '#ff9f1c'], raydium: ['RAY', '#7b61ff'],
-  meteora: ['MET', '#ff5e3a'], moonshot: ['MS', '#d4ff3a'], believe: ['BLV', '#38bdf8'], boop: ['BOOP', '#ff7ac6'], heaven: ['HVN', '#ffe680'],
-  bags: ['BAGS', '#22c55e'], orca: ['ORCA', '#ffd15c'], jupiter: ['JUP', '#c7f284'], fourmeme: ['4M', '#f0b90b'], pancakeswap: ['CAKE', '#1fc7d4'],
-  uniswap: ['UNI', '#ff007a'], aerodrome: ['AERO', '#3b82f6'], clanker: ['CLNK', '#a78bfa'], zora: ['ZORA', '#ffffff'], virtuals: ['VIRT', '#4ade80'],
-  sushiswap: ['SUSHI', '#fa52a0'], curvefi: ['CRV', '#f59e0b'], hyperswap: ['HSWP', '#5eead4'], kittenswap: ['KTN', '#f9a8d4'], velodrome: ['VELO', '#ef4444'],
-  traderjoe: ['JOE', '#f87171'],
-  optimism: ['OP', '#ff0420'], polygon: ['POL', '#8247e5'], avalanche: ['AVAX', '#e84142'], sui: ['SUI', '#4da2ff'], aptos: ['APT', '#ffffff'],
-  ton: ['TON', '#0098ea'], tron: ['TRX', '#ff060a'], sonic: ['S', '#ff8b3d'], blast: ['BLST', '#fcfc03'], linea: ['LIN', '#61dfff'], scroll: ['SCR', '#ffeeda'],
-  zksync: ['ZK', '#8c8dfc'], mantle: ['MNT', '#65b3ae'], sei: ['SEI', '#9e1f19'], monad: ['MON', '#836ef9'], berachain: ['BERA', '#f7931a'],
-  unichain: ['UNI', '#f50db4'], abstract: ['ABS', '#00c26e'], megaeth: ['MEGA', '#ffffff'], bitcoin: ['BTC', '#f7931a'], near: ['NEAR', '#00ec97'],
-  starknet: ['STRK', '#ec796b'], celo: ['CELO', '#fcff52'], gnosis: ['GNO', '#3e6957'], cronos: ['CRO', '#1199fa'], plasma: ['XPL', '#58e3c2'],
-  story: ['IP', '#ffffff'], hyperliquid: ['HL', '#97fce4'],
-  relay: ['RLY', '#7b61ff'], wormhole: ['W', '#ffffff'], debridge: ['DBR', '#ffd600'], across: ['ACX', '#6cf9d8'], layerzero: ['L0', '#ffffff'],
-  mayan: ['MAY', '#4c8bf5'], stargate: ['STG', '#ffffff'], lifi: ['LIFI', '#f5b5ff'], kyberswap: ['KNC', '#31cb9e'], oneinch: ['1IN', '#94a6c3'],
-  odos: ['ODOS', '#ff6b00'], okxdex: ['OKX', '#ffffff'], zerox: ['0X', '#ffffff'], cowswap: ['COW', '#65d9ff'], paraswap: ['PSP', '#3a7aff'],
-  dexscreener: ['DEX', '#ffffff'], birdeye: ['BIRD', '#ff8a2a'], bubblemaps: ['BUB', '#df5fff'], gmgn: ['GMGN', '#7cf06b'], codex: ['CDX', '#adff45'],
-};
+// Chains and protocols (Ulquiorra, 28 Dec 2026: "use the actual icons of the stocks/protocols and not just text in a
+// square"): each one's own logo from apps/web/assets/venues/<name>.png or .svg (README.md there says where each came
+// from). One with no logo there is not drawn, so the bot shows its plain emoji, and it is named at the end.
+const venueFile = name => ['png', 'svg'].map(x => new URL(`venues/${name}.${x}`, ROOT)).find(u => existsSync(u));
+const noLogo = VENUE_ICON_NAMES.filter(n => n !== 'elpida' && !venueFile(n));
 const SHADES = { [LIME]: ['#eaffa3', '#8fe022'], [RED]: ['#ffb3bd', '#ee4f69'], [AMBER]: ['#ffe9a3', '#f2a81f'], [GREY]: ['#d6dbd6', '#7d857d'], '#dfe6ee': ['#ffffff', '#9fb3c8'] };
 async function drawElpida(name) {
   if (name === 'home') {
@@ -197,11 +182,7 @@ async function drawElpida(name) {
   }
   if (VENUE_ICON_NAMES.includes(name)) {
     if (name === 'elpida') return drawElpida('home');
-    const file = ['png', 'svg'].map(x => new URL(`venues/${name}.${x}`, ROOT)).find(u => existsSync(u));
-    if (file) return stockLogo(await sharp(readFileSync(file), { density: 300 }).png().toBuffer());
-    const [label, colour] = VENUE_BADGES[name] ?? [name.slice(0, 3).toUpperCase(), LIME], size = label.length <= 2 ? 38 : label.length === 3 ? 31 : label.length === 4 ? 25 : 21;
-    const grad = `<linearGradient id="m" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="${colour}"/></linearGradient>`;
-    return sharp(Buffer.from(dark(`<defs>${grad}</defs><g filter="url(#gl)"><text x="50" y="${50 + size * 0.36}" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-weight="bold" font-size="${size}" fill="url(#m)">${label}</text></g>`, { rim: colour, glow: colour }))).png().toBuffer();
+    return stockLogo(await sharp(readFileSync(venueFile(name)), { density: 300 }).png().toBuffer());
   }
   if (STOCK_LOGOS.has(name)) return stockLogo(STOCK_LOGOS.get(name).bytes);
   if (/^t[a-z0-9]+$/.test(name) && !GLYPHS[name]) {
@@ -259,13 +240,20 @@ if (STYLE === 'elpida') {
   const site = process.argv.includes('--site') ? process.argv[process.argv.indexOf('--site') + 1] : `http://127.0.0.1:${process.env.PORT || 3000}`;
   const got = await fetchStockIcons({ site, tickers, issuers });
   if (got.unreachable) { console.error(`Could not reach the Elpida server at ${site}. Start Elpida, or pass --site with its address.`); process.exit(1); }
+  // Robinhood's own icon is its feather for every token, so a company known only there uses the logo kept in
+  // apps/bots/telegram/stock-logos/<TICKER>.svg.
+  for (const t of tickers) {
+    const own = new URL(`../apps/bots/telegram/stock-logos/${t}.svg`, import.meta.url);
+    if ((got.icons.get(t)?.source ?? 'Robinhood') === 'Robinhood' && existsSync(own)) got.icons.set(t, { bytes: await sharp(readFileSync(own), { density: 300 }).png().toBuffer(), source: 'Company' });
+  }
   for (const [t, icon] of got.icons) STOCK_LOGOS.set(stockIconName(t), icon);
   for (const t of tickers) stockReport.push({ ticker: t, icon: `${stockIconName(t)}.png`, source: got.icons.get(t)?.source ?? 'none (Elpida badge)', tokens: issuers.get(t).map(x => x.symbol) });
   writeFileSync(join(out, 'stock-icons.json'), `${JSON.stringify(stockReport, null, 2)}\n`);
 }
 const drawn = [];
-for (const name of ICON_NAMES) { if (STYLE !== 'elpida' && !GLYPHS[name] && !CHAINS[name] && name !== 'home') continue; const png = await draw(name); writeFileSync(join(out, `${name}.png`), png); drawn.push({ name, png }); }
-// Preview sheets of 48 icons each on Telegram's dark background, and the first page on its light one.
+for (const name of ICON_NAMES) { if (noLogo.includes(name)) continue; if (STYLE !== 'elpida' && !GLYPHS[name] && !CHAINS[name] && name !== 'home') continue; const png = await draw(name); writeFileSync(join(out, `${name}.png`), png); drawn.push({ name, png }); }
+// Preview sheets of 48 icons each on Telegram's dark background, and the first page, the stocks and the chains and
+// protocols on its light one too.
 const cols = 8, cell = 130, page = 48;
 const sheet = async (items, bg) => {
   const rows = Math.ceil(items.length / cols), w = cols * cell, h = rows * cell;
@@ -277,7 +265,12 @@ const pages = Math.ceil(drawn.length / page);
 for (let p = 0; p < pages; p++) writeFileSync(join(out, `preview-${p + 1}.png`), await sheet(drawn.slice(p * page, (p + 1) * page), '#17212b'));
 writeFileSync(join(out, 'preview-light.png'), await sheet(drawn.slice(0, page), '#ffffff'));
 const stocks = drawn.filter(d => stockReport.some(r => r.icon === `${d.name}.png`)).map(d => { const r = stockReport.find(x => x.icon === `${d.name}.png`); return { ...d, name: `${r.ticker} · ${r.source.split(' ')[0]}` }; });
-if (stocks.length) writeFileSync(join(out, 'preview-stocks.png'), await sheet(stocks, '#17212b'));
+const venues = drawn.filter(d => VENUE_ICON_NAMES.includes(d.name));
+for (const [n, items] of [['stocks', stocks], ['protocols', venues]]) if (items.length) {
+  writeFileSync(join(out, `preview-${n}.png`), await sheet(items, '#17212b'));
+  writeFileSync(join(out, `preview-${n}-light.png`), await sheet(items, '#ffffff'));
+}
+if (STYLE === 'elpida' && noLogo.length) console.log(`No logo in apps/web/assets/venues, so the plain emoji stays for: ${noLogo.join(', ')}.`);
 console.log(`Drew ${drawn.length} icons and ${pages} preview pages in ${out}`);
 if (stockReport.length) {
   const none = stockReport.filter(r => r.source.startsWith('none')).map(r => r.ticker);

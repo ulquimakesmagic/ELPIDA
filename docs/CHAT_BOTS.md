@@ -138,7 +138,9 @@ bot sends it again with plain emoji and keeps plain emoji for an hour before try
    Tokenized stocks (Malik, 21 Dec 2026: "use the actual token icons in the case of tokenized stocks") use the token
    icon Elpida's site shows for that company, read from the running Elpida server
    (`apps/bots/telegram/stock-icons.mjs`): Ondo's icon for the company first, then Coinbase's or Robinhood's own for
-   their tokens, the same order as the site. AAPLon, AAPLc and AAPL share one emoji. A stock with no icon keeps
+   their tokens, the same order as the site. AAPLon, AAPLc and AAPL share one emoji. Robinhood's own icon is
+   its feather for every token, so a company known only there uses its logo from `apps/bots/telegram/stock-logos/`
+   (CleanSpark). A stock with no icon keeps
    Elpida's ticker badge; the script names those, and `stock-icons.json` and `preview-stocks.png` in the folder show
    where each icon came from. Run it with Elpida running (`--site <address>` if it is not on port 3000).
    Telegram allows 200 emoji in one pack. `--list` on the pack script prints the names; your own 100×100 PNGs
@@ -639,10 +641,12 @@ protocols as possible expansion/inclusion could still happen".
     Story and Hyperliquid. A network key starting with one of these names gets its icon.
   - Bridges, aggregators and sites: Relay, Wormhole, deBridge, Across, LayerZero, Mayan, Stargate, LI.FI, KyberSwap,
     1inch, Odos, OKX DEX, 0x, CoW Swap, ParaSwap, DexScreener, Birdeye, Bubblemaps, GMGN and Codex.
-- `scripts/bot-icons-draw.mjs --style elpida` draws each one as an Elpida badge with its short name in its colour.
-  Elpida doesn't ship other projects' logos: put a logo at `apps/web/assets/venues/<name>.png` (or `.svg`) and it is used
-  in place of the badge. Then make the pack again with `scripts/bot-emoji-pack.mjs` (needs the bot token, on Malik's
-  machine) and commit the new `config/bot-emoji.json`.
+- `scripts/bot-icons-draw.mjs --style elpida` draws each one from its own logo (Ulquiorra, 28 Dec 2026: "use the actual
+  icons of the stocks/protocols and not just text in a square"). The logos and where each came from are in
+  `apps/web/assets/venues/` (`README.md` there). Boop and Story have no confirmed logo, so they show a plain emoji until
+  one is added. `preview-protocols.png` and `preview-stocks.png` show them on Telegram's dark theme, `-light.png` on its
+  light one. Then make the pack again with `scripts/bot-emoji-pack.mjs` (needs the bot token, on Malik's machine) and
+  commit the new `config/bot-emoji.json`.
 - **Rewards:** each tier has its icon (Standard, Gold, Platinum). Progress to the next tier is a bar in the pack's own
   pieces, from the tier you're in to the one you're reaching. In the tier lists, tiers you passed are checked, yours is in
   bold and the ones above are locked.
