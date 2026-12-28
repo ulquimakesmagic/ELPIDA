@@ -23,6 +23,9 @@ Elpida works are from the code and docs as of this date. Bracketed items need de
      amount above 1.25% is added to the token's locked liquidity.
    - After graduation the DEX's pool fee applies, and the locked position's fees are split 50/50 between Elpida and
      the creator.
+   - Cash trades (28 December 2026): paying with USDC from a Solana wallet, or turning tokens or a network's coin
+     back into it, on the website or through the bots, cost an Elpida fee of 1% of the trade on top of the fees above.
+     Relay and Jupiter carry them out and charge their own fees; the amount shown before confirming includes both.
    - Network fees (gas) are separate.
    - [Exact current figures per network to be confirmed at launch.]
 6. **Prohibited use.** No market manipulation, wash trading, scams, impersonation, infringing names or images,

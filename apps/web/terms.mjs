@@ -7,8 +7,8 @@
 import { h } from './ui.mjs';
 import { inEnglish, lang } from './i18n.mjs';
 
-export const TERMS_VERSION = 8;
-export const TERMS_UPDATED = '26 December 2026';
+export const TERMS_VERSION = 9;
+export const TERMS_UPDATED = '28 December 2026';
 export const CONTACT = { x: '@elpidadotfun', xUrl: 'https://x.com/elpidadotfun', telegram: 't.me/elpidadotfun', telegramUrl: 'https://t.me/elpidadotfun' };
 // Not decided yet (21 Dec 2026, the Telegram and Discord bots): shown as written until the operator fills them in. Nothing
 // here is invented; docs/TERMS_AND_RISK_DRAFT.md lists them for counsel.
@@ -71,6 +71,7 @@ export function termsDocument({ mainnet = false, restricted = [] } = {}) {
     ['Fees', [
       'Launching a token costs a launch fee, and trades on a bonding curve pay a trading fee, at the rates shown on the Services when you act. Creators may also set a token tax at launch where a network supports it. Part of these fees goes to Elpida and part to the wallets the creator chose. The split for each token is fixed in its contracts at launch.',
       'The contracts split each trading fee into fixed shares: 50% to a traders’ airdrop pool, 30% to the creator’s wallet or wallets and 20% to Elpida’s treasury. The creator’s share can be collected by anyone and is only ever paid to the creator’s chosen wallets.',
+      'Paying with USDC from a Solana wallet, or turning tokens or a network’s coin back into that USDC (“Cash Trades”), on the website or through the Bots, costs an Elpida fee of 1% of the trade, in addition to the fees above. Relay and Jupiter, third-party services, carry out Cash Trades between networks and on Solana and charge their own fees. Both are included in the amount shown before you confirm.',
       { sub: 'Platform mechanisms' },
       'Trader airdrops, payouts in stablecoins and any similar distribution (“Platform Mechanisms”) are carried out by services Elpida runs, on a schedule and under rules we describe on the Services, using Elpida’s own wallets to pay network fees. We may pause, delay, change or end any Platform Mechanism at any time and for any reason, including when network fees or price data make it uneconomic or unsafe, and a distribution may wait until those services have the funds for network fees. Platform Mechanisms are not promises, not a return on any investment and not an obligation Elpida owes you; they create no account, balance or claim in your favour, and they may produce nothing. An amount is yours only once it reaches your wallet on chain.',
       'Network fees (gas) go to the blockchain, not to Elpida. Fees are not refundable once a transaction is submitted, even if it fails. You are responsible for any taxes on your activity.',

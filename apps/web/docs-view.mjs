@@ -166,6 +166,7 @@ export function renderDocs(ctx, section) {
         tile(`${pct(V23_FEE_SPLIT.traderAirdrop)} traders`, 'A monthly airdrop in USDC to every qualifying trader, by score: fees paid count with diminishing returns (fees^0.8), and trading on more days counts more, up to 12.'),
         tile(`${pct(V23_FEE_SPLIT.creator)} creator`, 'To the creator’s rewards: their wallet, other verified wallets, X accounts, websites or GitHub accounts and repositories, as chosen at launch.'),
         tile(`${pct(V23_FEE_SPLIT.treasury)} Elpida`, 'Platform revenue, to the Elpida treasury.')),
+      h('p', 'Cash trades: paying with USDC from your Solana wallet, or turning tokens or a network’s coin back into it, on the website or through the bots, costs a 1% Elpida fee on top of the token’s own fee. Relay or Jupiter carries out the trade and charges its own fee. The amount shown before you confirm includes both.'),
       h('p.small.muted', mainnet ? 'The traders’ airdrop is paid in USDC (USDG on Robinhood Chain).' : 'Where a reward is paid out, it is paid in USDC (a labelled test dollar on some test networks). Older test tokens launched before V2 keep the rules they launched with.')),
     card(5, SECTIONS[5], h('p.muted', 'Generated from the network registry. Always compare an address with the explorer before interacting.'), contracts(ctx)),
     card(6, SECTIONS[6], ...developers(location.origin)),

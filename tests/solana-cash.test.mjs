@@ -157,3 +157,12 @@ test('one portfolio: the balances API takes an EVM owner, a Solana owner or both
   const app = readFileSync(new URL('../apps/web/app.mjs', import.meta.url), 'utf8');
   assert.match(app, /get evmWallet\(\) \{ return evmWallet; \}/);
 });
+
+test('the 1% cash fee is in the Terms (version 9, everyone accepts again) and in the docs', async () => {
+  const { termsDocument, TERMS_VERSION } = await import('../apps/web/terms.mjs');
+  assert.equal(TERMS_VERSION, 9);
+  const text = JSON.stringify(termsDocument({}));
+  assert.match(text, /costs an Elpida fee of 1% of the trade, in addition to the fees above/);
+  const docs = readFileSync(new URL('../apps/web/docs-view.mjs', import.meta.url), 'utf8');
+  assert.match(docs, /costs a 1% Elpida fee on top of the token’s own fee/);
+});
