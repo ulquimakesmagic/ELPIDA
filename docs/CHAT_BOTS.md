@@ -578,6 +578,40 @@ they want it on, silent or mute".
   hidden. Defaults: Silent for announcements and new users, On for the rest. The price alerts the user set are listed
   below, and "Price alerts" opens the list to remove them. Payouts that are Off still count in /stats.
 
+## Token header, price impact and the (i) info card (28 December 2026)
+
+Malik: "add price impact under quote", the header "ticker, token name and launchpad the coin was launched on ... should
+also change when migrated", "when a token is paired to a stock emoji of both should show", and "an info (i) button on
+every token card" with dev, dev hold, holders, top 10, bundles, snipers, burn, renounced, freeze revoked, honeypot, dex
+paid, age, 24h volume, buyers/sellers for 1h and 5m, fees paid, ATH, links, image, description and a Bubblemaps link.
+
+- **Header:** `$TICKER · Name · {chain} Network · {launchpad} Launchpad → {dex} DEX`, then the address. The launchpad
+  comes from Codex (`token.launchpad`, with `migrated`/`completed`) and the DEX from DexScreener's pool (`dexId`).
+  Migrated tokens show both, e.g. "Pump.fun → PumpSwap". Elpida's own tokens show Elpida. Each launchpad and DEX has an
+  icon (`VENUE_ICONS`, a third emoji pack). A token paired with a tokenized stock shows the chain's icon and the stock's.
+- **Price impact:** under the quote, a constant-product estimate for one coin against the pool's liquidity (half of it
+  on the coin's side). The review still quotes the real route before anything is sent.
+- **(i) Info** (`core/token-info.mjs`), from the card's Info button, with Refresh and the banner shown above. Where each
+  field comes from (a field no source answered is left off):
+
+  | Field | Source |
+  |---|---|
+  | Dev wallet, age, description, image, banner, website/X/GitHub/Telegram | Codex `token` (links and pictures fall back to DexScreener) |
+  | Launchpad and migration | Codex `token.launchpad`, DexScreener `dexId` |
+  | Holders, 24h change, buyers/sellers 1h | Codex `filterTokens` |
+  | Buyers/sellers 5m | Codex `filterTokens` (`uniqueBuys5m`, asked alone) |
+  | Bundles, snipers, insiders, dev hold | Codex `filterTokens` held percentages; dev hold falls back to the chain's balance |
+  | Top 10 and each wallet's share | Codex `holders`, over total supply |
+  | Renounced, freeze revoked | The chain: Solana mint and freeze authority; EVM `owner()` |
+  | Honeypot | The sell tax Codex measured: Yes at 50% or more (no sale is simulated) |
+  | DEX paid, 24h volume, fees paid | The card's existing details (DexScreener, Codex) |
+  | All-time high | Codex daily bars' highs, as a market cap over total supply |
+  | LP locked | Elpida's own EVM tokens only (locked at launch); no source measures burn or locks for other tokens |
+  | Bubblemaps | A link for Solana, BNB, Base, Ethereum and Arbitrum |
+
+  Each Codex part is asked alone, so one a plan does not carry leaves the rest. `/admin → Data sources` lists the
+  info parts as "Info: …" with whether each answers.
+
 ## Risks to keep in mind
 
 - The bot holds users' keys. Anyone with both the database and `ELPIDA_BOT_WALLET_KEY` can take every bot wallet's

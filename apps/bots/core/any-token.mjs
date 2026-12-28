@@ -54,7 +54,9 @@ export async function dexLookup(address, { fetchImpl = fetch } = {}) {
     const row = { chain, symbol: clean(p.baseToken.symbol, 12), name: clean(p.baseToken.name), priceUsd: Number(p.priceUsd) || null, mcap: Number(p.marketCap ?? p.fdv) || null,
       // DexScreener leaves liquidity out for some pools (bonding curves, some v4 pools): unknown, not $0 (Malik, 21 Dec
       // 2026: "some tokens show as $0 liquidity even when they have liquidity").
-      liquidityUsd: Number.isFinite(Number(p.liquidity?.usd)) && p.liquidity?.usd != null ? Number(p.liquidity.usd) : null, volume24Usd: p.volume?.h24 != null && Number.isFinite(Number(p.volume.h24)) ? Number(p.volume.h24) : null, url: /^https:\/\/dexscreener\.com\/[a-z0-9]+\/[A-Za-z0-9]+$/.test(String(p.url ?? '')) ? p.url : null, icon: iconUrl(p.info?.imageUrl) };
+      liquidityUsd: Number.isFinite(Number(p.liquidity?.usd)) && p.liquidity?.usd != null ? Number(p.liquidity.usd) : null, volume24Usd: p.volume?.h24 != null && Number.isFinite(Number(p.volume.h24)) ? Number(p.volume.h24) : null, url: /^https:\/\/dexscreener\.com\/[a-z0-9]+\/[A-Za-z0-9]+$/.test(String(p.url ?? '')) ? p.url : null, icon: iconUrl(p.info?.imageUrl),
+      // The pool's DEX (where a migrated token trades now) and the token's own links and banner, for the info card (28 Dec 2026).
+      dexId: clean(p.dexId, 24) || null, quoteSymbol: clean(p.quoteToken?.symbol, 12) || null, header: iconUrl(p.info?.header), website: iconUrl((p.info?.websites ?? [])[0]?.url), twitter: iconUrl((p.info?.socials ?? []).find(x => x?.type === 'twitter')?.url), telegram: iconUrl((p.info?.socials ?? []).find(x => x?.type === 'telegram')?.url) };
     const prev = byChain.get(chain), sum = (a, b) => (a == null && b == null ? null : (a ?? 0) + (b ?? 0));
     if (!prev || (row.liquidityUsd ?? -1) > (prev.liquidityUsd ?? -1)) byChain.set(chain, { ...row, liquidityUsd: sum(prev?.liquidityUsd ?? null, row.liquidityUsd), volume24Usd: sum(prev?.volume24Usd ?? null, row.volume24Usd), mcap: row.mcap ?? prev?.mcap ?? null, url: row.url ?? prev?.url ?? null, icon: row.icon ?? prev?.icon ?? null });
     else { prev.liquidityUsd = sum(prev.liquidityUsd, row.liquidityUsd); prev.volume24Usd = sum(prev.volume24Usd, row.volume24Usd); prev.icon ??= row.icon; }
@@ -212,8 +214,20 @@ export async function codexProbe({ apiKey, fetchImpl = fetch, now = Date.now() }
 }
 /** Everything a card shows beyond price: Codex's figures and DexScreener's paid status. */
 export async function tokenDetails(address, { chain, fetchImpl = fetch, codexKey = null, log } = {}) {
-  const [codex, paid] = await Promise.all([codexDetails(address, { chain, apiKey: codexKey, fetchImpl, log }).catch(() => ({})), dexPaid(address, { chain, fetchImpl })]);
-  return { ...codex, dexPaid: paid };
+  const [codex, paid, launch] = await Promise.all([codexDetails(address, { chain, apiKey: codexKey, fetchImpl, log }).catch(() => ({})), dexPaid(address, { chain, fetchImpl }), codexLaunchpad(address, { chain, apiKey: codexKey, fetchImpl }).catch(() => null)]);
+  return { ...codex, dexPaid: paid, launchpad: launch };
+}
+/**
+ * The launchpad a token was launched on, as Codex knows it (Malik, 28 Dec 2026: "launchpad the coin was launched on ...
+ * should also change when migrated"): { name, migrated }, or null when Codex has none or this plan does not carry it.
+ */
+export async function codexLaunchpad(address, { chain, apiKey, fetchImpl = fetch } = {}) {
+  const network = CODEX_NETWORKS[chain]; if (!apiKey || !network) return null;
+  const r = await fetchImpl(CODEX_API, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8_000), headers: { 'content-type': 'application/json', accept: 'application/json', Authorization: apiKey },
+    body: JSON.stringify({ query: 'query($address:String!,$network:Int!){token(input:{address:$address,networkId:$network}){launchpad{launchpadName launchpadProtocol migrated completed}}}', variables: { address, network } }) });
+  const lp = (await r.json().catch(() => null))?.data?.token?.launchpad;
+  const name = clean(lp?.launchpadName ?? lp?.launchpadProtocol ?? '', 24);
+  return name ? { name, migrated: !!(lp.migrated || lp.completed) } : null;
 }
 
 /** An ERC-20's symbol, name and decimals on `provider`, or null when nothing token-like is there. */

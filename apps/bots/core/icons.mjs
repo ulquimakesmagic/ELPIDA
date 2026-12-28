@@ -20,6 +20,16 @@ export function stockTickers(dir = fileURLToPath(new URL('../../../config/stocks
   return [...out];
 }
 
+/**
+ * Launchpads, DEXes and other protocols (Malik, 28 Dec 2026: the token header's launchpad, "should also change when
+ * migrated"), in their own emoji pack.
+ */
+export const VENUE_ICONS = Object.freeze({
+  pumpfun: '💊', pumpswap: '💊', launchlab: '🧪', letsbonk: '🐕', raydium: '🌀', meteora: '☄️', moonshot: '🌙', believe: '🙏', boop: '🫧',
+  heaven: '😇', bags: '👜', orca: '🐋', jupiter: '🪐', fourmeme: '🍀', pancakeswap: '🥞', uniswap: '🦄', aerodrome: '🛩️', clanker: '🤖', zora: '🌕',
+  virtuals: '🧬', sushiswap: '🍣', curvefi: '🌈', hyperswap: '🌊', kittenswap: '🐱', velodrome: '🚲', traderjoe: '☕', elpida: '🌟',
+});
+export const VENUE_ICON_NAMES = Object.freeze(Object.keys(VENUE_ICONS));
 /** Every icon the bots use, with the plain emoji shown when there is no custom one. The pack's files use these names. */
 const BASE_ICONS = {
   home: '🏠', launch: '🚀', buy: '🟢', sell: '🔴', positions: '💼', trending: '📊', runners: '⚡', search: '🔍',
@@ -40,6 +50,9 @@ const BASE_ICONS = {
   pct99: '💯', pct100: '💯', on: '🟢', off: '⚪', yes: '✅', no: '❌', caretup: '🔼', caretdown: '🔽', hidden: '🙈',
   filter: '🗂️', telegram: '✈️', website: '🌐', refer: '🤝', usdc: '💵', lowcap: '💠', standard: '💎',
   segfull: '🟩', seghalf: '🟨', segempty: '⬛', brand1: '', brand2: '', brand3: '', usdg: '💵',
+  // Launchpads and DEXes for the token header (Malik, 28 Dec 2026: "launchpad the coin was launched on ... should also
+  // change when migrated e.g pumpfun-pumpswap, meteora, launchlabs so we also need to make emoji").
+  ...VENUE_ICONS,
   // Pairs (Malik, 21 Dec 2026: "icons for our tokenized stocks, usdc and other pairs"): one ticker badge per stock in
   // config/stocks, whichever issuer (AAPLon, AAPLc and AAPL share the AAPL emoji). In the pack each is the token's own
   // icon as Elpida's site shows it ("use the actual token icons", apps/bots/telegram/stock-icons.mjs).

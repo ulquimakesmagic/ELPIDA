@@ -18,7 +18,8 @@
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
-import { ICON_NAMES, stockIconName } from '../apps/bots/core/icons.mjs';
+import { ICON_NAMES, stockIconName, VENUE_ICON_NAMES } from '../apps/bots/core/icons.mjs';
+import { existsSync } from 'node:fs';
 import { fetchStockIcons, stockIssuers } from '../apps/bots/telegram/stock-icons.mjs';
 
 const ROOT = new URL('../apps/web/assets/', import.meta.url);
@@ -37,6 +38,7 @@ const EXTRA = {
   'lock-open': '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>',
   trash: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><path d="M10 11v6"/><path d="M14 11v6"/>',
   minus: '<path d="M5 12h14"/>',
+  'bell-off': '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M17 17H4a1 1 0 0 1-.74-1.673C4.59 13.956 6 12.499 6 8a6 6 0 0 1 .258-1.742"/><path d="m2 2 20 20"/><path d="M8.668 3.01A6 6 0 0 1 18 8c0 2.687.77 4.653 1.707 6.05"/>',
   gem: '<path d="M6 3h12l4 6-10 13L2 9Z"/><path d="M11 3 8 9l4 13 4-13-3-6"/><path d="M2 9h20"/>',
   fuel: '<path d="M3 22h12"/><path d="M4 9h10"/><path d="M14 22V4a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v18"/><path d="M14 13h2a2 2 0 0 1 2 2v2a2 2 0 0 0 2 2a2 2 0 0 0 2-2V9.83a2 2 0 0 0-.59-1.42L18 5"/>',
   calendar: '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
@@ -76,6 +78,7 @@ const GLYPHS = {
   on: ['toggle-right', LIME], off: ['toggle-left', GREY], yes: ['square-check', LIME], no: ['square-x', RED],
   caretup: ['chevron-up', LIME], caretdown: ['chevron-down', RED], hidden: ['eye-off', LIME], filter: ['funnel', LIME],
   telegram: ['telegram', LIME], website: ['globe', LIME], refer: ['user-plus', LIME], lowcap: ['gem', AMBER], standard: ['gem', LIME],
+  mute: ['bell-off', GREY],
 };
 // Rank badges 1 to 10: gold, silver and bronze for the top three, lime after.
 const RANKS = { n1: '#ffd54a', n2: '#dfe6ee', n3: '#e8a066' };
@@ -138,6 +141,16 @@ const dark = (inner, { rim = LIME, glow = LIME } = {}) => `<svg xmlns="http://ww
 <filter id="gl" filterUnits="userSpaceOnUse" x="0" y="0" width="100" height="100"><feGaussianBlur in="SourceGraphic" stdDeviation="2.6" result="b"/><feComponentTransfer in="b" result="b2"><feFuncA type="linear" slope=".7"/></feComponentTransfer><feMerge><feMergeNode in="b2"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>
 <rect x="3" y="3" width="94" height="94" rx="28" fill="url(#t)"/><rect x="3" y="3" width="94" height="94" rx="28" fill="url(#o)"/>
 <rect x="3" y="3" width="94" height="94" rx="28" fill="url(#h)"/><rect x="4" y="4" width="92" height="92" rx="27" fill="none" stroke="url(#r)" stroke-width="2"/>${inner}</svg>`;
+// Chains and protocols (28 Dec 2026): the protocol's own logo when one is put in apps/web/assets/venues/<name>.png or
+// .svg (Elpida does not ship other projects' logos), otherwise an Elpida badge with its short name, in its colour.
+const VENUE_BADGES = {
+  pumpfun: ['PF', '#53d769'], pumpswap: ['PS', '#53d769'], launchlab: ['LL', '#8a7dff'], letsbonk: ['BONK', '#ff9f1c'], raydium: ['RAY', '#7b61ff'],
+  meteora: ['MET', '#ff5e3a'], moonshot: ['MS', '#d4ff3a'], believe: ['BLV', '#38bdf8'], boop: ['BOOP', '#ff7ac6'], heaven: ['HVN', '#ffe680'],
+  bags: ['BAGS', '#22c55e'], orca: ['ORCA', '#ffd15c'], jupiter: ['JUP', '#c7f284'], fourmeme: ['4M', '#f0b90b'], pancakeswap: ['CAKE', '#1fc7d4'],
+  uniswap: ['UNI', '#ff007a'], aerodrome: ['AERO', '#3b82f6'], clanker: ['CLNK', '#a78bfa'], zora: ['ZORA', '#ffffff'], virtuals: ['VIRT', '#4ade80'],
+  sushiswap: ['SUSHI', '#fa52a0'], curvefi: ['CRV', '#f59e0b'], hyperswap: ['HSWP', '#5eead4'], kittenswap: ['KTN', '#f9a8d4'], velodrome: ['VELO', '#ef4444'],
+  traderjoe: ['JOE', '#f87171'],
+};
 const SHADES = { [LIME]: ['#eaffa3', '#8fe022'], [RED]: ['#ffb3bd', '#ee4f69'], [AMBER]: ['#ffe9a3', '#f2a81f'], [GREY]: ['#d6dbd6', '#7d857d'] };
 async function drawElpida(name) {
   if (name === 'home') {
@@ -171,6 +184,14 @@ async function drawElpida(name) {
     const grad = `<linearGradient id="m" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${top}"/><stop offset="1" stop-color="${bottom}"/></linearGradient>`;
     const size = label.length >= 5 ? 27 : label.length === 4 ? 31 : 36;
     return sharp(Buffer.from(dark(`<defs>${grad}</defs><g filter="url(#gl)"><text x="50" y="${50 + size * 0.36}" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-weight="bold" font-size="${size}" letter-spacing="-1" fill="url(#m)">${label}</text></g>`, { rim: c, glow: c }))).png().toBuffer();
+  }
+  if (VENUE_ICON_NAMES.includes(name)) {
+    if (name === 'elpida') return drawElpida('home');
+    const file = ['png', 'svg'].map(x => new URL(`venues/${name}.${x}`, ROOT)).find(u => existsSync(u));
+    if (file) return stockLogo(await sharp(readFileSync(file), { density: 300 }).png().toBuffer());
+    const [label, colour] = VENUE_BADGES[name] ?? [name.slice(0, 3).toUpperCase(), LIME], size = label.length <= 2 ? 38 : label.length === 3 ? 31 : label.length === 4 ? 25 : 21;
+    const grad = `<linearGradient id="m" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="${colour}"/></linearGradient>`;
+    return sharp(Buffer.from(dark(`<defs>${grad}</defs><g filter="url(#gl)"><text x="50" y="${50 + size * 0.36}" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-weight="bold" font-size="${size}" fill="url(#m)">${label}</text></g>`, { rim: colour, glow: colour }))).png().toBuffer();
   }
   if (STOCK_LOGOS.has(name)) return stockLogo(STOCK_LOGOS.get(name).bytes);
   if (/^t[a-z0-9]+$/.test(name) && !GLYPHS[name]) {

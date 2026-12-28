@@ -311,19 +311,19 @@ test('a pack of more than 50 icons is made in one call, then the rest one by one
   const pack = await createEmojiPack({ api, ownerId: '123456', icons, pauseMs: 0 });
   assert.equal(calls.filter(c => c === 'addStickerToSet').length, 10);
   assert.equal(Object.keys(pack.ids).length, 60);
-  assert.ok(ICON_NAMES.length >= 90 && ICON_NAMES.length <= 200, 'room in one Telegram pack (200 at most)');
+  assert.ok(ICON_NAMES.length >= 90, 'the icons');
 });
 
-test('two packs: the interface icons and the tokenized stocks, each its own Telegram set', async () => {
+test('three packs: the interface icons, the tokenized stocks, and chains and protocols, each its own Telegram set', async () => {
   const { splitPacks, PACKS } = await import('../apps/bots/telegram/emoji-pack.mjs');
-  const { STOCK_ICON_NAMES } = await import('../apps/bots/core/icons.mjs');
-  assert.deepEqual(PACKS.map(p => p.pack), ['icons', 'stocks']);
+  const { STOCK_ICON_NAMES, VENUE_ICON_NAMES } = await import('../apps/bots/core/icons.mjs');
+  assert.deepEqual(PACKS.map(p => p.pack), ['icons', 'stocks', 'venues']);
   assert.ok(STOCK_ICON_NAMES.length >= 40 && STOCK_ICON_NAMES.every(n => /^t[a-z0-9]+$/.test(n)));
   const all = packFiles(new Map(ICON_NAMES.map(n => [`${n}.png`, png(100, 100)])));
-  const [ui, stocks] = splitPacks(all);
-  assert.equal(ui.icons.length + stocks.icons.length, ICON_NAMES.length);
-  assert.ok(ui.icons.every(i => !STOCK_ICON_NAMES.includes(i.name)) && stocks.icons.every(i => STOCK_ICON_NAMES.includes(i.name)));
-  assert.ok(ui.icons.length <= 200 && stocks.icons.length <= 200, 'each fits one Telegram pack');
+  const [ui, stocks, venues] = splitPacks(all);
+  assert.equal(ui.icons.length + stocks.icons.length + venues.icons.length, ICON_NAMES.length);
+  assert.ok(ui.icons.every(i => !STOCK_ICON_NAMES.includes(i.name)) && stocks.icons.every(i => STOCK_ICON_NAMES.includes(i.name)) && venues.icons.every(i => VENUE_ICON_NAMES.includes(i.name)));
+  assert.ok(ui.icons.length <= 200 && stocks.icons.length <= 200 && venues.icons.length <= 200, 'each fits one Telegram pack');
   assert.deepEqual(splitPacks(all.filter(i => i.name === 'launch')).map(p => p.pack), ['icons'], 'an empty pack is left out');
   const sets = [];
   const api = { call: async (m, p) => { if (m === 'getMe') return { username: 'ElpidaBot' }; if (m === 'getStickerSet') { if (!sets.includes(p.name)) throw new Error('STICKERSET_INVALID'); return { stickers: [{ custom_emoji_id: '5000000000000000009' }] }; } return true; },
@@ -366,7 +366,8 @@ test('pairs: USDC, USDG, native coins and every tokenized stock in config/stocks
   const tickers = stockTickers();
   assert.ok(tickers.length >= 40);
   for (const t of tickers) assert.ok(ICONS[stockIconName(t)], t);
-  assert.ok(ICON_NAMES.length <= 200, 'one Telegram pack holds 200 at most');
+  const { STOCK_ICON_NAMES, VENUE_ICON_NAMES } = await import('../apps/bots/core/icons.mjs');
+  assert.ok(ICON_NAMES.filter(n => !STOCK_ICON_NAMES.includes(n) && !VENUE_ICON_NAMES.includes(n)).length <= 200, 'the interface pack holds 200 at most');
 });
 
 test('every button label fits its row on a phone, on every screen (and Telegram reflows any row that would not)', async () => {

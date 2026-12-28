@@ -3,15 +3,17 @@
 // the icons in apps/bots/core/icons.mjs (launch.png, buy.png, …), then reads each emoji's id. Telegram shows these
 // emoji in the bot's messages and buttons only while the bot's owner has Telegram Premium (or the bot has a Fragment
 // username); without it the bot falls back to plain emoji by itself. Run through scripts/bot-emoji-pack.mjs.
-import { ICONS, ICON_NAMES, STOCK_ICON_NAMES } from '../core/icons.mjs';
+import { ICONS, ICON_NAMES, STOCK_ICON_NAMES, VENUE_ICON_NAMES } from '../core/icons.mjs';
 
 /**
  * Two packs (Malik, 21 Dec 2026: "two different packs instead that'll be much more proper"): Elpida's interface icons,
  * and the tokenized stocks' icons. The set names end in _by_<bot username>, as Telegram requires.
  */
+// A third pack since 28 Dec 2026, chains, launchpads, DEXes and other protocols, as the icons pack neared Telegram's 200.
 export const PACKS = Object.freeze([
-  Object.freeze({ pack: 'icons', title: 'Elpida icons', has: name => !STOCK_ICON_NAMES.includes(name) }),
+  Object.freeze({ pack: 'icons', title: 'Elpida icons', has: name => !STOCK_ICON_NAMES.includes(name) && !VENUE_ICON_NAMES.includes(name) }),
   Object.freeze({ pack: 'stocks', title: 'Elpida stocks', has: name => STOCK_ICON_NAMES.includes(name) }),
+  Object.freeze({ pack: 'venues', title: 'Elpida chains and protocols', has: name => VENUE_ICON_NAMES.includes(name) }),
 ]);
 /** The icons found, split into the packs above (a pack with no icon is left out): [{ pack, title, icons }]. */
 export const splitPacks = icons => PACKS.map(p => ({ pack: p.pack, title: p.title, icons: icons.filter(i => p.has(i.name)) })).filter(p => p.icons.length);

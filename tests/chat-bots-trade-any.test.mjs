@@ -73,7 +73,7 @@ test('a Solana address pasted in the BNB step opens its Solana card instead of a
   await h.say('tg:1', 'command', { command: 'buy' });
   await h.say('tg:1', 'button', { data: 'kc:bnb-mainnet' });
   const m = await h.say('tg:1', 'text', { text: MINT });
-  assert.match(m.text, /· Solana/);
+  assert.match(m.text, /\{e:solana\} Solana/);
   assert.doesNotMatch(m.text, /Elpida (bot )?fee|Route|Cashback|Blue buttons|before the trade stops|Trading fee/, 'reviews and cards stay lean (22 Dec 2026)');
   assert.ok(data(m).some(d => /^xb:\w+:0\.1$/.test(d)), 'quick buys in SOL');
 });
@@ -81,7 +81,7 @@ test('a Solana address pasted in the BNB step opens its Solana card instead of a
 test('paste-to-trade: an outside EVM token shows its card, the review shows the 1% fee, and the trade pays it to the treasury', async () => {
   const h = harness({ onChain: { 'bnb-mainnet': 'FOMO' }, dex: [{ chain: 'bnb-mainnet', symbol: 'FOMO', name: 'Fomo', priceUsd: 0.0001, mcap: 271_790, liquidityUsd: 800, url: 'https://dexscreener.com/bsc/0xabc' }] });
   let m = await h.say('tg:1', 'text', { text: OUTSIDE });
-  assert.match(m.text, /\*\*\$FOMO\*\* · BNB Chain/);
+  assert.match(m.text, /\*\*\$FOMO\*\* · Fomo · \{e:bnb\} BNB Chain/);
   assert.match(m.text, /VERY LOW LIQUIDITY/);
   assert.match(m.text, /MC: \$271\.8K/);
   assert.ok(flat(m).some(b => b.label === 'Chart' && b.url === 'https://dexscreener.com/bsc/0xabc'));
@@ -113,7 +113,7 @@ test('an EVM token on several networks: the bot asks which; with no treasury the
   assert.deepEqual(data(m).filter(d => d.startsWith('xc:')).map(d => d.split(':')[2]).sort(), ['base-mainnet', 'elysium-mainnet']);
   assert.match(data(m)[0], ONE_TAP);
   m = await h.say('tg:1', 'button', { data: data(m).find(d => d.endsWith('elysium-mainnet')) });
-  assert.match(m.text, /\$TWO\*\* · Elysium/);
+  assert.match(m.text, /\$TWO\*\* · Outside · \{e:elysium\} Elysium/);
   m = await h.say('tg:1', 'button', { data: data(m).find(d => d.startsWith('xb:')) });
   assert.match(m.text, /needs Elpida's treasury set up/);
   assert.ok(!h.calls.some(c => c[0] === 'evmTrade'));
