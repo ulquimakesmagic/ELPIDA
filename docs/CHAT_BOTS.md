@@ -525,6 +525,32 @@ top-ups, moving USDC in) has been in the bot since 21 December; this round fills
 - The bot's fee on Elpida's own tokens is 1%, like every other token (it was 0.45%). The token's own trading fee, which
   the launchpad contract charges, is unchanged and still comes on top.
 
+## Payout messages and moving rewards into cash (28 December 2026)
+
+Malik: "add a button and also for every payout round user gets notifed even for send aswell", and "fees paid value in
+sol shouldn't be decimated e.g 500 sol instead of 500.234".
+
+- **Payout messages** (`core/payouts.mjs`): every keeper calls `onPaid` after each send that went through: the EVM
+  keeper per pushed batch (trader airdrop, holder rewards, a token's creator-vault rewards), the Solana V2 keeper per
+  claim (airdrop, holder, creator vault), and the LaunchLab keeper per airdrop batch, holder batch and creator payout.
+  `server.mjs` passes these to `engine.notifyPayout`, which finds the bot users whose wallets were paid and sends each
+  one message: what was paid, how much, on which network, into which wallet, with the transaction. System wallets are
+  never told, and each payment is told once (`bot_payouts_told`), so a resumed round does not repeat. The keepers never
+  wait for the bots and a failing bot never fails a payout.
+- **Move rewards to cash**: rewards paid in a network's dollar (USDC, or USDG on Robinhood Chain) land in the user's
+  EVM wallet. The button (on payout messages for dollars, on Rewards, on Relay cash claims, and as Move all on /cash
+  when two or more networks hold dollars) quotes every network at once into Solana cash through Relay. Networks with
+  no coin for the network fee, not carried by Relay, or whose quote failed are listed with the reason. Each move is
+  quoted again and held to its review when it runs, exactly as a single move from /cash. No Elpida fee.
+- **Fees paid in whole coins**: the card shows `$90,000 (500 SOL)`, not `500.234 SOL`; below one coin it keeps two
+  digits that count (`0.42 SOL`).
+- **Payout stats** (Malik: "payout stats should also show in stats"): each payout a user received is kept in
+  `bot_payouts` with its dollar value ($1 a dollar, today's price for a network's coin, none for other tokens). /stats
+  shows the window's count, dollar total, count by kind and the last payout; /admin → Stats shows payouts to bot users,
+  users paid and dollars in 7 days and all time.
+- Sends between users already message the receiver (`notifyReceived` in `core/send-user.mjs`); withdrawals report in
+  the sender's chat when they confirm.
+
 ## Risks to keep in mind
 
 - The bot holds users' keys. Anyone with both the database and `ELPIDA_BOT_WALLET_KEY` can take every bot wallet's

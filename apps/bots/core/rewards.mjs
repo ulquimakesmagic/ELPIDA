@@ -21,6 +21,7 @@ import { fmt, parseNative } from './evm-launch.mjs';
 import { chainIcon } from './icons.mjs';
 import { SOL_RENT_FLOOR } from './transfers.mjs';
 import { usdcMover } from './cash.mjs';
+import { MOVE_ALL_BUTTON } from './payouts.mjs';
 
 /** The tiers, lowest first: from how many dollars of the user's own trading, and the two shares of the bot fee. */
 export const TIER_LEVELS = Object.freeze([
@@ -260,6 +261,8 @@ export function installRewards(Engine) {
     return io.send({ text: lines.filter(l => l !== null).join('\n'), buttons: [...this.claimButtons(balances),
       [{ label: 'Cashback', data: 'rw:cb', icon: 'gift' }, { label: 'Referral', data: 'rw:rf', icon: 'link' }],
       [{ label: 'Referred', data: 'rwl:0', icon: 'user' }, { label: 'Stats', data: 'stt:all', icon: 'chart' }],
+      // Airdrops and holder rewards paid in USDC land in the EVM wallet: one tap moves them into cash (28 Dec 2026).
+      ...(this.cashOn?.() ? [[MOVE_ALL_BUTTON]] : []),
       [{ label: 'Refresh', data: 'rw', icon: 'refresh' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
   };
   /** Cashback or referral: the user's share, every tier, progress, and what they earned of that kind. */
@@ -358,7 +361,7 @@ export function installRewards(Engine) {
     this.store.finishClaim(id, { state: 'sent', tx: hash });
     this.store.audit(userId, 'reward_claim', { chain, amount: q.amount.toString(), to: q.to.address, tx: hash });
     const buttons = [[{ label: 'Rewards', data: 'rw', icon: 'gem' }, { label: 'Home', data: 'menu', icon: 'home' }]];
-    if (q.how === 'relay') return io.send({ text: `{e:check} Relay is paying ${fmt(q.amount, 6, 2)} USDC, less its network fee, to ${esc(q.to.label)}. It usually lands within a few minutes. Move it to cash from /cash.`, buttons });
+    if (q.how === 'relay') return io.send({ text: `{e:check} Relay is paying ${fmt(q.amount, 6, 2)} USDC, less its network fee, to ${esc(q.to.label)}. It usually lands within a few minutes; then move it into cash with the button below.`, buttons: [[MOVE_ALL_BUTTON], ...buttons] });
     const where = q.how === 'usdc' ? SOLANA : chain;
     return io.send({ text: `{e:check} Claimed ${fmt(q.value, a.decimals, d)} ${a.symbol} to ${esc(q.to.label)} (${this.rewardPlace(chain)}).\n${this.txLink(where, hash)}`, buttons });
   };

@@ -98,6 +98,12 @@ export class BotStore {
     if (!this.db.prepare('PRAGMA table_info(bot_users)').all().some(c => c.name === 'source')) this.db.exec('ALTER TABLE bot_users ADD COLUMN source TEXT');
     this.db.exec('CREATE TABLE IF NOT EXISTS bot_activity (user_id TEXT NOT NULL, day TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, last_at INTEGER NOT NULL, PRIMARY KEY (user_id, day))');
     this.db.exec('CREATE INDEX IF NOT EXISTS bot_activity_day ON bot_activity (day)');
+    // Payouts already told to their users (28 Dec 2026, core/payouts.mjs), and wallets found by address for them.
+    this.db.exec('CREATE TABLE IF NOT EXISTS bot_payouts_told (key TEXT PRIMARY KEY, at INTEGER NOT NULL)');
+    this.db.exec('CREATE INDEX IF NOT EXISTS bot_wallets_address ON bot_wallets (kind, lower(address))');
+    // Each payout a user received, with its dollar value when known, for /stats and the admin's stats.
+    this.db.exec('CREATE TABLE IF NOT EXISTS bot_payouts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, chain TEXT NOT NULL, kind TEXT NOT NULL, symbol TEXT, amount TEXT NOT NULL, usd REAL, tx TEXT, at INTEGER NOT NULL)');
+    this.db.exec('CREATE INDEX IF NOT EXISTS bot_payouts_user ON bot_payouts (user_id, at)');
     this.db.exec('CREATE INDEX IF NOT EXISTS bot_users_created ON bot_users (created_at)');
   }
   /** Counts one use of the bot by a user on today's UTC date. */
@@ -129,6 +135,8 @@ export class BotStore {
       trades: span('SELECT COUNT(*) FROM bot_trades WHERE at >= ?'), traders: span('SELECT COUNT(DISTINCT user_id) FROM bot_trades WHERE at >= ?'),
       volumeUsd: span('SELECT COALESCE(SUM(usd), 0) FROM bot_trades WHERE at >= ? AND usd IS NOT NULL'),
       launches: span('SELECT COUNT(*) FROM bot_launches WHERE created_at >= ?'),
+      payouts: span('SELECT COUNT(*) FROM bot_payouts WHERE at >= ?'), paidUsers: span('SELECT COUNT(DISTINCT user_id) FROM bot_payouts WHERE at >= ?'),
+      payoutUsd: span('SELECT COALESCE(SUM(usd), 0) FROM bot_payouts WHERE at >= ? AND usd IS NOT NULL'),
       launchesByNetwork: this.db.prepare('SELECT network, COUNT(*) AS n FROM bot_launches GROUP BY network ORDER BY n DESC').all(),
       sources: this.db.prepare("SELECT COALESCE(source, 'unknown') AS source, COUNT(*) AS n FROM bot_users WHERE created_at >= ? GROUP BY 1 ORDER BY n DESC LIMIT 6").all(d7),
       perDay,
@@ -284,6 +292,23 @@ export class BotStore {
   /** The people this user sent to last: [{ id, username }]. */
   recentRecipients(userId, limit = 4) { return this.db.prepare('SELECT t.to_user AS id, u.username FROM bot_transfers t JOIN bot_users u ON u.id = t.to_user WHERE t.from_user = ? GROUP BY t.to_user ORDER BY MAX(t.id) DESC LIMIT ?').all(userId, limit).map(r => ({ id: r.id, username: r.username ?? null })); }
   userByUsername(name) { return this.db.prepare('SELECT id FROM bot_users WHERE lower(username) = lower(?) ORDER BY created_at LIMIT 1').get(String(name))?.id ?? null; }
+  /** Every user's wallet at `address` (EVM addresses in any case; Solana addresses exactly). */
+  walletsAt(kind, address) {
+    return kind === 'evm' ? this.db.prepare('SELECT * FROM bot_wallets WHERE kind = ? AND lower(address) = lower(?)').all(kind, String(address))
+      : this.db.prepare('SELECT * FROM bot_wallets WHERE kind = ? AND address = ?').all(kind, String(address));
+  }
+  recordPayout({ userId, chain, kind, symbol, amount, usd = null, tx = null }) {
+    this.db.prepare('INSERT INTO bot_payouts (user_id, chain, kind, symbol, amount, usd, tx, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(userId, chain, kind, symbol ?? null, String(amount), usd == null || !Number.isFinite(usd) ? null : usd, tx ?? null, this.now());
+  }
+  /** A user's payouts since `since`: { count, usd, unpriced, byKind: [{ kind, n, usd }], last: row | null }. */
+  payoutStats(userId, since = 0) {
+    const t = this.db.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(usd), 0) AS usd, SUM(usd IS NULL) AS unpriced FROM bot_payouts WHERE user_id = ? AND at >= ?').get(userId, since);
+    return { count: Number(t.n), usd: Math.round(Number(t.usd) * 100) / 100, unpriced: Number(t.unpriced ?? 0),
+      byKind: this.db.prepare('SELECT kind, COUNT(*) AS n, COALESCE(SUM(usd), 0) AS usd FROM bot_payouts WHERE user_id = ? AND at >= ? GROUP BY kind ORDER BY n DESC, kind').all(userId, since).map(r => ({ kind: r.kind, n: Number(r.n), usd: Number(r.usd) })),
+      last: this.db.prepare('SELECT * FROM bot_payouts WHERE user_id = ? ORDER BY at DESC, id DESC LIMIT 1').get(userId) ?? null };
+  }
+  /** True the first time a payout key is seen, false after: each payment is told once. */
+  firstPayout(key) { return this.db.prepare('INSERT OR IGNORE INTO bot_payouts_told (key, at) VALUES (?, ?)').run(String(key).slice(0, 400), this.now()).changes > 0; }
   username(userId) { return this.db.prepare('SELECT username FROM bot_users WHERE id = ?').get(userId)?.username ?? null; }
   /** The people a user referred, newest first: [{ userId, at, username }], `limit` from `offset`. */
   referrals(referrer, { limit = 10, offset = 0 } = {}) {
