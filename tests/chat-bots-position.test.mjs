@@ -273,7 +273,7 @@ test('the token card shares a buy link with the user\'s referral code; it opens 
   const seen = [], io = { send: async x => { seen.push(x); return {}; }, deleteIncoming: async () => {} };
   await h.engine.handle({ userId: 'tg:2', platform: 'telegram', account: '@friend', type: 'command', command: 'start', args: [start] }, io);
   assert.match(seen.find(x => /friend's link/.test(x.text ?? ''))?.text ?? '', /cashback/);
-  assert.match(seen.at(-1).text, /\*\*\$PEPE\*\* · BNB Chain/, 'the friend lands on the token card');
+  assert.match(seen.at(-1).text, /\*\*\$PEPE\*\*.* · \{e:bnb\} BNB Chain/, 'the friend lands on the token card');
   assert.equal(h.store.referrer('tg:2'), 'tg:1');
   // An unknown token code falls back to the home card.
   await h.engine.handle({ userId: 'tg:3', platform: 'telegram', account: '@other', type: 'command', command: 'start', args: [start.replace(/-.{10}$/, '-ZZZZZZZZZZ')] }, io);
@@ -298,7 +298,7 @@ test('tickers and names in other scripts get their English; Latin ones are left 
   h.engine.anyTokenTools.lookup = async () => [{ chain: 'bnb-mainnet', symbol: '我要一杯', name: '咖啡我喝', priceUsd: 2, mcap: 2e6, liquidityUsd: 5e4, volume24Usd: 1, url: null }];
   h.engine.translator = async t => ({ 我要一杯: 'I want a cup', 咖啡我喝: 'I drink coffee' })[t] ?? null;
   const m = await h.say('text', { text: TOKEN });
-  assert.match(m.text, /\*\*\$我要一杯 \(I want a cup\)\*\* · BNB Chain\n咖啡我喝 \(I drink coffee\)/);
+  assert.match(m.text, /\*\*\$我要一杯 \(I want a cup\)\*\* · 咖啡我喝 \(I drink coffee\) · \{e:bnb\} BNB Chain/);
 });
 
 test('the card quotes what one coin buys at the market price', async () => {

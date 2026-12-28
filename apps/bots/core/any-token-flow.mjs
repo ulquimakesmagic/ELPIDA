@@ -110,7 +110,9 @@ export function installAnyToken(Engine) {
       if (!token) throw new Error(`That address is not a token on ${net.name}.`);
     }
     const card = { chain, address: token.address, symbol: dex?.symbol || token.symbol, name: dex?.name || token.name || '', decimals: token.decimals, program: token.program ?? null, taxBps: token.taxBps ?? null,
-      elpida: elpida ? (chain === SOLANA ? { solana: true } : { feeBps: elpida.feeBps, native: elpida.native }) : null, dex };
+      elpida: elpida ? (chain === SOLANA ? { solana: true } : { feeBps: elpida.feeBps, native: elpida.native }) : null, dex,
+      // What it is paired with, for a token paired to a tokenized stock (both icons in the header, 28 Dec 2026).
+      quoteSymbol: elpida ? (await Promise.resolve(this.market?.rows()).catch(() => []))?.find(r => r.chain === chain && String(r.address).toLowerCase() === String(token.address).toLowerCase())?.quoteSymbol ?? null : dex?.quoteSymbol ?? null };
     const id = this.keepCard(userId, card);
     return this.showCard(userId, io, id);
   };
@@ -162,7 +164,9 @@ export function installAnyToken(Engine) {
     const liq = d?.liquidityUsd ?? null;
     const warn = liq == null ? null : liq < VERY_LOW_LIQUIDITY_USD ? '{e:warning} **VERY LOW LIQUIDITY**' : liq < LOW_LIQUIDITY_USD ? '{e:warning} **Low liquidity**' : null;
     const details = detailLines(this.detailsNow(card));
-    const text = [`{e:${chainIcon(card.chain)}} **${esc(this.tickerText(card.symbol))}** · ${this.chainName(card.chain)}${card.name ? `\n${esc(this.nameText(card.name))}` : ''}`, `\`${card.address}\``, '',
+    // The header as Malik showed it (28 Dec 2026): ticker, name, network and where it launched or trades now, then the address.
+    const venue = this.venueLine?.(card);
+    const text = [`**${esc(this.tickerText(card.symbol))}**${card.name ? ` · ${esc(this.nameText(card.name))}` : ''} · ${this.headerIcons?.(card) ?? `{e:${chainIcon(card.chain)}}`} ${this.chainName(card.chain)}${venue ? ` · ${venue}` : ''}`, `\`${card.address}\``, '',
       ...(warn ? [warn, ''] : []),
       `{e:mcap} MC: ${usd(d?.mcap)} · {e:liquidity} Liq: ${usd(liq)}${d?.priceUsd ? ` · Price: ${usd(d.priceUsd)}` : ''}`,
       ...this.quoteLine(card, nat),
@@ -183,7 +187,7 @@ export function installAnyToken(Engine) {
       ...this.cashCardRows(card, id),
       // The active profile and the wallets the card trades with (Malik, 26 Dec 2026; profiles.mjs).
       this.walletRow(userId, card, id),
-      [{ label: 'TP / SL', data: `xo:${id}`, icon: 'chart' }, { label: 'Alert', data: `xa:${id}`, icon: 'bell' }, { label: 'PnL card', data: `xp:${id}`, icon: 'pnl' }],
+      [{ label: 'TP / SL', data: `xo:${id}`, icon: 'chart' }, { label: 'Alert', data: `xa:${id}`, icon: 'bell' }, { label: 'PnL card', data: `xp:${id}`, icon: 'pnl' }, { label: 'Info', data: `xi:${id}`, icon: 'info' }],
       // Shares a link that opens this card for others, with the user's referral code in it (Malik, 26 Dec 2026).
       [{ label: `Share $${esc(card.symbol)}`.slice(0, 24), url: this.shareUrl(userId, card), icon: 'link' }],
       [{ label: 'Refresh', data: `xr:${id}:r`, icon: 'refresh' }, ...(d?.url ? [{ label: 'Chart', url: d.url, icon: 'chart' }] : []), { label: 'Home', data: 'menu', icon: 'home' }]];
@@ -197,7 +201,13 @@ export function installAnyToken(Engine) {
   P.quoteLine = function (card, nat) {
     const coin = card.coinUsd ?? this.nativePrices?.get(nat.symbol)?.usd, price = card.dex?.priceUsd;
     if (!(coin > 0) || !(price > 0)) return [];
-    return [`{e:swap} 1 ${nat.symbol} ≈ **${compactCount(coin / price)}** $${esc(card.symbol)}`];
+    const line = `{e:swap} 1 ${nat.symbol} ≈ **${compactCount(coin / price)}** $${esc(card.symbol)}`;
+    // Price impact of that buy (Malik, 28 Dec 2026: "add price impact under quote"): a constant-product estimate from the
+    // pool's liquidity, half of it on the coin's side. The review quotes the real route before anything is sent.
+    const liq = card.dex?.liquidityUsd;
+    if (!(liq > 0)) return [line];
+    const impact = coin / (liq / 2 + coin) * 100;
+    return [line, `{e:chart} Price impact: about **${impact < 0.01 ? '<0.01' : impact < 10 ? impact.toFixed(2) : impact.toFixed(1)}%** on 1 ${nat.symbol}`];
   };
   /** The review: amounts, the expected result, Elpida's fee (outside tokens) and slippage. Confirm runs it. */
   /** Reads one balance per wallet for a card's token (sale) or coin (buy), each capped in time. */
@@ -320,6 +330,7 @@ export function installAnyToken(Engine) {
       const card = this.cardOf(userId, id);
       return this.showCard(userId, io, id, { replace: value === 'r', stamp: value === 'r', fresh: card.pending ? null : this.marketOf(card) });
     }
+    if (key === 'xi') return this.showTokenInfo(userId, io, id, { replace: value === 'r' });
     if (key === 'xb') return this.cardReview(userId, io, id, 'buy', parseNative(value, this.nativeOf(this.cardOf(userId, id).chain).decimals));
     if (key === 'xs') {
       const card = this.cardOf(userId, id), pct = Number(value);

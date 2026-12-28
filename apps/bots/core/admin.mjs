@@ -8,6 +8,7 @@
 // notified of every sign up ... and also admin user shouls be able to see stats of daily active users, total users and
 // many more related data"): each admin gets a message for every first visit, with where it came from, unless they turn
 // the alerts off in /admin; Stats shows users, new and active users, trades, volume, launches and new users per day.
+import { codexInfoProbe } from './token-info.mjs';
 import { codexProbe } from './any-token.mjs';
 import { formatUsd } from '../../web/pnl-scene.mjs';
 export const BROADCAST_PER_SECOND = 20, MAX_BROADCAST_CHARS = 3500;
@@ -47,8 +48,12 @@ export function installAdmin(Engine) {
     // What Codex answers with this server's key, part by part: fees paid, pool tax and top 10 need it (26 Dec 2026).
     if (arg === 'data') {
       await io.send({ text: '{e:pending} Asking Codex…', deleteAfterMs: 10_000 });
-      const rows = await codexProbe({ apiKey: this.codexKey, fetchImpl: this.fetchImpl, now: this.now() });
-      const what = { lookup: 'Market cap, price, liquidity', stats: '24h volume', holders: 'Top 10 holders', risk: 'Token tax', life: 'Fees paid since launch', recent: 'Pool tax', bars: 'Price history for replays' };
+      // The (i) card's parts too (28 Dec 2026), named "Info: …".
+      const [card, info] = await Promise.all([codexProbe({ apiKey: this.codexKey, fetchImpl: this.fetchImpl, now: this.now() }), codexInfoProbe({ apiKey: this.codexKey, fetchImpl: this.fetchImpl, now: this.now() })]);
+      const rows = [...card, ...info.map(r => ({ ...r, part: `info:${r.part}` }))];
+      const what = { lookup: 'Market cap, price, liquidity', stats: '24h volume', holders: 'Top 10 holders', risk: 'Token tax', life: 'Fees paid since launch', recent: 'Pool tax', bars: 'Price history for replays',
+        'info:about': 'Info: dev, age, description, image, links', 'info:launch': 'Info: launchpad and migration', 'info:stats': 'Info: holders, 24h change, buyers/sellers 1h',
+        'info:flow5m': 'Info: buyers/sellers 5m', 'info:traders': 'Info: bundles, snipers, dev hold', 'info:top': 'Info: top 10 wallets', 'info:ath': 'Info: all-time high' };
       const all = rows.every(r => r.ok), none = rows.every(r => !r.ok);
       return io.send({ text: ['{e:info} **Data sources: Codex**', this.codexKey ? 'A key is set on this server.' : '**No CODEX_API_KEY on this server.** Without it the card shows no fees paid, pool tax or top 10, and replays use GeckoTerminal.', '',
         ...rows.map(r => `{e:${r.ok ? 'yes' : 'no'}} ${what[r.part] ?? r.part}${r.ok ? '' : `: ${r.why}`}`), '',

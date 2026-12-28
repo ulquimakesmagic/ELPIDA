@@ -187,7 +187,7 @@ test('an EVM token bought with cash: Relay from Solana USDC to the user\'s EVM w
   const h = harness();
   h.engine.providerFor = n => ({ key: n.key, getBalance: async () => 0n });
   let m = await h.say('tg:1', 'text', { text: OUTSIDE });
-  assert.match(m.text, /\$FOMO\*\* · BNB Chain/);
+  assert.match(m.text, /\$FOMO\*\* · Fomo · \{e:bnb\} BNB Chain/);
   m = await h.say('tg:1', 'button', { data: data(m).find(d => /^cb:\w+:25$/.test(d)) });
   assert.match(m.text, /Review your buy with cash/);
   assert.doesNotMatch(m.text, /Elpida (bot )?fee|Route|Cashback|Blue buttons|before the trade stops|Trading fee/, 'reviews and cards stay lean (22 Dec 2026)');

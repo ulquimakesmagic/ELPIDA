@@ -143,6 +143,15 @@ export class TelegramApi {
   }
 }
 
+/**
+ * No link previews, except a picture the message asks for (a token's banner above its info card, 28 Dec 2026): only an
+ * https address, shown large above the text.
+ */
+export function linkPreview(url) {
+  let u = null; try { u = url ? new URL(String(url)) : null; } catch { u = null; }
+  if (!u || u.protocol !== 'https:' || u.username || u.password || String(url).length > 500) return { disable_web_page_preview: true };
+  return { link_preview_options: { url: u.href, prefer_large_media: true, show_above_text: true } };
+}
 export const COMMANDS = [
   ['home', 'Addresses, balances and positions'], ['launch', 'Launch a token'], ['buy', 'Buy a token'], ['sell', 'Sell a token'], ['positions', 'Your open positions and profit'], ['trades', 'Past trades and their PnL'],
   ['trending', 'Most traded Elpida tokens'], ['runners', 'Fastest-rising Elpida tokens'], ['s', 'Search a token by ticker, name or address'],
@@ -167,9 +176,9 @@ export class TelegramBot {
   /** Custom emoji ids to use now: none while Telegram is refusing them. */
   customEmoji() { return this.now() < this.customOffUntil ? {} : this.emoji; }
   /** sendMessage, and once more with plain emoji if Telegram refuses the custom ones. */
-  async sendMessage(chatId, { text, buttons, secret, silent = false }) {
+  async sendMessage(chatId, { text, buttons, secret, silent = false, preview = null }) {
     // Silent: the message arrives without a sound (a kind the user set to Silent in /alerts).
-    const body = emoji => ({ chat_id: chatId, text: toHtml(String(text ?? '').slice(0, 3900), emoji), parse_mode: 'HTML', disable_web_page_preview: true, ...(secret ? { protect_content: true } : {}), ...(silent ? { disable_notification: true } : {}), ...(keyboard(buttons, emoji) ? { reply_markup: keyboard(buttons, emoji) } : {}) });
+    const body = emoji => ({ chat_id: chatId, text: toHtml(String(text ?? '').slice(0, 3900), emoji), parse_mode: 'HTML', ...linkPreview(preview), ...(secret ? { protect_content: true } : {}), ...(silent ? { disable_notification: true } : {}), ...(keyboard(buttons, emoji) ? { reply_markup: keyboard(buttons, emoji) } : {}) });
     const emoji = this.customEmoji();
     try { return await this.api.call('sendMessage', body(emoji)); }
     catch (error) {
@@ -181,8 +190,8 @@ export class TelegramBot {
     }
   }
   /** editMessageText, and once more with plain emoji if Telegram refuses the custom ones. */
-  async editMessage(chatId, messageId, { text, buttons }) {
-    const body = emoji => ({ chat_id: chatId, message_id: messageId, text: toHtml(String(text ?? '').slice(0, 3900), emoji), parse_mode: 'HTML', disable_web_page_preview: true, reply_markup: keyboard(buttons, emoji) ?? { inline_keyboard: [] } });
+  async editMessage(chatId, messageId, { text, buttons, preview = null }) {
+    const body = emoji => ({ chat_id: chatId, message_id: messageId, text: toHtml(String(text ?? '').slice(0, 3900), emoji), parse_mode: 'HTML', ...linkPreview(preview), reply_markup: keyboard(buttons, emoji) ?? { inline_keyboard: [] } });
     const emoji = this.customEmoji();
     try { return await this.api.call('editMessageText', body(emoji)); }
     catch (error) { if (error.code !== 400 || /not modified/i.test(String(error.message ?? '')) || !usesCustom(text, buttons, emoji)) throw error; return this.api.call('editMessageText', body({})); }
@@ -222,7 +231,7 @@ export class TelegramBot {
   }
   /** Whether a message is a token card, which stays in the chat (Malik, 26 Dec 2026: cards keep their value for months). */
   isCard(event, id) { return id != null && (this.marked(this.cards, event.chatId, id) || (id === event.messageId && !!event.onCard)); }
-  async showNow(event, turn, { text, buttons, secret = false, deleteAfterMs = 0, notice = false, card = false }) {
+  async showNow(event, turn, { text, buttons, secret = false, deleteAfterMs = 0, notice = false, card = false, preview = null }) {
     const chatId = event.chatId, receipt = TelegramBot.isReceipt(text);
     // Apart from the screen: secrets, self-deleting messages, and an error under a button (cleared after a while).
     if (secret || deleteAfterMs > 0 || (notice && event.type === 'button')) {
@@ -238,7 +247,7 @@ export class TelegramBot {
     if (target && !card && this.isCard(event, target)) target = null;
     if (target) {
       try {
-        const edited = await this.editMessage(chatId, target, { text, buttons });
+        const edited = await this.editMessage(chatId, target, { text, buttons, preview });
         turn.screen = target; this.screens.set(chatId, target);
         if (card) this.remember(this.cards, chatId, target);
         if (receipt) { this.remember(this.kept, chatId, target); turn.screen = null; }
@@ -249,7 +258,7 @@ export class TelegramBot {
         // Falls through to a new message.
       }
     }
-    const sent = await this.sendMessage(chatId, { text, buttons });
+    const sent = await this.sendMessage(chatId, { text, buttons, preview });
     const id = sent?.message_id ?? null, previous = this.screens.get(chatId);
     // A message that comes after the turn has ended (Relay says the cash arrived, minutes later) lands below without
     // removing whatever screen the user has open by then.
