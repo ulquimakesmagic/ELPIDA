@@ -6,7 +6,9 @@
 // - Shares are of Elpida's own bot fee on a trade (1% on every token), never of a token's
 //   own trading fee, so the creators' and the monthly airdrop's shares are untouched.
 // - A user's tier comes from their own lifetime trading volume in dollars, or the tier an admin started them at if that
-//   is higher. The trader's tier sets their cashback; the referrer's tier sets the referral share (one level).
+//   is higher. A promoted user's volume counts on from that tier's threshold ("the remainder volume to be traded to get
+//   to next level ... not volume from beginning", 29 Dec 2026). A user who moves up is told, by volume or by an admin.
+//   The trader's tier sets their cashback; the referrer's tier sets the referral share (one level).
 // - Together the two stop at the admin's cap (100% unless changed);
 //   above it both shrink in proportion. A Platinum trader referred by a Platinum user takes the whole fee (55 + 45).
 // - Inside each trade the reward share of the fee goes to Elpida's rewards wallet instead of the treasury, so every
@@ -22,6 +24,7 @@ import { chainIcon, barIcons } from './icons.mjs';
 import { SOL_RENT_FLOOR } from './transfers.mjs';
 import { usdcMover } from './cash.mjs';
 import { MOVE_ALL_BUTTON } from './payouts.mjs';
+import { carryUnit } from './numbers.mjs';
 
 /** The tiers, lowest first: from how many dollars of the user's own trading, and the two shares of the bot fee. */
 export const TIER_LEVELS = Object.freeze([
@@ -53,21 +56,22 @@ export function rewardShares({ cashBps, refBps, capBps }) {
 }
 
 /** $620K, $1M, $3,200. */
-export const usdText = n => { const v = Math.max(0, Number(n) || 0); return v >= 1e6 ? `$${+(v / 1e6).toFixed(2)}M` : v >= 1e4 ? `$${+(v / 1e3).toFixed(1)}K` : `$${Math.round(v).toLocaleString('en-US')}`; };
+export const usdText = n => { const v = Math.max(0, Number(n) || 0); return carryUnit(v >= 1e9 ? `$${+(v / 1e9).toFixed(2)}B` : v >= 1e6 ? `$${+(v / 1e6).toFixed(2)}M` : v >= 1e4 ? `$${+(v / 1e3).toFixed(1)}K` : `$${Math.round(v).toLocaleString('en-US')}`); };
 /** ▰▰▰▱▱▱▱▱▱▱ for a share from 0 to 1. */
 export const progressBar = (frac, cells = 10) => { const n = Math.max(0, Math.min(cells, Math.floor((Number(frac) || 0) * cells))); return '▰'.repeat(n) + '▱'.repeat(cells - n); };
 /**
- * A user's tier: the highest level their volume reaches, or the level an admin started them at if higher. Adds
- * { index, volumeUsd, partner, next, toNextUsd, progress } (progress toward the next level, 0 to 1; 1 at the top).
+ * A user's tier: the highest level their volume reaches. A user an admin started at a level (`startAt`) counts from that
+ * level's threshold plus what they traded since (`sinceUsd`), when that is more than their own volume. Adds { index,
+ * volumeUsd, partner (the head start is what gives them this tier), next, toNextUsd, progress } (progress from this
+ * level to the next one, 0 to 1; 1 at the top).
  */
-export function tierFor(levels, volumeUsd, startAt = null) {
-  let i = 0;
-  levels.forEach((l, j) => { if (volumeUsd >= l.minUsd) i = j; });
-  const s = startAt ? levels.findIndex(l => l.key === startAt) : -1;
-  const partner = s > i;
-  if (partner) i = s;
-  const next = levels[i + 1] ?? null;
-  return { ...levels[i], index: i, volumeUsd, partner, next, toNextUsd: next ? Math.max(0, next.minUsd - volumeUsd) : 0, progress: next ? Math.min(1, volumeUsd / next.minUsd) : 1 };
+export function tierFor(levels, volumeUsd, startAt = null, sinceUsd = 0) {
+  const reached = v => levels.reduce((at, l, j) => (v >= l.minUsd ? j : at), 0);
+  const start = startAt ? levels.find(l => l.key === startAt) : null;
+  const counted = start ? Math.max(volumeUsd, start.minUsd + sinceUsd) : volumeUsd;
+  const i = reached(counted), next = levels[i + 1] ?? null;
+  return { ...levels[i], index: i, volumeUsd, partner: i > reached(volumeUsd), next, toNextUsd: next ? next.minUsd - counted : 0,
+    progress: next ? (counted - levels[i].minUsd) / (next.minUsd - levels[i].minUsd) : 1 };
 }
 
 export function installRewards(Engine) {
@@ -79,7 +83,27 @@ export function installRewards(Engine) {
     const over = this.store.settings(GLOBAL).tierRates ?? {}, ok = v => Number.isInteger(v) && v >= 0 && v <= 10000;
     return TIER_LEVELS.map(l => { const o = over[l.key] ?? {}; return { ...l, cashBps: ok(o.cashBps) ? o.cashBps : l.cashBps, refBps: ok(o.refBps) ? o.refBps : l.refBps }; });
   };
-  P.tierOf = function (userId) { return tierFor(this.tierLevels(), this.store.volumeUsd(userId), this.store.level(userId)); };
+  P.tierOf = function (userId) {
+    const start = this.store.levelStart(userId);
+    return tierFor(this.tierLevels(), this.store.volumeUsd(userId), start?.level, start ? this.store.volumeUsd(userId, start.at) : 0);
+  };
+  /** Compares a user's tier before and after each trade that adds volume. Never holds up or fails the trade. */
+  P.watchVolume = function () {
+    this.store.onVolume = userId => {
+      try { const before = this.tierOf(userId); return () => { this.tellTier(userId, before).catch(() => {}); }; } catch { return null; }
+    };
+  };
+  /** Messages a user whose tier is now above `before`. Returns whether it was sent. */
+  P.tellTier = async function (userId, before, { byAdmin = false } = {}) {
+    const t = this.tierOf(userId);
+    if (t.index <= before.index || !this.deliver || this.store.banned(userId)) return false;
+    this.store.audit(userId, 'tier_up', { from: before.key, to: t.key, byAdmin });
+    const text = [byAdmin ? `{e:tier${t.key}} **Elpida promoted you to ${t.name}**` : `{e:tier${t.key}} **You reached ${t.name}**`, '',
+      `From your next trade: **${pct(t.cashBps)}** cashback and **${pct(t.refBps)}** referral.`,
+      t.next ? `{e:tier${t.next.key}} ${usdText(t.toNextUsd)} more reaches **${t.next.name}**.` : 'This is the top tier.'].join('\n');
+    try { await this.deliverAs(userId, 'tier', { text, buttons: [[{ label: 'Rewards', data: 'rw', icon: 'gem' }, { label: 'Home', data: 'menu', icon: 'home' }]] }); return true; }
+    catch (e) { this.log({ event: 'bot_tier_notify_failed', code: String(e.code ?? e.name ?? 'Error').slice(0, 40) }); return false; }
+  };
   /** What a reward balance is held in, and how it is named. */
   P.rewardAsset = function (chain) { return String(chain).startsWith('cash-') ? { symbol: 'USDC', decimals: 6 } : this.nativeOf(chain); };
   P.rewardPlace = function (chain) { return chain === CASH_SOL ? 'Cash on Solana' : chain === CASH_RELAY ? 'Cash via Relay' : this.chainName(chain); };
@@ -239,13 +263,29 @@ export function installRewards(Engine) {
   };
   /** Every tier for one kind of reward, the user's own marked. */
   P.tierLadder = function (t, which) {
-    // Each tier with its icon: reached tiers checked, the user's own in bold, the ones above locked.
-    return this.tierLevels().map((l, i) => `${i < t.index ? '{e:check}' : i === t.index ? `{e:tier${l.key}}` : '{e:tierlocked}'} ${i === t.index ? '**' : ''}${l.name}${l.minUsd ? ` (${usdText(l.minUsd)})` : ''}: ${pct(which === 'cash' ? l.cashBps : l.refBps)}${i === t.index ? '**' : ''}`);
+    // Each tier with its own icon, the user's in bold (Ulquiorra, 29 Dec 2026: "use proper emoji in all menu").
+    return this.tierLevels().map((l, i) => `{e:tier${l.key}} ${i === t.index ? '**' : ''}${l.name}${l.minUsd ? ` (${usdText(l.minUsd)})` : ''}: ${pct(which === 'cash' ? l.cashBps : l.refBps)}${i === t.index ? '**' : ''}`);
   };
+  /**
+   * The Claim buttons, always shown (Ulquiorra, 29 Dec 2026: "i don't see a claim button"): one per balance, green once
+   * it can be claimed, or a single one with no balance yet. Pressed too early, claimShort says what is missing.
+   */
   P.claimButtons = function (balances) {
-    const buttons = balances.filter(b => b.available >= this.minClaim(b.chain)).map(b => ({ label: `Claim ${b.chain === CASH_RELAY ? 'Relay' : this.rewardAsset(b.chain).symbol}`, data: `rw:c:${b.chain}`, icon: 'withdraw', style: 'success' }));
+    if (!balances.length) return [[{ label: 'Claim', data: 'rw:c', icon: 'withdraw' }]];
+    const symbols = balances.map(b => (b.chain === CASH_RELAY ? 'Relay' : this.rewardAsset(b.chain).symbol));
+    const buttons = balances.map((b, i) => ({ label: `Claim ${symbols[i]}${symbols.filter(s => s === symbols[i]).length > 1 ? ` (${this.rewardPlace(b.chain).replace(/ Chain$/, '')})` : ''}`,
+      data: `rw:c:${b.chain}`, icon: 'withdraw', ...(b.available >= this.minClaim(b.chain) ? { style: 'success' } : {}) }));
     const rows = []; for (let i = 0; i < buttons.length; i += 2) rows.push(buttons.slice(i, i + 2));
     return rows;
+  };
+  /** Why a balance is too small to claim yet, or null when it can be claimed. */
+  P.claimShort = function (userId, chain) {
+    const b = this.store.rewardBalances(userId).find(r => r.chain === chain);
+    if (!b || b.available <= 0n) return 'Nothing to claim yet. Cashback and referral rewards are added after each trade.';
+    const a = this.rewardAsset(chain), min = this.minClaim(chain);
+    // In full, so a balance just under the minimum never reads as the minimum.
+    const exact = v => `${fmt(v, a.decimals, a.decimals)} ${a.symbol}`;
+    return b.available >= min ? null : `Claims from ${this.rewardPlace(chain)} start at **${exact(min)}**. You have **${exact(b.available)}**, so ${exact(min - b.available)} to go. Your balance stays yours until then.`;
   };
   P.rewardAmount = function (chain, v) { const a = this.rewardAsset(chain); return `${fmt(v, a.decimals, a.symbol === 'USDC' ? 2 : 6)} ${a.symbol}`; };
   /** Rewards home: tier, progress, balances to claim, and the way to the cashback and referral screens. */
@@ -259,8 +299,9 @@ export function installRewards(Engine) {
     else {
       lines.push('{e:balance} **To claim**');
       for (const b of balances) lines.push(`{e:${this.rewardIcon(b.chain)}} ${this.rewardPlace(b.chain)}: **${this.rewardAmount(b.chain, b.available)}** (claimed ${this.rewardAmount(b.chain, b.claimed)})`);
-      lines.push('', `Claims start at ${[...new Set(balances.map(b => { const a = this.rewardAsset(b.chain); return `${fmt(this.minClaim(b.chain), a.decimals)} ${a.symbol}`; }))].join(', ')}.`);
+      lines.push('', `Claim sends them to your wallet. Claims start at ${[...new Set(balances.map(b => { const a = this.rewardAsset(b.chain); return `${fmt(this.minClaim(b.chain), a.decimals)} ${a.symbol}`; }))].join(', ')}.`);
     }
+    if (this.cashOn?.()) lines.push('', 'Move rewards to cash is for airdrops and holder rewards already in your wallet. It does not claim this balance.');
     return io.send({ text: lines.filter(l => l !== null).join('\n'), buttons: [...this.claimButtons(balances),
       [{ label: 'Cashback', data: 'rw:cb', icon: 'gift' }, { label: 'Referral', data: 'rw:rf', icon: 'link' }],
       [{ label: 'Referred', data: 'rwl:0', icon: 'user' }, { label: 'Stats', data: 'stt:all', icon: 'chart' }],
@@ -279,7 +320,7 @@ export function installRewards(Engine) {
         `{e:link} **Your link** (${this.store.referralCount(userId)} joined)`, `\`${this.refLink(userId)}\``];
     lines.push('', ...this.tierLines(t, which), '', ...this.tierLadder(t, which), '',
       `{e:balance} **${cash ? 'Cashback' : 'Referral'} earned**`, ...(earned.length ? earned : ['Nothing yet.']));
-    if (balances.length) lines.push('', 'Claims pay out cashback and referral together, from the Rewards screen.');
+    if (balances.length) lines.push('', 'Claim pays out your cashback and referral together.');
     return io.send({ text: lines.join('\n'), buttons: [...this.claimButtons(balances),
       ...(cash ? [] : [[{ label: 'Referred', data: 'rwl:0', icon: 'user' }]]),
       [{ label: 'Refresh', data: cash ? 'rw:cb' : 'rw:rf', icon: 'refresh' }, { label: 'Back to Rewards', data: 'rw', icon: 'back' }]] });
@@ -326,6 +367,8 @@ export function installRewards(Engine) {
     return { how: 'coin', amount: b.available, fee, value, to, note: 'The network fee comes out of the claim.' };
   };
   P.claimReview = async function (userId, io, chain) {
+    const short = this.claimShort(userId, chain);
+    if (short) return io.send({ text: `{e:info} ${short}`, notice: true });
     const q = await this.claimQuote(userId, chain), a = this.rewardAsset(chain), d = a.symbol === 'USDC' ? 2 : 6;
     return this.ask(io, userId, { action: 'rclaim', payload: { chain, amount: q.amount.toString() }, text: [`{e:gem} **Claim your rewards: ${this.rewardPlace(chain)}**`, '',
       `Balance: ${fmt(q.amount, a.decimals, d)} ${a.symbol}`, q.fee > 0n ? `Network fee: about ${fmt(q.fee, a.decimals, 6)} ${a.symbol}` : null,
@@ -375,9 +418,9 @@ export function installRewards(Engine) {
     const owed = this.store.rewardsOwed(), evm = this.rewardVault('evm'), sol = this.rewardVault('solana');
     const owedLines = [...owed.entries()].filter(([, v]) => v > 0n).map(([chain, v]) => `${this.rewardPlace(chain)}: ${fmt(v, this.rewardAsset(chain).decimals, 6)} ${this.rewardAsset(chain).symbol}`);
     const levels = this.tierLevels(), nameOf = k => levels.find(l => l.key === k)?.name ?? k;
-    const partners = this.store.partners().map(p => `${p.userId}: starts at ${nameOf(p.level)}`);
+    const partners = this.store.partners().map(p => `{e:tier${p.level}} ${p.userId}: starts at ${nameOf(p.level)}`);
     return io.send({ text: ['{e:gem} **Referral and cashback**', '',
-      '**Tiers** (by each user\'s own trading volume)', ...levels.map(l => `${l.name}${l.minUsd ? ` from ${usdText(l.minUsd)}` : ''}: ${pct(l.cashBps)} cashback, ${pct(l.refBps)} referral`),
+      '**Tiers** (by each user\'s own trading volume)', ...levels.map(l => `{e:tier${l.key}} ${l.name}${l.minUsd ? ` from ${usdText(l.minUsd)}` : ''}: ${pct(l.cashBps)} cashback, ${pct(l.refBps)} referral`),
       `Cap per trade: **${pct(this.rewardCap())}** of the bot fee.`, '',
       '**Rewards wallet** (keep it for claims only)', `EVM: \`${evm.address}\``, `Solana: \`${sol.address}\``, 'Send the Solana one about 0.01 SOL and 1 USDC once: the SOL opens it and pays the network fee on cash claims, the USDC opens its cash account. Until then Solana rewards go to the treasury.', '',
       '**Owed to users**', ...(owedLines.length ? owedLines : ['Nothing yet.']), '',

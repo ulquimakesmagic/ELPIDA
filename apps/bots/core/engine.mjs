@@ -47,6 +47,7 @@ import { DEAD } from './evm-trade.mjs';
 import { EvmMover, SolanaMover, planSplit, planConsolidate, checkEvmAddress, checkSolanaAddress, SOL_RENT_FLOOR } from './transfers.mjs';
 import { EvmTokenMover, SolanaTokenMover, evmTokenInfo, solanaTokenInfo, evmHoldings, solanaHoldings, planTokenSplit, planTokenConsolidate, MAX_ASSETS_SHOWN } from './token-movers.mjs';
 import { readFileSync } from 'node:fs';
+import { carryUnit } from './numbers.mjs';
 
 export const SESSION_MS = 20 * 60_000, CONFIRM_MS = 2 * 60_000, SECRET_SHOW_MS = 60_000;
 /** The most wallets made in one tap. */
@@ -81,6 +82,7 @@ export class BotEngine {
     // market(): every indexed Elpida token with its activity (apps/bots/core/market.mjs). links: Docs, X and support pages.
     this.market = typeof market === 'function' ? new MarketFeed(market, { now }) : null;
     this.links = { docs: `${this.siteUrl}/#/docs`, x: 'https://x.com/elpidadotfun', support: 'https://t.me/elpidadotfun', ...Object.fromEntries(Object.entries(links ?? {}).filter(([, v]) => /^https:\/\/[^\s]+$/.test(String(v)))) };
+    this.watchVolume();
     this.sessions = new Map();
     this.busy = new Set();
     this.rate = new Map();
@@ -1204,7 +1206,7 @@ const withTimeout = (p, ms) => Promise.race([p, new Promise((_, reject) => setTi
 /** A chain's name short enough for a button: Robinhood Chain is Robinhood, BNB Chain is BNB. */
 export const shortName = name => String(name ?? '').replace(/ Chain$/, '');
 /** $3K, $20K, $1.5M. */
-export const usdShort = n => { const v = Number(n); return v >= 1e6 ? `$${+(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `$${+(v / 1e3).toFixed(1)}K` : `$${v}`; };
+export const usdShort = n => { const v = Number(n); return carryUnit(v >= 1e6 ? `$${+(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `$${+(v / 1e3).toFixed(1)}K` : `$${v}`); };
 export const ONE_TAP = /^(ok|no|xc|lc|lt|lf|lw|lb|lskip|tc|tw|tmax|tp|tx|ss|st|cd|ta|kc|kt|kw|ka|kd|sn|setdef|gen|imp):/;
 /** A wait in words, rounded up: "24 hours", "1 hour", "12 minutes". */
 const waitText = ms => { const min = Math.ceil(ms / 60_000), n = min > 60 ? Math.ceil(min / 60) : min, unit = min > 60 ? 'hour' : 'minute'; return `${n} ${unit}${n === 1 ? '' : 's'}`; };
