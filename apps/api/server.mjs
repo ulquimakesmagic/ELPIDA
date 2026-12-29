@@ -637,7 +637,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
     providerFor:net=>{if(!botProviders.has(net.key))botProviders.set(net.key,new BotRpcProvider(net,process.env,Network.from(net.chainId),{cacheTimeout:-1,batchMaxCount:1,staticNetwork:Network.from(net.chainId)}));return botProviders.get(net.key);},
     solanaConnection,
     // Trending, runners and search (apps/bots/core/market.mjs): every indexed Elpida token with its 5m to 24h activity.
-    market:()=>{const rows=[],row=(chain,chainName,t,index,sol,quote)=>{try{rows.push({chain,chainName,address:t.address,symbol:t.symbol,name:t.name,quoteSymbol:t.quoteSymbol??quote,spotPrice:t.spotPrice??null,supply:t.supply??null,image:typeof t.metadata?.image==='string'?t.metadata.image:null,market:marketActivity(index.db,t.address,{solana:sol})});}catch{}};
+    market:()=>{const rows=[],row=(chain,chainName,t,index,sol,quote)=>{try{rows.push({chain,chainName,address:t.address,symbol:t.symbol,name:t.name,quoteSymbol:t.quoteSymbol??quote,spotPrice:t.spotPrice??null,supply:t.supply??null,graduated:!!t.graduated,image:typeof t.metadata?.image==='string'?t.metadata.image:null,market:marketActivity(index.db,t.address,{solana:sol})});}catch{}};
       for(const net of evmNetworks.filter(n=>n.shared?.factory))for(const t of publicIndex.listings(net.key)){if(t.hidden)continue;let m;try{m=indexedMarket(net.key,t.address);}catch{continue;}row(net.key,net.name,t,m.index,false,net.nativeCurrency.symbol);}
       if(solanaIndex)for(const t of solanaIndex.listings()){let m;try{m=indexedMarket(solanaIndex.network.key,t.address);}catch{break;}row('solana','Solana',t,m.index,true,'SOL');}
       return rows;},
@@ -649,8 +649,9 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
       if(!pinned&&!durableStorage())throw new Error('Token details cannot be stored on this server right now. Nothing was submitted.');
       return {uri:(await metadataStore.publish(body,pinned,{provisional:true})).uri,storage:pinned?'public-ipfs':'elpida-hosted'};
     }}).catch(error=>{console.log(JSON.stringify({event:'chat_bots_unavailable',code:String(error.code??error.name??'Error').slice(0,40)}));
+  return null;});
   // Each payout round a keeper sends is told to the bot users it paid (core/payouts.mjs).
-  if(chatBots)payoutListener=e=>chatBots.engine.notifyPayout(e).catch(error=>console.log(JSON.stringify({event:'bot_payout_notify_failed',code:String(error.code??error.name??'Error').slice(0,40)})));return null;});
+  if(chatBots)payoutListener=e=>chatBots.engine.notifyPayout(e).catch(error=>console.log(JSON.stringify({event:'bot_payout_notify_failed',code:String(error.code??error.name??'Error').slice(0,40)})));
   // The public read API for builders (/api/v1; docs/PUBLIC_API.md): stable, documented, rate limited per client.
   const apiV1=publicApiV1({networks:()=>evmNetworks,index:publicIndex,origin:()=>canonicalOrigin(),ewpr:w=>v2Keeper.ewprStatus?.(w)??null,clientIp:req=>clientAddress(req)});
   const server = createServer(async (req, res) => {

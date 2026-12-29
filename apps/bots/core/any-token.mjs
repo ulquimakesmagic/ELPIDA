@@ -50,8 +50,12 @@ const addTrades = (a, b) => Object.fromEntries(['m5', 'h1'].map(k => [k, a?.[k] 
 export async function dexLookup(address, { fetchImpl = fetch } = {}) {
   let json = null;
   try { const r = await fetchImpl(`${DEX_API}${address}`, { redirect: 'error', signal: AbortSignal.timeout(8_000), headers: { accept: 'application/json' } }); json = r.ok ? await r.json() : null; } catch { json = null; }
+  return dexRows(json?.pairs, address);
+}
+/** DexScreener's pairs of one token as rows, best pair per chain (see dexLookup). */
+export function dexRows(pairs, address) {
   const byChain = new Map(), keyOf = Object.fromEntries(Object.entries(DEX_CHAINS).map(([k, v]) => [v, k])), a = String(address).toLowerCase();
-  for (const p of Array.isArray(json?.pairs) ? json.pairs : []) {
+  for (const p of Array.isArray(pairs) ? pairs : []) {
     const chain = keyOf[p?.chainId]; if (!chain || String(p.baseToken?.address ?? '').toLowerCase() !== a) continue;
     const row = { chain, symbol: clean(p.baseToken.symbol, 12), name: clean(p.baseToken.name), priceUsd: Number(p.priceUsd) || null, mcap: Number(p.marketCap ?? p.fdv) || null,
       // DexScreener leaves liquidity out for some pools (bonding curves, some v4 pools): unknown, not $0 (Malik, 21 Dec
@@ -65,6 +69,24 @@ export async function dexLookup(address, { fetchImpl = fetch } = {}) {
     else { prev.trades = row.trades; prev.liquidityUsd = sum(prev.liquidityUsd, row.liquidityUsd); prev.volume24Usd = sum(prev.volume24Usd, row.volume24Usd); prev.icon ??= row.icon; }
   }
   return [...byChain.values()];
+}
+
+/** How many tokens one DexScreener request may ask for. */
+export const DEX_BATCH = 30;
+/**
+ * Many tokens of one network in one DexScreener request (tokens/v1: 30 addresses a call, 300 calls a minute; checked
+ * 29 Dec 2026), for the alerts: a Map of lower-case address → row. Null when DexScreener does not cover the network or
+ * did not answer, so "no answer" is never read as "no such token".
+ */
+export async function dexMany(chain, addresses, { fetchImpl = fetch } = {}) {
+  const id = DEX_CHAINS[chain], list = addresses.slice(0, DEX_BATCH); if (!id || !list.length) return null;
+  try {
+    const r = await fetchImpl(`https://api.dexscreener.com/tokens/v1/${id}/${list.join(',')}`, { redirect: 'error', signal: AbortSignal.timeout(8_000), headers: { accept: 'application/json' } });
+    const pairs = r.ok ? await r.json() : null; if (!Array.isArray(pairs)) return null;
+    const out = new Map();
+    for (const a of list) { const row = dexRows(pairs, a).find(x => x.chain === chain); if (row) out.set(a.toLowerCase(), row); }
+    return out;
+  } catch { return null; }
 }
 
 /** Codex's network ids: EVM chain ids, and Solana's own. X Layer (196) and Ink (57073) are on Codex's network list (27 Dec 2026). */
@@ -250,6 +272,9 @@ export function kyberFor(net, { fetchImpl = fetch, fee }) {
 export const defaultAnyTools = {
   lookup: (address, o = {}) => tokenLookup(address, o),
   price: (address, o = {}) => dexLookup(address, o),
+  prices: (chain, addresses, o = {}) => dexMany(chain, addresses, o),
+  dexPaid: (address, o = {}) => dexPaid(address, o),
+  launchpad: (address, o = {}) => codexLaunchpad(address, o),
   details: (address, o = {}) => tokenDetails(address, o),
   evmToken,
   async evmQuote({ net, token, side, amountIn, fee, fetchImpl }) {

@@ -151,7 +151,7 @@ test('a token card\'s inner screens (orders, alerts, a custom amount) go back to
   }
   let m = await h.say('button', { data: data(card).find(d => d.startsWith('xa:')) });
   m = await h.say('button', { data: data(m).find(d => /^al:\w+:x$/.test(d)) });
-  assert.match(m.text, /What move should I alert you at/);
+  assert.match(m.text, /When should I alert you/);
   m = await h.say('button', { data: back(m) });
   assert.match(m.text, /Alert for \$FOMO/);
   assert.equal(h.engine.session(h.user).flow, null, 'the custom level question is closed');
