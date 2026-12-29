@@ -752,6 +752,18 @@ which opens that token's card; the code is the share link's token code, so old m
   leaked. The bot tells users to keep only what they need in these wallets.
 - Not audited. Start with small amounts.
 
+## Guide (29 December 2026)
+
+Ulquiorra: "there should also be a /guide command to guide user on every part of the bot and also showing that blue buy is usdc and
+green is native chain". Code: `core/guide.mjs`.
+
+- `/guide` (also on Home and `/help`) lists the topics; each is one short page with Previous, Next and buttons to the screens it
+  describes. `/guide cash` opens one page.
+- **Button colours** has example buttons in the card's own colours: green buys with the network's coin, blue with USDC (USDG on
+  Robinhood Chain), red sells. A tap explains the button and never trades.
+- Limits, fees, tiers, default amounts and networks are read from the code. Cash is left out where it is off, alerts on Discord.
+- When a screen changes, change its page too.
+
 ## Send to a username (26 December 2026)
 
 Ulquiorra: "a feature called send in which you can transfer native chain token, usdc, or any token on any chain in holding

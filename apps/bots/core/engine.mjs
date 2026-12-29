@@ -30,6 +30,7 @@ import { installPayouts } from './payouts.mjs';
 import { installSwap } from './swap.mjs';
 import { installNotify } from './notify.mjs';
 import { installTokenInfo } from './token-info.mjs';
+import { installGuide, GUIDE_BUTTON } from './guide.mjs';
 import { installOrders } from './orders.mjs';
 import { installAlerts } from './alerts.mjs';
 import { installTokenWatch } from './token-watch.mjs';
@@ -307,7 +308,8 @@ export class BotEngine {
       case 'referral': return this.showRewardKind(userId, io, 'ref');
       case 'referrals': return this.showReferrals(userId, io, 0);
       case 'stats': return this.showStats(userId, io, event.args?.[0]);
-      case 'help': return io.send({ text: HELP });
+      case 'help': return io.send({ text: HELP, buttons: [[GUIDE_BUTTON, { label: 'Home', data: 'menu', icon: 'home' }]] });
+      case 'guide': return this.showGuide(userId, io, event.args?.[0]);
       case 'admin': return this.showAdmin(userId, io);
       case 'cancel': this.reset(userId); return io.send({ text: '{e:cancel} Cancelled. Nothing was sent.', buttons: MENU });
       case 'wallets': case 'wallet': return this.showWallets(userId, io);
@@ -358,7 +360,7 @@ export class BotEngine {
       `{e:positions} **Positions:** ${positions ? `${positions} token${positions === 1 ? '' : 's'} launched or traded here` : 'none yet'}`,
       code, '', 'These wallets are held by Elpida for you: keep only what you need here.'].join('\n'), buttons: this.homeButtons() });
   }
-  homeButtons() { return [...MENU.slice(0, -1), [...MENU.at(-1), { label: 'Support', url: this.links.support, icon: 'support' }], [{ label: 'Docs', url: this.links.docs, icon: 'docs' }, { label: 'X', url: this.links.x, icon: 'x' }]]; }
+  homeButtons() { return [...MENU.slice(0, -1), [...MENU.at(-1), { label: 'Support', url: this.links.support, icon: 'support' }], [GUIDE_BUTTON, { label: 'Docs', url: this.links.docs, icon: 'docs' }, { label: 'X', url: this.links.x, icon: 'x' }]]; }
   /** Non-zero balances of the default EVM and Solana wallets on every network, read side by side with a short timeout. */
   async defaultBalances(userId) {
     const rows = [], evm = this.wallets.defaultWallet(userId, 'evm'), sol = this.wallets.defaultWallet(userId, 'solana');
@@ -900,6 +902,7 @@ export class BotEngine {
     switch (key) {
       case 'cancel': this.reset(userId); return io.send({ text: '{e:cancel} Cancelled. Nothing was sent.', buttons: MENU });
       case 'menu': return this.welcome(event, io);
+      case 'gd': return this.showGuide(userId, io, arg);
       case 'wal': return this.showWallets(userId, io);
       case 'bal': return this.showBalances(userId, io);
       case 'gen': { const [k, n] = arg.split(':'); return this.startGenerate(userId, io, k, n); }
@@ -1261,6 +1264,7 @@ export const MENU = [
 ];
 
 export const HELP = ['{e:docs} **What I can do**', '',
+  '/guide: every part of the bot explained, one short page at a time',
   '/home: your addresses, balances and positions',
   '/launch: launch a token (network, name, ticker, logo, links, fee, first buy, then review)',
   '/buy and /sell: trade an Elpida token with one of your wallets',
@@ -1322,3 +1326,4 @@ installPayouts(BotEngine);
 installSwap(BotEngine);
 installNotify(BotEngine);
 installTokenInfo(BotEngine);
+installGuide(BotEngine);
