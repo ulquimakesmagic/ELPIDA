@@ -173,6 +173,7 @@ one row of Cash 25%/50%/100%/X% buttons that sell into it.
   on Elysium, so cash can fund launches and Elpida token buys there but cannot take Elysium's USDC in.
 - Tokenized stocks: bought and sold with cash like any token. Malik turned on tokenized stocks for his Relay key and
   chose no region question in the bot (21 Dec 2026: "let it without a gate"), which keeps that responsibility with him.
+- Relay quotes come from `/quote/v3`, which needs the key (`docs/SOLANA_USDC_CASH.md`, "Relay's key and its deadline").
 - Relay keys: `RELAY_API_KEY`, and `RELAY_API_KEY_BACKUP` used only when Relay refuses the main key (401 or 403); the
   admins are messaged. A 429 waits and retries on the same key.
 - Checks (`apps/bots/core/cash.mjs`): EVM transactions only to addresses in Relay's own chain config, approvals

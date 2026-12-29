@@ -1,4 +1,4 @@
-// Relay quotes for the site's cash (apps/web/solana-cash.mjs), asked with Elpida's Relay key. Relay throttles quotes
+// Relay quotes for the site's cash (apps/web/solana-cash.mjs) and its HYPE bridge (relay-bridge.mjs), asked with Elpida's Relay key. Relay throttles quotes
 // without a key since 11 December 2026, so visitors' browsers could no longer ask for them reliably.
 // The browser sends plain values, never a Relay body: this builds the body, with Elpida's fee, so the key serves only
 // Elpida's own cash requests. The browser still checks the whole answer before a wallet sees it.
@@ -13,6 +13,10 @@ const deployments = net => [net?.v2?.shared, net?.v2?.lowcap, ...(net?.v2?.previ
 
 /** The checked values of a cash request, or a thrown 400. */
 export function cleanCashRequest(body, networks, now = Math.floor(Date.now() / 1000)) {
+  if (body?.kind === 'hype') {
+    if (!ADDRESS.test(body.evm ?? '') || !UINT.test(String(body.amount ?? '')) || BigInt(body.amount) <= 0n) fail(400, 'Invalid bridge request.');
+    return { kind: 'hype', evm: body.evm, amount: String(body.amount) };
+  }
   const kind = String(body?.kind ?? ''), net = networks.find(n => n.kind === 'evm' && n.mainnet && Number(n.chainId) === Number(body?.chainId));
   const address = key => ADDRESS.test(body?.[key] ?? '') ? body[key] : fail(400, 'Invalid cash request.');
   const uint = key => UINT.test(String(body?.[key] ?? '')) && BigInt(body[key]) > 0n ? String(body[key]) : fail(400, 'Invalid cash request.');
@@ -35,7 +39,7 @@ export function createCashQuotes({ apiKey = null, backupKey = null, networks, fe
   return {
     get available() { return !!client; },
     async quote(body, visitor) {
-      if (!fee) fail(503, 'Cash is not set up on this server.');
+      if (!fee && body?.kind !== 'hype') fail(503, 'Cash is not set up on this server.');
       const request = cleanCashRequest(body, networks, Math.floor(now() / 1000));
       if (!client) return { direct: true };
       const m = Math.floor(now() / 60_000);

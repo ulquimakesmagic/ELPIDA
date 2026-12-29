@@ -48,6 +48,19 @@ export function relayTargets(chain) {
   return out;
 }
 
+/**
+ * A /quote/v3 answer in the shape the checks here, in cash.mjs and in the site's solana-cash.mjs read (that of v2). In v3
+ * each step holds its transaction itself instead of an `items` list, only the quote names the request id, the approval
+ * step may be called `approve`, and a dollar value Relay does not know is null (which must not be read as zero).
+ */
+export function fromQuoteV3(quote) {
+  if (!Array.isArray(quote?.steps) || quote.steps.some(s => !s || typeof s !== 'object' || Array.isArray(s.items))) throw new RelayError('Relay sent an unreadable quote.');
+  const steps = quote.steps.map(({ data, status, check, ...step }) => ({ ...step, requestId: quote.requestId, items: [{ status, data, ...(check ? { check } : {}) }] }));
+  const details = { ...quote.details };
+  for (const key of ['currencyIn', 'currencyOut']) if (details[key] && details[key].amountUsd === null) { details[key] = { ...details[key] }; delete details[key].amountUsd; }
+  return { ...quote, steps, details };
+}
+
 /** How long to wait after a 429 before asking again on the same key, and how many times. */
 export const RATE_LIMIT_RETRIES = 2, RATE_LIMIT_WAIT_MS = 1_500;
 
@@ -57,8 +70,8 @@ export const RATE_LIMIT_RETRIES = 2, RATE_LIMIT_WAIT_MS = 1_500;
  * It is never used to spread load or get past Relay's rate limits: a 429 waits and asks again on the same key.
  */
 export class RelayClient {
-  constructor({ fetchImpl = fetch, apiKey = null, backupKey = null, now = () => Date.now(), onFailover = () => {}, sleep = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
-    Object.assign(this, { fetchImpl, now, onFailover, sleep });
+  constructor({ fetchImpl = fetch, apiKey = null, backupKey = null, quoteVersion = process.env.RELAY_QUOTE_VERSION, now = () => Date.now(), onFailover = () => {}, sleep = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
+    Object.assign(this, { fetchImpl, quoteVersion, now, onFailover, sleep });
     this.keys = [apiKey, backupKey].filter(Boolean); this.active = 0; this.cache = null;
   }
   get apiKey() { return this.keys[this.active] ?? null; }
@@ -123,7 +136,14 @@ export class RelayClient {
     return { requestId: String(post.body.requestId), amount: BigInt(v.amount) };
   }
   async supports(chainId) { const c = (await this.chains()).get(Number(chainId)); return !!c && !c.disabled; }
-  async quote(body) { return this.json('/quote/v2', { method: 'POST', body: JSON.stringify(body) }); }
+  /**
+   * A quote from /quote/v3, which needs a key. Without a key, or with RELAY_QUOTE_VERSION=v2 (the way back if v3 misbehaves
+   * live), the old endpoint answers until Relay retires it on 23 February 2027; both exceptions go then.
+   */
+  async quote(body) {
+    const init = { method: 'POST', body: JSON.stringify(body) };
+    return this.apiKey && this.quoteVersion !== 'v2' ? fromQuoteV3(await this.json('/quote/v3', init)) : this.json('/quote/v2', init);
+  }
   async status(requestId) {
     if (!REQUEST.test(requestId ?? '')) throw new RelayError('Unknown Relay request.');
     return this.json(`/intents/status/v3?requestId=${requestId}`);

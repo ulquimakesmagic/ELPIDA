@@ -1215,4 +1215,11 @@ back by putting a commit sha, or `hold`, in `elpida-pin.txt`.
 1. The site now uses the bot's `RELAY_API_KEY` for its quotes too. Nothing to add if the bot's cash already works.
 2. After the deploy, buy about $5 of a Base token with **Cash (USDC)** from a real wallet. Only a real payment proves the
    last step; the rest was checked against Relay's live quotes. See `docs/SOLANA_USDC_CASH.md`.
-3. Before 23 February 2027 the site and the bot must move to Relay's new quote endpoint (a code change, not yours).
+
+## Relay's new quote endpoint (30 December 2026)
+
+1. Make sure `RELAY_API_KEY` is set on the live server. From 23 February 2027 all cash stops without it.
+2. After the deploy, make one small cash trade in the bot and one on the site: this code was tested without a key, so no
+   live answer from the new endpoint has been seen yet.
+3. If cash fails right after the deploy, set `RELAY_QUOTE_VERSION=v2` and restart. Tell Claude: it works only until
+   23 February 2027.

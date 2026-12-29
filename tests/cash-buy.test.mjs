@@ -58,14 +58,14 @@ test('the server builds Relay\'s request itself and accepts only Elpida\'s route
   let sent;
   const quotes = createCashQuotes({ apiKey: 'secret', networks: [net], fee, now: () => 1_000_000, fetchImpl: async (url, init) => { sent = { url, init }; return new Response('{"steps":[]}'); } });
   const answer = await quotes.quote(ask({ appFees: [], txs: [{ to: evm }], refundTo: evm }), 'a');
-  assert.deepEqual(answer, { quote: { steps: [] } }); assert.doesNotMatch(JSON.stringify(answer), /secret/);
+  assert.deepEqual(answer, { quote: { steps: [], details: {} } }); assert.doesNotMatch(JSON.stringify(answer), /secret/);
   const body = JSON.parse(sent.init.body);
   assert.equal(sent.init.headers['x-api-key'], 'secret'); assert.equal(body.refundTo, solana); assert.equal(body.txs[0].to, router);
   assert.deepEqual(body.appFees, [{ recipient: fee.address, fee: '100' }], 'the fee is the server\'s, not the browser\'s');
 });
 
 test('one visitor or a rush cannot use up the Relay key the bot shares', async () => {
-  const make = () => createCashQuotes({ apiKey: 'k', networks: [net], fee, now: () => 1_000_000, fetchImpl: async () => new Response('{}') });
+  const make = () => createCashQuotes({ apiKey: 'k', networks: [net], fee, now: () => 1_000_000, fetchImpl: async () => new Response('{"steps":[]}') });
   const one = make(); for (let i = 0; i < VISITOR_QUOTES_PER_MINUTE; i++) await one.quote(ask(), 'a');
   await assert.rejects(one.quote(ask(), 'a'), e => e.status === 429); await one.quote(ask(), 'b');
   const all = make(); for (let i = 0; i < SITE_QUOTES_PER_MINUTE; i++) await all.quote(ask(), 'v' + i);

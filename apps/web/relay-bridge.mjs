@@ -4,6 +4,7 @@
 // The quote's transaction is checked before the wallet sees it: right chain, our wallet, exactly the amount typed,
 // and a destination that Relay's own chain config names for Elysium.
 import { formatEther } from '/vendor/ethers.js';
+import { cashQuote } from './solana-cash.mjs';
 
 export const RELAY_API = 'https://api.relay.link';
 export const RELAY_ORIGIN = 99901, RELAY_DESTINATION = 999;
@@ -76,15 +77,12 @@ export function checkRelayQuote(quote, { address, amount, targets }) {
     gasFee: gas && perGas ? gas * perGas : null };
 }
 
-export async function quoteRelayWithdraw(fetchFn, { address, amount }) {
+/** `api` is the site's own API: it asks Relay with Elpida's key. */
+export async function quoteRelayWithdraw(fetchFn, api, { address, amount }) {
   if (!ADDRESS.test(address ?? '')) throw new Error('Connect a wallet on Elysium.');
   if (amount <= 0n) throw new Error('Enter an amount of HYPE to bridge.');
   const targets = await knownTargets(fetchFn);
-  const quote = await relayJson(fetchFn, '/quote/v2', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ user: address, recipient: address, originChainId: RELAY_ORIGIN, destinationChainId: RELAY_DESTINATION,
-      originCurrency: NATIVE, destinationCurrency: NATIVE, amount: amount.toString(), tradeType: 'EXACT_INPUT' }),
-  });
+  const quote = await cashQuote({ api, fetchFn }, { kind: 'hype', evm: address, amount });
   return checkRelayQuote(quote, { address, amount, targets });
 }
 

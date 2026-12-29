@@ -35,8 +35,14 @@ builds Relay's request itself and uses the bot's `RELAY_API_KEY` (and `RELAY_API
 routers and fee, 10 quotes a minute per visitor and 30 for the whole site, so the bot keeps its share of the key. Without
 a key the browser asks Relay itself, as before.
 
-**Relay retires `/quote/v2` on 23 February 2027** and limits it further from 9 January. The site and the bot both use it
-and must move to `/quote/v3`, which needs a key and answers in another shape.
+**Relay retires `/quote/v2` on 23 February 2027** and limits it further from 9 January. With a key, the bot and the site
+(its cash and the Elysium to HyperEVM bridge) now ask `/quote/v3`. `fromQuoteV3` in `apps/bots/core/relay.mjs` turns its
+answer into the layout every check already reads, so no check changed. An answer in any other layout is refused.
+
+- `RELAY_API_KEY` is required from 23 February 2027. Until then a server without one uses the old endpoint.
+- `RELAY_QUOTE_VERSION=v2` puts the old endpoint back, in case v3 misbehaves live. It works until the same date.
+- To check v3 with the real key (quotes only, nothing is signed or sent):
+  `node --env-file=.env scripts/check-solana-cash.mjs`
 
 ## The other networks: pay in two steps
 
