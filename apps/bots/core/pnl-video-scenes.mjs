@@ -5,6 +5,7 @@
 // - Video edit: fast cuts between Elpida's artworks, with the ticker, what went in, the return, then the card.
 // Each video is layers: the background, `still` (drawn once) and `frame(i)` (what moves).
 import { brandOps, userOps, pctText, formatUsd, formatPct, glyphWidth, designSize, themeOf, lookOf, nextTheme, GAIN, LOSS, INK } from '../../web/pnl-scene.mjs';
+import { carryUnit } from './numbers.mjs';
 
 // Slower than the first cut (Malik, 26 Dec 2026: "pnl trade replay seems too fast compared to other apps"): 14 seconds of
 // trade instead of 8, and a longer rest on the result.
@@ -18,7 +19,7 @@ const svg = body => ({ t: 'svg', svg: body });
 const figure = (body, x, y, h, color, { o = 1, sw = 11 } = {}) => ({ t: 'glyphs', text: body, x: x - glyphWidth(body) * h / 200, y, h, stroke: color, sw, core: true, o });
 /** Dollars, or a market cap when the supply is known. */
 /** A grid line's value, short: $92K, $1.4M. */
-const axisLabel = v => (v >= 1e9 ? `$${+(v / 1e9).toFixed(2)}B` : v >= 1e6 ? `$${+(v / 1e6).toFixed(2)}M` : v >= 1e4 ? `$${Math.round(v / 1e3)}K` : v >= 1e3 ? `$${+(v / 1e3).toFixed(1)}K` : unitPrice(v));
+const axisLabel = v => carryUnit(v >= 1e9 ? `$${+(v / 1e9).toFixed(2)}B` : v >= 1e6 ? `$${+(v / 1e6).toFixed(2)}M` : v >= 1e4 ? `$${Math.round(v / 1e3)}K` : v >= 1e3 ? `$${+(v / 1e3).toFixed(1)}K` : unitPrice(v));
 export const unitPrice = n => (n == null ? '-' : formatUsd(n));
 
 /* ---------- the trade replay ---------- */

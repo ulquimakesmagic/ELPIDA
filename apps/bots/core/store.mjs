@@ -200,8 +200,11 @@ export class BotStore {
   /** Bot trades, for cost and profit: amounts as decimal strings in base units. */
   recordTrade({ userId, network, token, wallet, side, native, tokens, tx, usd = null }) {
     const dollars = usd == null || !Number.isFinite(Number(usd)) || Number(usd) < 0 ? null : Number(usd);
+    // onVolume (rewards.mjs) looks at the user's tier before the trade and returns what to run once it is counted.
+    const counted = dollars ? this.onVolume?.(userId) : null;
     this.db.prepare('INSERT INTO bot_trades (user_id, network, token, wallet, side, native, tokens, tx, at, usd) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .run(userId, network, network === 'solana' ? token : token.toLowerCase(), wallet, side, String(native), String(tokens), tx, this.now(), dollars);
+    counted?.();
   }
   // Solana mints are case-sensitive and stored as given; EVM addresses are stored lower-case.
   trades(userId, network, token) { return this.db.prepare('SELECT * FROM bot_trades WHERE user_id = ? AND network = ? AND token = ? ORDER BY id').all(userId, network, network === 'solana' ? token : token.toLowerCase()); }
@@ -360,8 +363,11 @@ export class BotStore {
   tradeCount(userId) { return Number(this.db.prepare('SELECT COUNT(*) AS n FROM bot_trades WHERE user_id = ?').get(userId).n); }
   /** The tier an admin started this user at (a partner), or null. */
   level(userId) { return this.db.prepare('SELECT level FROM bot_levels WHERE user_id = ?').get(userId)?.level ?? null; }
+  /** The level an admin started this user at and when, or null: { level, at }. */
+  levelStart(userId) { const r = this.db.prepare('SELECT level, at FROM bot_levels WHERE user_id = ?').get(userId); return r ? { level: r.level, at: Number(r.at) } : null; }
+  /** Setting the level a user already has keeps its date, so the volume counted since then stays. */
   setLevel(userId, level, by) {
-    this.db.prepare('INSERT INTO bot_levels (user_id, level, by, at) VALUES (?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET level = excluded.level, by = excluded.by, at = excluded.at').run(userId, level, by, this.now());
+    this.db.prepare('INSERT INTO bot_levels (user_id, level, by, at) VALUES (?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET at = CASE WHEN level = excluded.level THEN at ELSE excluded.at END, level = excluded.level, by = excluded.by').run(userId, level, by, this.now());
   }
   clearLevel(userId) { return this.db.prepare('DELETE FROM bot_levels WHERE user_id = ?').run(userId).changes > 0; }
   partners() { return this.db.prepare('SELECT user_id, level FROM bot_levels ORDER BY at DESC LIMIT 50').all().map(r => ({ userId: r.user_id, level: r.level })); }

@@ -18,6 +18,7 @@ import { Contract, getAddress } from 'ethers';
 import { CODEX_NETWORKS, DEX_CHAINS, SOL_MINT } from './any-token.mjs';
 import { simulateSale, lpBurned, honeypotLine, lpLine } from './token-safety.mjs';
 import { chainIcon, quoteIcon, STOCK_ICON_NAMES } from './icons.mjs';
+import { carryUnit } from './numbers.mjs';
 
 const SOLANA = 'solana';
 const CODEX_API = 'https://graph.codex.io/graphql';
@@ -241,5 +242,5 @@ export function installTokenInfo(Engine) {
     return `{e:${chainIcon(card.chain)}}${pair && STOCK_ICON_NAMES.includes(pair) ? `{e:${pair}}` : ''}`;
   };
 }
-const usdShort = v => (v >= 1e9 ? `$${(v / 1e9).toFixed(2)}B` : v >= 1e6 ? `$${(v / 1e6).toFixed(2)}M` : v >= 1e3 ? `$${(v / 1e3).toFixed(1)}K` : `$${v.toFixed(2)}`);
+const usdShort = v => carryUnit(v >= 1e9 ? `$${(v / 1e9).toFixed(2)}B` : v >= 1e6 ? `$${(v / 1e6).toFixed(2)}M` : v >= 1e3 ? `$${(v / 1e3).toFixed(1)}K` : `$${v.toFixed(2)}`);
 void SOL_MINT; void DEX_CHAINS;

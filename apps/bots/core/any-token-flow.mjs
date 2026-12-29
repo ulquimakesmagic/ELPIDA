@@ -9,11 +9,12 @@ import { SolanaTokenMover, solanaTokenInfo } from './token-movers.mjs';
 import { shareOf, parsePercent } from './tokens.mjs';
 import { positionLines, detailLines, DETAILS_WAIT_MS } from './position.mjs';
 import { usdcMover, USDC_DECIMALS } from './cash.mjs';
+import { carryUnit } from './numbers.mjs';
 
 const esc = s => String(s ?? '').replace(/[*`{}]/g, '');
 /** A balance read that gives up (null, shown as ?) after BALANCE_WAIT_MS, so one slow node cannot hold a card. */
 const capped = p => Promise.race([Promise.resolve(p).catch(() => null), new Promise(r => { const t = setTimeout(() => r(null), BALANCE_WAIT_MS); t.unref?.(); })]);
-const usd = n => n == null ? '--' : n >= 1e9 ? `$${(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `$${(n / 1e6).toFixed(2)}M` : n >= 1e3 ? `$${(n / 1e3).toFixed(1)}K` : n >= 1 ? `$${n.toFixed(2)}` : n > 0 ? `$${n.toPrecision(3)}` : '$0';
+const usd = n => n == null ? '--' : carryUnit(n >= 1e9 ? `$${(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `$${(n / 1e6).toFixed(2)}M` : n >= 1e3 ? `$${(n / 1e3).toFixed(1)}K` : n >= 1 ? `$${n.toFixed(2)}` : n > 0 ? `$${n.toPrecision(3)}` : '$0');
 /** Quick-buy amounts in each native coin (Cove shows dollar amounts; these are the coin the wallet pays in). */
 const BUY_AMOUNTS = { SOL: ['0.1', '0.5', '1', '2'], ETH: ['0.01', '0.05', '0.1', '0.5'], BNB: ['0.05', '0.1', '0.5', '1'] };
 export const LOW_LIQUIDITY_USD = 10_000, VERY_LOW_LIQUIDITY_USD = 1_000, MAX_CARDS = 10;
@@ -21,7 +22,7 @@ export const LOW_LIQUIDITY_USD = 10_000, VERY_LOW_LIQUIDITY_USD = 1_000, MAX_CAR
 export const EVM_FEE_RESERVE = 3n * 10n ** 14n, SOL_FEE_RESERVE = 5_000_000n;
 export const REFRESH_WAIT_MS = 2_500, MARKET_CACHE_MS = 10_000, BALANCE_WAIT_MS = 4_000;
 /** A token count, short: 300K, 1.25M, 4.2B; small counts keep their digits. */
-export const compactCount = n => (n >= 1e12 ? `${+(n / 1e12).toFixed(2)}T` : n >= 1e9 ? `${+(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `${+(n / 1e6).toFixed(2)}M` : n >= 1e3 ? `${+(n / 1e3).toFixed(n >= 1e5 ? 0 : 1)}K` : n >= 1 ? `${+n.toFixed(2)}` : `${+n.toPrecision(3)}`);
+export const compactCount = n => carryUnit(n >= 1e12 ? `${+(n / 1e12).toFixed(2)}T` : n >= 1e9 ? `${+(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `${+(n / 1e6).toFixed(2)}M` : n >= 1e3 ? `${+(n / 1e3).toFixed(n >= 1e5 ? 0 : 1)}K` : n >= 1 ? `${+n.toFixed(2)}` : `${+n.toPrecision(3)}`);
 const SOLANA = 'solana';
 
 export function installAnyToken(Engine) {
