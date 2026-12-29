@@ -142,3 +142,17 @@ test('a contract with no owner() is not called renounced', async () => {
   await h.engine.detailsOf(h.card); await h.engine.showTokenInfo('tg:1', h.io, h.id);
   assert.match(h.sent.at(-1).text, /Owner: \*\*none in the contract\*\*/); assert.ok(!/Renounced/.test(h.sent.at(-1).text));
 });
+
+test('GMGN, when switched on, fills only what the others left empty, under its own name', async () => {
+  const gm = { honeypot: null, sellTax: null, lpBurned: true, top10: 21, insiders: 0.4, bundledVolume: 12, sniperWallets: 7 };
+  const off = harness(); assert.equal(off.engine.gmgn, null, 'off by default');
+  await off.engine.showTokenInfo('tg:1', off.io, off.id); assert.doesNotMatch(off.sent.at(-1).text, /GMGN/);
+  const on = harness(); on.engine.gmgn = { security: async () => gm };
+  await on.engine.showTokenInfo('tg:1', on.io, on.id);
+  assert.match(on.sent.at(-1).text, /Bundled volume: \*\*12\.0%\*\* · Sniper wallets: \*\*7\*\* · Insiders: \*\*0\.40%\*\* \(GMGN\)/);
+  assert.match(on.sent.at(-1).text, /LP burned: \*\*Yes\*\*, says GMGN/);
+  const codex = harness({ codex: { wallets: { covered: true, tokenTotalSupply: '1000', sniperHeldAmount: '50', bundlerHeldAmount: '20', insiderHeldAmount: '10' } }, lp: { burned: 100, locked: null } });
+  codex.engine.gmgn = { security: async () => gm };
+  await codex.engine.showTokenInfo('tg:1', codex.io, codex.id);
+  assert.doesNotMatch(codex.sent.at(-1).text, /Bundled volume|says GMGN/);
+});

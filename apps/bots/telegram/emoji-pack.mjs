@@ -19,11 +19,12 @@ export const PACKS = Object.freeze([
 export const PACK_LIMIT = 200;
 /**
  * The icons found, split into the packs above (a pack with no icon is left out): [{ pack, title, icons }]. One with more
- * than Telegram's 200 goes on in further packs: stocks, stocksb ("Elpida stocks 2"), stocksc …
+ * than Telegram's 200 goes on in further packs: stocks, stocksb ("Elpida stocks 2"), stocksc … `made` says how many
+ * packs of a kind exist already, { stocks: 1 }, so new ones are named after them and leave them alone.
  */
-export const splitPacks = icons => PACKS.flatMap(p => {
+export const splitPacks = (icons, made = {}) => PACKS.flatMap(p => {
   const mine = icons.filter(i => p.has(i.name));
-  return Array.from({ length: Math.ceil(mine.length / PACK_LIMIT) }, (_, k) => ({ pack: k ? `${p.pack}${String.fromCharCode(97 + k)}` : p.pack, title: k ? `${p.title} ${k + 1}` : p.title, icons: mine.slice(k * PACK_LIMIT, (k + 1) * PACK_LIMIT) }));
+  return Array.from({ length: Math.ceil(mine.length / PACK_LIMIT) }, (_, i) => i + (made[p.pack] ?? 0)).map((k, i) => ({ pack: k ? `${p.pack}${String.fromCharCode(97 + k)}` : p.pack, title: k ? `${p.title} ${k + 1}` : p.title, icons: mine.slice(i * PACK_LIMIT, (i + 1) * PACK_LIMIT) }));
 });
 
 export const PACK_SIZE = 100, FIRST_BATCH = 50, MAX_FILE_BYTES = 64 * 1024;
@@ -119,6 +120,22 @@ export async function createEmojiPack({ api, ownerId, icons, pack = 'icons', tit
   const ids = {};
   icons.forEach((icon, i) => { const id = stickers[i]?.custom_emoji_id; if (!/^\d{5,25}$/.test(String(id ?? ''))) throw new Error(`Telegram gave no emoji id for ${icon.name}.`); ids[icon.name] = String(id); });
   return { set, title, link: `https://t.me/addemoji/${set}`, ids };
+}
+
+/**
+ * The icons the first packs do not have, for new packs beside them (Ulquiorra, 29 Dec 2026: "not replacing the packs,
+ * just making more"). first: { icons: [names], stocks: [names] }. Throws unless Telegram lists each of those packs with
+ * exactly that many emoji. Only reads.
+ */
+export async function iconsToAdd({ api, icons, first, log = () => {} }) {
+  const me = await api.call('getMe');
+  for (const pack of ['icons', 'stocks']) {
+    const set = `elpida_${pack}_by_${me.username}`, have = (await api.call('getStickerSet', { name: set })).stickers?.length ?? 0;
+    if (have !== first[pack].length) throw new Error(`The pack ${set} has ${have} emoji, not the ${first[pack].length} expected. Nothing was made.`);
+    log(`${set} stays as it is (${have} emoji).`);
+  }
+  const has = new Set([...first.icons, ...first.stocks]);
+  return icons.filter(i => !has.has(i.name));
 }
 
 /**

@@ -2,8 +2,8 @@
 // available on codex"). Both only from sources Elpida may use in a product that charges a fee, checked 28 Dec 2026:
 // - honeypot.is (docs.honeypot.is, no key): simulates a real buy and sell on Ethereum, BNB Chain and Base.
 // - The chain itself: how much of the main pool's LP supply is burned, or locked in Raydium's locker.
-// GMGN, GoPlus and the free GeckoTerminal API carry these too, but their terms ask for written consent or a paid plan
-// before commercial use, so they are not read here (docs/CHAT_BOTS.md).
+// GoPlus and the free GeckoTerminal API carry these too, but their terms ask for written consent or a paid plan before
+// commercial use, so they are not read here. GMGN's do too: it has its own switch, off by default (gmgn.mjs).
 // People trade on these two, so null always means "not measured" and is never shown as a pass.
 import { Contract, getAddress, isAddress } from 'ethers';
 
@@ -71,16 +71,20 @@ export async function lpBurned({ chain, pool, connection = null, provider = null
 
 const pct = v => `${v >= 10 ? v.toFixed(1) : v.toFixed(2)}%`;
 /** The card's honeypot line. `sale`: simulateSale's answer; `sellTax`: a measured or known sell tax in percent. */
-export function honeypotLine({ chain, sale, sellTax = null }) {
+export function honeypotLine({ chain, sale, sellTax = null, gmgn = null }) {
   const tax = sale?.sellTax ?? sellTax, taxed = tax != null ? ` · sell tax ${pct(tax)}` : '';
   if (sale?.honeypot) return `{e:warning} Honeypot: **Yes, a test sale failed**${sale.reason ? ` (${sale.reason})` : ''}`;
+  // Either source saying honeypot is a warning; GMGN's "no" counts only when no test sale ran, and says whose it is.
+  if (gmgn?.honeypot) return '{e:warning} Honeypot: **Yes, GMGN flags it**';
   if (tax != null && tax >= 50) return `{e:warning} Honeypot: **Likely**, selling takes ${pct(tax)}`;
   if (sale) return `{e:shield} Honeypot: **No**, a test sale went through${taxed}`;
+  if (gmgn?.honeypot === false) return `{e:shield} Honeypot: **No**, says GMGN${taxed}`;
   return `{e:shield} Honeypot: not checked${HONEYPOT_CHAINS[chain] ? '' : ' on this network'}${taxed}`;
 }
 /** The card's burned and locked liquidity line. */
-export function lpLine({ elpida = false, lp }) {
+export function lpLine({ elpida = false, lp, gmgn = null }) {
   if (elpida) return '{e:lock} LP locked: **100%** (locked at launch)';
+  if (!lp && gmgn?.lpBurned) return '{e:lock} LP burned: **Yes**, says GMGN';
   if (!lp) return '{e:lock} LP burned or locked: not available';
   return `{e:lock} LP burned: **${pct(lp.burned)}**${lp.locked != null ? ` · locked: **${pct(lp.locked)}**` : lp.burned < 95 ? ' · lockers not checked' : ''} (main pool)`;
 }

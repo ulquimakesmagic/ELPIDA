@@ -154,12 +154,13 @@ export function installTokenInfo(Engine) {
     ]);
     const about = cx.about ?? {}, dev = about.creatorAddress ?? null;
     const node = card.chain === SOLANA ? { connection: this.solanaConnection() } : { provider: this.providerFor(this.netByKey(card.chain)) };
-    const [chain, sale, lp] = await Promise.all([
+    const [chain, sale, lp, gm] = await Promise.all([
       t.chainFacts({ chain: card.chain, address: card.address, decimals: card.decimals, dev, ...node }).catch(() => ({})),
       card.elpida ? null : t.simulateSale(card.address, { chain: card.chain, fetchImpl: this.fetchImpl }).catch(() => null),
       card.elpida && card.chain !== SOLANA ? null : t.lpBurned({ chain: card.chain, pool: dex?.pool ?? null, ...node }).catch(() => null),
+      card.elpida ? null : this.gmgn?.security(card.address, card.chain) ?? null,
     ]);
-    return { cx, about, dev, chain, sale, lp, dex, details: this.detailsNow(card), fetchedDetails: details };
+    return { cx, about, dev, chain, sale, lp, gm, dex, details: this.detailsNow(card), fetchedDetails: details };
   };
 
   /** The (i) card: one fact to a line, with links, the banner above when there is one, and Refresh. */
@@ -189,13 +190,17 @@ export function installTokenInfo(Engine) {
     if (shares.length && shares.reduce((a, b) => a + b.p, 0) <= 100.5) {
       lines.push(`{e:trophy} Top 10: **${pct(shares.reduce((a, b) => a + b.p, 0))}** · ${shares.map(x => { const u = this.walletUrl(card.chain, x.a); return u ? `[${x.p.toFixed(1)}](${u})` : x.p.toFixed(1); }).join(', ')}`);
     } else if (details.top10 != null) lines.push(`{e:trophy} Top 10: **${pct(details.top10)}**`);
+    else if (f.gm?.top10 != null) lines.push(`{e:trophy} Top 10: **${pct(f.gm.top10)}** (GMGN)`);
     const parts = [['Bundles', heldBy(ws?.bundlerHeldAmount, tr.bundlerHeldPercentage)], ['Snipers', heldBy(ws?.sniperHeldAmount, tr.sniperHeldPercentage)], ['Insiders', heldBy(ws?.insiderHeldAmount, tr.insiderHeldPercentage)]].filter(([, v]) => v != null);
-    lines.push(`{e:eye} ${parts.length ? parts.map(([k, v]) => `${k}: **${pct(v)}**`).join(' · ') : 'Bundles, snipers: not available'}`);
-    lines.push(lpLine({ elpida: !!card.elpida && card.chain !== SOLANA, lp: f.lp }));
+    // GMGN measures bundles by volume and snipers by count, so they keep their own names.
+    const has = k => parts.some(([n]) => n === k), gm = f.gm ?? {}, extra = [!has('Bundles') && gm.bundledVolume != null && `Bundled volume: **${pct(gm.bundledVolume)}**`, !has('Snipers') && gm.sniperWallets != null && `Sniper wallets: **${gm.sniperWallets}**`, !has('Insiders') && gm.insiders != null && `Insiders: **${pct(gm.insiders)}**`].filter(Boolean);
+    if (parts.length || !extra.length) lines.push(`{e:eye} ${parts.length ? parts.map(([k, v]) => `${k}: **${pct(v)}**`).join(' · ') : 'Bundles, snipers: not available'}`);
+    if (extra.length) lines.push(`{e:eye} ${extra.join(' · ')} (GMGN)`);
+    lines.push(lpLine({ elpida: !!card.elpida && card.chain !== SOLANA, lp: f.lp, gmgn: f.gm }));
     const yn = v => (v ? 'Yes' : 'No');
     const flags = [chain.renounced != null && (chain.renounced === 'none' ? (card.elpida ? 'Renounced: **Yes**' : 'Owner: **none in the contract**') : `Renounced: **${yn(chain.renounced)}**`), chain.freezeRevoked != null && `Freeze revoked: **${yn(chain.freezeRevoked)}**`].filter(Boolean);
     if (flags.length) lines.push(`{e:key} ${flags.join(' · ')}`);
-    if (!card.elpida) lines.push(honeypotLine({ chain: card.chain, sale: f.sale, sellTax: details.sellTax ?? null }));
+    if (!card.elpida) lines.push(honeypotLine({ chain: card.chain, sale: f.sale, sellTax: details.sellTax ?? f.gm?.sellTax ?? null, gmgn: f.gm }));
     if (details.dexPaid != null) lines.push(`{e:check} DEX paid: **${yn(details.dexPaid)}**`);
     const created = num(about.createdAt) ?? (cx.ath?.t?.[0] != null ? num(cx.ath.t[0]) : null);
     if (created) lines.push(`{e:calendar} Age: **${ageText(this.now() / 1000 - created)}**`);

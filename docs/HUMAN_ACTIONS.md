@@ -44,6 +44,10 @@ account that owns the bot, send `/myid` to the bot, then on the server in the El
    exist). There are about 760 icons in five packs, so it takes a while; Telegram makes it wait at times. If it stops
    partway, run it again without `--replace` and it carries on. Commit the `config/bot-emoji.json`
    it writes on a branch (or paste it into `ELPIDA_BOT_EMOJI` on both servers) and restart.
+To keep the packs there are and only make more (Ulquiorra, 29 December 2026: "not replacing the packs, just making
+more"), use `--new` in step 3 instead of `--replace`. It deletes nothing, makes packs with only the icons the first two
+do not have, and writes `config/bot-emoji-more.json`, which the bot reads beside the ids it already has, so
+`ELPIDA_BOT_EMOJI` stays as it is. If it stops partway, run the same command again.
 Details: docs/CHAT_BOTS.md, "Elpida's custom emoji pack".
 
 ## Bot admin and trading any token (21 December 2026)
@@ -68,6 +72,18 @@ For more reliable market cap and liquidity on the bot's token cards, get an API 
 Since 26 December 2026 the same key also fills top 10 holders, fees paid and EVM pool tax on the token card. Without it those
 lines are left out. Codex's docs say holder data needs its Growth plan; check the log for `bot_codex_details_missing`.
 To see what your key gets, open `/admin` → Data sources in the bot: each part shows whether Codex answers, and why not.
+
+## Bot token data: GMGN (28 December 2026, optional, off until the key is set)
+
+GMGN fills the token card's gaps: honeypot and burned LP where nothing else can tell, snipers, insiders and bundled
+volume. Its terms (section 13.2) ask for its written consent for commercial use, so keep GMGN's reply somewhere safe.
+1. Use a GMGN API key you already have, or make one at https://gmgn.ai/ai with reading only (leave swap off). A key of its
+   own is better: GMGN counts its request limit by key. The private key GMGN pairs with it stays with you; Elpida never needs it.
+2. In the Altare console, open Files, then `elpida-prod-standby.env`, and add a line: `GMGN_API_KEY=` with the key
+   straight after it. Do the same on any other server that runs the bot. Never paste the key in chat.
+3. Restart, then open `/admin` → Data sources in the bot. The GMGN line shows whether it answers. If it says refused,
+   check the key first, then whether the server reaches the internet over IPv6, which GMGN does not accept.
+To turn it off, remove the line and restart.
 
 ## Bot cash: one USDC balance on Solana (21 December 2026)
 

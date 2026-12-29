@@ -12,6 +12,7 @@
 // data under 64 bytes. Nothing that moves money happens without a review card and a Confirm press; withdrawals and key
 // exports also need an authenticator code. Coordinated multi-wallet buying right after a launch is deliberately not
 // offered (Malik, 21 Dec 2026), nor anything meant to fake volume or hide one holder behind many wallets.
+import { GmgnSource } from './gmgn.mjs';
 import { randomBytes } from 'node:crypto';
 import { ZeroAddress } from 'ethers';
 import { V2 } from '../../../packages/core/v2-economics.mjs';
@@ -71,9 +72,11 @@ export class BotEngine {
    * networks: EVM networks (apps/api/evm-networks.mjs). providerFor(net): an ethers provider. solanaConnection(): a
    * web3.js Connection or null. publishMetadata(net, body): an ipfs:// URI. siteUrl: e.g. https://elpida.fun.
    */
-  constructor({ store, wallets, codes, networks = [], providerFor, solanaConnection = () => null, publishMetadata, siteUrl = 'https://elpida.fun', now = () => Date.now(), log = () => {}, launcher = { quote: quoteLaunch, execute: executeLaunch }, eventsPerMinute = EVENTS_PER_MINUTE, solanaLauncher = null, market = null, links = {}, jupiterKey = null, fetchImpl = fetch, admins = [], deliver = null, relayKey = null, relayBackupKey = null, relayFeeAddress = null, cashTools = null, codexKey = null, ffmpegPath = 'ffmpeg' }) {
+  constructor({ store, wallets, codes, networks = [], providerFor, solanaConnection = () => null, publishMetadata, siteUrl = 'https://elpida.fun', now = () => Date.now(), log = () => {}, launcher = { quote: quoteLaunch, execute: executeLaunch }, eventsPerMinute = EVENTS_PER_MINUTE, solanaLauncher = null, market = null, links = {}, jupiterKey = null, fetchImpl = fetch, admins = [], deliver = null, relayKey = null, relayBackupKey = null, relayFeeAddress = null, cashTools = null, codexKey = null, gmgnKey = null, ffmpegPath = 'ffmpeg' }) {
     // Cash (cash-flow.mjs): Relay's API key and the EVM address Relay pays Elpida's 1% app fee to.
     Object.assign(this, { codexKey, ffmpegPath, relayKey, relayBackupKey, relayFeeAddress: feeAddress(relayFeeAddress), cashTools });
+    // GMGN's token security data, off unless the server switches it on (gmgn.mjs).
+    this.gmgn = gmgnKey ? new GmgnSource({ key: gmgnKey, fetchImpl, now, log }) : null;
     Object.assign(this, { jupiterKey, fetchImpl, deliver, admins: new Set(admins), solanaLauncher, store, wallets, codes, networks, providerFor, solanaConnection, publishMetadata, siteUrl: siteUrl.replace(/\/$/, ''), now, log, launcher, eventsPerMinute });
     // market(): every indexed Elpida token with its activity (apps/bots/core/market.mjs). links: Docs, X and support pages.
     this.market = typeof market === 'function' ? new MarketFeed(market, { now }) : null;

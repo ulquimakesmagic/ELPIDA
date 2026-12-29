@@ -619,6 +619,10 @@ paid, age, 24h volume, buyers/sellers for 1h and 5m, fees paid, ATH, links, imag
   gmgn"). Each has the data, but not on free terms a bot that charges a fee may use:
   - GMGN's OpenAPI (free key, 5 requests a second): its terms, section 13.2, ask for GMGN's prior written consent for
     commercial use or redistribution of its data.
+    Ulquiorra says GMGN allowed it for their projects (28 Dec 2026). Built in `core/gmgn.mjs` and off until the server has
+    `GMGN_API_KEY`. It keeps to 4 requests a second. It fills what the sources above leave empty, always with GMGN's name: honeypot (Ethereum and other EVM
+    networks), burned LP, top 10, sell tax, bundled volume, sniper wallets and insiders. A 0 is left out, as GMGN does not
+    say whether it means none or not measured. After a rate limit it asks nothing until the limit ends.
   - GoPlus (free, 30 calls a minute): its API licence, section 6, asks for written permission for commercial use. It also flags
     clean Uniswap UERC20 tokens on Robinhood Chain as honeypots (Uniswap/uerc20-factory issue 69).
   - GeckoTerminal: CoinGecko says its free and keyless APIs need a paid plan in a commercial product. **The trade replay

@@ -113,13 +113,18 @@ export function drawIcons(text, draw = (_name, emoji) => emoji) {
 }
 
 export const EMOJI_FILE = fileURLToPath(new URL('../../../config/bot-emoji.json', import.meta.url));
+/** The ids of the packs added later beside the first ones (bot-emoji-pack.mjs --new), so those keep theirs. */
+export const MORE_EMOJI_FILE = fileURLToPath(new URL('../../../config/bot-emoji-more.json', import.meta.url));
 /**
  * The custom emoji ids for Telegram as { name: id }, from ELPIDA_BOT_EMOJI (JSON) or config/bot-emoji.json, or {} when
- * none are set up. Ids are public (anyone can see them in a message), so they live in the repository.
+ * none are set up. Ids are public (anyone can see them in a message), so they live in the repository. The packs added
+ * later (config/bot-emoji-more.json) fill in the icons those do not have.
  */
-export function loadCustomEmoji({ env = process.env, file = EMOJI_FILE } = {}) {
-  let raw = env.ELPIDA_BOT_EMOJI?.trim() || null;
-  if (!raw && existsSync(file)) raw = readFileSync(file, 'utf8');
+export function loadCustomEmoji({ env = process.env, file = EMOJI_FILE, more = MORE_EMOJI_FILE } = {}) {
+  const read = path => (existsSync(path) ? readFileSync(path, 'utf8') : null);
+  return { ...emojiIds(read(more)), ...emojiIds(env.ELPIDA_BOT_EMOJI?.trim() || read(file)) };
+}
+function emojiIds(raw) {
   if (!raw) return {};
   let parsed; try { parsed = JSON.parse(raw); } catch { return {}; }
   const ids = parsed?.ids && typeof parsed.ids === 'object' ? parsed.ids : parsed;

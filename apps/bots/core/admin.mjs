@@ -57,6 +57,8 @@ export function installAdmin(Engine) {
       const all = rows.every(r => r.ok), none = rows.every(r => !r.ok);
       return io.send({ text: ['{e:info} **Data sources: Codex**', this.codexKey ? 'A key is set on this server.' : '**No CODEX_API_KEY on this server.** Without it the card shows no fees paid, pool tax or top 10, and replays use GeckoTerminal.', '',
         ...rows.map(r => `{e:${r.ok ? 'yes' : 'no'}} ${what[r.part] ?? r.part}${r.ok ? '' : `: ${r.why}`}`), '',
+        // Wrapped SOL, as for Codex. Off, GMGN is not asked and not listed.
+        ...(this.gmgn ? [`{e:${(await this.gmgn.security('So11111111111111111111111111111111111111112', 'solana')) ? 'yes' : 'no'}} GMGN: token security${this.gmgn.why ? `: ${this.gmgn.why}` : ''}`, ''] : []),
         all ? 'Everything answers.' : none && this.codexKey ? 'Nothing answers: the key may be wrong or expired. Check it at codex.io.' : 'A part that does not answer is left off the card; the others still show.'].join('\n'),
         buttons: [[{ label: 'Check again', data: 'ad:data', icon: 'refresh' }, { label: 'Admin', data: 'ad:menu', icon: 'shield' }]] });
     }
