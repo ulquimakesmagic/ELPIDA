@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Keypair, PublicKey } from '@solana/web3.js';
 import { Interface } from 'ethers';
-import { simulateSale, lpBurned, honeypotLine, lpLine } from '../apps/bots/core/token-safety.mjs';
+import { simulateSale, lpBurned, honeypotLine, isHoneypot, codexTrap, lpLines } from '../apps/bots/core/token-safety.mjs';
 import { dexLookup } from '../apps/bots/core/any-token.mjs';
 
 const TOKEN = '0x6982508145454ce325ddbe47a25d4ec3d2311933', chain = 'ethereum-mainnet';
@@ -20,12 +20,15 @@ test('honeypot: only a simulation that went through says no', async () => {
   let asked = 0; await simulateSale(TOKEN, { chain: 'robinhood-mainnet', fetchImpl: async () => { asked++; } }); assert.equal(asked, 0, 'a network it does not cover');
 });
 
-test('honeypot line: yes, likely, no and not checked read differently', () => {
-  assert.match(honeypotLine({ chain, sale: { honeypot: true, reason: 'NO SELL' } }), /\*\*Yes, a test sale failed\*\* \(NO SELL\)/);
-  assert.match(honeypotLine({ chain, sale: { honeypot: false, sellTax: 60 } }), /Likely/);
-  assert.match(honeypotLine({ chain, sale: { honeypot: false, sellTax: 3 } }), /\*\*No\*\*, a test sale went through · sell tax 3\.00%/);
-  assert.equal(honeypotLine({ chain, sale: null, sellTax: 0 }), '{e:shield} Honeypot: not checked · sell tax 0.00%');
-  assert.equal(honeypotLine({ chain: 'solana', sale: null }), '{e:shield} Honeypot: not checked on this network');
+test('honeypot: any proof of a trap wins, no needs a sale that went through, and otherwise there is no line', () => {
+  assert.equal(honeypotLine({ sale: { honeypot: true, reason: 'NO SELL' } }), '{e:warning} Honeypot: **Yes**');
+  assert.equal(honeypotLine({ sale: { honeypot: false, sellTax: 3 } }), '{e:shield} Honeypot: **No**');
+  assert.equal(honeypotLine({ own: { sells: true } }), '{e:shield} Honeypot: **No**'); assert.equal(isHoneypot({ own: { sells: false }, gmgn: { honeypot: false } }), true);
+  assert.equal(isHoneypot({ sale: { honeypot: false, sellTax: 60 } }), true, 'it takes more than half');
+  assert.equal(honeypotLine({}), null, 'nothing measured it: never a No'); assert.equal(honeypotLine({ sellTax: 0 }), null);
+  assert.equal(isHoneypot({ sellers: 60, buyers: 90 }), false); assert.equal(isHoneypot({ sellers: 2, buyers: 900 }), null);
+  assert.equal(codexTrap({ coverage: 'ANALYZED', reasons: [], sellTax: 0.01 }), false); assert.equal(codexTrap({ coverage: 'ANALYZED', reasons: ['PROOF_HONEYPOT_SIM'], sellTax: null }), true);
+  for (const r of [null, { coverage: 'NOT_ANALYZED', reasons: [], sellTax: null }, { coverage: 'STALE', reasons: [], sellTax: 0 }, { coverage: 'ANALYZED', reasons: ['TAX_HONEYPOT_UNCONFIRMED'], sellTax: 0 }]) assert.equal(codexTrap(r), null);
 });
 
 const PUMPSWAP = 'pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA', CPMM = 'CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C';
@@ -60,11 +63,12 @@ test('EVM LP: a V2 pair burned to the dead addresses; anything else is not measu
   assert.equal(await lpBurned({ chain, pool: null, provider: provider(true) }), null);
 });
 
-test('LP line: a low burn says lockers were not checked, and nothing measured says so', () => {
-  assert.equal(lpLine({ lp: null }), '{e:lock} LP burned or locked: not available');
-  assert.match(lpLine({ lp: { burned: 0, locked: null } }), /LP burned: \*\*0\.00%\*\* · lockers not checked \(main pool\)/);
-  assert.match(lpLine({ lp: { burned: 90, locked: 10 } }), /LP burned: \*\*90\.0%\*\* · locked: \*\*10\.0%\*\*/);
-  assert.match(lpLine({ elpida: true }), /100%/);
+test('LP: Yes from 95% of the pool, on a line each, and no line where nothing was read', () => {
+  assert.deepEqual(lpLines({ lp: null }), []);
+  assert.deepEqual(lpLines({ lp: { burned: 0, locked: null } }), ['{e:burn} LP burned: **No**'], 'lockers were not read');
+  assert.deepEqual(lpLines({ lp: { burned: 90, locked: 10 } }), ['{e:burn} LP burned: **Yes**', '{e:lock} LP locked: **No**']);
+  assert.deepEqual(lpLines({ lp: { burned: 0, locked: 100 } }), ['{e:burn} LP burned: **No**', '{e:lock} LP locked: **Yes**']);
+  assert.deepEqual(lpLines({ elpida: true }), ['{e:lock} LP locked: **Yes**']);
 });
 
 test('DexScreener: the deepest pool is the main one and trades add up over pools', async () => {
@@ -72,6 +76,15 @@ test('DexScreener: the deepest pool is the main one and trades add up over pools
   const deep = '0x' + 'a'.repeat(40), pairs = [pair('0x' + 'b'.repeat(64), 5, { m5: { buys: 1, sells: 2 }, h1: { buys: 3, sells: 4 } }), pair(deep, 50, { m5: { buys: 10, sells: 20 } })];
   for (const list of [pairs, [...pairs].reverse()]) {
     const [row] = await dexLookup(TOKEN, { fetchImpl: async () => ({ ok: true, json: async () => ({ pairs: list }) }) });
-    assert.equal(row.pool, deep); assert.deepEqual(row.trades, { m5: { buys: 11, sells: 22 }, h1: { buys: 3, sells: 4 } });
+    assert.equal(row.pool, deep); assert.equal(row.liquidityUsd, 50, 'the main pool\'s, not a sum'); assert.deepEqual(row.trades, { m5: { buys: 11, sells: 22 }, h1: { buys: 3, sells: 4 } });
   }
+});
+
+test('DexScreener: a stock pool beside the main one counts as the pair when it is deep enough', async () => {
+  const MINT = Keypair.generate().publicKey.toBase58(), key = () => Keypair.generate().publicKey.toBase58();
+  const pair = (quote, usd) => ({ chainId: 'solana', pairAddress: key(), baseToken: { address: MINT, symbol: 'S' }, quoteToken: { address: key(), symbol: quote }, liquidity: { usd } });
+  const row = async list => (await dexLookup(MINT, { fetchImpl: async () => ({ ok: true, json: async () => ({ pairs: list }) }) }))[0];
+  const stonk = await row([pair('SOL', 948_000), pair('SPYx', 95_000), pair('TSLAx', 60_000)]);
+  assert.equal(stonk.quoteSymbol, 'SOL'); assert.equal(stonk.stockPair, 'SPYx'); assert.equal(stonk.liquidityUsd, 948_000);
+  assert.equal((await row([pair('SOL', 948_000), pair('SPYx', 900)])).stockPair, undefined, 'a sliver of a pool');
 });

@@ -15,6 +15,7 @@ import * as web3 from '@solana/web3.js';
 import { createSwap, NATIVE, KYBER_CHAINS, KYBER_ROUTER } from '../../api/swap.mjs';
 import { swapTransactionProblems } from '../../web/solana-swap-check.mjs';
 import { SolanaMover } from './transfers.mjs';
+import { quoteIcon, STOCK_ICON_NAMES } from './icons.mjs';
 
 export const OUTSIDE_FEE_BPS = 100;
 /** The bot's fee on Elpida's own tokens: 1%, like other tokens (Malik, 28 Dec 2026: "also make fees of elpida's token as
@@ -47,6 +48,8 @@ export function iconUrl(v) {
 }
 const tradesOf = tx => Object.fromEntries(['m5', 'h1'].map(k => { const b = tx?.[k]?.buys, s = tx?.[k]?.sells; return [k, Number.isInteger(b) && Number.isInteger(s) && b >= 0 && s >= 0 ? { buys: b, sells: s } : null]; }));
 const addTrades = (a, b) => Object.fromEntries(['m5', 'h1'].map(k => [k, a?.[k] && b?.[k] ? { buys: a[k].buys + b[k].buys, sells: a[k].sells + b[k].sells } : a?.[k] ?? b?.[k] ?? null]));
+const POOL_ID = /^(0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$/;
+const isStock = (symbol, chain) => STOCK_ICON_NAMES.includes(quoteIcon(symbol, chain));
 /** DexScreener's view of a token: [{ chain (Elpida key), symbol, name, priceUsd, mcap, liquidityUsd, url }], best pair per chain. */
 export async function dexLookup(address, { fetchImpl = fetch } = {}) {
   let json = null;
@@ -55,7 +58,7 @@ export async function dexLookup(address, { fetchImpl = fetch } = {}) {
 }
 /** DexScreener's pairs of one token as rows, best pair per chain (see dexLookup). */
 export function dexRows(pairs, address) {
-  const byChain = new Map(), keyOf = Object.fromEntries(Object.entries(DEX_CHAINS).map(([k, v]) => [v, k])), a = String(address).toLowerCase();
+  const byChain = new Map(), stocks = new Map(), keyOf = Object.fromEntries(Object.entries(DEX_CHAINS).map(([k, v]) => [v, k])), a = String(address).toLowerCase();
   for (const p of Array.isArray(pairs) ? pairs : []) {
     const chain = keyOf[p?.chainId]; if (!chain || String(p.baseToken?.address ?? '').toLowerCase() !== a) continue;
     const row = { chain, symbol: clean(p.baseToken.symbol, 12), name: clean(p.baseToken.name), priceUsd: Number(p.priceUsd) || null, mcap: Number(p.marketCap ?? p.fdv) || null,
@@ -63,11 +66,19 @@ export function dexRows(pairs, address) {
       // 2026: "some tokens show as $0 liquidity even when they have liquidity").
       liquidityUsd: Number.isFinite(Number(p.liquidity?.usd)) && p.liquidity?.usd != null ? Number(p.liquidity.usd) : null, volume24Usd: p.volume?.h24 != null && Number.isFinite(Number(p.volume.h24)) ? Number(p.volume.h24) : null, url: /^https:\/\/dexscreener\.com\/[a-z0-9]+\/[A-Za-z0-9]+$/.test(String(p.url ?? '')) ? p.url : null, icon: iconUrl(p.info?.imageUrl),
       // The pool's DEX (where a migrated token trades now) and the token's own links and banner, for the info card (28 Dec 2026).
-      dexId: clean(p.dexId, 24) || null, pool: /^(0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$/.test(String(p.pairAddress ?? '')) ? p.pairAddress : null, trades: tradesOf(p.txns), quoteSymbol: clean(p.quoteToken?.symbol, 12) || null, header: iconUrl(p.info?.header), website: iconUrl((p.info?.websites ?? [])[0]?.url), twitter: iconUrl((p.info?.socials ?? []).find(x => x?.type === 'twitter')?.url), telegram: iconUrl((p.info?.socials ?? []).find(x => x?.type === 'telegram')?.url) };
+      dexId: clean(p.dexId, 24) || null, pool: POOL_ID.test(String(p.pairAddress ?? '')) ? p.pairAddress : null, trades: tradesOf(p.txns), quoteSymbol: clean(p.quoteToken?.symbol, 12) || null, quoteAddress: POOL_ID.test(String(p.quoteToken?.address ?? '')) ? p.quoteToken.address : null, header: iconUrl(p.info?.header), website: iconUrl((p.info?.websites ?? [])[0]?.url), twitter: iconUrl((p.info?.socials ?? []).find(x => x?.type === 'twitter')?.url), telegram: iconUrl((p.info?.socials ?? []).find(x => x?.type === 'telegram')?.url) };
     const prev = byChain.get(chain); if (prev) row.trades = addTrades(prev.trades, row.trades);
     const sum = (a, b) => (a == null && b == null ? null : (a ?? 0) + (b ?? 0));
-    if (!prev || (row.liquidityUsd ?? -1) > (prev.liquidityUsd ?? -1)) byChain.set(chain, { ...row, liquidityUsd: sum(prev?.liquidityUsd ?? null, row.liquidityUsd), volume24Usd: sum(prev?.volume24Usd ?? null, row.volume24Usd), mcap: row.mcap ?? prev?.mcap ?? null, url: row.url ?? prev?.url ?? null, icon: row.icon ?? prev?.icon ?? null });
-    else { prev.trades = row.trades; prev.liquidityUsd = sum(prev.liquidityUsd, row.liquidityUsd); prev.volume24Usd = sum(prev.volume24Usd, row.volume24Usd); prev.icon ??= row.icon; }
+    if (isStock(row.quoteSymbol, chain)) (stocks.get(chain) ?? stocks.set(chain, []).get(chain)).push(row);
+    // Liquidity is the main pool's, both sides, as DexScreener and other bots show it (Ulquiorra, 29 Dec 2026: "make sure
+    // dex data is slways accurate"). It was a sum over every pool, which no trade can reach at once.
+    if (!prev || (row.liquidityUsd ?? -1) > (prev.liquidityUsd ?? -1)) byChain.set(chain, { ...row, volume24Usd: sum(prev?.volume24Usd ?? null, row.volume24Usd), mcap: row.mcap ?? prev?.mcap ?? null, url: row.url ?? prev?.url ?? null, icon: row.icon ?? prev?.icon ?? null });
+    else { prev.trades = row.trades; prev.volume24Usd = sum(prev.volume24Usd, row.volume24Usd); prev.icon ??= row.icon; }
+  }
+  // The tokenized stock it is paired with, in its main pool or beside it: the deepest such pool, when it is a real one.
+  for (const [chain, rows] of stocks) {
+    const best = rows.sort((a, b) => (b.liquidityUsd ?? 0) - (a.liquidityUsd ?? 0))[0], main = byChain.get(chain);
+    if (best === main || best.pool === main.pool || (best.liquidityUsd ?? 0) >= Math.max(1_000, (main.liquidityUsd ?? 0) * 0.05)) main.stockPair = best.quoteSymbol;
   }
   return [...byChain.values()];
 }
@@ -97,7 +108,7 @@ const BIG = 1e15;   // Codex returns 9223372036854775806 for a market cap it cou
 /**
  * Codex's view of a token (Malik, 21 Dec 2026: "perhaps we need to use codex or something for more reliable token data"):
  * the same rows as dexLookup, from Codex's stats aggregated across pairs. Codex counts liquidity on one side of the pool
- * (DexScreener counts both), so its numbers run about half of DexScreener's for the same pool. [] without a key or on error.
+ * and over many pools, so its liquidity is used only when DexScreener has none. [] without a key or on error.
  */
 export async function codexLookup(address, { apiKey, fetchImpl = fetch, chains = Object.keys(CODEX_NETWORKS) } = {}) {
   if (!apiKey) return [];
@@ -113,13 +124,13 @@ export async function codexLookup(address, { apiKey, fetchImpl = fetch, chains =
   return (json?.data?.filterTokens?.results ?? []).filter(x => keyOf[Number(x?.token?.networkId)]).map(x => ({
     chain: keyOf[Number(x.token.networkId)], symbol: clean(x.token.symbol, 12), name: clean(x.token.name), priceUsd: num(x.priceUSD), mcap: num(x.marketCap), liquidityUsd: num(x.liquidity), url: null, icon: iconUrl(x.token.info?.imageThumbUrl), source: 'codex' }));
 }
-/** Codex first where it has a number, DexScreener for the rest (and for the chart link). */
+/** Codex first for price and market cap, DexScreener for the main pool's liquidity and the rest (and the chart link). */
 export async function tokenLookup(address, { fetchImpl = fetch, codexKey = null } = {}) {
   const [dex, codex] = await Promise.all([dexLookup(address, { fetchImpl }), codexLookup(address, { apiKey: codexKey, fetchImpl })]);
   const out = new Map(dex.map(d => [d.chain, d]));
   for (const c of codex) {
     const d = out.get(c.chain);
-    out.set(c.chain, d ? { ...d, symbol: d.symbol || c.symbol, name: d.name || c.name, priceUsd: c.priceUsd ?? d.priceUsd, mcap: c.mcap ?? d.mcap, liquidityUsd: c.liquidityUsd ?? d.liquidityUsd, icon: d.icon ?? c.icon ?? null, source: 'codex' } : c);
+    out.set(c.chain, d ? { ...d, symbol: d.symbol || c.symbol, name: d.name || c.name, priceUsd: c.priceUsd ?? d.priceUsd, mcap: c.mcap ?? d.mcap, liquidityUsd: d.liquidityUsd ?? c.liquidityUsd, icon: d.icon ?? c.icon ?? null, source: 'codex' } : c);
   }
   return [...out.values()];
 }
@@ -142,10 +153,11 @@ export async function dexPaid(address, { chain, fetchImpl = fetch } = {}) {
 // burn addresses left out); token.risk has the buy and sell tax its contract takes, measured, as fractions (null when not
 // measured; pool and launchpad fees are not in them). Its fee fields are whole dollars over 24 hours at the longest, so the
 // card reads fees from getTokenBars instead (schema of @codex-data/sdk 2.7, 26 Dec 2026), where they are exact:
-// - life: one bar a day from the token's first trade (1,500 days at most): totalFees is every fee its traders paid, the
-//   pool's own fee (the creator's share inside it), network fees, priority fees and tips. GMGN shows the same figure as
-//   "total fees": what real buyers paid, where a bundled launch pays next to nothing (Malik, 26 Dec 2026: "fee paid
-//   showing how much total fee was paid into the pool/earned by the creator").
+// - life: one bar a day from the token's first trade (1,500 days at most). Fees paid is what traders paid to get their
+//   trades in: network and priority fees, tips to block builders (Jito's bribes) and a rollup's data fees. The pool's own
+//   fee is left out (Ulquiorra, 29 Dec 2026: "94,752 sol paid for fees in the token which isn't accurate"): Codex's
+//   totalFees has it inside, and it grows with volume alone, so for a much traded token it was nearly all of the figure.
+//   Trading terminals' fees paid counts what is spent on landing trades. App, router and token tax fees are not in it.
 //   In the network's coin too (Malik: "fees paid value should show in usd and in native chain"): each day's fees at
 //   that day's coin price, which is the day's volume in dollars over its volume in the coin.
 // - recent: hourly bars for the last 24 hours: the pool's fee (feeBreakdown.pool) and the token's own tax
@@ -156,16 +168,29 @@ const DETAIL_PARTS = {
   stats: 'stats:filterTokens(tokens:$ids,useAggregatedStats:true){results{volume24 totalFees24 poolFees24}}',
   holders: 'holders:filterTokens(tokens:$ids,useAggregatedStats:true){results{top10HoldersPercent}}',
   risk: 'risk:token(input:{address:$address,networkId:$network}){risk{buyTax sellTax}}',
-  life: 'life:getTokenBars(symbol:$symbol,from:0,to:$now,resolution:"1D",removeLeadingNullValues:true,countback:1500){t totalFees volume volumeNativeToken}',
-  recent: 'recent:getTokenBars(symbol:$symbol,from:$day,to:$now,resolution:"60",removeEmptyBars:true){t volume volumeNativeToken poolFees feeBreakdown{pool tokenTax}}',
+  life: 'life:getTokenBars(symbol:$symbol,from:0,to:$now,resolution:"1D",removeLeadingNullValues:true,countback:1500){t totalFees poolFees volume volumeNativeToken feeBreakdown{base priority l1Data tip}}',
+  recent: 'recent:getTokenBars(symbol:$symbol,from:$day,to:$now,resolution:"60",removeEmptyBars:true){t volume volumeNativeToken totalFees poolFees feeBreakdown{pool tokenTax base priority l1Data tip}}',
 };
 // When the whole-history read is refused or comes back without fees (26 Dec 2026: the card showed the 24-hour figure
 // live), the last three years of days without countback, which every plan answers.
-const LIFE_ALT = 'lifeAlt:getTokenBars(symbol:$symbol,from:$past,to:$now,resolution:"1D",removeEmptyBars:true){t totalFees volume volumeNativeToken}';
+const LIFE_ALT = 'lifeAlt:getTokenBars(symbol:$symbol,from:$past,to:$now,resolution:"1D",removeEmptyBars:true){t totalFees poolFees volume volumeNativeToken feeBreakdown{base priority l1Data tip}}';
 const PART_VARS = { stats: ['ids'], holders: ['ids'], risk: ['address', 'network'], life: ['symbol', 'now'], recent: ['symbol', 'now', 'day'], lifeAlt: ['symbol', 'now', 'past'] };
 const VAR_TYPES = { ids: '[String]', address: 'String!', network: 'Int!', symbol: 'String!', now: 'Int!', day: 'Int!', past: 'Int!' };
 const QUERY_OF = { ...DETAIL_PARTS, lifeAlt: LIFE_ALT };
 const valuesAt = (address, network, now) => { const t = Math.floor(now / 1000); return { ids: [`${address}:${network}`], address, network, symbol: `${address}:${network}`, now: t, day: t - 86_400, past: t - 3 * 365 * 86_400 }; };
+const known = v => { if (v == null || v === '') return null; const n = Number(v); return Number.isFinite(n) && n >= 0 && n < BIG ? n : null; };
+/**
+ * What traders paid in a bar on top of the pool's fee, in dollars: 0 for a bar without fees, null when only a total is
+ * known that cannot be split.
+ */
+export function paidByTraders(bars, i) {
+  const b = bars?.feeBreakdown?.[i], parts = b ? [b.base, b.priority, b.l1Data, b.tip].map(known) : [];
+  if (parts.some(v => v != null)) return parts.reduce((a, v) => a + (v ?? 0), 0);
+  const total = known(bars?.totalFees?.[i]), pool = known(bars?.poolFees?.[i]);
+  return !total ? 0 : pool == null ? null : Math.max(0, total - pool);
+}
+/** The same over all of a history's bars: null when it has no fees at all, or a bar that cannot be split. */
+const paidOver = bars => { const all = (bars?.totalFees ?? []).map((_, i) => paidByTraders(bars, i)); return !hasFees(bars) || all.includes(null) ? null : all.reduce((a, b) => a + b, 0); };
 const hasFees = bars => (bars?.totalFees ?? []).some(v => v != null && v !== '');
 /**
  * Codex's figures for a token's card, null where unknown: { volume24, fees24, poolFees24, top10, buyTax, sellTax,
@@ -193,7 +218,7 @@ export async function codexDetails(address, { chain, apiKey, fetchImpl = fetch, 
     const still = missing.filter(p => data[p] == null); if (still.length) log({ event: 'bot_codex_details_missing', parts: still.join(',') });
   }
   if (!hasFees(data.life)) { const alt = await ask(['lifeAlt'], 15_000).catch(() => null); if (hasFees(alt?.lifeAlt)) data.life = alt.lifeAlt; }
-  const num = v => { if (v == null || v === '') return null; const n = Number(v); return Number.isFinite(n) && n >= 0 && n < BIG ? n : null; };
+  const num = known;
   const sum = list => { const ns = (list ?? []).map(num).filter(n => n != null); return ns.length ? ns.reduce((a, b) => a + b, 0) : null; };
   const s = data.stats?.results?.[0], top = num(data.holders?.results?.[0]?.top10HoldersPercent), tax = v => { const n = num(v); return n == null || n > 1 ? null : n * 100; };
   const rc = data.recent, vol = sum(rc?.volume), volCoin = sum(rc?.volumeNativeToken), parts = rc?.feeBreakdown ?? [];
@@ -202,8 +227,8 @@ export async function codexDetails(address, { chain, apiKey, fetchImpl = fetch, 
   // Fees in the coin: a day with fees but no volume to price them leaves the coin figure unknown rather than guessed.
   const lf = data.life, inCoin = (() => {
     let total = 0, any = false;
-    for (const [i, f] of (lf?.totalFees ?? []).entries()) {
-      const usd = num(f); if (!usd) continue;
+    for (const i of (lf?.totalFees ?? []).keys()) {
+      const usd = paidByTraders(lf, i); if (usd == null) return null; if (!usd) continue;
       const v = num(lf.volume?.[i]), n = num(lf.volumeNativeToken?.[i]);
       if (!v || !n) return null;
       total += usd * n / v; any = true;
@@ -211,9 +236,9 @@ export async function codexDetails(address, { chain, apiKey, fetchImpl = fetch, 
     return any ? total : null;
   })();
   // The last day's fees in the coin, at the day's average coin price (its volume in dollars over its volume in the coin).
-  const fees24 = num(s?.totalFees24), fees24Native = fees24 != null && vol && volCoin ? fees24 * volCoin / vol : null;
+  const all24 = num(s?.totalFees24), pool24 = num(s?.poolFees24), fees24 = paidOver(rc) ?? (all24 != null && pool24 != null ? Math.max(0, all24 - pool24) : null), fees24Native = fees24 != null && vol && volCoin ? fees24 * volCoin / vol : null;
   return { volume24: num(s?.volume24), fees24, fees24Native, poolFees24: num(s?.poolFees24), top10: top != null && top <= 100 ? top : null,
-    buyTax: tax(data.risk?.risk?.buyTax), sellTax: tax(data.risk?.risk?.sellTax), feesTotal: sum(data.life?.totalFees), feesTotalNative: inCoin, poolFeePct: rate(pool), tokenTaxPct: rate(tokenTax) };
+    buyTax: tax(data.risk?.risk?.buyTax), sellTax: tax(data.risk?.risk?.sellTax), feesTotal: paidOver(data.life), feesTotalNative: inCoin, poolFeePct: rate(pool), tokenTaxPct: rate(tokenTax) };
 }
 /**
  * What Codex answers with this server's key, part by part, for the admin screen (26 Dec 2026: fees paid and pool tax

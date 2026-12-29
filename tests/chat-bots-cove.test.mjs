@@ -320,7 +320,7 @@ test('the packs: the interface icons, the tokenized stocks (as many packs as the
   assert.deepEqual(PACKS.map(p => p.pack), ['icons', 'stocks', 'venues']);
   assert.ok(STOCK_ICON_NAMES.length >= 40 && STOCK_ICON_NAMES.every(n => /^t[a-z0-9]+$/.test(n)));
   const all = packFiles(new Map(ICON_NAMES.map(n => [`${n}.png`, png(100, 100)])));
-  const parts = splitPacks(all), ui = parts[0], venues = parts.at(-1), stockParts = parts.slice(1, -1), stocks = { icons: stockParts.flatMap(p => p.icons) };
+  const parts = splitPacks(all), ui = parts[0], venueParts = parts.filter(p => p.pack.startsWith('venues')), venues = { icons: venueParts.flatMap(p => p.icons) }, stockParts = parts.filter(p => p.pack.startsWith('stocks')), stocks = { icons: stockParts.flatMap(p => p.icons) };
   assert.deepEqual(stockParts.map(p => [p.pack, p.title]), [['stocks', 'Elpida stocks'], ['stocksb', 'Elpida stocks 2'], ['stocksc', 'Elpida stocks 3']]);
   assert.equal(ui.icons.length + stocks.icons.length + venues.icons.length, ICON_NAMES.length);
   assert.ok(ui.icons.every(i => !STOCK_ICON_NAMES.includes(i.name)) && stocks.icons.every(i => STOCK_ICON_NAMES.includes(i.name)) && venues.icons.every(i => VENUE_ICON_NAMES.includes(i.name)));

@@ -49,6 +49,21 @@ export const VENUE_ICONS = Object.freeze({
   // Bridges, aggregators and the data and analytics sites the bot links to.
   relay: '🔁', wormhole: '🌀', debridge: '🌉', across: '➡️', layerzero: '0️⃣', mayan: '🗿', stargate: '🌠', lifi: '🔗', kyberswap: '🟩', oneinch: '🦄',
   odos: '🧭', okxdex: '⬛', zerox: '🔣', cowswap: '🐄', paraswap: '🪂', dexscreener: '🦅', birdeye: '🐦', bubblemaps: '🫧', gmgn: '🐸', codex: '📚',
+  // More launchpads, this year's too, and more DEXes (Ulquiorra, 29 Dec 2026: "pons, flap, brew, stonkfun, floatlaunch and
+  // several others including the multiple launchpads that came out this year").
+  stonkfun: '📈', pons: '🅿️', flap: '🦋', brew: '🍺', floatlaunch: '🎈', bankr: '📺', flaunch: '🌸', noxa: '🔶', nadfun: '💜', o1exchange: '🔲',
+  montra: '🏛️', ascend: '🔺', hookit: '🦉', stockereum: '📒', legion: '🟥', metaplex: 'Ⓜ️', binancealpha: '🅰️', otcfun: '🖥️', rapidlaunch: '📚',
+  glazecorp: '🍩', graphite: '✏️', argus: '👁️', stonkbrokers: '💼', ignix: '🔥', poolsfun: '🐸', volta: '✳️', riserich: '🌅', hololaunch: '🌐',
+  stoxes: '💹', basestonk: '🔷', geniusfun: '🧠', smithii: '🐜', statics: '🔳', kalos: '✴️', tsunami: '🌊', squeeze: '⬆️', fobo: '😉', faze: '🔹',
+  sentry: '🛡️', sunpump: '🌞', frontier: '🟣', kleos: '🪖', pinksale: '🌸', qhooks: '⚫', coinbarrel: '🦜', basedbid: '🕶️', jupstudio: '🪐',
+  umia: '🟢', fillfun: '🥛', elyspump: '📈', clink: '🟡', tolly: '🏰', leanlaunch: '🔵', orynth: '🌇', tokenselect: '🧿', letscash: '💵',
+  creatorbid: '⚪', liquidlaunch: '🐱', gaspump: '⛽', blum: '⬜', timefun: '⏳', tokenmill: '🏚️', sendfun: '👾', trench: '⚔️', foci: '➰', rainbow: '🌈',
+  easya: '🟩', anoncoin: '🎭', arenatrade: '🏟️', likwid: '👻', printr: '🐆', motofun: '🏍️', peach: '🍑', liftfun: '🟢', kumbaya: '😼', trends: '🔥',
+  hoodpump: '🪶', hoodmint: '🍃', raisehood: '🪶', rhfun: '🪶', unihood: '🦄', heksfun: '💗', arrowpad: '🏹', storyfun: '▶️', solstocker: '🕯️',
+  metadao: '🎯', americafun: '🇺🇸', lunafun: '🌙', sushilaunch: '🍣', camelot: '⚔️', thena: '🏛️', biswap: '🕊️', balancer: '⚖️', byreal: '⚫',
+  quickswap: '🐉', projectx: '❎', lifinity: '💠', saberdex: '🗡️', manifest: '👑', alienbase: '👽', baseswap: '🔵', fluid: '🔵', fluxbeam: '✨',
+  humidifi: '💧', hydrex: '🔗', goosefx: '🪿', gliquid: '🧪', openbook: '📖', phoenixdex: '🐦‍🔥', solfi: '⭕', obric: '🟠', stabble: '🔀',
+  equalizer: '🎚️', solidly: '▫️', apeswap: '🐵', dododex: '🐤', topazdex: '💛',
 });
 export const VENUE_ICON_NAMES = Object.freeze(Object.keys(VENUE_ICONS));
 /** Every icon the bots use, with the plain emoji shown when there is no custom one. The pack's files use these names. */

@@ -122,19 +122,23 @@ export async function createEmojiPack({ api, ownerId, icons, pack = 'icons', tit
   return { set, title, link: `https://t.me/addemoji/${set}`, ids };
 }
 
+/** How many packs of each kind exist: the first two, and those in config/bot-emoji-more.json. New ones are named after them. */
+export const packsMade = (more = {}) => Object.fromEntries(PACKS.map(({ pack }) => [pack, (pack === 'venues' ? 0 : 1) + (more.packs ?? []).filter(p => new RegExp(`^elpida_${pack}[b-z]?_by_`).test(p.set)).length]));
+
 /**
  * The icons the first packs do not have, for new packs beside them (Ulquiorra, 29 Dec 2026: "not replacing the packs,
- * just making more"). first: { icons: [names], stocks: [names] }. Throws unless Telegram lists each of those packs with
- * exactly that many emoji. Only reads.
+ * just making more"). first: { icons: [names], stocks: [names] }. more: config/bot-emoji-more.json, the packs added since,
+ * whose icons are left out too. Throws unless Telegram lists the first packs with exactly that many emoji. Only reads.
  */
-export async function iconsToAdd({ api, icons, first, log = () => {} }) {
+export async function iconsToAdd({ api, icons, first, more = {}, log = () => {} }) {
   const me = await api.call('getMe');
   for (const pack of ['icons', 'stocks']) {
     const set = `elpida_${pack}_by_${me.username}`, have = (await api.call('getStickerSet', { name: set })).stickers?.length ?? 0;
     if (have !== first[pack].length) throw new Error(`The pack ${set} has ${have} emoji, not the ${first[pack].length} expected. Nothing was made.`);
     log(`${set} stays as it is (${have} emoji).`);
   }
-  const has = new Set([...first.icons, ...first.stocks]);
+  for (const p of more.packs ?? []) log(`${p.set} stays as it is.`);
+  const has = new Set([...first.icons, ...first.stocks, ...Object.keys(more.ids ?? {})]);
   return icons.filter(i => !has.has(i.name));
 }
 
