@@ -63,8 +63,9 @@ export function formatUsd(n, signed = false) {
   if (n == null || !Number.isFinite(Number(n))) return '—';
   const v = Number(n), a = Math.abs(v), sign = signed ? (v > 0 ? '+' : v < 0 ? '-' : '') : v < 0 ? '-' : '';
   let body;
-  if (a >= 1e9) body = `${(a / 1e9).toFixed(2)}B`;
-  else if (a >= 1e6) body = `${(a / 1e6).toFixed(2)}M`;
+  // Each unit starts where the one below would round up to 1000 of itself: $1.00M, never $1000.0K.
+  if (a >= 999_995_000) body = `${(a / 1e9).toFixed(2)}B`;
+  else if (a >= 999_950) body = `${(a / 1e6).toFixed(2)}M`;
   else if (a >= 1e5) body = `${(a / 1e3).toFixed(1)}K`;
   else if (a >= 1e3) body = group3(a.toFixed(0));
   else if (a >= 1 || a === 0) body = a.toFixed(2);

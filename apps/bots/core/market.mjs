@@ -3,6 +3,7 @@
 // `rows()`, which lists every indexed Elpida token with its market activity (apps/api/market-activity.mjs windows);
 // this module caches it for 30 seconds and ranks it.
 import { chainIcon, rankIcon, quoteIcon } from './icons.mjs';
+import { carryUnit } from './numbers.mjs';
 
 export const WINDOWS = Object.freeze(['5m', '1h', '6h', '24h']);
 export const MARKET_TTL_MS = 30_000, MARKET_ROWS = 10;
@@ -47,7 +48,7 @@ export function search(rows, query, limit = 8) {
 export function compact(n) {
   const v = Number(n);
   if (!Number.isFinite(v) || v <= 0) return '0';
-  for (const [d, s] of [[1e9, 'B'], [1e6, 'M'], [1e3, 'K']]) if (v >= d) return `${(v / d).toFixed(v / d >= 100 ? 0 : 1).replace(/\.0$/, '')}${s}`;
+  for (const [d, s] of [[1e9, 'B'], [1e6, 'M'], [1e3, 'K']]) if (v >= d) return carryUnit(`${(v / d).toFixed(v / d >= 100 ? 0 : 1).replace(/\.0$/, '')}${s}`);
   return v >= 1 ? v.toFixed(2).replace(/\.?0+$/, '') : v.toPrecision(2);
 }
 const signed = c => `${c >= 0 ? '+' : ''}${Math.abs(c) >= 1000 ? Math.round(c).toLocaleString('en-US') : c.toFixed(1)}%`;

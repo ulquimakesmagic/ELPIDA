@@ -282,10 +282,15 @@ later, balance should be visible and available to claim". Code: `apps/bots/core/
 - Shares are of Elpida's bot fee only (1% on every token). A token's own trading fee, and
   with it the creators' and the monthly airdrop's shares, is untouched.
 - The trader's tier sets their cashback; the referrer's tier sets the referral share (one level). A tier comes from the
-  user's own trading volume in dollars, or from the tier an admin started them at if that is higher (they move up from
-  there as they trade). Admin: /admin → Rewards → Set partner (gold, platinum or off), Change rates (`gold 40 40`).
+  user's own trading volume in dollars, or from the tier an admin started them at if that is higher. Admin: /admin → Rewards → Set partner (gold, platinum or off), Change rates (`gold 40 40`).
 - Together the two stop at the cap (100% unless an admin changes it); above it both shrink in proportion. A Platinum
   trader referred by a Platinum user takes the whole fee (55% + 45%), so Elpida keeps nothing on those trades.
+- A promoted user counts on from the promoted tier (Ulquiorra, 29 Dec 2026: "the remainder volume to be traded to get to
+  next level that remains and not volume from beginning"): someone started at Gold reaches Platinum after $500K more,
+  counted from the promotion. Setting the same tier again does not restart the count. The bar runs from the user's tier
+  to the next one, for everyone.
+- Moving up a tier, by a trade or by an admin, sends the user one message ("Rewards tier" in /alerts: On or Silent).
+  Discord cannot message first, so Discord users only see it in /rewards.
 - `/rewards` shows the tier, a progress bar to the next one, the link and the balances to claim; Cashback and Referral
   open their own screens with every tier's rate and what was earned of that kind. `/cashback` and `/referral` open them
   straight away.
@@ -298,6 +303,8 @@ later, balance should be visible and available to claim". Code: `apps/bots/core/
   network fee on cash claims; the USDC opens its USDC account. Until then Solana rewards go to the treasury and nothing
   is booked, so no user ever pays to open them.
 - A referral link counts only for a user who has not traded yet, never for yourself or someone you referred.
+- The Claim button always shows, green once the balance can be claimed. Pressed earlier it says the minimum, the balance
+  and what is missing.
 - Claims: from 0.01 SOL, 0.005 BNB, 0.002 ETH or 0.1 HYPE. The rewards wallet sends the balance to the user's default
   wallet; the transfer's network fee comes out of the claim. Claims from one rewards wallet go one at a time, and a
   claim the wallet cannot cover is refused with the balance left as it was.
