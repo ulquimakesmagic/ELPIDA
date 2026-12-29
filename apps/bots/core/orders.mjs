@@ -93,7 +93,7 @@ export function installOrders(Engine) {
     if (q.held <= 0n) throw new Error(`Your wallet no longer holds $${esc(p.card.symbol)}. No order was set.`);
     const id = this.store.addOrder({ userId, chain: p.card.chain, token: p.card.address, wallet: p.wallet, card: p.card, kind: p.kind, bps: p.bps, sellPct: p.sellPct, refPrice: q.price });
     this.store.audit(userId, 'order_set', { id, chain: p.card.chain, token: p.card.address, kind: p.kind, bps: p.bps, sellPct: p.sellPct });
-    return io.send({ text: `{e:check} ${NAMES[p.kind]} set on $${esc(p.card.symbol)}: sells ${p.sellPct}% at ${p.kind === 'tp' ? '+' : '-'}${pctText(p.bps)}${p.kind === 'trail' ? ' from the highest price' : ''}. I will message you when it runs.`,
+    return io.send({ text: `{e:check} ${NAMES[p.kind]} set on $${esc(p.card.symbol)}: sells ${p.sellPct}% at ${p.kind === 'tp' ? '+' : '-'}${pctText(p.bps)}${p.kind === 'trail' ? ' from the highest price' : ''}. You'll be alerted when it runs.`,
       buttons: [[{ label: 'My orders', data: 'orders', icon: 'history' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
   };
   P.showOrders = async function (userId, io) {

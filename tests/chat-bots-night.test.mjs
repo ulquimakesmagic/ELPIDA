@@ -47,7 +47,7 @@ test('the four sell buttons share one row', async () => {
   const h = harness();
   const m = await h.say('text', { text: OUTSIDE });
   const row = m.buttons.find(r => r.some(b => /^xs:/.test(b.data ?? '')));
-  assert.deepEqual(row.map(b => b.label), ['Sell 0.1', '0.2 BNB', '0.5 BNB', 'Custom']);
+  assert.deepEqual(row.map(b => b.label), ['Sell 0.1', '0.2 BNB', '0.5 BNB', 'X BNB']);
   assert.ok(row.every(b => b.style === 'danger'));
 });
 

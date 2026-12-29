@@ -18,7 +18,7 @@
 // first saw a token is not news and is not sent.
 import { PublicKey } from '@solana/web3.js';
 import { openTrades, positionOf, holdingLines } from './position.mjs';
-import { DEX_CHAINS, DEX_BATCH } from './any-token.mjs';
+import { DEX_CHAINS, DEX_BATCH, pricesApart } from './any-token.mjs';
 import { venueOf } from './token-info.mjs';
 
 const SOLANA = 'solana', MIN = 60_000;
@@ -91,10 +91,19 @@ export function installTokenWatch(Engine) {
     }));
     if (this.watchNext.size > 5000) this.watchNext.clear();
   };
+  /**
+   * A row before something is told or set by it: when the sources together put the price somewhere else, theirs. The
+   * batch answers with one pool a token, which can be one with a wrong price.
+   */
+  P.sureRow = async function (chain, token, row) {
+    if (!(row?.priceUsd > 0)) return row;
+    const all = await this.marketOf({ chain, address: token }).catch(() => null);
+    return pricesApart(all?.priceUsd, row.priceUsd) ? all : row;
+  };
   /** One token's market row now, from the source the watch itself uses, so an alert is set against what it is checked with. */
   P.watchRow = async function (chain, address) {
     const token = tokenKey(chain, address); this.watchNext?.delete(`${chain}|${token}`);
-    return (await this.watchRows([{ chain, token }])).get(`${chain}|${token}`) ?? null;
+    return this.sureRow(chain, token, (await this.watchRows([{ chain, token }])).get(`${chain}|${token}`) ?? null);
   };
 
   /* ---------- open positions ---------- */
@@ -172,20 +181,21 @@ export function installTokenWatch(Engine) {
   };
 
   /** A market cap or price alert: fires once, when the token is at or past the level. */
-  P.priceAlert = async function (a, row) {
+  P.priceAlert = async function (a, row, checked = false) {
     if (!row) return;
     const ref = Number(a.kind === 'mc' ? a.ref_value : a.ref_price), value = a.kind === 'mc' ? row.mcap : row.priceUsd; if (!(value > 0) || !(ref > 0)) return;
     const level = a.kind === 'mc' ? Number(a.target) : ref * (1 + a.bps / 10000), up = level > ref;
     if (up ? value < level : value > level) return;
+    if (!checked) return this.priceAlert(a, await this.sureRow(a.chain, tokenKey(a.chain, a.token), row), true);
     if (!this.store.setAlertState(a.id, 'active', 'done')) return;
     const move = (value / ref - 1) * 100, was = Number(a.ref_value) > 0 ? `It was **${shortUsd(a.ref_value)}** when you set this.` : null;
-    await this.sendAlert(a.user_id, 'price', { text: [`{e:${up ? 'up' : 'down'}} **$${esc(a.card.symbol)} ${a.kind === 'mc' ? `${up ? 'reached' : 'fell to'} your ${shortUsd(level)} market cap alert` : `is ${up ? 'up' : 'down'} ${+Math.abs(move).toFixed(1)}% since you set your alert`}** (${this.chainName(a.chain)})`,
+    await this.sendAlert(a.user_id, 'price', { text: [`{e:${up ? 'up' : 'down'}} **${this.tickerLink(a.user_id, a.chain, a.token, a.card.symbol)} ${a.kind === 'mc' ? `${up ? 'reached' : 'fell to'} your ${shortUsd(level)} market cap alert` : `is ${up ? 'up' : 'down'} ${+Math.abs(move).toFixed(1)}% since you set your alert`}** (${this.chainName(a.chain)})`,
       ...(row.mcap > 0 ? [`{e:mcap} MC now: **${shortUsd(row.mcap)}**`] : []), ...(was ? [was] : [])].join('\n'), buttons: this.alertButtons(a.chain, a.token) });
     this.store.audit(a.user_id, 'alert_fired', { id: a.id });
   };
 
   /** A position's milestone: the price over the average entry. Only the highest new one is told. */
-  P.positionMilestone = async function (p, row, { since, on, budget }) {
+  P.positionMilestone = async function (p, row, { since, on, budget, checked = false }) {
     if (!(row?.priceUsd > 0)) return;
     const opened = Number(p.trades[0].id), kept = this.store.milestone(p.userId, p.chain, p.token), told = kept?.opened === opened ? kept.level : 0;
     const meta = await this.watchMeta(p.chain, p.token, budget); if (!meta) return;
@@ -193,6 +203,7 @@ export function installTokenWatch(Engine) {
     const at = held => positionOf(p.trades, { held, decimals: meta.decimals, nativeDecimals: nat.decimals, priceUsd: row.priceUsd, nativeUsd, mcap: row.mcap ?? null });
     const entry = at(1n)?.usd?.entry; if (!(entry > 0)) return;
     const level = milestoneAt(row.priceUsd / entry), keep = v => this.store.setMilestone(p.userId, p.chain, p.token, opened, v);
+    if (level > told && !checked) return this.positionMilestone(p, await this.sureRow(p.chain, p.token, row), { since, on, budget, checked: true });
     // Positions from before this feature start at the level they are on: a first pass must not message everyone at once.
     if (!kept && Number(p.trades[0].at) < since) return keep(level);
     if (level <= told) return undefined;
@@ -201,7 +212,7 @@ export function installTokenWatch(Engine) {
     if (held == null) return undefined;             // a wallet did not answer: the next pass tries again
     keep(level);
     if (held <= 0n) return undefined;               // bought here and moved out
-    await this.sendAlert(p.userId, 'milestones', { text: [`{e:trophy} **Your $${esc(row.symbol || meta.symbol)} position is at ${milestoneText(level)}** (${this.chainName(p.chain)})`, ...holdingLines(at(held), nat.symbol).map(l => l.trim())].join('\n'), buttons: this.alertButtons(p.chain, p.token) });
+    await this.sendAlert(p.userId, 'milestones', { text: [`{e:trophy} **Your ${this.tickerLink(p.userId, p.chain, p.token, row.symbol || meta.symbol)} position is at ${milestoneText(level)}** (${this.chainName(p.chain)})`, ...holdingLines(at(held), nat.symbol).map(l => l.trim())].join('\n'), buttons: this.alertButtons(p.chain, p.token) });
     return undefined;
   };
 
@@ -244,8 +255,9 @@ export function installTokenWatch(Engine) {
     const asked = new Set(users.keys());
     // Holders: only when it was seen as not yet while they held it, so an old payment is never told as new.
     if (seen != null) for (const p of this.openPositions()) if (p.chain === chain && p.token === token && p.userId.startsWith('tg:') && Number(p.trades[0].at) <= Number(seen) + NEWS_MS && !users.has(p.userId)) users.set(p.userId, null);
-    const symbol = esc(row?.symbol || s.symbol || [...users.values()].find(Boolean) || 'token'), to = venueOf(row?.dexId)?.name, from = s.launchpad;
-    const head = key === 'paid' ? `{e:yes} **$${symbol}: DEX paid** (${this.chainName(chain)})` : from === 'Elpida' ? `{e:graduated} **$${symbol} graduated** on Elpida (${this.chainName(chain)})` : `{e:graduated} **$${symbol} migrated**${from && to && from !== to ? ` from ${esc(from)} to ${esc(to)}` : from ? ` from ${esc(from)}` : ''} (${this.chainName(chain)})`;
+    // Every reader is on Telegram (alertRoom, and the holders above).
+    const ticker = this.tickerLink('tg:', chain, token, row?.symbol || s.symbol || [...users.values()].find(Boolean) || 'token'), to = venueOf(row?.dexId)?.name, from = s.launchpad;
+    const head = key === 'paid' ? `{e:yes} **${ticker}: DEX paid** (${this.chainName(chain)})` : from === 'Elpida' ? `{e:graduated} **${ticker} graduated** on Elpida (${this.chainName(chain)})` : `{e:graduated} **${ticker} migrated**${from && to && from !== to ? ` from ${esc(from)} to ${esc(to)}` : from ? ` from ${esc(from)}` : ''} (${this.chainName(chain)})`;
     const m = { text: [head, ...(row?.mcap > 0 ? [`{e:mcap} MC now: **${shortUsd(row.mcap)}**`] : [])].join('\n'), buttons: this.alertButtons(chain, token) };
     for (const userId of users.keys()) {
       if (this.messageMode(userId, kind) === 'off') continue;

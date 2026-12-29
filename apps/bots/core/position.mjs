@@ -10,6 +10,7 @@
 //   own message, a user's last MAX_LIVE_PER_USER at most. A pass reads the market (shared per token) and the wallets only
 //   when a trade was made since the last pass.
 import { SolanaTokenMover, TOKEN_PROGRAM } from './token-movers.mjs';
+import { pricesApart } from './any-token.mjs';
 import { marketCap } from './market.mjs';
 import { carryUnit } from './numbers.mjs';
 
@@ -244,9 +245,10 @@ export function installPosition(Engine) {
     const key = `${card.chain}:${card.address}`, hit = this.liveCache.get(key);
     if (hit && this.now() - hit.at < LIVE_EVERY_MS / 2) return hit.row;
     const row = (async () => {
-      const quick = this.anyTools().price, r = quick ? (await quick(card.address, { fetchImpl: this.fetchImpl })).find(d => d.chain === card.chain) : null;
-      const full = r?.priceUsd ? r : await this.marketOf(card); if (!full?.priceUsd) return null;
-      const was = card.dex?.priceUsd, mcap = r?.priceUsd && was && card.dex?.mcap ? card.dex.mcap * r.priceUsd / was : full.mcap;
+      const quick = this.anyTools().price, r = quick ? (await quick(card.address, { fetchImpl: this.fetchImpl })).find(d => d.chain === card.chain) : null, was = card.dex?.priceUsd;
+      // A sudden jump is checked against every source before it is shown.
+      const all = !r?.priceUsd || pricesApart(r.priceUsd, was) ? await this.marketOf(card) : null, full = all?.priceUsd ? all : r; if (!full?.priceUsd) return null;
+      const mcap = full === r && was && card.dex?.mcap ? card.dex.mcap * r.priceUsd / was : full.mcap;
       return { priceUsd: full.priceUsd, mcap };
     })().catch(() => null);
     if (this.liveCache.size > 500) this.liveCache.clear();

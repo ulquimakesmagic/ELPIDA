@@ -60,7 +60,7 @@ test('sell percents a user set before 29 Dec 2026 stay on their cards, and butto
   const h = harness(), sells = m => m.buttons.flat().filter(b => /^(xs:|xx:\w+:sell)/.test(b.data)).map(b => b.label);
   h.store.setSetting('tg:1', 'sellPresets', [10, 33, 75]);
   let m = await h.say('text', { text: OUTSIDE });
-  assert.deepEqual(sells(m), ['Sell 10%', '33%', '75%', 'Custom']);
+  assert.deepEqual(sells(m), ['Sell 10%', '33%', '75%', 'X BNB']);
   const card = data(m).find(d => d.startsWith('xs:')).split(':')[1];
   assert.match((await h.say('button', { data: `xs:${card}:33` })).text, /Sell 1\.32 \$FOMO/, '33% of 4');
   await h.say('button', { data: `xx:${card}:pct` });

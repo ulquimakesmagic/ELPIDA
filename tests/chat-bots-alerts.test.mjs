@@ -50,10 +50,10 @@ test('an alert set from the token card fires once when the position is up 25%, a
   const h = harness();
   let m = await h.say('text', { text: OUTSIDE });
   m = await h.say('button', { data: on(m, 'xa') });
-  assert.match(m.text, /Alert for \$FOMO/);
+  assert.match(m.text, /Alert for \[\$FOMO\]\(\S+?\)/);
   assert.match(m.text, /Nothing is sold/);
   m = await h.say('button', { data: data(m).find(d => /^al:\w+:2500$/.test(d)) });
-  assert.match(m.text, /Alert set: I'll message you when your \$FOMO is up 25% from now \(worth about 0\.003 BNB today\)/);
+  assert.match(m.text, /Alert set: you'll be alerted when your \[\$FOMO\]\(\S+?\) is up 25% from now \(worth about 0\.003 BNB today\)/);
   assert.equal(h.store.alerts('tg:1').length, 1);
 
   await h.engine.alertsTick();
@@ -61,7 +61,7 @@ test('an alert set from the token card fires once when the position is up 25%, a
   h.state.price = 125n * 10n ** 13n;
   await h.engine.alertsTick();
   assert.equal(h.delivered.length, 1);
-  assert.match(h.delivered[0][1], /\$FOMO is up 25%\*\* since you set your \+25% alert/);
+  assert.match(h.delivered[0][1], /\[\$FOMO\]\(\S+?\) is up 25%\*\* since you set your \+25% alert/);
   assert.match(h.delivered[0][1], /about 0\.00375 BNB now\. It was about 0\.003 BNB then/);
   assert.ok(!h.calls.some(c => c[0] === 'evmTrade'), 'an alert never trades');
   await h.engine.alertsTick();
@@ -79,11 +79,11 @@ test('a custom loss alert, the alerts list and removing one', async () => {
   assert.match(m.text, /is down 15% from now/);
   await h.say('button', { data: `al:${card}:5000` });
   m = await h.say('command', { command: 'alerts' });
-  assert.match(m.text, /1\. \$FOMO \(BNB Chain\) at -15%/);
-  assert.match(m.text, /2\. \$FOMO \(BNB Chain\) at \+50%/);
+  assert.match(m.text, /1\. \[\$FOMO\]\(\S+?\) \(BNB Chain\) at -15%/);
+  assert.match(m.text, /2\. \[\$FOMO\]\(\S+?\) \(BNB Chain\) at \+50%/);
   h.state.price = 85n * 10n ** 13n;
   await h.engine.alertsTick();
-  assert.match(h.delivered[0][1], /\$FOMO is down 15%/);
+  assert.match(h.delivered[0][1], /\[\$FOMO\]\(\S+?\) is down 15%/);
   m = await h.say('button', { data: 'alerts' });
   const remove = data(m).find(d => d.startsWith('alx:'));
   m = await h.say('button', { data: remove });

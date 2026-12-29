@@ -2,6 +2,7 @@
 // to a certain mc, also alerts for dex paid of a token or migration and also alerts for position milestones").
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { toHtml } from '../apps/bots/telegram/bot.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -68,11 +69,11 @@ test('a market cap alert without a position: set from the screen, fires once', a
   assert.match(menu.text, /don't need to hold it/);
   for (const b of data(menu)) assert.ok(Buffer.byteLength(b) <= 64, b);
   let m = await h.say('button', { data: data(menu).find(d => /:mc:2500000$/.test(d)) });
-  assert.match(m.text, /when \$FOMO reaches a \*\*\$2\.5M\*\* market cap\. It is \$1M now/);
+  assert.match(m.text, /when \[\$FOMO\]\(\S+?\) reaches a \*\*\$2\.5M\*\* market cap\. It is \$1M now/);
   await h.tick(); assert.equal(h.delivered.length, 0);
   h.state.price = 0.0026; await h.tick();
   assert.equal(h.delivered.length, 1);
-  assert.match(h.delivered[0].text, /\$FOMO reached your \$2\.5M market cap alert\*\* \(BNB Chain\)/);
+  assert.match(h.delivered[0].text, /\[\$FOMO\]\(\S+?\) reached your \$2\.5M market cap alert\*\* \(BNB Chain\)/);
   assert.match(h.delivered[0].text, /MC now: \*\*\$2\.6M\*\*/);
   h.state.price = 0.001; await h.tick(); h.state.price = 0.003; await h.tick();
   assert.equal(h.delivered.length, 1, 'once');
@@ -90,7 +91,7 @@ test('custom levels: a market cap below, and a move from now without holding', a
   m = await h.say('text', { text: '3x' });
   assert.match(m.text, /up 200% from now, about a \*\*\$3M\*\* market cap \(\$1M now\)/);
   m = await h.say('command', { command: 'alerts' });
-  assert.match(m.text, /1\. \$FOMO \(BNB Chain\) at MC below \$400K/); assert.match(m.text, /2\. \$FOMO \(BNB Chain\) at \+200%/);
+  assert.match(m.text, /1\. \[\$FOMO\]\(\S+?\) \(BNB Chain\) at MC below \$400K/); assert.match(m.text, /2\. \[\$FOMO\]\(\S+?\) \(BNB Chain\) at \+200%/);
   h.state.price = 0.0039; await h.tick(); assert.match(h.delivered[0].text, /is up 290% since you set/);
   h.state.price = 0.0003; await h.tick(); assert.match(h.delivered[1].text, /fell to your \$400K/);
   assert.equal(h.store.alerts('tg:1').length, 0);
@@ -139,7 +140,7 @@ test('DEX paid: automatic for holders, on request without holding, one message e
   await h.tick(); assert.equal(h.delivered.length, 0);
   h.state.paid = true; await h.tick();
   assert.deepEqual(h.delivered.map(d => d.id).sort(), ['tg:1', 'tg:2'], 'tg:3 turned it off, tg:4 does not hold it');
-  assert.match(h.delivered[0].text, /\$FOMO: DEX paid/);
+  assert.match(h.delivered[0].text, /\[\$FOMO\]\(\S+?\): DEX paid/);
   const n = h.calls.paid; h.buy('tg:4'); await h.tick(); await h.tick();
   assert.equal(h.delivered.length, 2); assert.equal(h.calls.paid, n, 'a paid token is not asked about again');
 });
@@ -157,7 +158,7 @@ test('migration: from the curve to its own DEX, told once; a pool elsewhere is n
   await h.tick(); h.state.dexId = 'uniswap'; await h.tick(); assert.equal(h.delivered.length, 0, 'anyone can open that pool');
   h.state.dexId = 'pancakeswap'; await h.tick();
   assert.deepEqual(h.delivered.map(d => d.id).sort(), ['tg:1', 'tg:2']);
-  assert.match(h.delivered[0].text, /\$FOMO migrated\*\* from Four\.meme to PancakeSwap/);
+  assert.match(h.delivered[0].text, /\[\$FOMO\]\(\S+?\) migrated\*\* from Four\.meme to PancakeSwap/);
   await h.tick(); assert.equal(h.delivered.length, 2);
 });
 
@@ -194,4 +195,19 @@ test('alerts saved before this change keep their kind when the database opens', 
     db.close();
     const s = new BotStore(path); assert.equal(s.activeAlerts().length, 1); assert.equal(s.tokenAlerts().length, 0); s.db.close();
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a ticker in an alert is a link that opens the token\'s card, for anyone and from old messages; many alerts still fit one message', async () => {
+  const h = harness(), seen = [], io = { send: async m => { seen.push(m); return {}; }, deleteIncoming: async () => {} };
+  const line = h.engine.tickerLink('tg:1', 'bnb-mainnet', TOKEN, 'FO[M]O'), start = line.match(/\?start=(t_o_[A-Za-z0-9]{10})\)$/)[1];
+  assert.match(line, /^\[\$FOMO\]\(https:\/\/t\.me\//, 'brackets cannot break the link');
+  assert.equal(h.engine.tickerLink('dc:1', 'bnb-mainnet', TOKEN, 'FOMO'), '$FOMO');
+  assert.match(toHtml(`**Alert for ${line}**`), /<b>Alert for <a href="[^"]+">\$FOMO<\/a><\/b>/);
+  const open = (user, arg) => h.engine.handle({ userId: user, platform: 'telegram', account: '@x', type: 'command', command: 'start', args: [arg] }, io);
+  await open('tg:77', start);
+  assert.match(seen.at(-1).text, new RegExp(TOKEN)); assert.ok(seen.at(-1).buttons.flat().some(b => b.data?.startsWith('xb:')), 'the trade card');
+  await open('tg:77', 't_o_ZZZZZZZZZZ'); assert.doesNotMatch(seen.at(-1).text, new RegExp(TOKEN), 'an unknown code opens Home');
+  for (let i = 0; i < 50; i++) h.store.addTokenAlert({ userId: 'tg:77', chain: 'bnb-mainnet', token: TOKEN, card: { symbol: 'FOMO' }, kind: 'mc', target: 1e6 + i, refPrice: 1, refValue: 1 });
+  await h.engine.showAlerts('tg:77', io);
+  const list = seen.at(-1).text; assert.ok(list.length <= 3900); assert.match(list, /\n1\. \[\$FOMO\]/); assert.match(list, /\n50\. \$FOMO \(BNB Chain\)/);
 });

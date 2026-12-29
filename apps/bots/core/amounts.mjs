@@ -141,7 +141,10 @@ const NEAR_BPS = 50n;
 export async function unitsWorth({ target, held, guess = null, quote }) {
   let units = guess != null && guess > 0n ? (guess < held ? guess : held) : held, q = null, last = null;
   for (let i = 0; i < 4; i++) {
-    q = await quote(units);
+    // A first guess from a wrong market price can be too small to quote: everything held is then the start.
+    const guessed = i === 0 && units < held;
+    try { q = await quote(units); } catch (e) { if (!guessed) throw e; q = null; }
+    if (guessed && !(q?.out > 0n)) { units = held; continue; }
     if (q.out <= 0n) throw new Error('No price for this sale right now. Try again shortly.');
     const off = q.out > target ? q.out - target : target - q.out;
     if (off * 10000n <= target * NEAR_BPS) return { units, quote: q };
@@ -182,7 +185,7 @@ export function installAmounts(Engine) {
     if (!coin) {
       const items = coins.map(c => ({ label: COIN_NAMES[c] ?? c, data: `pset:${side}:${c}`, icon: c === 'USD' ? 'usdc' : undefined })), rows = [];
       for (let i = 0; i < items.length; i += 3) rows.push(items.slice(i, i + 3));
-      return io.send({ text: [`{e:${side}} **${word} buttons**`, '', ...coins.map(c => `${COIN_NAMES[c] ?? c}: **${this.presetsOf(userId, side, c).map(v => presetText(v, c)).join(', ')}**`), '', 'Which ones do you want to change? Custom always stays on the card.'].join('\n'),
+      return io.send({ text: [`{e:${side}} **${word} buttons**`, '', ...coins.map(c => `${COIN_NAMES[c] ?? c}: **${this.presetsOf(userId, side, c).map(v => presetText(v, c)).join(', ')}**`), '', 'Which ones do you want to change? The X button, for any amount, always stays on the card.'].join('\n'),
         buttons: [...rows, [{ label: 'Settings', data: 'go:settings', icon: 'settings' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
     }
     if (!coins.includes(coin)) throw new Error('Choose a coin from the list.');
@@ -209,12 +212,17 @@ export function installAmounts(Engine) {
     }
     return this.presetButton(userId, io, `${side}:${coin}:${r.list.map(amountData).join(',')}`);
   };
-  /** One row of preset buttons and Custom. `prefix`: the data before the amount; `word`: put before the first one on a sale. */
+  /**
+   * One row of preset buttons and X, which takes any amount ("X SOL", "$X"; Ulquiorra, 29 Dec 2026: "custom text should be
+   * replace with X(sol, or any other chains), for usdc/usdg $X"). `prefix`: the data before the amount; `word`: put before
+   * the first button only ("sell text should only be in the first sell button").
+   */
   P.presetRow = function (userId, side, coin, { prefix, custom, style, icon, word = '' }) {
-    const list = this.presetsOf(userId, side, coin);
-    const make = full => [...list.map((v, i) => ({ label: `${word && (full || !i) ? `${word} ` : ''}${isPct(v) || coin === 'USD' ? presetText(v, coin) : full || i || !word ? `${v} ${coin}` : v}`, data: `${prefix}:${amountData(v)}`, style, ...(icon ? { icon } : {}) })), { label: 'Custom', data: custom, style, ...(icon ? { icon } : {}) }];
-    const row = make(false);
-    // Too wide for one row on a phone: two rows, each button saying what it does.
-    return row.every(b => [...b.label].length + (b.icon ? 2 : 0) <= 8) ? [row] : (r => [r.slice(0, 2), r.slice(2)])(make(true));
+    const list = this.presetsOf(userId, side, coin), extra = { style, ...(icon ? { icon } : {}) };
+    // In one row the first sell button has no room for the coin's name; the buttons beside it carry it.
+    const make = short => [...list.map((v, i) => ({ label: word && !i ? `${word} ${short && !isPct(v) && coin !== 'USD' ? v : presetText(v, coin)}` : presetText(v, coin), data: `${prefix}:${amountData(v)}`, ...extra })), { label: presetText('X', coin), data: custom, ...extra }];
+    const row = make(true);
+    // Too wide for one row on a phone: two rows.
+    return row.every(b => [...b.label].length + (b.icon ? 2 : 0) <= 8) ? [row] : (r => [r.slice(0, 2), r.slice(2)])(make(false));
   };
 }

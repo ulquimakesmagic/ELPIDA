@@ -1,6 +1,6 @@
 // The cash screens and trades (cash.mjs has the checks). Installed onto BotEngine.
 // /cash → balance, where to send USDC, SOL for fees, USDC on other networks to move in.
-// Token card → $50/$100/$500/Custom buys from cash and sells into cash → review → Confirm → trade.
+// Token card → $50/$100/$500/$X buys from cash and sells into cash → review → Confirm → trade.
 import { getAddress } from 'ethers';
 import { RelayClient, RelayError, RELAY_SOLANA_ID, RELAY_NATIVE, RELAY_REFUSE_BPS, RELAY_WARN_BPS, checkRelayQuote, keptBps, waitForRelay, sendRelayTransactions, relayEta } from './relay.mjs';
 import { USDC_MINT, USDC_DECIMALS, SOL_LOW, SOL_SUGGESTED, MOVE_EXCLUDED, TOPUP_MIN_USD, usdcMover, dollars, checkSolanaRelayQuote, sendSolanaItems, sendCashFee, sendCashFees } from './cash.mjs';
@@ -167,11 +167,12 @@ export function installCash(Engine) {
    * curve against the network's coin: a cash buy gets that coin first, and a sale to cash sells on the curve and then
    * sends the coin back into cash through Relay (28 Dec 2026).
    */
+  // The sell row has the dollar's icon and no word: its red marks it as the sale (Ulquiorra, 29 Dec 2026).
   P.cashCardRows = function (card, id, userId) {
     if (!this.cashOn() || !this.cashReaches(card.chain)) return [];
     const icon = this.cardDollar(card.chain) ? 'usdg' : 'usdc';
     return [...this.presetRow(userId, 'buy', 'USD', { prefix: `cb:${id}`, custom: `cx:${id}`, style: 'primary', icon }),
-      ...this.presetRow(userId, 'sell', 'USD', { prefix: `cs:${id}`, custom: `cs:${id}:x`, style: 'danger', word: 'Sell', icon: null })];
+      ...this.presetRow(userId, 'sell', 'USD', { prefix: `cs:${id}`, custom: `cs:${id}:x`, style: 'danger', icon })];
   };
   P.relayFeeFor = function (card) {
     if (card.elpida) return null;
@@ -454,7 +455,7 @@ export function installCash(Engine) {
     if (card && kind === 'buy') this.store.recordTrade({ userId, network: card.chain, token: card.address, wallet: this.wallets.defaultWallet(userId, 'evm').address, side: 'buy', native: 0n, tokens: BigInt(p.out), tx: hash, usd: Number(BigInt(p.units)) / 1e6 });
     if (card && kind === 'sell') this.store.recordTrade({ userId, network: card.chain, token: card.address, wallet: w.address, side: 'sell', native: 0n, tokens: units, tx: hash, usd: Number(BigInt(p.out)) / 1e6 });
     this.store.audit(userId, `cash_${kind}`, { network: kind === 'fuel' ? p.chain : origin, token: card?.address ?? null, units: p.units, fee: p.fee ? p.fee.bps : 0, tx: hash });
-    await io.send({ text: `{e:pending} Sent. Relay is delivering it now, usually in ${relayEta(p.seconds)}. I will message you when it lands.\n${this.txLink(origin, hash)}` });
+    await io.send({ text: `{e:pending} Sent. Relay is delivering it now, usually in ${relayEta(p.seconds)}. You'll be alerted when it lands.\n${this.txLink(origin, hash)}` });
     this.watchRelay(userId, io, q.requestId, { kind, card, units, origin, plan: p, reward: fresh.reward });
     return undefined;
   };
@@ -517,7 +518,7 @@ export function installCash(Engine) {
       if (q.out < BigInt(p.minOut) * send / BigInt(p.est)) throw new RelayError('Relay\'s price moved since your review.');
       const hash = await this.cash().sendEvm(this.wallets.evmSigner(userId, w.id, provider), q.transactions, { progress: text => { io.send({ text }).catch(() => {}); } });
       this.store.audit(userId, 'cash_sell', { network: p.chain, token: card.address, units: p.units, coin: send.toString(), fee: p.botFee?.bps ?? 0, tx: hash });
-      await io.send({ text: `{e:pending} Sent ${fmt(send, nat.decimals, 6)} ${nat.symbol} to Relay. It lands in your ${money}, usually in ${relayEta(fresh.seconds)}. I will message you when it does.\n${this.txLink(p.chain, hash)}` });
+      await io.send({ text: `{e:pending} Sent ${fmt(send, nat.decimals, 6)} ${nat.symbol} to Relay. It lands in your ${money}, usually in ${relayEta(fresh.seconds)}. You'll be alerted when it does.\n${this.txLink(p.chain, hash)}` });
       this.watchRelay(userId, io, q.requestId, { kind: 'sell', card, units: BigInt(p.units), origin: p.chain, plan: p });
       return undefined;
     } catch (e) {

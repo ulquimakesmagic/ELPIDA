@@ -50,15 +50,50 @@ const tradesOf = tx => Object.fromEntries(['m5', 'h1'].map(k => { const b = tx?.
 const addTrades = (a, b) => Object.fromEntries(['m5', 'h1'].map(k => [k, a?.[k] && b?.[k] ? { buys: a[k].buys + b[k].buys, sells: a[k].sells + b[k].sells } : a?.[k] ?? b?.[k] ?? null]));
 const POOL_ID = /^(0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$/;
 const isStock = (symbol, chain) => STOCK_ICON_NAMES.includes(quoteIcon(symbol, chain));
+/**
+ * The coins and dollars whose own price is beyond doubt, by address (a symbol can be copied): each network's coin, its
+ * wrapped form and its main dollars. A pool paired with one of these says what a token is worth.
+ */
+const ANCHORS = new Set(['0x0000000000000000000000000000000000000000', SOL_MINT, 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB', '2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH',
+  '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2', '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', '0xdac17f958d2ee523a2206206994597c13d831ec7',   // Ethereum
+  '0x4200000000000000000000000000000000000006', '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913',   // Base (WETH also on Ink)
+  '0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c', '0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d', '0x55d398326f99059ff775485246999027b3197955',   // BNB Chain
+  '0x0bd7d308f8e1639fab988df18a8011f41eacad73', '0x5fc5360d0400a0fd4f2af552add042d716f1d168',   // Robinhood Chain
+  '0x82af49447d8a07e3bd95bd0d56f35241523fbab1', '0xaf88d065e77c8cc2239327c5edb3a432268e5831', '0x5555555555555555555555555555555555555555'].map(a => a.toLowerCase()));   // Arbitrum, HyperEVM
+/** Two prices of one token further apart than this are not the same price; trading between pools keeps real ones within a few percent. */
+export const PRICE_APART = 1.5;
+/** Whether two known prices disagree. */
+export const pricesApart = (a, b, by = PRICE_APART) => a > 0 && b > 0 && (a / b > by || b / a > by);
+/** The pools with a known coin or dollar decide a token's price from this much on their coin side, both sides counted. */
+const ANCHOR_MIN_USD = 1_000;
+/**
+ * A token's price as its pools agree on it: { price, sure }. It is the middle price, weighted by what the coin side of
+ * each pool is worth, of the pools paired with a known coin or dollar; of all pools when those hold next to nothing.
+ * On 29 Dec 2026 a STONK pool against a small coin was quoted at $1,264 with $22M of liquidity, against $0.063 in every
+ * other pool: its liquidity is its own wrong price times its tokens, so neither its price nor its size can be trusted.
+ */
+function agreedPrice(rows) {
+  const priced = rows.filter(x => x.priceUsd > 0), solid = priced.filter(x => x.anchored && x.solidUsd > 0), total = list => list.reduce((a, x) => a + (x.solidUsd ?? 0), 0);
+  const sure = total(solid) >= ANCHOR_MIN_USD, list = (sure ? solid : priced).map(x => ({ p: x.priceUsd, w: x.solidUsd ?? 0 })).sort((a, b) => a.p - b.p);
+  const half = list.reduce((a, x) => a + x.w, 0) / 2; let at = 0;
+  for (const x of list) { at += x.w; if (at >= half && half > 0) return { price: x.p, sure }; }
+  return { price: null, sure: false };
+}
+/** What a pool's liquidity is worth going by its coin side alone, doubled, and never more than the source says. */
+function solidUsd(p, liquidityUsd) {
+  const usd = Number(p.priceUsd), per = Number(p.priceNative), coins = Number(p.liquidity?.quote ?? NaN);
+  return liquidityUsd == null ? null : usd > 0 && per > 0 && Number.isFinite(coins) ? Math.min(liquidityUsd, 2 * coins * usd / per) : liquidityUsd;
+}
 /** DexScreener's view of a token: [{ chain (Elpida key), symbol, name, priceUsd, mcap, liquidityUsd, url }], best pair per chain. */
 export async function dexLookup(address, { fetchImpl = fetch } = {}) {
   let json = null;
   try { const r = await fetchImpl(`${DEX_API}${address}`, { redirect: 'error', signal: AbortSignal.timeout(8_000), headers: { accept: 'application/json' } }); json = r.ok ? await r.json() : null; } catch { json = null; }
-  return dexRows(json?.pairs, address);
+  const rows = dexRows(json?.pairs, address);
+  return json ? rows : Object.assign(rows, { failed: true });
 }
 /** DexScreener's pairs of one token as rows, best pair per chain (see dexLookup). */
 export function dexRows(pairs, address) {
-  const byChain = new Map(), stocks = new Map(), keyOf = Object.fromEntries(Object.entries(DEX_CHAINS).map(([k, v]) => [v, k])), a = String(address).toLowerCase();
+  const byChain = new Map(), stocks = new Map(), found = new Map(), keyOf = Object.fromEntries(Object.entries(DEX_CHAINS).map(([k, v]) => [v, k])), a = String(address).toLowerCase();
   for (const p of Array.isArray(pairs) ? pairs : []) {
     const chain = keyOf[p?.chainId]; if (!chain || String(p.baseToken?.address ?? '').toLowerCase() !== a) continue;
     const row = { chain, symbol: clean(p.baseToken.symbol, 12), name: clean(p.baseToken.name), priceUsd: Number(p.priceUsd) || null, mcap: Number(p.marketCap ?? p.fdv) || null,
@@ -67,7 +102,17 @@ export function dexRows(pairs, address) {
       liquidityUsd: Number.isFinite(Number(p.liquidity?.usd)) && p.liquidity?.usd != null ? Number(p.liquidity.usd) : null, volume24Usd: p.volume?.h24 != null && Number.isFinite(Number(p.volume.h24)) ? Number(p.volume.h24) : null, url: /^https:\/\/dexscreener\.com\/[a-z0-9]+\/[A-Za-z0-9]+$/.test(String(p.url ?? '')) ? p.url : null, icon: iconUrl(p.info?.imageUrl),
       // The pool's DEX (where a migrated token trades now) and the token's own links and banner, for the info card (28 Dec 2026).
       dexId: clean(p.dexId, 24) || null, pool: POOL_ID.test(String(p.pairAddress ?? '')) ? p.pairAddress : null, trades: tradesOf(p.txns), quoteSymbol: clean(p.quoteToken?.symbol, 12) || null, quoteAddress: POOL_ID.test(String(p.quoteToken?.address ?? '')) ? p.quoteToken.address : null, header: iconUrl(p.info?.header), website: iconUrl((p.info?.websites ?? [])[0]?.url), twitter: iconUrl((p.info?.socials ?? []).find(x => x?.type === 'twitter')?.url), telegram: iconUrl((p.info?.socials ?? []).find(x => x?.type === 'telegram')?.url) };
-    const prev = byChain.get(chain); if (prev) row.trades = addTrades(prev.trades, row.trades);
+    if (!found.has(chain)) found.set(chain, []);
+    found.get(chain).push({ row, priceUsd: row.priceUsd, anchored: ANCHORS.has(String(p.quoteToken?.address ?? '').toLowerCase()), solidUsd: solidUsd(p, row.liquidityUsd) });
+  }
+  // A pool whose price is far from what the others agree on is left out whole: its price, market cap, liquidity and volume.
+  const kept = [];
+  for (const list of found.values()) {
+    const { price, sure } = agreedPrice(list);
+    for (const x of list) if (!pricesApart(x.priceUsd, price)) { if (sure) x.row.sure = true; kept.push(x.row); }
+  }
+  for (const row of kept) {
+    const chain = row.chain, prev = byChain.get(chain); if (prev) row.trades = addTrades(prev.trades, row.trades);
     const sum = (a, b) => (a == null && b == null ? null : (a ?? 0) + (b ?? 0));
     if (isStock(row.quoteSymbol, chain)) (stocks.get(chain) ?? stocks.set(chain, []).get(chain)).push(row);
     // Liquidity is the main pool's, both sides, as DexScreener and other bots show it (Ulquiorra, 29 Dec 2026: "make sure
@@ -130,7 +175,9 @@ export async function tokenLookup(address, { fetchImpl = fetch, codexKey = null 
   const out = new Map(dex.map(d => [d.chain, d]));
   for (const c of codex) {
     const d = out.get(c.chain);
-    out.set(c.chain, d ? { ...d, symbol: d.symbol || c.symbol, name: d.name || c.name, priceUsd: c.priceUsd ?? d.priceUsd, mcap: c.mcap ?? d.mcap, liquidityUsd: d.liquidityUsd ?? c.liquidityUsd, icon: d.icon ?? c.icon ?? null, source: 'codex' } : c);
+    // The two disagree: DexScreener's price wins when pools with a known coin or dollar agree on it.
+    if (d?.sure && pricesApart(c.priceUsd, d.priceUsd)) { out.set(c.chain, { ...d, icon: d.icon ?? c.icon ?? null }); continue; }
+    out.set(c.chain, d ? { ...d, symbol: d.symbol || c.symbol, name: d.name || c.name, priceUsd: c.priceUsd ?? d.priceUsd, mcap: c.mcap ?? d.mcap, liquidityUsd: d.liquidityUsd ?? c.liquidityUsd, icon: d.icon ?? c.icon ?? null, source: 'codex' } : dex.failed ? { ...c, partial: true } : c);
   }
   return [...out.values()];
 }
