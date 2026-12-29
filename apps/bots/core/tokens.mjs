@@ -8,32 +8,19 @@ import { chainIcon } from './icons.mjs';
 import { findToken, quoteTrade, executeTrade, sendToken, lockToken, tokenBalance, DEAD, MAX_LOCK_DAYS, DEFAULT_SLIPPAGE_BPS } from './evm-trade.mjs';
 import { ELPIDA_BOT_FEE_BPS } from './any-token.mjs';
 import { EvmMover } from './transfers.mjs';
-import { fmt, parseNative } from './evm-launch.mjs';
+import { fmt } from './evm-launch.mjs';
 import { addressKind } from './any-token.mjs';
 import { SolanaTokenMover, solanaTokenInfo } from './token-movers.mjs';
 import { pairRows } from './engine.mjs';
 import { holdingLines } from './position.mjs';
+import { validSlippage, readAmount, readAmountData, toUnits, unitsWorth, amountData, presetText } from './amounts.mjs';
 
 export const TOKEN_FLOWS = new Set(['buy', 'sell', 'burn', 'lock']);
+/** The slippages offered as buttons in /settings; Custom takes any other (amounts.mjs). */
 export const SLIPPAGES = Object.freeze([100, 300, 500, 1000]);
 const TITLES = { buy: 'Buy a token', sell: 'Sell a token', burn: 'Burn a token', lock: 'Lock a token' };
 const LOCK_DAYS = [30, 90, 180, 365];
 const esc = s => String(s ?? '').replace(/[*`{}]/g, '');
-const pctOf = (v, p) => v * BigInt(p) / 100n;
-export const DEFAULT_SELL_PRESETS = Object.freeze([25, 50, 100]);
-/** Three whole percents from 1 to 100, or the defaults when the saved value is missing or bad. */
-export function sellPresets(value) {
-  const list = Array.isArray(value) ? value.map(Number) : [];
-  return list.length === 3 && list.every(n => Number.isInteger(n) && n >= 1 && n <= 100) ? list : [...DEFAULT_SELL_PRESETS];
-}
-/** Parses what a user types for their sell buttons ("10 33 100", "10%, 33%, 100%"), or throws with a plain reason. */
-export function parseSellPresets(text) {
-  const parts = String(text ?? '').split(/[\s,;/]+/).map(x => x.replace(/%$/, '')).filter(Boolean);
-  if (parts.length !== 3) throw new Error('Send three percents, for example: 10 33 100');
-  const nums = parts.map(Number);
-  if (!nums.every(n => Number.isInteger(n) && n >= 1 && n <= 100)) throw new Error('Each one must be a whole number from 1 to 100, for example: 10 33 100');
-  return nums;
-}
 /** A typed share of a holding: "37", "37%" or "12.5" percent, more than 0 and at most 100. */
 export function parsePercent(text) {
   // 12,5 is 12.5 (a decimal comma); anything else that is not a plain number is refused.
@@ -63,9 +50,7 @@ export function installTokenTools(Engine) {
   /** Whether buy and sell work on this network from chat (Elpida's EVM launchpads). */
   P.canTrade = function (chain) { return this.launchNets().some(n => n.key === chain); };
   /** The user's trade slippage in basis points (/settings), 3% unless they changed it. */
-  P.slippageOf = function (userId) { const v = Number(this.store.settings(userId).slippageBps); return SLIPPAGES.includes(v) ? v : DEFAULT_SLIPPAGE_BPS; };
-  /** The user's three sell buttons, in percent (Malik, 21 Dec 2026: "sell buttons should be 25%, 50%, X% in which they can be customized by each user"). */
-  P.sellPresetsOf = function (userId) { return sellPresets(this.store.settings(userId).sellPresets); };
+  P.slippageOf = function (userId) { const v = Number(this.store.settings(userId).slippageBps); return validSlippage(v) ? v : DEFAULT_SLIPPAGE_BPS; };
 
   P.startTokenFlow = async function (userId, io, op, tokenArg, chain = null) {
     const s = this.session(userId); s.flow = op; s.step = 'chain'; s.draft = tokenArg ? { tokenArg } : {};
@@ -102,14 +87,20 @@ export function installTokenTools(Engine) {
       }
       case 'amount': {
         const w = this.store.wallet(userId, d.wallet), sym = net.nativeCurrency.symbol;
+        // The user's own amounts, and Custom, as on the token card (Ulquiorra, 29 Dec 2026: "any part involving
+        // amounts/balance should not be limited to buttons there so there should also be a custom button").
+        const cancel = { label: 'Cancel', data: 'cancel', icon: 'cancel' }, custom = { label: 'Custom', data: 'ka:x', icon: 'edit' };
+        const rows = side => { const l = this.presetsOf(userId, side, sym).map(v => ({ label: presetText(v, sym), data: `ka:${amountData(v)}` })); return [l.slice(0, 2), [l[2], custom], [cancel]]; };
         if (s.flow === 'buy') {
-          const bal = await provider.getBalance(w.address);
-          return io.send({ text: `How much ${sym} do you want to spend on **${esc(d.token.symbol)}**? ${esc(w.label)} holds ${fmt(bal, 18)} ${sym}.`,
-            buttons: [['0.01', '0.05'].map(v => ({ label: `${v} ${sym}`, data: `ka:${v}` })), ['0.1', '0.5'].map(v => ({ label: `${v} ${sym}`, data: `ka:${v}` })), [{ label: 'Cancel', data: 'cancel', icon: 'cancel' }]], input: { label: `${sym} to spend`, max: 30 } });
+          const bal = await provider.getBalance(w.address); d.balance = bal.toString();
+          return io.send({ text: `How much ${sym} do you want to spend on **${esc(d.token.symbol)}**? ${esc(w.label)} holds ${fmt(bal, 18)} ${sym}. Tap an amount, or send one: ${sym}, or a percent like 25%.`,
+            buttons: rows('buy'), input: { label: `${sym} to spend, or a percent`, max: 30 } });
         }
         const bal = await t.tokenBalance(provider, d.token.address, w.address); d.balance = bal.toString();
-        return io.send({ text: `How much **${esc(d.token.symbol)}**? ${esc(w.label)} holds ${fmt(bal, 18, 2)}. Tap a share or type an amount.`,
-          buttons: [(s.flow === 'sell' ? this.sellPresetsOf(userId) : [25, 50, 100]).map(p => ({ label: `${p}%`, data: `ka:${p}%` })), [{ label: 'Cancel', data: 'cancel', icon: 'cancel' }]], input: { label: `${d.token.symbol} amount`, max: 40 } });
+        if (s.flow === 'sell') return io.send({ text: `How much **${esc(d.token.symbol)}** do you want to sell? ${esc(w.label)} holds ${fmt(bal, 18, 2)}. Tap what the sale should bring, or send a percent like 25%, an amount like 0.5 ${sym}, or a count like 1000 ${esc(d.token.symbol)}.`,
+          buttons: rows('sell'), input: { label: `Percent, ${sym} or ${d.token.symbol}`.slice(0, 45), max: 40 } });
+        return io.send({ text: `How much **${esc(d.token.symbol)}**? ${esc(w.label)} holds ${fmt(bal, 18, 2)}. Tap a share, or send a percent or a number of tokens.`,
+          buttons: [[25, 50, 100].map(p => ({ label: `${p}%`, data: `ka:p${p}` })), [custom, cancel]], input: { label: `${d.token.symbol} amount or percent`.slice(0, 45), max: 40 } });
       }
       case 'days': return io.send({ text: 'Lock it for how long? It cannot be withdrawn before the date, and the date can only move later.', buttons: [LOCK_DAYS.slice(0, 2).map(n => ({ label: `${n} days`, data: `kd:${n}` })), LOCK_DAYS.slice(2).map(n => ({ label: n === 365 ? '1 year' : `${n} days`, data: `kd:${n}` })), [{ label: 'Cancel', data: 'cancel', icon: 'cancel' }]], input: { label: `Days (1 to ${MAX_LOCK_DAYS})`, max: 4 } });
       case 'review': return this.tokenReview(userId, io);
@@ -151,7 +142,12 @@ export function installTokenTools(Engine) {
     }
     if (key === 'kt' && s.step === 'token') return this.tokenInput({ userId, type: 'text', text: arg }, io);
     if (key === 'kw') { if (s.step !== 'wallet') return undefined; const w = this.store.wallet(userId, arg); if (w?.kind !== 'evm') throw new Error('Choose an EVM wallet.'); d.wallet = w.id; s.step = 'amount'; return this.tokenStep(userId, io); }
-    if (key === 'ka' && s.step === 'amount') return this.tokenInput({ userId, type: 'text', text: arg }, io);
+    if (key === 'ka' && s.step === 'amount') {
+      const sym = this.netByKey(d.chain).nativeCurrency.symbol, tok = esc(d.token.symbol);
+      if (arg === 'x') return io.send({ text: s.flow === 'buy' ? `Send an amount in ${sym}, like 0.2, or a percent of your ${sym}, like 25%.` : s.flow === 'sell' ? `Send a percent like 25%, an amount like 0.2 ${sym}, or a count like 1000 ${tok}.` : `Send a percent like 25%, or a number of ${tok}, like 1000.`, input: { label: 'Amount or percent', max: 40 } });
+      const v = arg[0] === 't' ? { tokens: readAmountData(arg.slice(1), 'amount')?.amount } : readAmountData(arg.replace(/%$/, ''), /%$/.test(arg) ? 'pct' : 'amount');
+      return v && (v.pct || v.amount || v.tokens) ? this.tokenAmount(userId, io, v) : undefined;
+    }
     if (key === 'kd' && s.step === 'days') return this.tokenInput({ userId, type: 'text', text: arg }, io);
     return undefined;
   };
@@ -173,18 +169,41 @@ export function installTokenTools(Engine) {
         d.token = token; s.step = 'wallet'; return this.tokenStep(userId, io);
       }
       case 'amount': {
-        let amount;
-        if (/^\d{1,3}%$/.test(text) && s.flow !== 'buy') { const p = Number(text.slice(0, -1)); if (p < 1 || p > 100) throw new Error('Choose a share from 1% to 100%.'); amount = pctOf(BigInt(d.balance), p); }
-        else amount = parseNative(text, 18);
-        if (amount <= 0n) throw new Error('Enter an amount above zero.');
-        if (s.flow !== 'buy' && amount > BigInt(d.balance)) throw new Error('That is more than this wallet holds.');
-        d.amount = amount.toString();
-        s.step = s.flow === 'lock' ? 'days' : 'review';
-        return this.tokenStep(userId, io);
+        const sym = net.nativeCurrency.symbol, burnOrLock = s.flow !== 'buy' && s.flow !== 'sell', tok = d.token.symbol;
+        // Burn and lock count the token itself, so a bare number is a number of tokens.
+        const v = burnOrLock ? readAmount(text, { coin: tok, side: 'buy', count: true }) : readAmount(text, { coin: sym, side: s.flow, token: tok });
+        // A number alone on a sale could be a share, coins or tokens here: the user picks.
+        if (s.flow === 'sell' && (v.ask || v.bare)) {
+          const n = v.ask ?? v.amount, label = x => `Sell ${x}`.slice(0, 30);
+          return io.send({ text: `What do you mean by ${n}?`, buttons: [...(v.ask ? [[{ label: label(`${n}%`), data: `ka:p${n}`, style: 'danger' }]] : []), [{ label: label(`${n} ${sym} worth`), data: `ka:a${n}`, style: 'danger' }], [{ label: label(`${n} ${tok}`), data: `ka:t${n}`, style: 'danger' }], [{ label: 'Cancel', data: 'cancel', icon: 'cancel' }]] });
+        }
+        return this.tokenAmount(userId, io, v);
       }
       case 'days': { const n = Number(text); if (!Number.isInteger(n) || n < 1 || n > MAX_LOCK_DAYS) throw new Error(`Choose 1 to ${MAX_LOCK_DAYS} days.`); d.days = n; s.step = 'review'; return this.tokenStep(userId, io); }
       default: return io.send({ text: 'Tap one of the buttons above, or send /cancel.' });
     }
+  };
+
+  /** Sets the amount step from { pct }, { amount } (the coin; the token when burning or locking) or { tokens }. */
+  P.tokenAmount = async function (userId, io, v) {
+    const s = this.session(userId), d = s.draft, net = this.netByKey(d.chain), sym = net.nativeCurrency.symbol, held = BigInt(d.balance), tok = esc(d.token.symbol);
+    let amount;
+    if (s.flow === 'buy') {
+      amount = v.pct ? this.spendable(net.key, held, v.pct) : toUnits(v.amount, 18, sym);
+      if (amount <= 0n) throw new Error(`This wallet has too little ${sym} for a buy and its network fee.`);
+      if (amount > held) throw new Error(`This wallet holds ${fmt(held, 18)} ${sym}, less than that. Send a smaller amount, or a percent like 25%.`);
+    } else if (v.pct) amount = shareOf(held, v.pct);
+    else if (v.tokens || s.flow !== 'sell') amount = toUnits(v.tokens ?? v.amount, 18, tok);
+    else {
+      const target = toUnits(v.amount, 18, sym), r = await unitsWorth({ target, held, quote: await this.curveSaleQuote({ chain: net.key, address: d.token.address, elpida: { native: true } }) });
+      if (r.short) return this.worthLess(io, { symbol: d.token.symbol }, `${fmt(r.short.out, 18, 4)} ${sym}`, `${fmt(target, 18)} ${sym}`, 'ka:p100');
+      amount = r.units;
+    }
+    if (amount <= 0n) throw new Error('Enter an amount above zero.');
+    if (amount > held) throw new Error('That is more than this wallet holds.');
+    d.amount = amount.toString();
+    s.step = s.flow === 'lock' ? 'days' : 'review';
+    return this.tokenStep(userId, io);
   };
 
   P.runTokenAction = async function (userId, io, action, p) {
@@ -198,7 +217,7 @@ export function installTokenTools(Engine) {
       if (botFee.bps !== p.botFee?.bps || botFee.receiver !== p.botFee?.receiver) throw new Error('The fee changed since your review. Nothing was sent; start again.');
       const feeIn = action === 'buy' ? amount * BigInt(botFee.bps) / 10000n : 0n;
       const provider = this.providerFor(net), before = action === 'buy' ? await t.tokenBalance(provider, p.token.address, w.address) : await provider.getBalance(w.address);
-      const r = await t.executeTrade({ signer, token: p.token, side: action, amountIn: amount - feeIn, slippageBps: SLIPPAGES.includes(p.slippageBps) ? p.slippageBps : DEFAULT_SLIPPAGE_BPS, progress });
+      const r = await t.executeTrade({ signer, token: p.token, side: action, amountIn: amount - feeIn, slippageBps: validSlippage(p.slippageBps) ? p.slippageBps : DEFAULT_SLIPPAGE_BPS, progress });
       const after = action === 'buy' ? await t.tokenBalance(provider, p.token.address, w.address) : await provider.getBalance(w.address);
       let got = action === 'buy' ? after - before : (after > before ? after - before : r.minimum);
       const owed = action === 'buy' ? feeIn : got * BigInt(botFee.bps) / 10000n;

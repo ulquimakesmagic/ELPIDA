@@ -9,6 +9,7 @@
 // - Fee on those: 1% (OUTSIDE_FEE_BPS) to the same treasury the launchpad pays: net.v2.shared.treasury on EVM, taken by
 //   Kyber in the native coin; the LaunchLab launch-fee treasury on Solana, sent in SOL after the swap lands. With no
 //   treasury configured the bot refuses the trade rather than trade without the fee.
+import { MIN_SLIPPAGE_BPS, MAX_SLIPPAGE_BPS } from './amounts.mjs';
 import { Contract, getAddress, isAddress } from 'ethers';
 import * as web3 from '@solana/web3.js';
 import { createSwap, NATIVE, KYBER_CHAINS, KYBER_ROUTER } from '../../api/swap.mjs';
@@ -53,8 +54,12 @@ const isStock = (symbol, chain) => STOCK_ICON_NAMES.includes(quoteIcon(symbol, c
 export async function dexLookup(address, { fetchImpl = fetch } = {}) {
   let json = null;
   try { const r = await fetchImpl(`${DEX_API}${address}`, { redirect: 'error', signal: AbortSignal.timeout(8_000), headers: { accept: 'application/json' } }); json = r.ok ? await r.json() : null; } catch { json = null; }
+  return dexRows(json?.pairs, address);
+}
+/** DexScreener's pairs of one token as rows, best pair per chain (see dexLookup). */
+export function dexRows(pairs, address) {
   const byChain = new Map(), stocks = new Map(), keyOf = Object.fromEntries(Object.entries(DEX_CHAINS).map(([k, v]) => [v, k])), a = String(address).toLowerCase();
-  for (const p of Array.isArray(json?.pairs) ? json.pairs : []) {
+  for (const p of Array.isArray(pairs) ? pairs : []) {
     const chain = keyOf[p?.chainId]; if (!chain || String(p.baseToken?.address ?? '').toLowerCase() !== a) continue;
     const row = { chain, symbol: clean(p.baseToken.symbol, 12), name: clean(p.baseToken.name), priceUsd: Number(p.priceUsd) || null, mcap: Number(p.marketCap ?? p.fdv) || null,
       // DexScreener leaves liquidity out for some pools (bonding curves, some v4 pools): unknown, not $0 (Malik, 21 Dec
@@ -76,6 +81,24 @@ export async function dexLookup(address, { fetchImpl = fetch } = {}) {
     if (best === main || best.pool === main.pool || (best.liquidityUsd ?? 0) >= Math.max(1_000, (main.liquidityUsd ?? 0) * 0.05)) main.stockPair = best.quoteSymbol;
   }
   return [...byChain.values()];
+}
+
+/** How many tokens one DexScreener request may ask for. */
+export const DEX_BATCH = 30;
+/**
+ * Many tokens of one network in one DexScreener request (tokens/v1: 30 addresses a call, 300 calls a minute; checked
+ * 29 Dec 2026), for the alerts: a Map of lower-case address → row. Null when DexScreener does not cover the network or
+ * did not answer, so "no answer" is never read as "no such token".
+ */
+export async function dexMany(chain, addresses, { fetchImpl = fetch } = {}) {
+  const id = DEX_CHAINS[chain], list = addresses.slice(0, DEX_BATCH); if (!id || !list.length) return null;
+  try {
+    const r = await fetchImpl(`https://api.dexscreener.com/tokens/v1/${id}/${list.join(',')}`, { redirect: 'error', signal: AbortSignal.timeout(8_000), headers: { accept: 'application/json' } });
+    const pairs = r.ok ? await r.json() : null; if (!Array.isArray(pairs)) return null;
+    const out = new Map();
+    for (const a of list) { const row = dexRows(pairs, a).find(x => x.chain === chain); if (row) out.set(a.toLowerCase(), row); }
+    return out;
+  } catch { return null; }
 }
 
 /** Codex's network ids: EVM chain ids, and Solana's own. X Layer (196) and Ink (57073) are on Codex's network list (27 Dec 2026). */
@@ -275,6 +298,9 @@ export function kyberFor(net, { fetchImpl = fetch, fee }) {
 export const defaultAnyTools = {
   lookup: (address, o = {}) => tokenLookup(address, o),
   price: (address, o = {}) => dexLookup(address, o),
+  prices: (chain, addresses, o = {}) => dexMany(chain, addresses, o),
+  dexPaid: (address, o = {}) => dexPaid(address, o),
+  launchpad: (address, o = {}) => codexLaunchpad(address, o),
   details: (address, o = {}) => tokenDetails(address, o),
   evmToken,
   async evmQuote({ net, token, side, amountIn, fee, fetchImpl }) {
@@ -290,7 +316,7 @@ export const defaultAnyTools = {
       if (await erc.balanceOf(signer.address) < amountIn) throw new Error('This wallet holds less than that. Nothing was sent.');
       if (await erc.allowance(signer.address, KYBER_ROUTER) < amountIn) { progress('Approving exactly this amount for the swap router…'); await (await erc.approve(KYBER_ROUTER, amountIn)).wait(); }
     }
-    const b = await swap.build({ network: net.key, routeSummary: q.routeSummary, sender: signer.address, slippageBps: Math.min(500, Math.max(10, slippageBps)) });
+    const b = await swap.build({ network: net.key, routeSummary: q.routeSummary, sender: signer.address, slippageBps: Math.min(MAX_SLIPPAGE_BPS, Math.max(MIN_SLIPPAGE_BPS, slippageBps)), maxSlippageBps: MAX_SLIPPAGE_BPS });
     if (String(b.to).toLowerCase() !== KYBER_ROUTER.toLowerCase()) throw new Error('Unexpected swap router; nothing was sent.');
     const tx = await signer.sendTransaction({ to: b.to, data: b.data, value: BigInt(b.value) }), r = await tx.wait();
     if (!r || r.status !== 1) throw Object.assign(new Error('The trade failed on chain.'), { hash: tx.hash });
@@ -308,7 +334,9 @@ export const defaultAnyTools = {
     const d = await r.json().catch(() => null);
     if (!r.ok || !d || String(d.inputMint) !== inputMint || String(d.outputMint) !== outputMint || !/^\d+$/.test(String(d.outAmount ?? ''))) throw new Error(/route/i.test(String(d?.error ?? '')) ? 'No route for this trade right now. Try a smaller amount.' : 'Solana trading is unavailable right now. Try again shortly.');
     if (taker && (d.router !== 'metis' || !d.transaction || !/^[A-Za-z0-9_-]{8,128}$/.test(String(d.requestId ?? '')))) throw new Error(Number(d.errorCode) === 1 ? 'Not enough balance for this trade.' : Number(d.errorCode) === 2 ? 'Not enough SOL for the network fee.' : 'Jupiter could not build this trade. Try again shortly.');
-    return { out: BigInt(d.outAmount), transaction: d.transaction ?? null, requestId: d.requestId ?? null };
+    // Jupiter's price impact is in percent, negative for a loss (developers.jup.ag, swap/order, read 29 Dec 2026).
+    const impact = d.priceImpact == null ? NaN : Number(d.priceImpact);
+    return { priceImpact: Number.isFinite(impact) ? Math.max(0, -impact) : null, out: BigInt(d.outAmount), transaction: d.transaction ?? null, requestId: d.requestId ?? null };
   },
   /** Checks Jupiter's transaction (paid and signed only by `keypair`, Jupiter's programs only), signs it and lands it. */
   async solExecute({ apiKey, keypair, order, fetchImpl = fetch }) {

@@ -128,12 +128,14 @@ function harness({ live = false } = {}) {
   return { engine, store, sent, edits, say, hold, price: v => { price = v; }, held: v => { held = v; }, advance: ms => { t += ms; } };
 }
 const data = m => (m?.buttons ?? []).flat().map(b => b.data).filter(Boolean);
+/** Data for a card's button: its id is in the card's Refresh button. */
+const on = (m, key, v = null) => `${key}:${data(m).find(d => d.startsWith('xr:')).split(':')[1]}${v == null ? '' : `:${v}`}`;
 
 test('buying shows the receipt with Token, Positions and Home; the card then keeps the position on every paste until it is sold', async () => {
   const h = harness();
   let m = await h.say('text', { text: TOKEN });
-  assert.doesNotMatch(m.text, /Your position/); assert.match(m.text, /DEX: \*\*PAID/); assert.match(m.text, /24h vol: \*\*\$1.23K/);
-  m = await h.say('button', { data: data(m).find(d => /^xb:\w+:0\.1$/.test(d)) });
+  assert.doesNotMatch(m.text, /Your position/); assert.doesNotMatch(m.text, /DEX: |24h vol: /, 'DEX data is on the Info card only (29 Dec 2026)');
+  m = await h.say('button', { data: on(m, 'xb', '0.1') });
   m = await h.say('button', { data: data(m).find(d => d.startsWith('ok:')) });
   assert.match(m.text, /Bought about 100 \$PEPE for 0\.1 BNB on BNB Chain\.\n\{e:receipt\} \[View on Bscscan\]/);
   assert.deepEqual(m.buttons.flat().map(b => b.label).filter(l => l !== 'Back'), ['Token', 'Positions', 'Home']);
@@ -147,7 +149,7 @@ test('buying shows the receipt with Token, Positions and Home; the card then kee
   }
   assert.doesNotMatch((await h.say('text', { text: OTHER })).text, /Your position/, 'another token has its regular card');
   m = await h.say('text', { text: TOKEN });
-  m = await h.say('button', { data: data(m).find(d => /^xs:\w+:100$/.test(d)) });
+  m = await h.say('button', { data: on(m, 'xs', '100') });
   m = await h.say('button', { data: data(m).find(d => d.startsWith('ok:')) });
   assert.match(m.text, /Sold 100 \$PEPE/);
   assert.doesNotMatch((await h.say('text', { text: TOKEN })).text, /Your position/);
@@ -174,7 +176,7 @@ test('live: every card updates itself every 15 seconds for 2 hours after it was 
   assert.equal(h.engine.liveCards.size, 1, 'the card stays in the chat and keeps updating');
   // Refresh: the read time shows on that edit only.
   m = await h.say('button', { data: data(m).find(d => /^xr:\w+:r$/.test(d)), messageId: job.at });
-  assert.match(m.text, /\{e:clock\} updated \d\d:\d\d:\d\d UTC$/);
+  assert.match(m.text, /\{e:clock\} updated \d\d:\d\d:\d\d UTC\n.*\[Share\]/);
   const again = [...h.engine.liveCards.values()][0]; h.advance(15_000);
   assert.equal(await h.engine.liveTick(again), true); assert.doesNotMatch(h.edits.at(-1).text, /updated/, 'gone on the next update');
   // A card opened more than two hours ago no longer updates; a user keeps their last five cards live.
@@ -189,7 +191,7 @@ test('a buy from a live card shows its position on the card\'s next update', asy
   const h = harness({ live: true });
   const m = await h.say('text', { text: TOKEN }), job = [...h.engine.liveCards.values()][0];
   assert.doesNotMatch(m.text, /Your position/);
-  const r = await h.say('button', { data: data(m).find(d => /^xb:\w+:0\.1$/.test(d)) });
+  const r = await h.say('button', { data: on(m, 'xb', '0.1') });
   await h.say('button', { data: data(r).find(d => d.startsWith('ok:')) });
   h.advance(15_000);
   assert.equal(await h.engine.liveTick(job), true); assert.match(h.edits.at(-1).text, /Your position/);
@@ -236,17 +238,17 @@ test('Telegram: a button on a card is known from the card\'s own Refresh button'
   assert.equal(toEvent({ callback_query: { id: 'q', data: 'menu', from: { id: 5 }, message: { message_id: 3, chat: { id: 5, type: 'private' } } } }).onCard, false);
 });
 
-test('sell to cash: 25%, 50%, all, or any percent typed after X, on one row like the sells', async () => {
+test('sell to cash: $50, $100, $500, or any amount or percent typed after Custom, on one row like the sells', async () => {
   const h = harness(); h.hold();
   const reviews = []; h.engine.cashOn = () => true; h.engine.cashReview = async (u, io, a) => { reviews.push([a.kind, a.pct]); return io.send({ text: 'review' }); };
   const m = await h.say('text', { text: TOKEN }), cs = data(m).filter(d => d.startsWith('cs:')).map(d => d.split(':')[2]);
-  assert.deepEqual(cs, ['25', '50', '100', 'x']);
-  assert.deepEqual(m.buttons.find(r => r.some(b => b.data?.startsWith('cs:'))).map(b => b.label), ['Cash 25%', '50%', '100%', 'X%']);
+  assert.deepEqual(cs, ['a50', 'a100', 'a500', 'x']);
+  assert.deepEqual(m.buttons.find(r => r.some(b => b.data?.startsWith('cs:'))).map(b => b.label), ['Sell $50', '$100', '$500', 'Custom']);
   const id = data(m).find(d => d.startsWith('cs:')).split(':')[1];
-  await h.say('button', { data: `cs:${id}:25` });
-  assert.match((await h.say('button', { data: `cs:${id}:x` })).text, /What percent of your \$PEPE/);
-  assert.match((await h.say('text', { text: '0' })).text, /percent above 0/);
-  await h.say('text', { text: '37.5' });
+  await h.say('button', { data: `cs:${id}:25` });   // a card sent before 29 Dec 2026: a percent
+  assert.match((await h.say('button', { data: `cs:${id}:x` })).text, /How much \*\*\$PEPE\*\* do you want to sell into USDC/);
+  assert.match((await h.say('text', { text: '0%' })).text, /percent above 0/);
+  await h.say('text', { text: '37.5%' });
   assert.deepEqual(reviews, [['sell', 25], ['sell', 37.5]]);
 });
 
@@ -264,8 +266,10 @@ test('/positions shows each holding\'s live profit and a button that opens its c
 
 test('the token card shares a buy link with the user\'s referral code; it opens that card for a friend and links them', async () => {
   const h = harness(); h.hold(); h.engine.botUsername = 'ElpidaLaunchBot';
-  const m = await h.say('text', { text: TOKEN }), share = m.buttons.flat().find(b => /^Share/.test(b.label));
-  assert.equal(share.label, 'Share $PEPE');
+  const card = await h.say('text', { text: TOKEN });
+  assert.match(card.text, /\[Share\]\(https:\/\/t\.me\/ElpidaLaunchBot\?start=t_s_c\w+\)/);
+  const m = await h.say('button', { data: on(card, 'xsh') }), share = m.buttons.flat().find(b => b.label === 'Post on Telegram');
+  assert.match(m.text, /Share \$PEPE and earn/); assert.match(m.text, /up to 30%\*\* of Elpida's 1% bot fee/);
   const u = new URL(share.url); assert.equal(u.origin + u.pathname, 'https://t.me/share/url'); assert.equal(u.searchParams.get('text'), 'Buy $PEPE on Elpida');
   const link = new URL(u.searchParams.get('url')), start = link.searchParams.get('start');
   assert.equal(link.origin + link.pathname, 'https://t.me/ElpidaLaunchBot');
@@ -330,11 +334,11 @@ test('selling out brings the PnL card by itself, a partial sale does not; /posit
   const io = { send: async m => { h.sent.push(m); return {}; }, sendMedia: async () => ({}), deleteIncoming: async () => {} };
   const say = async (type, extra) => { await h.engine.handle({ userId: 'tg:1', platform: 'telegram', account: '@m', type, ...extra }, io); return h.sent.at(-1); };
   let m = await say('text', { text: TOKEN });
-  m = await say('button', { data: data(m).find(d => /^xs:\w+:25$/.test(d)) });
+  m = await say('button', { data: on(m, 'xs', '25') });
   await say('button', { data: data(m).find(d => d.startsWith('ok:')) });
   assert.equal(media.length, 0, 'a partial sale shows no PnL card');
   m = await say('text', { text: TOKEN });
-  m = await say('button', { data: data(m).find(d => /^xs:\w+:100$/.test(d)) });
+  m = await say('button', { data: on(m, 'xs', '100') });
   await say('button', { data: data(m).find(d => d.startsWith('ok:')) });
   assert.equal(media.length, 1, 'selling out does');
   assert.ok(h.sent.some(x => /position is closed\. Here is its PnL card/.test(x.text ?? '')));

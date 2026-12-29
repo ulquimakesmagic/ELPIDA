@@ -81,6 +81,8 @@ function harness({ usdc = 100_000_000n, lamports = 50_000_000, relayFee = FEE_TO
   return h;
 }
 const data = m => (m?.buttons ?? []).flat().map(b => b.data).filter(Boolean);
+/** Data for a card's button: its id is in the card's Refresh button. */
+const on = (m, key, v = null) => `${key}:${data(m).find(d => d.startsWith('xr:')).split(':')[1]}${v == null ? '' : `:${v}`}`;
 const confirm = (h, m) => h.say('tg:1', 'button', { data: data(m).find(d => d.startsWith('ok:')) });
 
 test('dollars: shown to the cent, typed with or without a $ sign', () => {
@@ -163,17 +165,17 @@ test('low SOL: the home card warns, and a buy with cash is refused before any qu
   let m = await h.say('tg:1', 'command', { command: 'start' });
   assert.match(m.text, /Keep about 0\.01 SOL/);
   m = await h.say('tg:1', 'text', { text: MINT });
-  m = await h.say('tg:1', 'button', { data: data(m).find(d => /^cb:\w+:10$/.test(d)) });
+  m = await h.say('tg:1', 'button', { data: on(m, 'cb', '10') });
   assert.match(m.text, /Keep about 0\.01 SOL in your Solana wallet/);
-  assert.ok(!h.calls.some(c => c[0] === 'solOrder' || c[0] === 'quote'));
+  assert.ok(!h.calls.some(c => (c[0] === 'solOrder' && c[1].inputMint === USDC_MINT) || c[0] === 'quote'));
 });
 
 test('a Solana token bought with cash: Jupiter swaps 99% of the USDC and 1% goes to the Solana treasury', async () => {
   const h = harness();
   let m = await h.say('tg:1', 'text', { text: MINT });
   assert.doesNotMatch(m.text, /Elpida (bot )?fee|Route|Cashback|Blue buttons|before the trade stops|Trading fee/, 'reviews and cards stay lean (22 Dec 2026)');
-  m = await h.say('tg:1', 'button', { data: data(m).find(d => /^cb:\w+:25$/.test(d)) });
-  assert.match(m.text, /Spend \$25\.00 of cash on \$/);
+  m = await h.say('tg:1', 'button', { data: on(m, 'cb', '25') });
+  assert.match(m.text, /Spend \$25\.00 of cash \(USDC\) on \$/);
   assert.doesNotMatch(m.text, /Elpida (bot )?fee|Route|Cashback|Blue buttons|before the trade stops|Trading fee/, 'reviews and cards stay lean (22 Dec 2026)');
   m = await confirm(h, m);
   const order = h.calls.filter(c => c[0] === 'solOrder').at(-1)[1];
@@ -188,7 +190,7 @@ test('an EVM token bought with cash: Relay from Solana USDC to the user\'s EVM w
   h.engine.providerFor = n => ({ key: n.key, getBalance: async () => 0n });
   let m = await h.say('tg:1', 'text', { text: OUTSIDE });
   assert.match(m.text, /\$FOMO\*\* · Fomo · \{e:bnb\} BNB Chain/);
-  m = await h.say('tg:1', 'button', { data: data(m).find(d => /^cb:\w+:25$/.test(d)) });
+  m = await h.say('tg:1', 'button', { data: on(m, 'cb', '25') });
   assert.match(m.text, /Review your buy with cash/);
   assert.doesNotMatch(m.text, /Elpida (bot )?fee|Route|Cashback|Blue buttons|before the trade stops|Trading fee/, 'reviews and cards stay lean (22 Dec 2026)');
   assert.match(m.text, /It arrives in your EVM wallet/);
@@ -213,7 +215,7 @@ test('an EVM token bought with cash: Relay from Solana USDC to the user\'s EVM w
 test('a price that moved below the review\'s minimum stops the buy before anything is signed', async () => {
   const h = harness();
   let m = await h.say('tg:1', 'text', { text: OUTSIDE });
-  m = await h.say('tg:1', 'button', { data: data(m).find(d => /^cb:\w+:10$/.test(d)) });
+  m = await h.say('tg:1', 'button', { data: on(m, 'cb', '10') });
   h.solQuoteOptions = { out: 50n * 10n ** 18n };
   m = await confirm(h, m);
   assert.match(m.text, /price moved/);
@@ -223,7 +225,7 @@ test('a price that moved below the review\'s minimum stops the buy before anythi
 test('no Relay fee address: outside EVM tokens cannot be bought with cash, and nothing is quoted', async () => {
   const h = harness({ relayFee: null });
   let m = await h.say('tg:1', 'text', { text: OUTSIDE });
-  m = await h.say('tg:1', 'button', { data: data(m).find(d => /^cb:\w+:10$/.test(d)) });
+  m = await h.say('tg:1', 'button', { data: on(m, 'cb', '10') });
   assert.match(m.text, /Relay fee address set up/);
   assert.ok(!h.calls.some(c => c[0] === 'quote'));
 });
@@ -231,7 +233,7 @@ test('no Relay fee address: outside EVM tokens cannot be bought with cash, and n
 test('selling an EVM token into cash and moving USDC in: Relay to the Solana wallet, approve rewritten to the amount', async () => {
   const h = harness();
   let m = await h.say('tg:1', 'text', { text: OUTSIDE });
-  m = await h.say('tg:1', 'button', { data: data(m).find(d => /^cs:\w+:50$/.test(d)) });
+  m = await h.say('tg:1', 'button', { data: on(m, 'cs', '50') });
   assert.match(m.text, /Sell 1\.5 \$FOMO on BNB Chain/);
   assert.match(m.text, /You get about \$2\.90 in cash/);
   m = await confirm(h, m);
@@ -298,7 +300,7 @@ test('an Elpida token on an EVM network: cash buys the coin first, then the curv
   const h = harness();
   const id = h.engine.keepCard('tg:1', { chain: 'bnb-mainnet', address: OUTSIDE, symbol: 'ELP', decimals: 18, elpida: { feeBps: 100, native: true } });
   let m = await h.say('tg:1', 'button', { data: `xr:${id}` }).catch(() => null);
-  assert.deepEqual(h.engine.cashCardRows({ chain: 'bnb-mainnet', elpida: { native: true } }, 'z').flat().map(b => b.data), ['cb:z:10', 'cb:z:25', 'cb:z:50', 'cb:z:100', 'cx:z', 'cs:z:25', 'cs:z:50', 'cs:z:100', 'cs:z:x'], 'buys, and sales to cash since 28 Dec 2026');
+  assert.deepEqual(h.engine.cashCardRows({ chain: 'bnb-mainnet', elpida: { native: true } }, 'z', 'tg:1').flat().map(b => b.data), ['cb:z:a50', 'cb:z:a100', 'cb:z:a500', 'cx:z', 'cs:z:a50', 'cs:z:a100', 'cs:z:a500', 'cs:z:x'], 'buys, and sales to cash since 28 Dec 2026');
   const buys = [];
   h.engine.cardReview = async (userId, io, cardId, side, amount) => { buys.push({ side, amount, card: h.engine.cardOf(userId, cardId) }); return io.send({ text: 'buy review' }); };
   m = await h.say('tg:1', 'button', { data: `cb:${id}:25` });

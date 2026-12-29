@@ -25,6 +25,8 @@ function harness() {
   return { store, engine, sent, say, user };
 }
 const data = m => (m?.buttons ?? []).flat().map(b => b.data).filter(Boolean);
+/** Data for a card's button: its id is in the card's Refresh button. */
+const on = (m, key, v = null) => `${key}:${data(m).find(d => d.startsWith('xr:')).split(':')[1]}${v == null ? '' : `:${v}`}`;
 const back = m => data(m).find(d => d.startsWith('back:'));
 
 test('which presses go into the history: screens yes; changes, reviews, secrets and pictures no', () => {
@@ -143,15 +145,15 @@ test('a token card\'s inner screens (orders, alerts, a custom amount) go back to
   assert.match(card.text, /FOMO/);
   assert.ok(back(card), 'the card goes back to the network question');
   for (const key of ['xo:', 'xa:']) {
-    let m = await h.say('button', { data: data(card).find(d => d.startsWith(key)) });
+    let m = await h.say('button', { data: on(card, key.slice(0, -1)) });
     assert.ok(back(m), `${key} has Back`);
     m = await h.say('button', { data: back(m) });
     assert.match(m.text, /FOMO/);
     assert.ok(data(m).some(d => d.startsWith('xo:')), 'back on the token card');
   }
-  let m = await h.say('button', { data: data(card).find(d => d.startsWith('xa:')) });
+  let m = await h.say('button', { data: on(card, 'xa') });
   m = await h.say('button', { data: data(m).find(d => /^al:\w+:x$/.test(d)) });
-  assert.match(m.text, /What move should I alert you at/);
+  assert.match(m.text, /When should I alert you/);
   m = await h.say('button', { data: back(m) });
   assert.match(m.text, /Alert for \$FOMO/);
   assert.equal(h.engine.session(h.user).flow, null, 'the custom level question is closed');

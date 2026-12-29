@@ -48,8 +48,12 @@ test('the card header shows ticker, name, network and launchpad; price impact si
   const m = h.engine.cardMessage('tg:1', h.id, h.card, { coin: 0n, nat: { symbol: 'SOL', decimals: 9 } });
   assert.match(m.text.split('\n')[0], /^\*\*\$EDGER\*\* · EdgerOne · \{e:solana\} Solana · \{e:pumpfun\} Pump\.fun → \{e:pumpswap\} PumpSwap$/);
   assert.equal(m.text.split('\n')[1], `\`${MINT}\``);
-  assert.match(m.text, /1 SOL ≈ \*\*400K\*\* \$EDGER\n\{e:chart\} Price impact: about \*\*0\.99%\*\* on 1 SOL/);
-  assert.ok(m.buttons.flat().some(b => b.data === `xi:${h.id}`), 'the Info button');
+  assert.match(m.text, /1 SOL ≈ \*\*400K\*\* \$EDGER/); assert.doesNotMatch(m.text, /Price Impact/, 'no figure without a quote');
+  h.engine.anyTokenTools = { ...h.engine.anyTokenTools, solOrder: async () => ({ out: 1n, priceImpact: 0.1318 }) };
+  await h.engine.impactOf(h.card);
+  const again = h.engine.cardMessage('tg:1', h.id, h.card, { coin: 0n, nat: { symbol: 'SOL', decimals: 9 } });
+  assert.match(again.text, /\$EDGER\n\{e:chart\} Price Impact: \*\*0\.132%\*\*\n/);
+  assert.match(m.text, new RegExp(`\\[Info\\]\\(https://t\\.me/\\w+\\?start=t_i_${h.id}\\)`), 'the Info link');
 });
 
 test('a token paired to a tokenized stock shows both icons', () => {

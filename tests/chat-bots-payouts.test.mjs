@@ -177,3 +177,11 @@ test('payouts show in the user\'s /stats and in the admin\'s stats ("payout stat
   m = await h2.say('tg:1', 'button', { data: 'stt:all' });
   assert.doesNotMatch(m.text, /Payouts received/, 'nothing shown before the first payout');
 });
+
+test('the server hands payout rounds to the bot once it has started, not only when starting it failed', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../apps/api/server.mjs', import.meta.url), 'utf8');
+  const start = src.indexOf('const chatBots='), wired = src.indexOf('if(chatBots)payoutListener=', start), caught = src.indexOf('chat_bots_unavailable', start);
+  assert.ok(start > 0 && caught > start && wired > caught);
+  assert.match(src.slice(caught, wired), /return null;\}\);/, 'the catch ends before the listener is set');
+});
