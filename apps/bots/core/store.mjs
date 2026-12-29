@@ -106,6 +106,17 @@ export class BotStore {
     this.db.exec('CREATE INDEX IF NOT EXISTS bot_payouts_user ON bot_payouts (user_id, at)');
     if (!this.db.prepare('PRAGMA table_info(bot_payouts)').all().some(c => c.name === 'asset')) this.db.exec('ALTER TABLE bot_payouts ADD COLUMN asset TEXT');
     this.db.exec('CREATE INDEX IF NOT EXISTS bot_users_created ON bot_users (created_at)');
+    // Alerts on any token (29 Dec 2026, core/alerts.mjs). kind: 'hold' is the older alert on what a holding sells for,
+    // 'move' a move in the token's price, 'mc' a market cap (`target`, dollars), 'paid' DEX paid, 'mig' migration.
+    const alertCols = this.db.prepare('PRAGMA table_info(bot_alerts)').all().map(c => c.name);
+    if (!alertCols.includes('kind')) this.db.exec("ALTER TABLE bot_alerts ADD COLUMN kind TEXT NOT NULL DEFAULT 'hold'");
+    if (!alertCols.includes('target')) this.db.exec('ALTER TABLE bot_alerts ADD COLUMN target REAL');
+    // What the token watch last saw (core/token-watch.mjs). paid and mig: 1 yes, 0 not yet, null unknown. *_no_at: the
+    // last time it was seen as not yet; *_at: the last check. curve: the launchpad's DexScreener id while on its curve.
+    this.db.exec('CREATE TABLE IF NOT EXISTS bot_token_watch (chain TEXT NOT NULL, token TEXT NOT NULL, symbol TEXT, decimals INTEGER, paid INTEGER, paid_at INTEGER, paid_no_at INTEGER, mig INTEGER, mig_at INTEGER, mig_no_at INTEGER, launchpad TEXT, curve TEXT, PRIMARY KEY (chain, token))');
+    // The highest milestone (as a multiple of the entry) told for a user's open position; `opened` is its first trade.
+    this.db.exec('CREATE TABLE IF NOT EXISTS bot_milestones (user_id TEXT NOT NULL, chain TEXT NOT NULL, token TEXT NOT NULL, opened INTEGER NOT NULL, level REAL NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (user_id, chain, token))');
+    this.db.exec('CREATE TABLE IF NOT EXISTS bot_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
   }
   /** Counts one use of the bot by a user on today's UTC date. */
   touch(userId) {
@@ -221,7 +232,28 @@ export class BotStore {
   }
   alert(id) { const r = this.db.prepare('SELECT * FROM bot_alerts WHERE id = ?').get(id); return r ? { ...r, card: JSON.parse(r.card) } : null; }
   alerts(userId, state = 'active') { return this.db.prepare('SELECT * FROM bot_alerts WHERE user_id = ? AND state = ? ORDER BY id').all(userId, state).map(r => ({ ...r, card: JSON.parse(r.card) })); }
-  activeAlerts(limit = 200) { return this.db.prepare("SELECT * FROM bot_alerts WHERE state = 'active' ORDER BY id LIMIT ?").all(limit).map(r => ({ ...r, card: JSON.parse(r.card) })); }
+  /** Active alerts on a holding's sale value, `limit` of them after id `after` (each one costs a quote). */
+  activeAlerts(limit = 200, after = 0) { return this.db.prepare("SELECT * FROM bot_alerts WHERE state = 'active' AND kind = 'hold' AND id > ? ORDER BY id LIMIT ?").all(after, limit).map(r => ({ ...r, card: JSON.parse(r.card) })); }
+  /** Every active alert on a token itself: market cap, price move, DEX paid, migration. */
+  tokenAlerts() { return this.db.prepare("SELECT * FROM bot_alerts WHERE state = 'active' AND kind != 'hold' ORDER BY id").all().map(r => ({ ...r, card: JSON.parse(r.card) })); }
+  addTokenAlert({ userId, chain, token, card, kind, bps = 0, target = null, refPrice = '', refValue = '' }) {
+    const t = this.now();
+    return Number(this.db.prepare('INSERT INTO bot_alerts (user_id, chain, token, wallet, card, bps, ref_price, ref_value, created_at, updated_at, kind, target) VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(userId, chain, token, JSON.stringify(card), bps, String(refPrice ?? ''), String(refValue ?? ''), t, t, kind, target).lastInsertRowid);
+  }
+  /* The token watch (core/token-watch.mjs). Tokens are keyed as trades are: Solana mints as given, EVM lower-case. */
+  tokenWatch(chain, token) { return this.db.prepare('SELECT * FROM bot_token_watch WHERE chain = ? AND token = ?').get(chain, token) ?? { chain, token, symbol: null, decimals: null, paid: null, paid_at: null, paid_no_at: null, mig: null, mig_at: null, mig_no_at: null, launchpad: null, curve: null }; }
+  setTokenWatch(chain, token, set) {
+    const cols = Object.keys(set).filter(k => ['symbol', 'decimals', 'paid', 'paid_at', 'paid_no_at', 'mig', 'mig_at', 'mig_no_at', 'launchpad', 'curve'].includes(k));
+    if (!cols.length) return;
+    this.db.prepare(`INSERT INTO bot_token_watch (chain, token, ${cols.join(', ')}) VALUES (?, ?, ${cols.map(() => '?').join(', ')}) ON CONFLICT(chain, token) DO UPDATE SET ${cols.map(c => `${c} = excluded.${c}`).join(', ')}`).run(chain, token, ...cols.map(c => set[c] ?? null));
+  }
+  milestone(userId, chain, token) { return this.db.prepare('SELECT opened, level FROM bot_milestones WHERE user_id = ? AND chain = ? AND token = ?').get(userId, chain, token) ?? null; }
+  setMilestone(userId, chain, token, opened, level) { this.db.prepare('INSERT INTO bot_milestones (user_id, chain, token, opened, level, at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, chain, token) DO UPDATE SET opened = excluded.opened, level = excluded.level, at = excluded.at').run(userId, chain, token, opened, level, this.now()); }
+  /** Every trade after id `after`, oldest first: the token watch keeps open positions from them. */
+  tradesAfter(after) { return this.db.prepare('SELECT id, user_id, network, token, side, native, tokens, usd, at FROM bot_trades WHERE id > ? ORDER BY id').all(after); }
+  /** The value kept under `key`, set to `value` the first time it is asked for. */
+  metaOnce(key, value) { this.db.prepare('INSERT OR IGNORE INTO bot_meta (key, value) VALUES (?, ?)').run(key, String(value)); return this.db.prepare('SELECT value FROM bot_meta WHERE key = ?').get(key).value; }
   /** Moves an alert on only from the state given, so it fires once. */
   setAlertState(id, from, to) { return this.db.prepare('UPDATE bot_alerts SET state = ?, updated_at = ? WHERE id = ? AND state = ?').run(to, this.now(), id, from).changes === 1; }
 

@@ -325,7 +325,39 @@ lifetime pnl/volume with amount of buys and sells txn ... like the pnl card but 
   held count for nothing yet. Trades with no dollar price are counted as buys or sells and named on the screen.
 - Stats card: a 4K picture in the user's PnL card look (theme, portrait or landscape, name on or off).
 
+## Alerts on any token (29 December 2026)
+
+Ulquiorra: "traders can set alert for a token e.g either for their position or even without having a position and want to
+be notified when it gets to a certain mc, also alerts for dex paid of a token or migration and also alerts for position
+milestones which are +25%, +50%, 2x, 5x, 10x, 20x, and so on but these alerts a user should be able to toggle on or off".
+Code: `core/alerts.mjs` (what a user sets) and `core/token-watch.mjs` (the checks).
+
+- **Alert on a token card** (button data `xa:<card>`, `showAlertMenu`) works on any token, held or not: round market caps
+  above and below today's, a move from now (+25% to -50%), and Custom, which takes a market cap (500k, 2m), a percent
+  (+30, -15) or a multiple (3x). A bare number under 1,000 is a percent, from 1,000 up a market cap. 50 per user.
+- **DEX paid** and **Migration** can be switched on there for a token the user does not hold, while they can still happen.
+- **Automatic for tokens bought here and still held:** milestones (+25%, +50%, 2x, 5x, 10x, 20x, 50x, 100x and on), DEX
+  paid and migration. Each has its own On, Silent or Off in `/alerts` (default On).
+- **A milestone** is the price over the average entry in dollars, the "Avg entry MC" on the card. A jump over several tells
+  the highest only. The highest one told is kept per position, so it never repeats; buying again after selling out starts
+  over. Positions opened before this release start at the level they are on, without a message.
+- **Once each:** what was already true when the bot first saw a token is not sent. A holder hears of a payment or migration
+  only if they bought before it, or within 15 minutes of the last check that said not yet.
+- **Migration** is read from the pool DexScreener shows: a known launchpad curve (`CURVES`), then that launchpad's own
+  DEX. With `CODEX_API_KEY` Codex confirms it, and covers launchpads DexScreener does not name. A pool on any other DEX
+  can be opened by anyone, so it does not count by itself. Elpida's own tokens use Elpida's index.
+- **Request budget** (every 30 seconds, on the server holding the lock): prices take one DexScreener request per 30
+  different tokens, 40 at most a pass (300 a minute allowed). DEX paid takes one request per token (60 a minute allowed,
+  shared with the cards), 12 a pass and never more than every 2 minutes for a token, so with 240 unpaid tokens each is
+  checked about every 10 minutes. Codex: 2 a pass at most. Users and alerts add no requests, only tokens do.
+- Wallets are read just before a message goes out. If one does not answer, the milestone waits for the next pass.
+- A message that Telegram refuses is not sent again. Discord bots cannot message first, so alerts are refused there.
+- Not tested against the live APIs: DexScreener's ids for each launchpad's curve, and Codex's migration answer.
+
 ## Position alerts (22 December 2026)
+
+Since 29 December 2026 only for tokens no source has a price for; see the section above.
+
 
 Malik: "alert when a trade hits +25%, +50% or custom percentage either in profit or loss". Code:
 `apps/bots/core/alerts.mjs`.

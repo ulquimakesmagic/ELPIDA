@@ -33,7 +33,7 @@ export function navKind(event, before) {
     if (ROOT_BUTTONS.has(key)) return 'root';
     if (SKIP_BUTTONS.has(key) || data === 'sellset:reset') return 'skip';
     if (key === 'gen' && b) return 'skip';                         // makes wallets
-    if (key === 'al' && b !== 'x' && b !== undefined) return 'skip'; // sets an alert
+    if (key === 'al' && b !== 'x' && b !== undefined) return 'skip'; // sets or removes an alert
     if (key === 'rw' && a === 'c') return 'skip';                   // a claim review
     if (key === 'go') return ROOT_COMMANDS.has(a) ? 'root' : 'screen';
     return 'screen';

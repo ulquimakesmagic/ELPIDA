@@ -31,6 +31,7 @@ import { installNotify } from './notify.mjs';
 import { installTokenInfo } from './token-info.mjs';
 import { installOrders } from './orders.mjs';
 import { installAlerts } from './alerts.mjs';
+import { installTokenWatch } from './token-watch.mjs';
 import { installNav, navKind, fitsRow } from './nav.mjs';
 import { installPnl } from './pnl-card.mjs';
 import { installRewards } from './rewards.mjs';
@@ -978,7 +979,7 @@ export class BotEngine {
       case 'cma': return this.moveAllReview(userId, io);
       case 'cf': return this.fundLaunchFromCash(userId, io);
       case 'orders': case 'xo': case 'oc': case 'os': case 'ox': return this.orderButton(key, arg, event, io);
-      case 'alerts': case 'xa': case 'al': case 'alx': return this.alertButton(key, arg, event, io);
+      case 'alerts': case 'xa': case 'al': case 'alx': case 'xt': return this.alertButton(key, arg, event, io);
       case 'xp': case 'pv': case 'pf': case 'pm': case 'pnlset': return this.pnlButton(key, arg, event, io);
       case 'go': return this.command({ ...event, command: arg }, io);
       default: return undefined;
@@ -1251,7 +1252,7 @@ export const HELP = ['{e:docs} **What I can do**', '',
   '/consolidate: gather a coin or any token from your other wallets into one',
   '/send: send any coin or token you hold to someone by their Telegram @username',
   '/swap: swap any coin or token into any other, on any network (1% fee)',
-  '/alerts: choose which messages reach you: On, Silent or Off, and see your price alerts',
+  '/alerts: choose which messages reach you: On, Silent or Off (position milestones, DEX paid, migration and more), and see your token alerts',
   '/burn and /lock: burn a token for good, or lock it until a date',
   '/launches: tokens you launched here',
   '/chains: the networks and what each one supports',
@@ -1275,6 +1276,7 @@ installAdmin(BotEngine);
 installCash(BotEngine);
 installOrders(BotEngine);
 installAlerts(BotEngine);
+installTokenWatch(BotEngine);
 installNav(BotEngine);
 installPnl(BotEngine);
 installRewards(BotEngine);
