@@ -4,7 +4,8 @@
 // the launch page's LaunchLab code (apps/bots/solana/launch.mjs).
 import { shortAddress } from './wallets.mjs';
 import { fmt, parseNative } from './evm-launch.mjs';
-const usdShort = n => { const v = Number(n); return v >= 1e6 ? `$${+(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `$${+(v / 1e3).toFixed(1)}K` : `$${v}`; };
+import { carryUnit } from './numbers.mjs';
+const usdShort = n => { const v = Number(n); return carryUnit(v >= 1e6 ? `$${+(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `$${+(v / 1e3).toFixed(1)}K` : `$${v}`); };
 
 export const SOLANA_CHAIN = 'solana';
 const esc = s => String(s ?? '').replace(/[*`{}]/g, '');

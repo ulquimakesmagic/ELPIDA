@@ -49,7 +49,7 @@ test('tiers come from volume, or from where an admin started a partner if higher
   let t = tierFor(TIER_LEVELS, 0);
   assert.equal(t.key, 'standard'); assert.equal(t.next.key, 'gold'); assert.equal(t.toNextUsd, 500_000); assert.equal(t.progress, 0);
   t = tierFor(TIER_LEVELS, 620_000);
-  assert.equal(t.key, 'gold'); assert.equal(t.toNextUsd, 380_000); assert.equal(t.progress, 0.62); assert.equal(t.partner, false);
+  assert.equal(t.key, 'gold'); assert.equal(t.toNextUsd, 380_000); assert.equal(t.progress, 0.24, 'from Gold to Platinum, not from zero'); assert.equal(t.partner, false);
   t = tierFor(TIER_LEVELS, 2_000_000);
   assert.equal(t.key, 'platinum'); assert.equal(t.next, null); assert.equal(t.progress, 1);
   t = tierFor(TIER_LEVELS, 10_000, 'platinum');
@@ -58,6 +58,7 @@ test('tiers come from volume, or from where an admin started a partner if higher
   assert.equal(t.key, 'platinum', 'volume beyond the partner start moves them up'); assert.equal(t.partner, false);
   assert.equal(progressBar(0.62), '▰▰▰▰▰▰▱▱▱▱');
   assert.deepEqual([usdText(380_000), usdText(1_000_000), usdText(3200)], ['$380K', '$1M', '$3,200']);
+  assert.deepEqual([usdText(999_999.4), usdText(999_940), usdText(999_999_999), usdText(2.5e9)], ['$1M', '$999.9K', '$1B', '$2.5B'], 'never $1000K');
 });
 
 test('the shares stop at the cap and shrink in proportion above it', () => {
@@ -85,7 +86,13 @@ test('a Standard trader gets 30% cashback inside the trade, booked to claim late
   assert.match(m.text, /more reaches \*\*Gold\*\*: 40% cashback, 40% referral/);
   assert.match(m.text, /BNB Chain: \*\*0\.0003 BNB\*\*/);
   assert.match(m.text, /https:\/\/t\.me\/ElpidaLaunchBot\?start=ref_[a-z0-9]{6,}/);
-  assert.ok(!data(m).some(d => d.startsWith('rw:c:')), 'below the 0.005 BNB minimum: no Claim button yet');
+  const button = m.buttons.flat().find(b => b.data === 'rw:c:bnb-mainnet');
+  assert.equal(button?.label, 'Claim BNB', 'Claim shows below the minimum too');
+  assert.equal(button.style, undefined, 'green only once it can be claimed');
+  const early = await h.say('tg:1', 'button', { data: 'rw:c:bnb-mainnet' });
+  assert.match(early.text, /start at \*\*0\.005 BNB\*\*\. You have \*\*0\.0003 BNB\*\*, so 0\.0047 BNB to go/);
+  assert.equal(early.notice, true, 'the rewards screen stays');
+  assert.equal(h.store.rewardBalances('tg:1')[0].available, 30n * 10n ** 13n);
 });
 
 test('a referral link links a new user once; the referrer earns 30% of their fees', async () => {
@@ -118,18 +125,20 @@ test('volume moves a trader up a tier, and the referral share follows the referr
   assert.deepEqual(trade.fee.parts.map(x => x.bps), [15, 85], 'Gold cashback 40% plus Platinum referral 45%');
   let m = await h.say('tg:1', 'command', { command: 'rewards' });
   assert.match(m.text, /Tier: \*\*Gold\*\*, 40% cashback, 40% referral/);
-  assert.match(m.text, /\{e:tiergold\} (\{e:seg(full|half|empty)\}){8} \{e:tierplatinum\} 62% to \*\*Platinum\*\*/);
+  assert.match(m.text, /\{e:tiergold\} (\{e:seg(full|half|empty)\}){8} \{e:tierplatinum\} 24% to \*\*Platinum\*\*/);
   assert.match(m.text, /\$380K more reaches \*\*Platinum\*\*/);
   m = await h.say('tg:2', 'command', { command: 'referral' });
   assert.match(m.text, /You get \*\*45%\*\* of Elpida's bot fee on every trade by people you refer/);
   assert.match(m.text, /You're at the top tier/);
   assert.match(m.text, /\{e:tierplatinum\} \*\*Platinum \(\$1M\): 45%\*\*/);
-  assert.match(m.text, /\{e:check\} Standard: 30%/, 'a tier passed is checked');
+  assert.match(m.text, /\{e:tierstandard\} Standard: 30%/, 'every tier has its own icon');
   assert.match(m.text, /Referral earned/);
   assert.ok(data(m).includes('rw'), 'Back to Rewards');
   m = await h.say('tg:1', 'button', { data: 'rw:cb' });
   assert.match(m.text, /You get \*\*40%\*\* of Elpida's bot fee back on every trade you make/);
   assert.match(m.text, /Cashback earned/);
+  assert.match(m.text, /\{e:tierplatinum\} Platinum \(\$1M\): 55%/, 'a tier not reached yet shows its own icon, not a padlock');
+  assert.doesNotMatch(m.text, /tierlocked/);
 });
 
 test('an admin starts a partner at Gold or Platinum, changes a tier\'s rates and the cap', async () => {
@@ -144,7 +153,7 @@ test('an admin starts a partner at Gold or Platinum, changes a tier\'s rates and
   await assert.doesNotReject(h.say('tg:9', 'text', { text: 'diamond' }));
   assert.equal(h.store.level('tg:1'), null, 'refused: not a tier');
   await h.say('tg:9', 'button', { data: 'ad:partner' }); await h.say('tg:9', 'text', { text: '2' }); m = await h.say('tg:9', 'text', { text: 'Platinum' });
-  assert.match(m.text, /tg:2: starts at Platinum/);
+  assert.match(m.text, /\{e:tierplatinum\} tg:2: starts at Platinum/);
   assert.match(m.text, /Gold from \$500K: 40% cashback, 40% referral/);
   assert.match(m.text, /Cap per trade: \*\*100%\*\*/);
   m = await h.say('tg:2', 'command', { command: 'rewards' });
@@ -214,4 +223,73 @@ test('the launch review names the fee split each launchpad really pays', async (
   assert.equal(feeSplitText('v2.3-hook'), '50% traders, 30% you, 20% Elpida');
   assert.equal(feeSplitText('lowcap-hook'), '50% traders, 30% you, 20% Elpida');
   assert.equal(feeSplitText('v2-hook'), '30% traders, 30% you, 10% flywheel, 10% holders, 20% Elpida');
+});
+
+const trade = (h, user, usd) => h.store.recordTrade({ userId: user, network: 'bnb-mainnet', token: OUTSIDE, wallet: '0x1', side: 'buy', native: 1n, tokens: 1n, tx: 'v', usd });
+const settle = () => new Promise(r => setImmediate(r));
+/** The tier messages delivered (admins also hear of each new user). */
+function told(h) { const out = []; h.engine.deliver = async (to, m) => { if (/tier(gold|platinum)/.test(m.text)) out.push({ to, ...m }); }; return out; }
+async function promote(h, id, tier) {
+  await h.say('tg:9', 'command', { command: 'admin' }); await h.say('tg:9', 'button', { data: 'ad:partner' });
+  await h.say('tg:9', 'text', { text: id }); await h.say('tg:9', 'text', { text: tier }); await settle();
+}
+
+test('a promoted user\'s volume to the next tier counts on from the promoted tier', async () => {
+  const h = harness(), out = told(h);
+  let now = Date.now(); h.store.now = () => now;
+  await h.say('tg:1', 'command', { command: 'rewards' });
+  trade(h, 'tg:1', 100_000); now += 1000;
+  await promote(h, '1', 'gold'); now += 1000;
+  let m = await h.say('tg:1', 'command', { command: 'rewards' });
+  assert.match(m.text, /Tier: \*\*Gold\*\* \(partner\)/);
+  assert.match(m.text, /0% to \*\*Platinum\*\*/);
+  assert.match(m.text, /\$100K traded\. \$500K more reaches \*\*Platinum\*\*/);
+  trade(h, 'tg:1', 200_000); now += 1000;
+  await promote(h, '1', 'gold');
+  m = await h.say('tg:1', 'command', { command: 'rewards' });
+  assert.match(m.text, /40% to \*\*Platinum\*\*/, 'setting the same tier again does not restart the count');
+  assert.match(m.text, /\$300K more reaches/);
+  trade(h, 'tg:1', 300_000); await settle();
+  assert.equal(h.engine.tierOf('tg:1').key, 'platinum');
+  assert.deepEqual(out.map(x => x.to), ['tg:1', 'tg:1'], 'once for each move up');
+  assert.match(out[0].text, /\{e:tiergold\} \*\*Elpida promoted you to Gold\*\*/);
+  assert.match(out[1].text, /\{e:tierplatinum\} \*\*You reached Platinum\*\*/);
+});
+
+test('a user is told once when their volume reaches a tier; a failed message never fails the trade', async () => {
+  const h = harness(), out = told(h);
+  await h.say('tg:1', 'command', { command: 'rewards' });
+  trade(h, 'tg:1', 499_999); await settle();
+  assert.equal(out.length, 0);
+  trade(h, 'tg:1', 1); trade(h, 'tg:1', 5); await settle();
+  assert.equal(out.length, 1);
+  assert.match(out[0].text, /You reached Gold/);
+  assert.match(out[0].text, /\*\*40%\*\* cashback and \*\*40%\*\* referral/);
+  assert.ok(data(out[0]).includes('rw'));
+  // Back to tiers by volume is a move down or none: no message.
+  await promote(h, '1', 'off');
+  assert.equal(out.length, 1);
+  h.engine.deliver = async () => { throw new Error('blocked'); };
+  assert.doesNotThrow(() => trade(h, 'tg:1', 600_000)); await settle();
+  assert.equal(h.engine.tierOf('tg:1').key, 'platinum');
+});
+
+test('Claim shows with nothing earned yet and says so; two balances in one coin are told apart', async () => {
+  const h = harness();
+  let m = await h.say('tg:1', 'command', { command: 'rewards' });
+  assert.ok(data(m).includes('rw:c'));
+  m = await h.say('tg:1', 'button', { data: 'rw:c' });
+  assert.match(m.text, /Nothing to claim yet/);
+  h.engine.networks.push({ ...BNB, key: 'bnb-testnet', name: 'BNB Testnet' });
+  const row = chain => ({ chain, available: 1n });
+  assert.deepEqual(h.engine.claimButtons(['cash-sol', 'bnb-mainnet', 'bnb-testnet'].map(row)).flat().map(b => b.label), ['Claim USDC', 'Claim BNB (BNB)', 'Claim BNB (BNB Testnet)']);
+});
+
+test('short numbers never read as 1000 of a unit', async () => {
+  const { carryUnit } = await import('../apps/bots/core/numbers.mjs');
+  const { compact } = await import('../apps/bots/core/market.mjs');
+  const { compactCount } = await import('../apps/bots/core/any-token-flow.mjs');
+  const { formatUsd } = await import('../apps/web/pnl-scene.mjs');
+  assert.deepEqual(['$1000K', '$1000.0K', '$1000.00M', '$999.9K', '$21000K'].map(carryUnit), ['$1M', '$1.00M', '$1.00B', '$999.9K', '$21000K']);
+  assert.deepEqual([compact(999_999), compactCount(999_999), formatUsd(999_999), formatUsd(999_999_999), formatUsd(999_940)], ['1M', '1M', '$1.00M', '$1.00B', '$999.9K']);
 });

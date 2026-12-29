@@ -8,6 +8,7 @@
 import { chainIcon } from './icons.mjs';
 import { openTrades } from './position.mjs';
 import { solanaTokenInfo } from './token-movers.mjs';
+import { carryUnit } from './numbers.mjs';
 
 export const TRADES_PER_PAGE = 6;
 const esc = s => String(s ?? '').replace(/[*`{}]/g, '');
@@ -40,7 +41,7 @@ export function justClosed(trades) {
   return trades.length > 0 && trades.at(-1).side === 'sell' && !openTrades(trades).some(t => t.side === 'buy') && positionsOf(trades).at(-1)?.closed === true;
 }
 
-const money = n => { const v = Math.abs(n); return v >= 1e6 ? `$${(v / 1e6).toFixed(2)}M` : v >= 1e4 ? `$${(v / 1e3).toFixed(1)}K` : v >= 1e3 ? `$${(v / 1e3).toFixed(2)}K` : `$${v.toFixed(v > 0 && v < 0.1 ? 4 : 2)}`; };
+const money = n => { const v = Math.abs(n); return carryUnit(v >= 1e6 ? `$${(v / 1e6).toFixed(2)}M` : v >= 1e4 ? `$${(v / 1e3).toFixed(1)}K` : v >= 1e3 ? `$${(v / 1e3).toFixed(2)}K` : `$${v.toFixed(v > 0 && v < 0.1 ? 4 : 2)}`); };
 const coins = n => { const v = Math.abs(n), s = v >= 1 ? v.toFixed(4) : v.toFixed(Math.min(9, v > 0 ? 2 - Math.floor(Math.log10(v)) : 2)); return s.includes('.') ? s.replace(/\.?0+$/, '') : s; };
 const signed = (n, t) => `${n < 0 ? '-' : '+'}${t}`;
 const day = ms => new Date(ms).toUTCString().slice(5, 11).replace(/^0/, '');

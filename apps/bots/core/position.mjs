@@ -11,6 +11,7 @@
 //   when a trade was made since the last pass.
 import { SolanaTokenMover, TOKEN_PROGRAM } from './token-movers.mjs';
 import { marketCap } from './market.mjs';
+import { carryUnit } from './numbers.mjs';
 
 const SOLANA = 'solana';
 export const LIVE_EVERY_MS = 15_000, LIVE_FOR_MS = 2 * 60 * 60_000, MAX_LIVE = 300, MAX_LIVE_PER_USER = 5, DETAILS_WAIT_MS = 2_500, IMPACT_LIVE_MS = 5 * 60_000;
@@ -53,7 +54,7 @@ export function positionOf(trades, { held, decimals, nativeDecimals, priceUsd = 
     entryMcap: usd && mcap && priceUsd ? usd.entry / priceUsd * mcap : null, mcap, usd, native };
 }
 
-const money = n => { const v = Math.abs(n); return v >= 1e9 ? `$${(v / 1e9).toFixed(2)}B` : v >= 1e6 ? `$${(v / 1e6).toFixed(2)}M` : v >= 1e4 ? `$${(v / 1e3).toFixed(1)}K` : v >= 1e3 ? `$${(v / 1e3).toFixed(2)}K` : `$${v.toFixed(v > 0 && v < 0.1 ? 4 : 2)}`; };
+const money = n => { const v = Math.abs(n); return carryUnit(v >= 1e9 ? `$${(v / 1e9).toFixed(2)}B` : v >= 1e6 ? `$${(v / 1e6).toFixed(2)}M` : v >= 1e4 ? `$${(v / 1e3).toFixed(1)}K` : v >= 1e3 ? `$${(v / 1e3).toFixed(2)}K` : `$${v.toFixed(v > 0 && v < 0.1 ? 4 : 2)}`); };
 const coins = n => { const v = Math.abs(n), s = v >= 1 ? v.toFixed(4) : v.toFixed(Math.min(9, v > 0 ? 2 - Math.floor(Math.log10(v)) : 2)); return s.includes('.') ? s.replace(/\.?0+$/, '') : s; };
 const signed = (n, text) => `${n < 0 ? '-' : '+'}${text}`;
 /** Profit as "+0.0012 SOL (+$0.25) · +12.4%", from whichever figures are known; null with none. */
