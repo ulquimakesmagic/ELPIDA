@@ -95,7 +95,7 @@ export function createSwap({ fetchImpl = fetch, tokensFor, feeFor = () => null, 
       return { routeSummary: s, amountOut: String(s.amountOut ?? '0'), gasUsd: s.gasUsd ?? null, amountInUsd: s.amountInUsd ?? null, amountOutUsd: s.amountOutUsd ?? null, router: KYBER_ROUTER,
         fee: fee ? { bps: fee.bps, side: side === 'currency_in' ? 'in' : 'out' } : null };
     },
-    async build({ network, routeSummary, sender, slippageBps, purpose = null }) {
+    async build({ network, routeSummary, sender, slippageBps, purpose = null, maxSlippageBps = 500 }) {
       const chain = check(network, String(routeSummary?.tokenIn ?? ''), String(routeSummary?.tokenOut ?? ''));
       if (!ADDRESS.test(String(sender ?? ''))) { const e = new Error('Connect a wallet.'); e.status = 400; throw e; }
       if (PURPOSES.has(purpose) && !launchConversion(network, routeSummary.tokenIn, routeSummary.tokenOut, purpose)) { const e = new Error('A launch conversion goes between the native coin and the launch pair.'); e.status = 400; throw e; }
@@ -108,7 +108,7 @@ export function createSwap({ fetchImpl = fetch, tokensFor, feeFor = () => null, 
           const e = new Error('This quote is out of date. Get a new quote and try again.'); e.status = 400; throw e;
         }
       }
-      const bps = Math.round(Number(slippageBps ?? 100)); if (!(bps >= 10 && bps <= 500)) { const e = new Error('Slippage must be between 0.1% and 5%.'); e.status = 400; throw e; }
+      const bps = Math.round(Number(slippageBps ?? 100)); if (!(bps >= 10 && bps <= maxSlippageBps)) { const e = new Error(`Slippage must be between 0.1% and ${maxSlippageBps / 100}%.`); e.status = 400; throw e; }
       const d = await call(`${KYBER_API}/${chain}/api/v1/route/build`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ routeSummary, sender, recipient: sender, slippageTolerance: bps, deadline: Math.floor(Date.now() / 1000) + 600, source: CLIENT }) });
       if (String(d.routerAddress ?? '').toLowerCase() !== KYBER_ROUTER.toLowerCase() || !/^0x[0-9a-fA-F]*$/.test(String(d.data ?? ''))) { const e = new Error('Unexpected swap router; nothing was sent.'); e.status = 502; throw e; }
       return { to: KYBER_ROUTER, data: d.data, value: String(d.transactionValue ?? '0'), amountOut: String(d.amountOut ?? '0'), amountIn: String(d.amountIn ?? routeSummary.amountIn ?? '0') };

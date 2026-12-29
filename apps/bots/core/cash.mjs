@@ -27,7 +27,6 @@ export const SOL_SUGGESTED = 10_000_000n, SOL_LOW = 5_000_000n;
 export const MAX_SOL_SPEND = 20_000_000n;
 /** Networks whose USDC can be moved into cash. Elysium is left out: Relay carries only HYPE there. */
 export const MOVE_EXCLUDED = new Set(['elysium-mainnet']);
-export const CASH_BUYS = ['10', '25', '50', '100'];
 /** EVM destinations get a gas top-up from Relay when the wallet there has none and the buy is at least this many dollars. */
 export const TOPUP_MIN_USD = 10;
 

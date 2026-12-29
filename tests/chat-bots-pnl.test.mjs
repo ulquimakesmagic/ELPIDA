@@ -8,7 +8,7 @@ import { BotStore } from '../apps/bots/core/store.mjs';
 import { WalletService } from '../apps/bots/core/wallets.mjs';
 import { CodeGuard } from '../apps/bots/core/auth.mjs';
 import { BotEngine } from '../apps/bots/core/engine.mjs';
-import { sellPresets, parseSellPresets, parsePercent, shareOf } from '../apps/bots/core/tokens.mjs';
+import { parsePercent, shareOf } from '../apps/bots/core/tokens.mjs';
 import { pnlInUsd, renderCard, renderVideo, ffmpegReady, clipPoster, MAX_BACKGROUND_BYTES } from '../apps/bots/core/pnl-card.mjs';
 import { buildReplay, replayScene, editScene, editThemes, EDIT } from '../apps/bots/core/pnl-video-scenes.mjs';
 import { positionOf } from '../apps/bots/core/position.mjs';
@@ -27,7 +27,7 @@ function harness() {
   const store = new BotStore(':memory:', { now: () => t }), wallets = new WalletService({ store, masterKey: KEY }), codes = new CodeGuard({ store, masterKey: KEY, now: () => t });
   const sent = [], media = [], calls = [];
   const state = { held: 4n * E18, price: 10n ** 15n };
-  const engine = new BotEngine({ store, wallets, codes, networks: [BNB], providerFor: n => ({ key: n.key, getBalance: async () => E18 }), now: () => t, eventsPerMinute: 1000, market: async () => [], publishMetadata: async () => 'ipfs://x' });
+  const engine = new BotEngine({ store, wallets, codes, networks: [BNB], providerFor: n => ({ key: n.key, getBalance: async () => 10n * E18 }), now: () => t, eventsPerMinute: 1000, market: async () => [], publishMetadata: async () => 'ipfs://x' });
   engine.tokenTools = { findToken: async () => { throw new Error('not Elpida'); }, tokenBalance: async () => state.held };
   engine.anyTokenTools = {
     // The token at $0.50, BNB at $600 (looked up by its wrapped token).
@@ -50,46 +50,26 @@ function harness() {
 const data = m => (m?.buttons ?? []).flat().map(b => b.data).filter(Boolean);
 const labels = m => (m?.buttons ?? []).flat().map(b => b.label);
 
-test('sell presets: three whole percents from 1 to 100, typed in any common way', () => {
-  assert.deepEqual(sellPresets(undefined), [25, 50, 100]);
-  assert.deepEqual(sellPresets([10, 33, 100]), [10, 33, 100]);
-  assert.deepEqual(sellPresets([10, 0, 100]), [25, 50, 100]);
-  assert.deepEqual(parseSellPresets('10% , 33%, 100'), [10, 33, 100]);
-  assert.throws(() => parseSellPresets('10 20'), /three percents/);
-  assert.throws(() => parseSellPresets('10 20 150'), /1 to 100/);
+test('percents: above 0 and up to 100', () => {
   assert.equal(parsePercent('37%'), 37); assert.equal(parsePercent('12.5'), 12.5);
   assert.throws(() => parsePercent('0')); assert.throws(() => parsePercent('101'));
   assert.equal(shareOf(1000n, 12.5), 125n); assert.equal(shareOf(3n * E18, 100), 3n * E18);
 });
 
-test('each user sets their own sell buttons in /settings; the token card shows them and Sell X% sells any share', async () => {
-  const h = harness();
+test('sell percents a user set before 29 Dec 2026 stay on their cards, and buttons on older cards still work', async () => {
+  const h = harness(), sells = m => m.buttons.flat().filter(b => /^(xs:|xx:\w+:sell)/.test(b.data)).map(b => b.label);
+  h.store.setSetting('tg:1', 'sellPresets', [10, 33, 75]);
   let m = await h.say('text', { text: OUTSIDE });
-  assert.deepEqual(m.buttons.find(r => r.some(b => /^xs:/.test(b.data))).map(b => b.label), ['Sell 25%', '50%', '100%', 'X%'], 'one row');
-  m = await h.say('command', { command: 'settings' });
-  assert.match(m.text, /Sell buttons on token cards: \*\*25%, 50%, 100%\*\*/);
-  await h.say('button', { data: 'sellset' });
-  await h.say('text', { text: '10 33 75' });
-  assert.ok(h.sent.some(x => /Sell buttons set to 10%, 33%, 75%/.test(x.text)));
-  assert.deepEqual(h.store.settings('tg:1').sellPresets, [10, 33, 75]);
-  // Another user keeps the defaults.
-  assert.deepEqual(h.engine.sellPresetsOf('tg:2'), [25, 50, 100]);
-  m = await h.say('text', { text: OUTSIDE });
-  assert.deepEqual(m.buttons.find(r => r.some(b => /^xs:/.test(b.data))).map(b => b.label), ['Sell 10%', '33%', '75%', 'X%']);
+  assert.deepEqual(sells(m), ['Sell 10%', '33%', '75%', 'Custom']);
   const card = data(m).find(d => d.startsWith('xs:')).split(':')[1];
-  m = await h.say('button', { data: `xs:${card}:33` });
-  assert.match(m.text, /Review/);
-  assert.match(m.text, /Sell 1\.32 \$FOMO/, '33% of 4');
-  // An old preset that is no longer one of theirs does nothing.
-  const before = h.sent.length; await h.say('button', { data: `xs:${card}:50` }); assert.equal(h.sent.length, before);
-  // Sell X%
-  m = await h.say('button', { data: `xx:${card}:pct` });
-  assert.match(m.text, /What percent of your \$FOMO/);
-  m = await h.say('text', { text: '12.5%' });
-  assert.match(m.text, /Sell 0\.5 \$FOMO/, '12.5% of 4');
-  // Back to the defaults
-  await h.say('button', { data: 'sellset:reset' });
-  assert.deepEqual(h.engine.sellPresetsOf('tg:1'), [25, 50, 100]);
+  assert.match((await h.say('button', { data: `xs:${card}:33` })).text, /Sell 1\.32 \$FOMO/, '33% of 4');
+  await h.say('button', { data: `xx:${card}:pct` });
+  assert.match((await h.say('text', { text: '12.5%' })).text, /Sell 0\.5 \$FOMO/, '12.5% of 4');
+  // The old editor's button opens the new one, and Reset brings the fixed amounts.
+  assert.match((await h.say('button', { data: 'sellset' })).text, /Sell buttons/);
+  await h.say('button', { data: 'pset:sell:BNB:r' });
+  m = await h.say('text', { text: OUTSIDE });
+  assert.ok(data(m).includes(`xs:${data(m).find(d => d.startsWith('xs:')).split(':')[1]}:a0.1`));
 });
 
 test('dollar PnL: bought, sold and holding, with old trades valued at today\'s coin price', () => {
@@ -120,7 +100,7 @@ test('tokens received or sent by transfer are left out of the PnL, as on the tok
 
 /** A card for 2 BNB of FOMO, bought through the bot: returns its id. */
 async function bought(h) {
-  const m = await h.say('text', { text: OUTSIDE }), card = data(m).find(d => d.startsWith('xp:')).split(':')[1];
+  const m = await h.say('text', { text: OUTSIDE }), card = data(m).find(d => d.startsWith('xr:')).split(':')[1];
   const price = h.state.price; h.state.price = 2000n * E18; // 4,000 FOMO for the 2 BNB
   await h.say('button', { data: `xx:${card}:buy` }); await h.say('text', { text: '2' });
   await h.say('button', { data: data(h.sent.at(-1)).find(d => d.startsWith('ok:')) });
@@ -142,7 +122,7 @@ test('the card says when received tokens are left out, and is not drawn when not
 test('a PnL card: always 4K, sent as a picture and as the file Telegram leaves alone; its switches swap both in place', async () => {
   const h = harness();
   const empty = await h.say('text', { text: OUTSIDE });
-  assert.match((await h.say('button', { data: data(empty).find(d => d.startsWith('xp:')) })).text, /no buys of \$FOMO from this bot on record/);
+  assert.match((await h.say('button', { data: data(empty).find(d => d.startsWith('xr:')).replace('xr:', 'xp:') })).text, /no buys of \$FOMO from this bot on record/);
   const card = await bought(h), trade = h.store.trades('tg:1', 'bnb-mainnet', OUTSIDE)[0];
   assert.ok(Math.abs(trade.usd - 1200) < 1, `bought for about $1,200, recorded ${trade.usd}`);
   await h.say('button', { data: `xp:${card}` });

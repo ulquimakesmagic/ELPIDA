@@ -34,8 +34,8 @@ export function installSolanaLaunch(Engine) {
       }
       case 'buy': {
         const w = this.store.wallet(userId, d.wallet), bal = await l.connection().getBalance(new (await import('@solana/web3.js')).PublicKey(w.address));
-        return io.send({ text: [`How much SOL for your **first buy**? Optional: tap 0 to skip it.`, `${esc(w.label)} holds ${fmt(BigInt(bal), 9)} SOL. The launch also needs the $${tierOf(d).feeUsd} launch fee in SOL and about 0.05 SOL for the new accounts.`].join('\n'),
-          buttons: [['0', '0.1'].map(v => ({ label: v === '0' ? 'No first buy' : `${v} SOL`, data: `lb:${parseNative(v, 9).toString()}` })), ['0.5', '1'].map(v => ({ label: `${v} SOL`, data: `lb:${parseNative(v, 9).toString()}` })), [{ label: 'Cancel', data: 'cancel', icon: 'cancel' }]], input: { label: 'First buy in SOL', max: 30 } });
+        return io.send({ text: [`How much SOL for your **first buy**? Optional: tap No first buy to skip it. Tap an amount, or send one, or a percent of the wallet like 25%.`, `${esc(w.label)} holds ${fmt(BigInt(bal), 9)} SOL. The launch also needs the $${tierOf(d).feeUsd} launch fee in SOL and about 0.05 SOL for the new accounts.`].join('\n'),
+          buttons: [['0', '0.1'].map(v => ({ label: v === '0' ? 'No first buy' : `${v} SOL`, data: `lb:${parseNative(v, 9).toString()}` })), ['0.5', '1'].map(v => ({ label: `${v} SOL`, data: `lb:${parseNative(v, 9).toString()}` })), [{ label: 'Custom', data: 'lb:x', icon: 'edit' }, { label: 'Cancel', data: 'cancel', icon: 'cancel' }]], input: { label: 'First buy in SOL, or a percent', max: 30 } });
       }
       case 'review': return this.solanaLaunchReview(userId, io);
       default: return undefined;

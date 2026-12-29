@@ -46,6 +46,8 @@ function harness({ networks = [BASE, BNB, BARE], dex = [], onChain = {}, solana 
   return { store, engine, sent, calls, delivered, say, advance: ms => { t += ms; } };
 }
 const data = m => (m?.buttons ?? []).flat().map(b => b.data).filter(Boolean);
+/** Data for a card's button: its id is in the card's Refresh button. */
+const on = (m, key, v = null) => `${key}:${data(m).find(d => d.startsWith('xr:')).split(':')[1]}${v == null ? '' : `:${v}`}`;
 const flat = m => (m?.buttons ?? []).flat();
 
 test('addresses: 0x is EVM, a base58 public key is Solana, anything else is neither', () => {
@@ -75,7 +77,7 @@ test('a Solana address pasted in the BNB step opens its Solana card instead of a
   const m = await h.say('tg:1', 'text', { text: MINT });
   assert.match(m.text, /\{e:solana\} Solana/);
   assert.doesNotMatch(m.text, /Elpida (bot )?fee|Route|Cashback|Blue buttons|before the trade stops|Trading fee/, 'reviews and cards stay lean (22 Dec 2026)');
-  assert.ok(data(m).some(d => /^xb:\w+:0\.1$/.test(d)), 'quick buys in SOL');
+  assert.ok(data(m).some(d => /^xb:\w+:a0\.5$/.test(d)), 'quick buys in SOL');
 });
 
 test('paste-to-trade: an outside EVM token shows its card, the review shows the 1% fee, and the trade pays it to the treasury', async () => {
@@ -85,7 +87,7 @@ test('paste-to-trade: an outside EVM token shows its card, the review shows the 
   assert.match(m.text, /VERY LOW LIQUIDITY/);
   assert.match(m.text, /MC: \$271\.8K/);
   assert.ok(flat(m).some(b => b.label === 'Chart' && b.url === 'https://dexscreener.com/bsc/0xabc'));
-  const buy = data(m).find(d => /^xb:\w+:0\.1$/.test(d));
+  const buy = on(m, 'xb', '0.1');
   m = await h.say('tg:1', 'button', { data: buy });
   assert.match(m.text, /Review your buy/);
   assert.doesNotMatch(m.text, /Elpida (bot )?fee|Route|Cashback|Blue buttons|before the trade stops|Trading fee/, 'reviews and cards stay lean (22 Dec 2026)');
@@ -102,7 +104,7 @@ test('paste-to-trade: an outside EVM token shows its card, the review shows the 
   assert.match(m.text, /\$FOMO\*\* on BNB Chain: 3 held/, 'outside tokens show in Positions');
   // Sell half of what the default wallet holds.
   m = await h.say('tg:1', 'text', { text: OUTSIDE });
-  m = await h.say('tg:1', 'button', { data: data(m).find(d => /^xs:\w+:50$/.test(d)) });
+  m = await h.say('tg:1', 'button', { data: on(m, 'xs', '50') });
   assert.match(m.text, /Sell 1\.5 \$FOMO/);
 });
 
@@ -122,7 +124,7 @@ test('an EVM token on several networks: the bot asks which; with no treasury the
 test('Solana outside token: 99% is swapped, 1% goes to the Solana treasury after the swap lands', async () => {
   const h = harness();
   let m = await h.say('tg:1', 'text', { text: MINT });
-  m = await h.say('tg:1', 'button', { data: data(m).find(d => /^xb:\w+:1$/.test(d)) });
+  m = await h.say('tg:1', 'button', { data: on(m, 'xb', '1') });
   assert.doesNotMatch(m.text, /Elpida (bot )?fee|Route|Cashback|Blue buttons|before the trade stops|Trading fee/, 'reviews and cards stay lean (22 Dec 2026)');
   m = await h.say('tg:1', 'button', { data: data(m).find(d => d.startsWith('ok:')) });
   const order = h.calls.filter(c => c[0] === 'solOrder').at(-1)[1];

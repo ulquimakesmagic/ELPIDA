@@ -33,6 +33,9 @@ function harness() {
   return { engine, store, wallets, sent, say, trades, held, coin, extra, main: wallets.defaultWallet('tg:1', 'evm') };
 }
 const data = m => (m?.buttons ?? []).flat().map(b => b.data).filter(Boolean);
+/** Data for a card's button: its id is in the card's Refresh button. */
+const on = (m, key, v = null) => `${key}:${data(m).find(d => d.startsWith('xr:')).split(':')[1]}${v == null ? '' : `:${v}`}`;
+const pressOn = (h, m, key, v) => h.say('button', { data: on(m, key, v) });
 const labels = m => (m?.buttons ?? []).flat().map(b => b.label);
 const press = (h, m, re) => h.say('button', { data: data(m).find(d => re.test(d)) });
 
@@ -41,7 +44,7 @@ test('the card has the active profile and its wallets; with nothing picked a buy
   let m = await h.say('text', { text: TOKEN });
   assert.ok(labels(m).includes('Active: Main')); assert.ok(labels(m).includes('Wallet (1)'));
   assert.match(m.text, /^\{e:wallets\}\(3\) · \{e:bnb\} 30/m, 'all three wallets in Main');
-  m = await press(h, m, /^xb:\w+:0\.1$/);
+  m = await pressOn(h, m, 'xb', '0.1');
   assert.match(m.text, /Review your buy\*\*/); assert.match(m.text, new RegExp(`Wallet: Main EVM`));
 });
 
@@ -54,7 +57,7 @@ test('several wallets: split the total, or the same amount from each; one that f
   assert.match(m.text, /3\/3\*\* wallets selected/); assert.match(m.text, /Spend type: \*\*Split the total/); assert.match(m.text, /Deployable \(selected\): \*\*30 BNB/);
   card = await h.say('text', { text: TOKEN });
   assert.ok(labels(card).includes('Wallets (3)'));
-  m = await press(h, card, /^xb:\w+:0\.1$/);
+  m = await pressOn(h, card, 'xb', '0.1');
   assert.match(m.text, /Review your buy from 3 wallets/); assert.match(m.text, /Spend 0\.0333/); assert.match(m.text, /0\.1 BNB in all|0\.0999/);
   h.engine.failOn = h.extra[1].address;
   m = await press(h, m, /^ok:/);
@@ -64,13 +67,13 @@ test('several wallets: split the total, or the same amount from each; one that f
   h.engine.failOn = null;
   m = await press(h, await h.say('text', { text: TOKEN }), /^wc:/); m = await press(h, m, /^wc:\w+:s$/);
   assert.match(m.text, /Spend type: \*\*Same amount each/); assert.match(m.text, /A 1 BNB buy spends 1 BNB from each, 3 BNB in all/);
-  m = await press(h, await h.say('text', { text: TOKEN }), /^xb:\w+:0\.1$/);
+  m = await pressOn(h, await h.say('text', { text: TOKEN }), 'xb', '0.1');
   assert.match(m.text, /Spend 0\.1 BNB from each, 0\.3 BNB in all/);
   await press(h, m, /^ok:/);
   assert.ok(h.trades.slice(3).every(t => t.amountIn === E18 / 10n));
   // A wallet without enough is left out of the review.
   h.coin.set(h.extra[0].address, 0n);
-  m = await press(h, await h.say('text', { text: TOKEN }), /^xb:\w+:0\.1$/);
+  m = await pressOn(h, await h.say('text', { text: TOKEN }), 'xb', '0.1');
   assert.match(m.text, /from 2 wallets/); assert.match(m.text, /Left out: Fomo: has 0 BNB/);
 });
 
@@ -79,7 +82,7 @@ test('a sale from several wallets sells the same share of each holding', async (
   h.held.set(h.main.address, 100n * E18); h.held.set(h.extra[0].address, 40n * E18);
   h.store.recordTrade({ userId: 'tg:1', network: 'bnb-mainnet', token: TOKEN, wallet: h.main.address, side: 'buy', native: E18, tokens: 140n * E18, tx: '0x1', usd: 100 });
   let m = await press(h, await h.say('text', { text: TOKEN }), /^wc:/); await press(h, m, /^wc:\w+:a$/);
-  m = await press(h, await h.say('text', { text: TOKEN }), /^xs:\w+:50$/);
+  m = await pressOn(h, await h.say('text', { text: TOKEN }), 'xs', '50');
   assert.match(m.text, /Review your sell from 2 wallets/); assert.match(m.text, /Left out: Third: holds no \$PEPE/);
   await press(h, m, /^ok:/);
   assert.deepEqual(h.trades.map(t => t.amountIn), [50n * E18, 20n * E18]);
@@ -101,7 +104,7 @@ test('profiles: make one, give it wallets, trade from it; Main holds every walle
   const card = await h.say('text', { text: TOKEN });
   assert.ok(labels(card).includes('Active: Fomo set'));
   assert.match(card.text, /^\{e:bnb\} 10/m, 'only the profile\'s wallet is counted');
-  m = await press(h, card, /^xb:\w+:0\.1$/);
+  m = await pressOn(h, card, 'xb', '0.1');
   assert.match(m.text, /Wallet: Fomo /, 'the profile\'s wallet trades');
   await h.say('button', { data: `prf:del:${id}` });
   assert.equal(h.engine.activeProfile('tg:1').id, 'main', 'removing the active profile goes back to Main');

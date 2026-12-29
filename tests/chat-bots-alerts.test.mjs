@@ -31,6 +31,8 @@ function harness() {
   return { store, engine, sent, calls, delivered, say, state };
 }
 const data = m => (m?.buttons ?? []).flat().map(b => b.data).filter(Boolean);
+/** Data for a card's button: its id is in the card's Refresh button. */
+const on = (m, key, v = null) => `${key}:${data(m).find(d => d.startsWith('xr:')).split(':')[1]}${v == null ? '' : `:${v}`}`;
 
 test('levels: up at or above the move, down at or below it; custom levels are parsed with their sign', () => {
   assert.ok(alertReached(2500, 100n, 125n) && !alertReached(2500, 100n, 124n));
@@ -47,7 +49,7 @@ test('levels: up at or above the move, down at or below it; custom levels are pa
 test('an alert set from the token card fires once when the position is up 25%, and sells nothing', async () => {
   const h = harness();
   let m = await h.say('text', { text: OUTSIDE });
-  m = await h.say('button', { data: data(m).find(d => d.startsWith('xa:')) });
+  m = await h.say('button', { data: on(m, 'xa') });
   assert.match(m.text, /Alert for \$FOMO/);
   assert.match(m.text, /Nothing is sold/);
   m = await h.say('button', { data: data(m).find(d => /^al:\w+:2500$/.test(d)) });
@@ -70,7 +72,7 @@ test('an alert set from the token card fires once when the position is up 25%, a
 test('a custom loss alert, the alerts list and removing one', async () => {
   const h = harness();
   let m = await h.say('text', { text: OUTSIDE });
-  const card = data(m).find(d => d.startsWith('xa:')).split(':')[1];
+  const card = on(m, 'xa').split(':')[1];
   m = await h.say('button', { data: `al:${card}:x` });
   assert.match(m.text, /\+30\*\* for up 30%, \*\*-15\*\* for down 15%/);
   m = await h.say('text', { text: '-15' });
@@ -92,7 +94,7 @@ test('a custom loss alert, the alerts list and removing one', async () => {
 test('alerts need a position, and an alert is dropped when the wallet no longer holds the token', async () => {
   const h = harness();
   let m = await h.say('text', { text: OUTSIDE });
-  const card = data(m).find(d => d.startsWith('xa:')).split(':')[1];
+  const card = on(m, 'xa').split(':')[1];
   await h.say('button', { data: `al:${card}:-2500` });
   h.state.held = 0n;
   await h.engine.alertsTick();
