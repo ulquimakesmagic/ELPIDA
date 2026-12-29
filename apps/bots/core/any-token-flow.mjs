@@ -68,7 +68,7 @@ export function installAnyToken(Engine) {
       const found = await Promise.all(evmNets.map(async n => (await Promise.race([t.evmToken(this.providerFor(n), address).catch(() => null), new Promise(r => setTimeout(r, 6000).unref?.())])) ? n.key : null));
       chains = found.filter(Boolean);
     }
-    if (!chains.length) throw new Error('I could not find that token on any network here.');
+    if (!chains.length) throw new Error('That token was not found on any network here.');
     if (chainHint && chains.includes(chainHint)) chains = [chainHint];
     if (chains.length === 1) return this.openCard(userId, io, { chain: chains[0], address, dex: dex.find(d => d.chain === chains[0]) });
     const id = this.keepCard(userId, { address, pending: true });
@@ -87,7 +87,7 @@ export function installAnyToken(Engine) {
   P.cardOf = function (userId, id) {
     const hit = this.session(userId).cards?.get(id); if (hit) return hit;
     const saved = /^c[0-9a-z]{1,10}$/.test(String(id)) ? this.store.card(userId, parseInt(String(id).slice(1), 36)) : null;
-    if (!saved) throw new Error('I no longer have that card. Paste the address again.');
+    if (!saved) throw new Error('That card is no longer saved. Paste the address again.');
     return saved;
   };
   /** Saves a changed card under the same id (a refresh's new prices). */

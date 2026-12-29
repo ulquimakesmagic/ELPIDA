@@ -148,3 +148,15 @@ test('typed amounts read a decimal comma as a decimal point', async () => {
   assert.equal(parsePercent('12,5'), 12.5);
   assert.throws(() => parsePercent('0x10'));
 });
+
+test('the bot never speaks as "I" (Ulquiorra, 29 Dec 2026)', async () => {
+  const { readdirSync, readFileSync } = await import('node:fs'), found = [];
+  for (const dir of ['core', 'telegram', 'discord']) for (const f of readdirSync(new URL(`../apps/bots/${dir}/`, import.meta.url)).filter(x => x.endsWith('.mjs'))) {
+    readFileSync(new URL(`../apps/bots/${dir}/${f}`, import.meta.url), 'utf8').split('\n').forEach((line, i) => {
+      // Comments quote people; the invite in send-user.mjs is written for the user to post in their own name.
+      const text = line.replace(/^\s*(\/\/|\*|\/\*).*$/, '').replace(/(^|[\s;])\/\/ .*$/, '').replace('so I can send you crypto there', '');
+      if (/\bI(\\?'(m|ll|ve|d)\b| [a-z]+)|\b(send|tell|message|ask|give) me\b/.test(text)) found.push(`${dir}/${f}:${i + 1}`);
+    });
+  }
+  assert.deepEqual(found, []);
+});

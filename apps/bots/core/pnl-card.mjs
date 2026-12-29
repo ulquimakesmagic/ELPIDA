@@ -248,11 +248,11 @@ export function installPnl(Engine) {
   /** The figures for a card, or throws a plain reason when they cannot be worked out. */
   P.pnlFigures = async function (userId, card, event = {}) {
     const trades = this.profileTrades(userId, card.chain, card.address);
-    if (!trades.some(t => t.side === 'buy')) throw new Error(`I have no buys of $${esc(card.symbol)} from this bot on record, so there is no PnL to show yet. PnL cards cover tokens you buy or launch here.`);
+    if (!trades.some(t => t.side === 'buy')) throw new Error(`There are no buys of $${esc(card.symbol)} from this bot on record, so there is no PnL to show yet. PnL cards cover tokens you buy or launch here.`);
     const fresh = (await this.anyTools().lookup(card.address, { fetchImpl: this.fetchImpl, codexKey: this.codexKey }).catch(() => [])).find(d => d.chain === card.chain);
     const dex = fresh ?? card.dex ?? null, nat = this.nativeOf(card.chain);
     const [held, nativeUsd] = await Promise.all([this.heldEverywhere(userId, card, trades), this.nativeUsd(card.chain).catch(() => null)]);
-    if (held == null) throw new Error(`I could not read your $${esc(card.symbol)} balance right now, so the PnL card would be wrong. Try again in a minute.`);
+    if (held == null) throw new Error(`Your $${esc(card.symbol)} balance could not be read right now, so the PnL card would be wrong. Try again in a minute.`);
     let priceUsd = dex?.priceUsd ?? null;
     // No market price: value the holding by what selling it would return now.
     if (priceUsd == null && held > 0n && nativeUsd) {
@@ -261,7 +261,7 @@ export function installPnl(Engine) {
       if (q?.price) priceUsd = units(q.price, nat.decimals) * nativeUsd;
     }
     const f = pnlInUsd(trades, { held, decimals: card.decimals, priceUsd, nativeUsd, nativeDecimals: nat.decimals });
-    if (!f.known) throw new Error(`I could not price $${esc(card.symbol)} or ${nat.symbol} in dollars right now, so the PnL card would be wrong. Try again in a minute.`);
+    if (!f.known) throw new Error(`$${esc(card.symbol)} or ${nat.symbol} could not be priced in dollars right now, so the PnL card would be wrong. Try again in a minute.`);
     if (!f.buyPart) throw new Error(`The $${esc(card.symbol)} you bought here has left your wallets without being sold, so there is no PnL to show.`);
     const net = card.chain === SOLANA ? this.solanaLauncher?.net ?? null : this.netByKey(card.chain);
     return { symbol: card.symbol, name: card.name, chain: this.chainName(card.chain), chainKey: card.chain, test: net ? net.mainnet === false || /sepolia|testnet|devnet/i.test(`${net.key} ${net.name}`) : false,
@@ -362,7 +362,7 @@ export function installPnl(Engine) {
     if (!replace) await io.send({ text: `{e:pending} Drawing your $${esc(card.symbol)} PnL card…`, deleteAfterMs: 15_000 });
     const fig = await this.pnlFigures(userId, card, event), bg = this.store.settings(userId).pnlBg;
     const [images, backdrop] = await Promise.all([this.pnlImages(fig, card, look, userId), this.pnlBackdrop(userId, given)]);
-    if (isOn(bg) && !backdrop) { this.store.setSetting(userId, 'pnlBg', { ...bg, on: false }); await io.send({ text: 'I could not load your background, so this card uses Elpida artwork. Tap Upload art to send it again.', deleteAfterMs: 30_000 }); }
+    if (isOn(bg) && !backdrop) { this.store.setSetting(userId, 'pnlBg', { ...bg, on: false }); await io.send({ text: 'Your background could not be loaded, so this card uses Elpida artwork. Tap Upload art to send it again.', deleteAfterMs: 30_000 }); }
     const bytes = await this.drawCard(fig, look, { images, ...(backdrop ? { backdrop } : {}) }), now = this.store.settings(userId).pnlBg;
     this.store.audit(userId, 'pnl_card', { chain: card.chain, token: card.address, theme: backdrop ? 'own' : look.theme });
     const sent = await io.sendMedia({ kind: 'photo', bytes, filename: 'elpida-pnl.jpg', type: 'image/jpeg', caption: caption(fig, look, now), buttons: controls(id, look, now, event.platform === 'telegram'), replace });
@@ -392,7 +392,7 @@ export function installPnl(Engine) {
     const first = trades.find(t => t.side === 'buy').t, last = trades.at(-1).t, closed = fig.held === 0n && trades.at(-1).side === 'sell';
     const length = Math.max(60, (closed ? last : now) - first), from = Math.floor(first - length * .05), to = closed ? Math.min(now, Math.ceil(last + length * .04)) : now;
     const history = await this.pnl().priceHistory({ chain: card.chain, address: card.address, from, to, now, codexKey: this.codexKey, fetchImpl: this.fetchImpl });
-    if (!history) throw Object.assign(new Error(`I could not get the price history of $${esc(card.symbol)}, so there is nothing real to replay yet. ${now - first < 600 ? 'Your trade is only minutes old; try again a little later.' : 'The picture and the video edit still work.'}`), { code: 'no_history' });
+    if (!history) throw Object.assign(new Error(`The price history of $${esc(card.symbol)} could not be read, so there is nothing real to replay yet. ${now - first < 600 ? 'Your trade is only minutes old; try again a little later.' : 'The picture and the video edit still work.'}`), { code: 'no_history' });
     return { source: history.source, replay: buildReplay({ ...history, trades, from, to, supply: fig.supply, priceUsd: closed ? null : fig.priceUsd }) };
   };
 
@@ -417,7 +417,7 @@ export function installPnl(Engine) {
     try { v = await this.pnlVideoQueue; }
     catch (e) {
       this.log?.({ event: 'pnl_video_failed', kind, code: String(e.code ?? e.name ?? 'Error').slice(0, 40) });
-      return io.send({ text: isOn(this.store.settings(userId).pnlBg) ? 'I could not make that video over your background. Switch to Elpida art on the card, or upload another one (MP4 works best).' : 'I could not make that video just now. The picture still works; try the video again in a minute.', buttons: back });
+      return io.send({ text: isOn(this.store.settings(userId).pnlBg) ? 'That video could not be made over your background. Switch to Elpida art on the card, or upload another one (MP4 works best).' : 'That video could not be made just now. The picture still works; try the video again in a minute.', buttons: back });
     }
     this.store.audit(userId, 'pnl_video', { kind, chain: card.chain, token: card.address, theme: look.theme });
     return io.sendMedia({ kind: 'video', bytes: v.bytes, filename: `elpida-pnl-${kind}.mp4`, type: 'video/mp4', width: v.width, height: v.height,
