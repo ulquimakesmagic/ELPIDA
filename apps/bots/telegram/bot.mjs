@@ -153,7 +153,7 @@ export function linkPreview(url) {
   return { link_preview_options: { url: u.href, prefer_large_media: true, show_above_text: true } };
 }
 export const COMMANDS = [
-  ['home', 'Addresses, balances and positions'], ['launch', 'Launch a token'], ['buy', 'Buy a token'], ['sell', 'Sell a token'], ['positions', 'Your open positions and profit'], ['trades', 'Past trades and their PnL'],
+  ['home', 'Addresses, balances and positions'], ['guide', 'How to use every part of the bot'], ['launch', 'Launch a token'], ['buy', 'Buy a token'], ['sell', 'Sell a token'], ['positions', 'Your open positions and profit'], ['trades', 'Past trades and their PnL'],
   ['trending', 'Most traded Elpida tokens'], ['runners', 'Fastest-rising Elpida tokens'], ['s', 'Search a token by ticker, name or address'],
   ['cash', 'Your USDC cash: buy and launch on any chain'], ['swap', 'Swap any coin into any other, on any network'], ['orders', 'Take profit, stop loss and trailing stops'], ['alerts', 'Which messages reach you, and token alerts'], ['rewards', 'Your tier, cashback and referral rewards'], ['referrals', 'People you referred'], ['stats', 'Your volume, PnL and stats card'], ['deposit', 'Where to send coins'], ['withdraw', 'Send coins out'], ['wallets', 'Your wallets'], ['profiles', 'Wallet sets to trade with'], ['generate', 'Make new wallets'], ['balance', 'Balances on every network'],
   ['split', 'Split funds across your wallets'], ['consolidate', 'Gather funds into one wallet'], ['send', 'Send to a Telegram @username'], ['burn', 'Burn a token'], ['lock', 'Lock a token'],
