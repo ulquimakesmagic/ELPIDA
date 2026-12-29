@@ -170,12 +170,14 @@ export function installAdmin(Engine) {
     if (s.step === 'partnerUser') {
       d.to = parseUserId(text); if (!this.store.user(d.to)) throw new Error('No user with that id has used the bot.');
       s.step = 'partnerTier';
-      return io.send({ text: `Which tier should ${d.to} start at? Send **gold** or **platinum**. They move up from there as they trade. Send **off** to go back to tiers by volume.`, input: { label: 'Tier', max: 10 } });
+      return io.send({ text: `Which tier should ${d.to} start at? Send **gold** or **platinum**. They get a message, and move up from there as they trade. Send **off** to go back to tiers by volume.`, input: { label: 'Tier', max: 10 } });
     }
     if (s.step === 'partnerTier') {
       const level = this.parsePartnerLevel(text), to = d.to; s.flow = null; s.step = null;
+      const before = this.tierOf(to);
       if (level) this.store.setLevel(to, level, userId); else this.store.clearLevel(to);
       this.store.audit(userId, 'admin_partner', { target: to, level: level ?? 'by volume' });
+      this.tellTier(to, before, { byAdmin: true }).catch(() => {});
       return this.adminRewards(userId, io);
     }
     if (s.step === 'rates') {

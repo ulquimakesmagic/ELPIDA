@@ -25,6 +25,7 @@ import { simulateSale, lpBurned, honeypotLine, lpLines } from './token-safety.mj
 import { evmSellCheck, solanaSellCheck } from './sell-check.mjs';
 import { taxText, wholeCoins } from './position.mjs';
 import { chainIcon, quoteIcon, STOCK_ICON_NAMES } from './icons.mjs';
+import { carryUnit } from './numbers.mjs';
 
 const SOLANA = 'solana';
 const CODEX_API = 'https://graph.codex.io/graphql';
@@ -346,6 +347,6 @@ export function installTokenInfo(Engine) {
     return null;
   };
 }
-const usdShort = v => (v >= 1e9 ? `$${(v / 1e9).toFixed(2)}B` : v >= 1e6 ? `$${(v / 1e6).toFixed(2)}M` : v >= 1e3 ? `$${(v / 1e3).toFixed(1)}K` : `$${v.toFixed(2)}`);
+const usdShort = v => carryUnit(v >= 1e9 ? `$${(v / 1e9).toFixed(2)}B` : v >= 1e6 ? `$${(v / 1e6).toFixed(2)}M` : v >= 1e3 ? `$${(v / 1e3).toFixed(1)}K` : `$${v.toFixed(2)}`);
 const priceText = v => (v >= 1 ? `$${v.toLocaleString('en-US', { maximumFractionDigits: 2 })}` : `$${v.toFixed(Math.min(18, 3 - Math.floor(Math.log10(v || 1)))).replace(/\.?0+$/, '') || '0'}`);
 void SOL_MINT; void DEX_CHAINS;
