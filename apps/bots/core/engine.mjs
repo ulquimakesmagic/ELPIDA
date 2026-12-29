@@ -1170,7 +1170,9 @@ export function friendly(error) {
   const text = String(error?.shortMessage ?? error?.reason ?? error?.message ?? '');
   if (/insufficient funds/i.test(text)) return 'Not enough funds for this transaction and its network fee. Nothing was sent.';
   if (/nonce|replacement/i.test(text)) return 'Another transaction from this wallet is still pending. Wait a minute and try again.';
-  if (/timeout|ETIMEDOUT|ECONNRESET|fetch failed|could not detect network|429/i.test(text)) return 'The network did not answer in time. Try again in a moment.';
+  // 429 only as a status of its own: an address or hash in the message can hold the digits 429 (29 Dec 2026: a refused
+  // send to such an address read as "the network did not answer").
+  if (/timeout|ETIMEDOUT|ECONNRESET|fetch failed|could not detect network|\b429\b|too many requests/i.test(text)) return 'The network did not answer in time. Try again in a moment.';
   if (/execution reverted|CALL_EXCEPTION/i.test(text)) return 'The network rejected this transaction, so nothing changed. Check the amounts and try again.';
   if (text && text.length < 300 && !/0x[0-9a-fA-F]{60,}/.test(text) && !/[1-9A-HJ-NP-Za-km-z]{80,}/.test(text)) return text;
   return 'Something went wrong. Nothing was sent. Try again in a moment.';
