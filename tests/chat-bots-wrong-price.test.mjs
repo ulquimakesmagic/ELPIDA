@@ -48,7 +48,7 @@ test('a live update that jumps is checked against every source first', async () 
 });
 test('a market cap alert does not fire on a price the other sources do not have', async () => {
   const sent = [], done = [];
-  const make = all => engine({ marketOf: async () => all, sendAlert: async (u, k, m) => sent.push(m), chainName: () => 'Solana', alertButtons: () => [], store: { setAlertState: id => (done.push(id), true), audit() {} } });
+  const make = all => engine({ marketOf: async () => all, sendAlert: async (u, k, m) => sent.push(m), chainName: () => 'Solana', tickerLink: () => '$STONK', alertButtons: () => [], store: { setAlertState: id => (done.push(id), true), audit() {} } });
   const a = { id: 1, user_id: 'tg:1', chain: 'solana', token: MINT, kind: 'mc', target: 1e8, ref_value: 63e6, ref_price: 0.063, card: { symbol: 'STONK' } }, bad = { chain: 'solana', priceUsd: 1264, mcap: 1.2e12 };
   await make({ priceUsd: 0.063, mcap: 63e6 }).priceAlert(a, bad); assert.equal(sent.length + done.length, 0);
   await make({ priceUsd: 0.12, mcap: 1.2e8 }).priceAlert(a, { chain: 'solana', priceUsd: 0.12, mcap: 1.2e8 }); assert.equal(sent.length, 1);
