@@ -343,6 +343,8 @@ test('links are sorted into X, Telegram, Discord and website; errors stay plain'
   assert.deepEqual(sortLinks('https://twitter.com/a\nt.me/b discord.gg/c https://site.io/x'), { twitter: 'https://twitter.com/a', telegram: 'https://t.me/b', discord: 'https://discord.gg/c', website: 'https://site.io/x' });
   assert.match(friendly(new Error('insufficient funds for gas * price + value')), /Not enough funds/);
   assert.match(friendly({ message: `bad ${'0x' + 'f'.repeat(64)}` }), /Something went wrong/, 'never repeats a long hex string');
+  assert.match(friendly(new Error('rejected: 0xab4290000000000000000000000000000000c0de to 7h29Ab4292xyz')), /^rejected: /, 'the digits 429 inside an address are not a rate limit');
+  assert.match(friendly(new Error('server responded with 429 Too Many Requests')), /did not answer in time/);
 });
 
 /* ---------- Telegram ---------- */
