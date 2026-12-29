@@ -175,7 +175,8 @@ export function installAnyToken(Engine) {
     const links = this.cardLinks(userId, id);
     const text = [`**${esc(this.tickerText(card.symbol))}**${card.name ? ` · ${esc(this.nameText(card.name))}` : ''} · ${this.headerIcons?.(card) ?? `{e:${chainIcon(card.chain)}}`} ${this.chainName(card.chain)}${venue ? ` · ${venue}` : ''}`, `\`${card.address}\``, '',
       ...(warn ? [warn, ''] : []),
-      `{e:mcap} MC: ${usd(d?.mcap)} · {e:liquidity} Liq: ${usd(liq)}${d?.priceUsd ? ` · Price: ${usd(d.priceUsd)}` : ''}${links ? ` · ${links.alert}` : ''}`,
+      `{e:mcap} MC: ${usd(d?.mcap)} · {e:liquidity} Liq: ${usd(liq)}`,
+      ...(d?.priceUsd ? [`{e:balance} Price: ${usd(d.priceUsd)}`] : []),
       ...this.quoteLine(card, nat),
       '',
       ...(position?.unknown ? ['{e:warning} Your position could not be read right now. Tap Refresh.', ''] : position ? [...positionLines(position, { symbol: card.symbol, native: nat.symbol }), ''] : []),
@@ -187,7 +188,7 @@ export function installAnyToken(Engine) {
       // When it was read, only on the edit a Refresh makes; the card's own updates every 15 seconds leave it out (Malik,
       // 26 Dec 2026: "the updated text should only show after a refresh and disappear after").
       ...(stamp ? [`{e:clock} updated ${new Date(this.now()).toISOString().slice(11, 19)} UTC`] : []),
-      ...(links ? [`${links.share} · ${links.info} · ${links.menu}`] : [])].join('\n').replace(/\n+$/, '');
+      ...(links ? [`${links.alert} · ${links.share} · ${links.info} · ${links.menu}`] : [])].join('\n').replace(/\n+$/, '');
     // The PnL card only once the user has bought this token (Ulquiorra: "pnl card button shouldn't show till a position has been taken").
     const traded = this.profileTrades(userId, card.chain, card.address).some(t => t.side === 'buy');
     const buttons = [
@@ -247,6 +248,15 @@ export function installAnyToken(Engine) {
     if (!String(userId).startsWith('tg:')) return null;
     const link = (icon, label, payload) => `{e:${icon}} [${label}](https://t.me/${this.botUsername || 'ElpidaLaunchBot'}?start=${payload})`;
     return { alert: link('bell', 'Alert', `t_a_${id}`), share: link('link', 'Share', `t_s_${id}`), info: link('info', 'Info', `t_i_${id}`), menu: link('menu', 'Menu', 't_menu') };
+  };
+  /**
+   * A token's ticker as a link that opens its card in the bot (Ulquiorra, 29 Dec 2026: "alerts should embed the token to bot
+   * view when ticker is clicked"). Left plain, Telegram links a $TICKER to its own search. The token travels as its share
+   * code, so a link in an old message still opens. Plain text on Discord.
+   */
+  P.tickerLink = function (userId, chain, token, symbol) {
+    const name = `$${esc(symbol).replace(/[\[\]\n]/g, '')}`;
+    return String(userId).startsWith('tg:') ? `[${name}](https://t.me/${this.botUsername || 'ElpidaLaunchBot'}?start=t_o_${this.shareCode(chain, token)})` : name;
   };
   /**
    * The Share message (Ulquiorra, 29 Dec 2026, from Cove's "Share $STONK and earn"): the user's own link to this token,
@@ -325,7 +335,7 @@ export function installAnyToken(Engine) {
     const w = wallet ?? (picked?.chosen ? picked[0] : amount > 0n ? await this.tradeWallet(userId, card, side, amount) : this.wallets.defaultWallet(userId, kind));
     if (side === 'buy' && !funded) {
       const has = await this.balanceReader(card, 'buy')(w);
-      if (has != null && has < amount) throw new Error(`${esc(w.label)} holds ${fmt(has, nat.decimals)} ${nat.symbol}, less than ${fmt(amount, nat.decimals)} ${nat.symbol}. Choose a smaller amount, or tap Custom and send a percent like 25%.`);
+      if (has != null && has < amount) throw new Error(`${esc(w.label)} holds ${fmt(has, nat.decimals)} ${nat.symbol}, less than ${fmt(amount, nat.decimals)} ${nat.symbol}. Choose a smaller amount, or tap X ${nat.symbol} and send a percent like 25%.`);
     }
     // Elpida's own EVM tokens: the launchpad's own review and fees.
     if (card.elpida && card.chain !== SOLANA) {

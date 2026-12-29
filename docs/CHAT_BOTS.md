@@ -739,6 +739,12 @@ Ulquiorra's list, with Cove's bot as the reference for the card.
   (`cardDollar`). Short of USDG, the bot offers the same buy from USDC cash as a separate button and never swaps unasked.
 - Not tested live: Relay's same-network USDG routes, Jupiter, KyberSwap and Telegram's link taps.
 
+**Second round (29 December 2026, after Ulquiorra tried it live):** Alert moved to the last line with Share, Info and Menu, and
+the price has a line and icon of its own. The Custom button reads "X SOL" (or the network's coin) and "$X"; the alert screen's
+reads "X%" and still takes a market cap. "Sell" is on the first native sell button only, and the USDC/USDG sell row has the
+dollar's icon and no word. A ticker in an alert (messages, the lists, the alert screen) links to `t.me/<bot>?start=t_o_<code>`,
+which opens that token's card; the code is the share link's token code, so old messages keep working (`tickerLink`). Alert text says "You'll be alerted", never "I'll message you".
+
 ## Risks to keep in mind
 
 - The bot holds users' keys. Anyone with both the database and `ELPIDA_BOT_WALLET_KEY` can take every bot wallet's

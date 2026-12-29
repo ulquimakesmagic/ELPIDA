@@ -179,7 +179,7 @@ export function installTokenWatch(Engine) {
     if (up ? value < level : value > level) return;
     if (!this.store.setAlertState(a.id, 'active', 'done')) return;
     const move = (value / ref - 1) * 100, was = Number(a.ref_value) > 0 ? `It was **${shortUsd(a.ref_value)}** when you set this.` : null;
-    await this.sendAlert(a.user_id, 'price', { text: [`{e:${up ? 'up' : 'down'}} **$${esc(a.card.symbol)} ${a.kind === 'mc' ? `${up ? 'reached' : 'fell to'} your ${shortUsd(level)} market cap alert` : `is ${up ? 'up' : 'down'} ${+Math.abs(move).toFixed(1)}% since you set your alert`}** (${this.chainName(a.chain)})`,
+    await this.sendAlert(a.user_id, 'price', { text: [`{e:${up ? 'up' : 'down'}} **${this.tickerLink(a.user_id, a.chain, a.token, a.card.symbol)} ${a.kind === 'mc' ? `${up ? 'reached' : 'fell to'} your ${shortUsd(level)} market cap alert` : `is ${up ? 'up' : 'down'} ${+Math.abs(move).toFixed(1)}% since you set your alert`}** (${this.chainName(a.chain)})`,
       ...(row.mcap > 0 ? [`{e:mcap} MC now: **${shortUsd(row.mcap)}**`] : []), ...(was ? [was] : [])].join('\n'), buttons: this.alertButtons(a.chain, a.token) });
     this.store.audit(a.user_id, 'alert_fired', { id: a.id });
   };
@@ -201,7 +201,7 @@ export function installTokenWatch(Engine) {
     if (held == null) return undefined;             // a wallet did not answer: the next pass tries again
     keep(level);
     if (held <= 0n) return undefined;               // bought here and moved out
-    await this.sendAlert(p.userId, 'milestones', { text: [`{e:trophy} **Your $${esc(row.symbol || meta.symbol)} position is at ${milestoneText(level)}** (${this.chainName(p.chain)})`, ...holdingLines(at(held), nat.symbol).map(l => l.trim())].join('\n'), buttons: this.alertButtons(p.chain, p.token) });
+    await this.sendAlert(p.userId, 'milestones', { text: [`{e:trophy} **Your ${this.tickerLink(p.userId, p.chain, p.token, row.symbol || meta.symbol)} position is at ${milestoneText(level)}** (${this.chainName(p.chain)})`, ...holdingLines(at(held), nat.symbol).map(l => l.trim())].join('\n'), buttons: this.alertButtons(p.chain, p.token) });
     return undefined;
   };
 
@@ -244,8 +244,9 @@ export function installTokenWatch(Engine) {
     const asked = new Set(users.keys());
     // Holders: only when it was seen as not yet while they held it, so an old payment is never told as new.
     if (seen != null) for (const p of this.openPositions()) if (p.chain === chain && p.token === token && p.userId.startsWith('tg:') && Number(p.trades[0].at) <= Number(seen) + NEWS_MS && !users.has(p.userId)) users.set(p.userId, null);
-    const symbol = esc(row?.symbol || s.symbol || [...users.values()].find(Boolean) || 'token'), to = venueOf(row?.dexId)?.name, from = s.launchpad;
-    const head = key === 'paid' ? `{e:yes} **$${symbol}: DEX paid** (${this.chainName(chain)})` : from === 'Elpida' ? `{e:graduated} **$${symbol} graduated** on Elpida (${this.chainName(chain)})` : `{e:graduated} **$${symbol} migrated**${from && to && from !== to ? ` from ${esc(from)} to ${esc(to)}` : from ? ` from ${esc(from)}` : ''} (${this.chainName(chain)})`;
+    // Every reader is on Telegram (alertRoom, and the holders above).
+    const ticker = this.tickerLink('tg:', chain, token, row?.symbol || s.symbol || [...users.values()].find(Boolean) || 'token'), to = venueOf(row?.dexId)?.name, from = s.launchpad;
+    const head = key === 'paid' ? `{e:yes} **${ticker}: DEX paid** (${this.chainName(chain)})` : from === 'Elpida' ? `{e:graduated} **${ticker} graduated** on Elpida (${this.chainName(chain)})` : `{e:graduated} **${ticker} migrated**${from && to && from !== to ? ` from ${esc(from)} to ${esc(to)}` : from ? ` from ${esc(from)}` : ''} (${this.chainName(chain)})`;
     const m = { text: [head, ...(row?.mcap > 0 ? [`{e:mcap} MC now: **${shortUsd(row.mcap)}**`] : [])].join('\n'), buttons: this.alertButtons(chain, token) };
     for (const userId of users.keys()) {
       if (this.messageMode(userId, kind) === 'off') continue;

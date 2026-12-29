@@ -278,9 +278,12 @@ export class BotEngine {
    */
   cardLinkEvent(event) {
     if (event.type !== 'command' || event.command !== 'start') return event;
+    // A ticker in an alert (tickerLink) opens that token's card, as the alert's Token button does.
+    const [, code] = String(event.args?.[0] ?? '').match(/^t_o_([A-Za-z0-9]{10})$/) ?? [], token = code ? this.sharedToken(code) : null;
     const [, menu, op, id] = String(event.args?.[0] ?? '').match(/^t_(?:(menu)|([asi])_(c[0-9a-z]{1,10}))$/) ?? [];
-    if (!menu && !op) return event;
+    if (!menu && !op && !code) return event;
     const { command, args, ...rest } = event;
+    if (token) return { ...rest, type: 'button', data: `xt:${token.chain}:${token.address}` };
     if (op) { try { this.cardOf(event.userId, id); return { ...rest, type: 'button', data: `${{ a: 'xa', s: 'xsh', i: 'xi' }[op]}:${id}` }; } catch { /* Home */ } }
     return { ...rest, type: 'command', command: 'start', args: [] };
   }
@@ -403,7 +406,7 @@ export class BotEngine {
     const line = side => this.presetCoins().map(c => this.presetsOf(userId, side, c).map(v => presetText(v, c)).join(', ')).slice(0, 1).concat(this.cashOn() ? [this.presetsOf(userId, side, 'USD').map(v => presetText(v, 'USD')).join(', ')] : []).join(' · ');
     await io.send({ text: ['{e:settings} **Settings**', '', `{e:chart} Trade slippage: **${slip / 100}%** (how far the price may move before a buy or sell stops)`,
       ...(slip > 1000 ? ['{e:warning} That is high: a trade can fill at a much worse price.'] : []),
-      `{e:buy} Buy buttons: **${line('buy')}**`, `{e:sell} Sell buttons: **${line('sell')}**`, 'Each network\'s coin has its own. Custom always stays on the card.',
+      `{e:buy} Buy buttons: **${line('buy')}**`, `{e:sell} Sell buttons: **${line('sell')}**`, 'Each network\'s coin has its own. The X button, for any amount, always stays on the card.',
       `{e:${code ? 'on' : 'off'}} 2FA (authenticator code): ${code ? 'on' : 'off. Recommended: it protects your withdrawals, and exporting a key needs it'}`, '{e:wallets} Default wallets: set them in /wallets'].join('\n'),
       buttons: [[...SLIPPAGES.map(b => ({ label: `${b === slip ? '• ' : ''}${b / 100}%`, data: `slip:${b}`, style: b === slip ? 'primary' : undefined }))], [{ label: own ? `• Custom slippage: ${slip / 100}%` : 'Custom slippage', data: 'slip:x', icon: 'edit', style: own ? 'primary' : undefined }],
         [{ label: 'Buy buttons', data: 'pset:buy', icon: 'buy' }, { label: 'Sell buttons', data: 'pset:sell', icon: 'sell' }],
@@ -604,7 +607,7 @@ export class BotEngine {
         const steps = [q.cap / 20n, q.cap / 4n, q.cap / 2n, q.cap].filter(v => v > 0n);
         return io.send({ text: [`How much ${sym} for your **first buy**? It is required, and can take at most 3% of the supply (up to ${fmt(q.cap, dec)} ${sym}).`,
           `Launch fee: about ${fmt(q.launchValue, dec)} ${sym} ($${q.feeUsd}). Wallet balance: ${fmt(q.balance, dec)} ${sym}.`, '', 'Tap an amount, or send one. A percent like 25% is a share of the wallet\'s balance.'].join('\n'),
-          buttons: [steps.slice(0, 2).map(v => ({ label: `${v === q.cap ? 'Max ' : ''}${fmt(v, dec, 4)} ${sym}`, data: `lb:${v.toString()}` })), steps.slice(2).map(v => ({ label: `${v === q.cap ? 'Max ' : ''}${fmt(v, dec, 4)} ${sym}`, data: `lb:${v.toString()}` })), [{ label: 'Custom', data: 'lb:x', icon: 'edit' }, CANCEL]], input: { label: `First buy in ${sym}, or a percent`, max: 30 } });
+          buttons: [steps.slice(0, 2).map(v => ({ label: `${v === q.cap ? 'Max ' : ''}${fmt(v, dec, 4)} ${sym}`, data: `lb:${v.toString()}` })), steps.slice(2).map(v => ({ label: `${v === q.cap ? 'Max ' : ''}${fmt(v, dec, 4)} ${sym}`, data: `lb:${v.toString()}` })), [{ label: `X ${sym}`, data: 'lb:x', icon: 'edit' }, CANCEL]], input: { label: `First buy in ${sym}, or a percent`, max: 30 } });
       }
       case 'review': return this.launchReview(userId, io);
       default: return undefined;
@@ -1292,7 +1295,7 @@ export const HELP = ['{e:docs} **What I can do**', '',
   '/cancel: stop what you are doing', '',
   '{e:fee} **Fees:** 1% of each trade; on Elpida tokens their own trading fee comes on top. 30% or more of the fee comes back to you as cashback, more as your volume grows (/rewards).',
   '{e:usdc} **Blue buttons** on a token card buy with your cash (USDC, or USDG on Robinhood Chain); the red row below them sells into it.',
-  '**Custom** on any amount takes a percent like 25%, or an amount like 0.2 SOL or $30. Set your own buttons in /settings.',
+  '**X SOL**, **$X** and **Custom** let you type any amount: they take a percent like 25%, or an amount like 0.2 SOL or $30. Set your own buttons in /settings.',
   '**Slippage:** how far the price may move before a trade stops. Set it in /settings.', '',
   'Every launch, trade and transfer shows a review first and needs your Confirm. Wallets here are held by Elpida for you: keep only what you need.'].join('\n');
 
