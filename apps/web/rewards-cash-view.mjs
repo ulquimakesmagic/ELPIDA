@@ -10,7 +10,7 @@ import { h, errorText, short, toast } from './ui.mjs';
 import { tr } from './i18n.mjs';
 import { ensureSolanaWeb3, solanaWallets } from './solana-wallet.mjs';
 import { relayChains, cashPanelApplies } from './solana-cash-view.mjs';
-import { relayJson, relayChain, relayAddresses, cashNetworks, moveRequest, checkMove, stableOf, payoutRows, decimalText, relayPhase, usdcText, cashFee } from './solana-cash.mjs';
+import { relayJson, relayChain, relayAddresses, cashNetworks, cashQuote, checkMove, stableOf, payoutRows, decimalText, relayPhase, usdcText, cashFee } from './solana-cash.mjs';
 
 const doFetch = (...a) => fetch(...a);
 const SEEN_KEY = address => `elpida:payouts-seen:${address.toLowerCase()}`;
@@ -101,7 +101,7 @@ export function moveRewardsPanel(ctx, { fetchFn = doFetch, onDone = () => {} } =
     const targets = relayAddresses(relayChain(chains, net.chainId));
     if (!targets.size) throw new Error(tr('Relay does not list its contracts on this network right now. Try again later.'));
     const args = { solana: solAddress(), evm: evmAddress(), chainId: net.chainId, token: stable.address, amount };
-    const body = await relayJson(fetchFn, '/quote/v2', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(moveRequest({ ...args, fee })) });
+    const body = await cashQuote({ api: ctx.api, fetchFn, fee }, { kind: 'move', ...args });
     return { ...checkMove(body, { ...args, targets }), amount };
   }
 

@@ -285,6 +285,66 @@ export function decimalText(raw, decimals, places = 2) {
   return frac ? `${whole}.${frac}` : `${whole}`;
 }
 
+/**
+ * Buying a token with cash in one signature (Ulquiorra, 29 December 2026). Relay takes the visitor's Solana USDC and, on
+ * the token's network, calls the launchpad's own router: `buy(token, coin, minimum, recipient, deadline)`, with the
+ * visitor's EVM wallet as `recipient`, so the tokens arrive there and the indexer credits that wallet. No contract
+ * changes. Base first; native-coin pairs only.
+ */
+export const CASH_BUY_CHAINS = Object.freeze([8453]);
+/** Coin sent along for the wallet's later sales when it has next to none there (about $0.30 on Base), from this size up. */
+export const CASH_GAS_WEI = 100_000_000_000_000n, CASH_GAS_LOW_WEI = 50_000_000_000_000n, CASH_GAS_MIN_USDC = 5_000_000n;
+const ROUTER_BUY = '0xc2019d42'; // buy(address,uint256,uint256,address,uint256) on ElpidaV4Router
+const pad = hex => hex.padEnd(Math.ceil(hex.length / 64) * 64, '0');
+
+/** The calls Relay runs on the token's network: the buy, then (when `gas` > 0) a little coin for the wallet. */
+export function cashBuyCalls({ router, token, evm, coin, minOut, deadline, gas = 0n }) {
+  const data = `${ROUTER_BUY}${word(BigInt(token))}${word(coin)}${word(minOut)}${word(BigInt(evm))}${word(deadline)}`;
+  return [{ to: router, value: String(coin), data }, ...(BigInt(gas) > 0n ? [{ to: evm, value: String(gas), data: '0x' }] : [])];
+}
+/** The body of a Relay quote for a cash buy: Solana USDC in, the buy run on the token's network, refunds to Solana. */
+export function cashBuyRequest({ solana, evm, chainId, fee = null, ...call }) {
+  const amount = BigInt(call.coin) + BigInt(call.gas ?? 0);
+  return { ...cashInRequest({ solana, evm, chainId, amount, fee }), refundTo: solana, txs: cashBuyCalls({ evm, ...call }) };
+}
+/** A call as Relay's order records it: the tuples (address to), (bytes data), (uint256 value), ABI encoded (encodeOrderCall in its settlement SDK). */
+const orderCall = c => { const d = c.data.slice(2); return `0x${word(BigInt(c.to))}${word(96)}${word(c.value)}${word(32)}${word(d.length / 2)}${pad(d)}`; };
+
+/**
+ * Checks a quote from cashBuyRequest: everything checkCashIn checks, and that Relay's order runs exactly our calls,
+ * refunds only this visitor, and is the order the Solana deposit pays (its id is in the deposit's data).
+ */
+export function checkCashBuy(quote, { solana, evm, chainId, maxUsdc, ...call }) {
+  const amount = BigInt(call.coin) + BigInt(call.gas ?? 0);
+  const q = checkCashIn(quote, { solana, evm, chainId, amount, maxUsdc });
+  const order = quote?.protocol?.v2?.orderData, id = String(quote?.protocol?.v2?.orderId ?? '').toLowerCase();
+  const wrong = () => { throw new Error('Relay\'s order did not match this purchase, so nothing was sent to your wallet.'); };
+  const calls = order?.output?.calls, expected = cashBuyCalls({ evm, ...call }).map(orderCall);
+  if (!Array.isArray(calls) || calls.length !== expected.length || !calls.every((c, i) => same(c, expected[i]))) wrong();
+  const refunds = (Array.isArray(order.inputs) ? order.inputs : []).flatMap(i => i?.refunds ?? []);
+  if (!refunds.length || !refunds.every(r => r?.recipient === solana || same(r?.recipient, evm))) wrong();
+  if (!REQUEST.test(id) || !q.instructions.some(ix => !SOLANA_BASE_PROGRAMS.includes(ix.programId) && ix.data.toLowerCase().includes(id.slice(2)))) wrong();
+  return q;
+}
+
+/** The Relay quote body for one of the site's cash requests. The server builds it from the same values (cash-quotes.mjs). */
+export function cashQuoteBody({ kind, ...p }, fee) {
+  const build = { in: cashInRequest, out: cashOutRequest, move: moveRequest, buy: cashBuyRequest }[kind];
+  if (!build) throw new Error('Unknown cash request.');
+  return build({ ...p, fee });
+}
+/**
+ * A Relay quote through Elpida's server, which holds the Relay key: Relay throttles quotes without one since 11 December
+ * 2026. A server without a key says so, and the browser then asks Relay itself, as before. A busy answer is shown.
+ */
+export async function cashQuote({ api, fetchFn, fee }, params) {
+  const plain = Object.fromEntries(Object.entries(params).map(([k, v]) => [k, typeof v === 'bigint' ? v.toString() : v]));
+  const answer = await api('cash/quote', plain);
+  if (answer?.quote) return answer.quote;
+  if (!answer?.direct) throw new Error('Relay sent an unreadable answer.');
+  return relayJson(fetchFn, '/quote/v2', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(cashQuoteBody(plain, fee)) });
+}
+
 const PHASES = { waiting: 'pending', pending: 'pending', submitted: 'pending', delayed: 'pending', success: 'delivered', refund: 'refunded', failure: 'failed' };
 export const relayPhase = status => PHASES[status] ?? 'pending';
 

@@ -5,7 +5,7 @@ import { h, errorText, short } from './ui.mjs';
 import { tr } from './i18n.mjs';
 import { ensureSolanaWeb3, solanaWallets } from './solana-wallet.mjs';
 import {
-  relayJson, relayChain, relayAddresses, cashNetworks, cashInRequest, cashOutRequest, checkCashIn, checkCashOut, solanaProblems,
+  relayJson, relayChain, relayAddresses, cashNetworks, cashQuote, checkCashIn, checkCashOut, solanaProblems,
   quotedInstructions, transactionProblems, relayPhase, usdcText, cashFee, SOLANA_RELAY_ID, SOLANA_USDC,
 } from './solana-cash.mjs';
 
@@ -29,10 +29,51 @@ export function cashPanelApplies(ctx) {
   return ctx.mode === 'testnet' && net?.kind === 'evm' && !!net.mainnet && !!ctx.config?.solana?.mainnet && !ctx.config.solana.disabled && !!cashFee(ctx.config);
 }
 
-async function solanaUsdcBalance(sol) {
+export async function solanaUsdcBalance(sol) {
   const web3 = await ensureSolanaWeb3();
   const res = await sol.connection.getParsedTokenAccountsByOwner(sol.publicKey, { mint: new web3.PublicKey(SOLANA_USDC) });
   return res.value.reduce((sum, a) => sum + BigInt(a.account?.data?.parsed?.info?.tokenAmount?.amount ?? 0), 0n);
+}
+
+/** Signs and sends a checked Relay deposit from the Solana wallet `sol`; resolves once Solana confirms it. */
+export async function sendCashDeposit(sol, q) {
+  const web3 = await ensureSolanaWeb3();
+  const connection = sol.connection, payer = sol.publicKey;
+  const instructions = q.instructions.map(ix => new web3.TransactionInstruction({
+    programId: new web3.PublicKey(ix.programId), data: Uint8Array.from(quotedInstructions([ix])[0].data),
+    keys: ix.keys.map(k => ({ pubkey: new web3.PublicKey(k.pubkey), isSigner: !!k.isSigner, isWritable: !!k.isWritable })),
+  }));
+  const tables = (await Promise.all(q.lookupTables.map(a => connection.getAddressLookupTable(new web3.PublicKey(a))))).map(r => r.value).filter(Boolean);
+  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed');
+  const message = new web3.TransactionMessage({ payerKey: payer, recentBlockhash: blockhash, instructions }).compileToV0Message(tables);
+  const bytes = new web3.VersionedTransaction(message).serialize();
+  if (bytes.length > 1232) throw new Error(tr('Relay\'s transaction is too large for Solana. Try again shortly.'));
+  let text = ''; for (const b of bytes) text += String.fromCharCode(b);
+  const check = b => transactionProblems(web3, b, { solana: sol.address, programs: q.programs, maxUsdc: q.usdcIn });
+  const signed = Uint8Array.from(atob(await sol.signVersioned(btoa(text), check)), c => c.charCodeAt(0));
+  const signature = await connection.sendRawTransaction(signed, { preflightCommitment: 'confirmed' });
+  // From here the USDC may already be on its way: a failed read is tried again, never reported as a failed payment.
+  for (let i = 0; i < 150; i++) {
+    let s = null, height = 0;
+    try { ({ value: [s] } = await connection.getSignatureStatuses([signature])); height = await connection.getBlockHeight('confirmed'); } catch { /* read again */ }
+    if (s?.err) throw new Error(tr('The Solana transaction failed. Your USDC was not sent.'));
+    if (s?.confirmationStatus === 'confirmed' || s?.confirmationStatus === 'finalized') return signature;
+    if (!s && height > lastValidBlockHeight) throw new Error(tr('The transaction expired before confirmation. Try again.'));
+    await new Promise(r => setTimeout(r, 800));
+  }
+  throw new Error(tr('Solana has not confirmed this yet. Check your Solana wallet before trying again.'));
+}
+
+/** Follows a Relay request until it is delivered, refunded or failed; 'pending' after `limitMs`. */
+export async function trackRelay(fetchFn, requestId, { limitMs = 15 * 60_000 } = {}) {
+  const until = Date.now() + limitMs;
+  for (let i = 0; Date.now() < until; i++) {
+    await new Promise(r => setTimeout(r, i < 20 ? 2000 : 5000));
+    let phase = 'pending';
+    try { phase = relayPhase((await relayJson(fetchFn, `/intents/status/v3?requestId=${requestId}`)).status); } catch { /* keep waiting */ }
+    if (phase !== 'pending') return phase;
+  }
+  return 'pending';
 }
 
 /**
@@ -84,7 +125,7 @@ export function solanaCashPanel(ctx, { mode = 'in', amount = () => '', symbol, o
     if (mode === 'in') {
       const programs = relayAddresses(relayChain(chains, SOLANA_RELAY_ID), { svm: true });
       if (!programs.size) throw new Error(tr('Relay does not list its Solana programs right now. Try again later.'));
-      const body = await relayJson(fetchFn, '/quote/v2', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(cashInRequest({ solana: s, evm: e, chainId: net.chainId, amount: value, fee })) });
+      const body = await cashQuote({ api: ctx.api, fetchFn, fee }, { kind: 'in', solana: s, evm: e, chainId: net.chainId, amount: value });
       const q = checkCashIn(body, { solana: s, evm: e, chainId: net.chainId, amount: value, maxUsdc: usdcBalance });
       const problems = solanaProblems(quotedInstructions(q.instructions), { solana: s, programs, maxUsdc: q.usdcIn });
       if (problems.length) throw new Error(`${tr('Relay\'s transaction was refused before signing:')} ${problems.join('; ')}.`);
@@ -92,7 +133,7 @@ export function solanaCashPanel(ctx, { mode = 'in', amount = () => '', symbol, o
     }
     const targets = relayAddresses(relayChain(chains, net.chainId));
     if (!targets.size) throw new Error(tr('Relay does not list its contracts on this network right now. Try again later.'));
-    const body = await relayJson(fetchFn, '/quote/v2', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(cashOutRequest({ solana: s, evm: e, chainId: net.chainId, amount: value, fee })) });
+    const body = await cashQuote({ api: ctx.api, fetchFn, fee }, { kind: 'out', solana: s, evm: e, chainId: net.chainId, amount: value });
     return { ...checkCashOut(body, { solana: s, evm: e, chainId: net.chainId, amount: value, targets }), value };
   }
 
@@ -108,42 +149,6 @@ export function solanaCashPanel(ctx, { mode = 'in', amount = () => '', symbol, o
     finally { pending = false; draw(); }
   });
 
-  async function sendSolana(q) {
-    const web3 = await ensureSolanaWeb3();
-    const connection = sol.connection, payer = sol.publicKey;
-    const instructions = q.instructions.map(ix => new web3.TransactionInstruction({
-      programId: new web3.PublicKey(ix.programId), data: Uint8Array.from(quotedInstructions([ix])[0].data),
-      keys: ix.keys.map(k => ({ pubkey: new web3.PublicKey(k.pubkey), isSigner: !!k.isSigner, isWritable: !!k.isWritable })),
-    }));
-    const tables = (await Promise.all(q.lookupTables.map(a => connection.getAddressLookupTable(new web3.PublicKey(a))))).map(r => r.value).filter(Boolean);
-    const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed');
-    const message = new web3.TransactionMessage({ payerKey: payer, recentBlockhash: blockhash, instructions }).compileToV0Message(tables);
-    const bytes = new web3.VersionedTransaction(message).serialize();
-    if (bytes.length > 1232) throw new Error(tr('Relay\'s transaction is too large for Solana. Try again shortly.'));
-    let text = ''; for (const b of bytes) text += String.fromCharCode(b);
-    const check = b => transactionProblems(web3, b, { solana: sol.address, programs: q.programs, maxUsdc: q.usdcIn });
-    const signed = Uint8Array.from(atob(await sol.signVersioned(btoa(text), check)), c => c.charCodeAt(0));
-    const signature = await connection.sendRawTransaction(signed, { preflightCommitment: 'confirmed' });
-    for (;;) {
-      const { value: [s] } = await connection.getSignatureStatuses([signature]);
-      if (s?.err) throw new Error(tr('The Solana transaction failed. Your USDC was not sent.'));
-      if (s?.confirmationStatus === 'confirmed' || s?.confirmationStatus === 'finalized') return signature;
-      if (await connection.getBlockHeight('confirmed') > lastValidBlockHeight) throw new Error(tr('The transaction expired before confirmation. Try again.'));
-      await new Promise(r => setTimeout(r, 600));
-    }
-  }
-
-  async function track(requestId) {
-    for (let i = 0; i < 200; i++) {
-      await new Promise(r => setTimeout(r, i < 20 ? 2000 : 5000));
-      let phase = 'pending';
-      try { phase = relayPhase((await relayJson(fetchFn, `/intents/status/v3?requestId=${requestId}`)).status); } catch { /* keep waiting */ }
-      if (phase === 'delivered') return phase;
-      if (phase === 'refunded' || phase === 'failed') return phase;
-    }
-    return 'pending';
-  }
-
   confirm.addEventListener('click', async () => {
     if (pending || !quoted) return;
     pending = true; error.textContent = ''; draw();
@@ -152,7 +157,7 @@ export function solanaCashPanel(ctx, { mode = 'in', amount = () => '', symbol, o
       const q = await getQuote();
       if (mode === 'in') {
         status.textContent = tr('Confirm in your Solana wallet…');
-        await sendSolana(q);
+        await sendCashDeposit(sol, q);
       } else {
         await w.checkNetwork();
         if (!evmAddress()) throw new Error(tr('Connect your wallet first.'));
@@ -161,7 +166,7 @@ export function solanaCashPanel(ctx, { mode = 'in', amount = () => '', symbol, o
       }
       quoted = null; draw();
       status.textContent = tr('Sent. Relay is delivering it; this usually takes seconds, and it finishes even if you leave this page.');
-      const phase = await track(q.requestId);
+      const phase = await trackRelay(fetchFn, q.requestId);
       if (phase === 'delivered') {
         status.textContent = mode === 'in'
           ? `${coinText(q.value)} ${coin} is now in your wallet. Continue with your launch or purchase.`

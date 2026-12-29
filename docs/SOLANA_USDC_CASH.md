@@ -4,10 +4,44 @@ Malik, 28 December 2026: "integrate launching and trading on any chain with a so
 trade". Circle Gateway was turned down because its deposits wait 13 to 19 minutes on Ethereum, Base and Arbitrum and
 users still need gas; Relay was chosen instead.
 
-## What the visitor sees
+## Buying with cash on Base (29 December 2026)
 
-On an EVM mainnet, beside a launch's first purchase (native-coin pairs) and the token page's Buy tab (native-coin
-pairs), **Pay from Solana USDC** opens:
+Ulquiorra: "it'll work if there was a way to make it that when the wallet is connected, it is connected to every chain",
+then "hope it wouldn't be overcomplicated for users". In the buy box of a coin-paired V2 token on Base:
+
+1. **One Connect.** After a wallet connects on one side, the same wallet's account on the other side (EVM or Solana) is
+   linked too (`linkAccounts` in `app.mjs`). Wallets approve the two separately, so some ask twice the first time.
+   A refusal leaves the first connection as it is, and nothing switches networks or asks for another signature.
+2. **Cash (USDC)** is a choice in the currency list beside the network's coin. The visitor types dollars, presses Buy and
+   approves once in the Solana wallet. No Base network switch and no ETH needed.
+3. Relay calls the launchpad router's own `buy` with the visitor's EVM wallet as `recipient`, so the tokens arrive there
+   and the indexer credits that wallet's trade. No contract changed.
+
+Details (`apps/web/cash-buy.mjs`, `cashBuyRequest` and `checkCashBuy` in `solana-cash.mjs`):
+
+- At most the dollars typed are spent, Elpida's 1% and Relay's costs included. The minimum shown is the least the router
+  may deliver; if the pool gives less when Buy is pressed, the new amount is shown and nothing is signed.
+- A buy of $5 or more into a wallet with next to no ETH on Base brings 0.0001 ETH along, so the tokens can be sold later.
+- Relay's order must run exactly our calls, refund only the visitor, and be the order the Solana deposit names. The checks
+  listed below run too. A buy that fails on Base is refunded to the Solana wallet.
+- A buy the pool cannot take whole is refused, because the router would return the rest to Relay.
+- Not covered: stock pairs, other networks (add the chain to `CASH_BUY_CHAINS` after a real test), selling into cash in
+  one step, and launches (`ElpidaV2Factory.launch` makes the sender the creator).
+
+## Relay's key and its deadline
+
+Relay limits quotes without a key since 11 December 2026. The site's quotes go through `POST /api/cash/quote`, which
+builds Relay's request itself and uses the bot's `RELAY_API_KEY` (and `RELAY_API_KEY_BACKUP`). It accepts only Elpida's
+routers and fee, 10 quotes a minute per visitor and 30 for the whole site, so the bot keeps its share of the key. Without
+a key the browser asks Relay itself, as before.
+
+**Relay retires `/quote/v2` on 23 February 2027** and limits it further from 9 January. The site and the bot both use it
+and must move to `/quote/v3`, which needs a key and answers in another shape.
+
+## The other networks: pay in two steps
+
+On an EVM mainnet, beside a launch's first purchase (native-coin pairs) and, except where cash buys are offered, the
+token page's Buy tab (native-coin pairs), **Pay from Solana USDC** opens:
 
 1. Connect a Solana wallet (Phantom, Solflare, Backpack); the panel shows its USDC.
 2. The amount of the chain's coin to receive is prefilled from the purchase typed above.
@@ -19,9 +53,7 @@ pairs), **Pay from Solana USDC** opens:
 On the Sell tab, **Send to Solana USDC** does the reverse: the EVM wallet sends the chain's coin to Relay and USDC
 arrives in the Solana wallet.
 
-The launch or buy itself still needs the EVM wallet, because Elpida's factories and curves make the sender the
-creator and buyer (`ElpidaV2Factory.launch`, the curves' `buy`). One signature in total would need "launch for" and
-"buy for" in a future contract version; no contract changes here.
+In this flow the launch or buy itself still needs the EVM wallet.
 
 ## Elpida's fee
 

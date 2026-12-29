@@ -118,7 +118,7 @@ test('wiring: served, allowed by the CSP, and shown beside native-pair buys and 
   assert.match(server, /resources\.set\('\/solana-cash\.mjs'/); assert.match(server, /resources\.set\('\/solana-cash-view\.mjs'/);
   assert.match(server, /net\.mainnet && solana\.mainnet && !solana\.disabled\)\) \? \['https:\/\/api\.relay\.link'\]/);
   const page = readFileSync(new URL('../apps/web/token-page.mjs', import.meta.url), 'utf8');
-  assert.match(page, /if \(token\.pair === 'native'\) \{\n    const cashIn = solanaCashPanel\(ctx, \{ mode: 'in'/);
+  assert.match(page, /if \(token\.pair === 'native'\) \{\n    const cashIn = cashOffered \? null : solanaCashPanel\(ctx, \{ mode: 'in'/);
   const launch = readFileSync(new URL('../apps/web/launch-flow.mjs', import.meta.url), 'utf8');
   assert.match(launch, /draft\.pair==='native'&&!solana\(\)\?solanaCashPanel\(/);
   const view = readFileSync(new URL('../apps/web/solana-cash-view.mjs', import.meta.url), 'utf8');
@@ -178,7 +178,7 @@ test('moving rewards to cash: the network\'s dollar in, Solana USDC out, Elpida\
   assert.equal(req.appFees, undefined, 'no fee address, no app fee');
   const fee = { address: '0x77cc0d45ad157411daac79dbff2b34809ffe4790', bps: 100 };
   assert.deepEqual(moveRequest({ solana: user, evm, chainId: 8453, token: usdc, amount, fee }).appFees, [{ recipient: fee.address, fee: '100' }]);
-  assert.match(readFileSync(new URL('../apps/web/rewards-cash-view.mjs', import.meta.url), 'utf8'), /moveRequest\(\{ \.\.\.args, fee \}\)/);
+  assert.match(readFileSync(new URL('../apps/web/rewards-cash-view.mjs', import.meta.url), 'utf8'), /cashQuote\(\{ api: ctx\.api, fetchFn, fee \}, \{ kind: 'move', \.\.\.args \}\)/);
   const approve = spender => '0x095ea7b3' + '0'.repeat(24) + spender.slice(2) + 'f'.repeat(64);
   const q = ({ items, over = {} } = {}) => ({ steps: [
     { id: 'approve', kind: 'transaction', items: items ?? [{ data: { chainId: 8453, from: evm, to: usdc, value: '0', data: approve(depository) } }] },

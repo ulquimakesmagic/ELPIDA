@@ -1209,3 +1209,10 @@ One-time setup, from any device: see "Altare updates itself on restart" in `docs
 change two parts of the startup command, restart; done on 22 Dec). A deploy is: merge, press Restart. Merge only PRs
 whose checks passed: the server no longer waits for `main`'s checks, it only skips a commit whose checks failed. Roll
 back by putting a commit sha, or `hold`, in `elpida-pin.txt`.
+
+## Buying with cash on the site (29 December 2026)
+
+1. The site now uses the bot's `RELAY_API_KEY` for its quotes too. Nothing to add if the bot's cash already works.
+2. After the deploy, buy about $5 of a Base token with **Cash (USDC)** from a real wallet. Only a real payment proves the
+   last step; the rest was checked against Relay's live quotes. See `docs/SOLANA_USDC_CASH.md`.
+3. Before 23 February 2027 the site and the bot must move to Relay's new quote endpoint (a code change, not yours).
