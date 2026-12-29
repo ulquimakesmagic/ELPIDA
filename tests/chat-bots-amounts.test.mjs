@@ -199,3 +199,16 @@ test('a slippage above 5% reaches KyberSwap as it was set (it acted as 5% before
   const order = i => defaultAnyTools.solOrder({ apiKey: 'k', inputMint: 'A', outputMint: 'B', amount: 1n, slippageBps: 300, fetchImpl: async () => json({ inputMint: 'A', outputMint: 'B', outAmount: '5', ...(i == null ? {} : { priceImpact: i }) }) }).then(o => o.priceImpact);
   assert.equal(await order(-0.132), 0.132); assert.equal(await order(0.01), 0); assert.equal(await order(null), null);
 });
+
+test('labels (29 Dec 2026): X SOL and $X, Sell on the first native button only; Alert with the other links, the price on its own line', async () => {
+  const h = harness(), { id } = await h.sol(), labels = (m, i) => m.buttons[i].map(b => b.label);
+  h.engine.saveCardAs(h.user, id, { ...h.engine.cardOf(h.user, id), dex: { priceUsd: 0.5, mcap: 1e6, liquidityUsd: 5e4 } });
+  const m = h.engine.cardMessage(h.user, id, h.engine.cardOf(h.user, id), { coin: 0n, nat: { symbol: 'SOL', decimals: 9 } });
+  assert.deepEqual([0, 1, 2, 3].map(i => labels(m, i)), [['0.5 SOL', '1 SOL', '5 SOL', 'X SOL'], ['Sell 0.5', '1 SOL', '5 SOL', 'X SOL'], ['$50', '$100', '$500', '$X'], ['$50', '$100', '$500', '$X']]);
+  assert.match(m.text, /Liq: \$50\.0K\n\{e:balance\} Price: \$0\.500\n/);
+  assert.match(m.text.split('\n').at(-1), /\[Alert\].* · .*\[Share\].* · .*\[Info\].* · .*\[Menu\]/);
+  // Too wide for one row: still one Sell.
+  h.engine.savePresets(h.user, 'sell', 'SOL', ['0.125', '0.25', '10']);
+  const wide = h.engine.presetRow(h.user, 'sell', 'SOL', { prefix: 'xs:c1', custom: 'xx:c1:sell', style: 'danger', word: 'Sell' });
+  assert.deepEqual(wide.map(r => r.map(b => b.label)), [['Sell 0.125 SOL', '0.25 SOL'], ['10 SOL', 'X SOL']]);
+});

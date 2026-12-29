@@ -74,7 +74,7 @@ export function installAlerts(Engine) {
     if (a.kind === 'mc') return `MC ${Number(a.target) > Number(a.ref_value) ? 'above' : 'below'} ${shortUsd(a.target)}`;
     return a.kind === 'paid' ? 'DEX paid' : a.kind === 'mig' ? 'Migration' : signed(a.bps);
   };
-  P.alertLine = function (a, i) { return `${i + 1}. $${esc(a.card.symbol)} (${this.chainName(a.chain)}) ${a.kind === 'paid' || a.kind === 'mig' ? 'on' : 'at'} ${this.alertText(a)}`; };
+  P.alertLine = function (a, i, plain = false) { return `${i + 1}. ${plain ? `$${esc(a.card.symbol)}` : this.tickerLink(a.user_id, a.chain, a.token, a.card.symbol)} (${this.chainName(a.chain)}) ${a.kind === 'paid' || a.kind === 'mig' ? 'on' : 'at'} ${this.alertText(a)}`; };
   P.alertsOn = function (userId, card) { return this.store.alerts(userId).filter(a => a.chain === card.chain && tokenKey(a.chain, a.token) === tokenKey(card.chain, card.address)); };
   /** Added to a reply when the user has turned this kind of message off. */
   P.offNote = function (userId, kind) { return this.messageMode(userId, kind) === 'off' ? ['', '{e:mute} This kind of message is **Off** for you. Turn it on in /alerts to receive it.'] : []; };
@@ -96,14 +96,14 @@ export function installAlerts(Engine) {
       if (s.mig === 0) watch.push({ label: `Migration: ${on('mig') ? 'on' : 'off'}`, data: `al:${id}:mig`, icon: on('mig') ? 'bell' : 'mute' });
     }
     const mc = mcLevels(row?.mcap), mcButton = (v, style) => ({ label: `MC ${shortUsd(v)}`, data: `al:${id}:mc:${v}`, style });
-    return this.show(io, { text: [`{e:bell} **Alert for $${esc(card.symbol)}**`, '',
-      ...(row ? [...(row.mcap > 0 ? [`{e:mcap} MC now: **${shortUsd(row.mcap)}**`] : []), 'I message you once when it reaches your level. You don\'t need to hold it. Nothing is sold.',
+    return this.show(io, { text: [`{e:bell} **Alert for ${this.tickerLink(userId, card.chain, card.address, card.symbol)}**`, '',
+      ...(row ? [...(row.mcap > 0 ? [`{e:mcap} MC now: **${shortUsd(row.mcap)}**`] : []), 'You\'ll be alerted once when it reaches your level. You don\'t need to hold it. Nothing is sold.', 'Tap **X%** to type your own: a percent, or a market cap like 500k.',
         ...(held ? ['Milestones, DEX paid and migration are automatic for tokens you hold (/alerts).'] : [])]
-        : ['I message you when what your holding would sell for moves by your level from now, up or down. Nothing is sold.']),
+        : ['You\'ll be alerted when what your holding would sell for moves by your level from now, up or down. Nothing is sold.']),
       ...(open.length ? ['', `Active on this token: ${open.map(a => this.alertText(a)).join(', ')}. See /alerts.`] : [])].join('\n'),
       buttons: [...(mc.up.length ? [mc.up.map(v => mcButton(v, 'success'))] : []), ...(mc.down.length ? [mc.down.map(v => mcButton(v, 'danger'))] : []),
         ALERT_LEVELS.up.map(b => ({ label: signed(b), data: `al:${id}:${b}`, style: 'success' })),
-        [...ALERT_LEVELS.down.map(b => ({ label: signed(-b), data: `al:${id}:${-b}`, style: 'danger' })), { label: 'Custom', data: `al:${id}:x` }],
+        [...ALERT_LEVELS.down.map(b => ({ label: signed(-b), data: `al:${id}:${-b}`, style: 'danger' })), { label: 'X%', data: `al:${id}:x` }],
         ...(watch.length ? [watch] : []),
         [{ label: 'My alerts', data: 'alerts', icon: 'bell' }, { label: 'Token', data: `xr:${id}`, icon: 'refresh' }]] }, replace);
   };
@@ -118,13 +118,13 @@ export function installAlerts(Engine) {
   P.setMcAlert = async function (userId, io, id, target) {
     const card = this.cardOf(userId, id); this.alertRoom(userId);
     const row = await this.watchRow(card.chain, card.address).catch(() => null);
-    if (!(row?.mcap > 0)) throw new Error(`I can't read a market cap for $${esc(card.symbol)} right now. Try again in a minute.`);
+    if (!(row?.mcap > 0)) throw new Error(`The market cap of $${esc(card.symbol)} can't be read right now. Try again in a minute.`);
     if (target === row.mcap) throw new Error(`$${esc(card.symbol)} is at that market cap now. Choose another level.`);
     const level = shortUsd(target), up = target > row.mcap;
     if (this.alertsOn(userId, card).some(a => a.kind === 'mc' && Number(a.target) === target)) throw new Error(`You already have a ${level} market cap alert on $${esc(card.symbol)}.`);
     const alertId = this.store.addTokenAlert({ userId, chain: card.chain, token: card.address, card: { ...card, dex: null }, kind: 'mc', target, refPrice: row.priceUsd, refValue: row.mcap });
     this.store.audit(userId, 'alert_set', { id: alertId, chain: card.chain, token: card.address, mc: target });
-    return io.send({ text: [`{e:check} Alert set: I'll message you when $${esc(card.symbol)} ${up ? 'reaches' : 'falls to'} a **${level}** market cap. It is ${shortUsd(row.mcap)} now.`, ...this.offNote(userId, 'price')].join('\n'), buttons: setButtons(id) });
+    return io.send({ text: [`{e:check} Alert set: you'll be alerted when ${this.tickerLink(userId, card.chain, card.address, card.symbol)} ${up ? 'reaches' : 'falls to'} a **${level}** market cap. It is ${shortUsd(row.mcap)} now.`, ...this.offNote(userId, 'price')].join('\n'), buttons: setButtons(id) });
   };
   /** Sets an alert on a move from now: in the token's price, or in what the holding sells for when no source prices it. */
   P.setAlert = async function (userId, io, id, bps) {
@@ -134,13 +134,13 @@ export function installAlerts(Engine) {
       const alertId = this.store.addTokenAlert({ userId, chain: card.chain, token: card.address, card: { ...card, dex: null }, kind: 'move', bps, refPrice: row.priceUsd, refValue: row.mcap ?? '' });
       this.store.audit(userId, 'alert_set', { id: alertId, chain: card.chain, token: card.address, bps });
       const at = row.mcap > 0 ? `, about a **${shortUsd(row.mcap * (1 + bps / 10000))}** market cap (${shortUsd(row.mcap)} now)` : '';
-      return io.send({ text: [`{e:check} Alert set: I'll message you when $${esc(card.symbol)} is ${bps > 0 ? 'up' : 'down'} ${Math.abs(bps) / 100}% from now${at}.`, ...this.offNote(userId, 'price')].join('\n'), buttons: setButtons(id) });
+      return io.send({ text: [`{e:check} Alert set: you'll be alerted when ${this.tickerLink(userId, card.chain, card.address, card.symbol)} is ${bps > 0 ? 'up' : 'down'} ${Math.abs(bps) / 100}% from now${at}.`, ...this.offNote(userId, 'price')].join('\n'), buttons: setButtons(id) });
     }
     const w = this.wallets.defaultWallet(userId, card.chain === 'solana' ? 'solana' : 'evm'), q = await this.positionQuote(userId, card, w.id);
     if (q.held <= 0n) throw new Error(`No source has a price for $${esc(card.symbol)} right now, and your default wallet holds no $${esc(card.symbol)} to follow instead. Try again later.`);
     const alertId = this.store.addAlert({ userId, chain: card.chain, token: card.address, wallet: w.id, card: { ...card, dex: null }, bps, refPrice: q.price, refValue: q.out });
     this.store.audit(userId, 'alert_set', { id: alertId, chain: card.chain, token: card.address, bps });
-    return io.send({ text: [`{e:check} Alert set: I'll message you when your $${esc(card.symbol)} is ${bps > 0 ? 'up' : 'down'} ${Math.abs(bps) / 100}% from now (worth about ${fmt(q.out, nat.decimals, 6)} ${nat.symbol} today).`, ...this.offNote(userId, 'price')].join('\n'), buttons: setButtons(id) });
+    return io.send({ text: [`{e:check} Alert set: you'll be alerted when your ${this.tickerLink(userId, card.chain, card.address, card.symbol)} is ${bps > 0 ? 'up' : 'down'} ${Math.abs(bps) / 100}% from now (worth about ${fmt(q.out, nat.decimals, 6)} ${nat.symbol} today).`, ...this.offNote(userId, 'price')].join('\n'), buttons: setButtons(id) });
   };
   /** Turns the DEX paid or migration alert on this token on or off, from its alert screen. */
   P.toggleWatch = async function (userId, io, id, kind) {
@@ -162,7 +162,10 @@ export function installAlerts(Engine) {
     if (!list.length) return io.send({ text: 'You have no alerts. Open any token (paste its address) and tap **Alert** to set one.', buttons: [[{ label: 'Home', data: 'menu', icon: 'home' }]] });
     const rows = [], remove = list.map((a, i) => ({ label: `Remove ${i + 1}`, data: `alx:${a.id}`, style: 'danger' }));
     for (let i = 0; i < remove.length; i += 3) rows.push(remove.slice(i, i + 3));
-    return io.send({ text: ['{e:bell} **Your alerts**', '', ...list.map((a, i) => this.alertLine(a, i))].join('\n'), buttons: [...rows, [{ label: 'Home', data: 'menu', icon: 'home' }]] });
+    // The links are long and a message holds 3,900 characters: with many alerts, the last ones go without.
+    const lines = list.map((a, i) => this.alertLine(a, i));
+    for (let i = lines.length - 1; i >= 0 && lines.join('\n').length > 3_800; i--) lines[i] = this.alertLine(list[i], i, true);
+    return io.send({ text: ['{e:bell} **Your alerts**', '', ...lines].join('\n'), buttons: [...rows, [{ label: 'Home', data: 'menu', icon: 'home' }]] });
   };
   P.alertButton = async function (key, arg, event, io) {
     const { userId } = event;
@@ -175,7 +178,7 @@ export function installAlerts(Engine) {
       if (level === 'x') {
         const card = this.cardOf(userId, id), s = this.session(userId);
         s.flow = 'alert'; s.step = 'level'; s.draft = { id };
-        return io.send({ text: `When should I alert you about $${esc(card.symbol)}? Send a market cap: **500k** or **2m**. Or a move from now: **+30** for up 30%, **-15** for down 15%, **3x**.`, input: { label: 'Like 500k, 2m, +30 or 3x', max: 20 } });
+        return io.send({ text: `When do you want to be alerted about $${esc(card.symbol)}? Send a market cap: **500k** or **2m**. Or a move from now: **+30** for up 30%, **-15** for down 15%, **3x**.`, input: { label: 'Like 500k, 2m, +30 or 3x', max: 20 } });
       }
       if (level === 'mc') { const v = Number(value); return v >= MIN_MC && v <= MAX_MC ? this.setMcAlert(userId, io, id, v) : undefined; }
       if (level === 'paid' || level === 'mig') return this.toggleWatch(userId, io, id, level);
@@ -211,11 +214,11 @@ export function installAlerts(Engine) {
         let q = quotes.get(key);
         if (!q) { q = await this.positionQuote(a.user_id, a.card, a.wallet).catch(e => ({ error: e })); quotes.set(key, q); }
         if (q.error) continue;
-        if (q.held <= 0n) { if (this.store.setAlertState(a.id, 'active', 'cancelled')) this.notifyOrder(a.user_id, `{e:info} Your ${signed(a.bps)} alert on $${esc(a.card.symbol)} was removed: the wallet no longer holds it.`, undefined, 'price'); continue; }
+        if (q.held <= 0n) { if (this.store.setAlertState(a.id, 'active', 'cancelled')) this.notifyOrder(a.user_id, `{e:info} Your ${signed(a.bps)} alert on ${this.tickerLink(a.user_id, a.chain, a.token, a.card.symbol)} was removed: the wallet no longer holds it.`, undefined, 'price'); continue; }
         if (!alertReached(a.bps, BigInt(a.ref_price), q.price)) continue;
         if (!this.store.setAlertState(a.id, 'active', 'done')) continue;
         const nat = this.nativeOf(a.chain), move = Number((q.price - BigInt(a.ref_price)) * 10000n / BigInt(a.ref_price)) / 100;
-        this.notifyOrder(a.user_id, [`{e:bell} **$${esc(a.card.symbol)} is ${move >= 0 ? 'up' : 'down'} ${Math.abs(move)}%** since you set your ${signed(a.bps)} alert (${this.chainName(a.chain)}).`,
+        this.notifyOrder(a.user_id, [`{e:bell} **${this.tickerLink(a.user_id, a.chain, a.token, a.card.symbol)} is ${move >= 0 ? 'up' : 'down'} ${Math.abs(move)}%** since you set your ${signed(a.bps)} alert (${this.chainName(a.chain)}).`,
           `Your holding would sell for about ${fmt(q.out, nat.decimals, 6)} ${nat.symbol} now. It was about ${fmt(BigInt(a.ref_value), nat.decimals, 6)} ${nat.symbol} then.`].join('\n'), this.alertButtons(a.chain, a.token), 'price');
         this.store.audit(a.user_id, 'alert_fired', { id: a.id });
       }

@@ -238,12 +238,13 @@ test('Telegram: a button on a card is known from the card\'s own Refresh button'
   assert.equal(toEvent({ callback_query: { id: 'q', data: 'menu', from: { id: 5 }, message: { message_id: 3, chat: { id: 5, type: 'private' } } } }).onCard, false);
 });
 
-test('sell to cash: $50, $100, $500, or any amount or percent typed after Custom, on one row like the sells', async () => {
+test('sell to cash: $50, $100, $500, or any amount or percent typed after $X, on one row like the sells', async () => {
   const h = harness(); h.hold();
   const reviews = []; h.engine.cashOn = () => true; h.engine.cashReview = async (u, io, a) => { reviews.push([a.kind, a.pct]); return io.send({ text: 'review' }); };
   const m = await h.say('text', { text: TOKEN }), cs = data(m).filter(d => d.startsWith('cs:')).map(d => d.split(':')[2]);
   assert.deepEqual(cs, ['a50', 'a100', 'a500', 'x']);
-  assert.deepEqual(m.buttons.find(r => r.some(b => b.data?.startsWith('cs:'))).map(b => b.label), ['Sell $50', '$100', '$500', 'Custom']);
+  assert.deepEqual(m.buttons.find(r => r.some(b => b.data?.startsWith('cs:'))).map(b => b.label), ['$50', '$100', '$500', '$X']);
+  assert.ok(m.buttons.flat().filter(b => b.data?.startsWith('cs:')).every(b => b.icon === 'usdc' && b.style === 'danger'), 'the USDC icon, in red');
   const id = data(m).find(d => d.startsWith('cs:')).split(':')[1];
   await h.say('button', { data: `cs:${id}:25` });   // a card sent before 29 Dec 2026: a percent
   assert.match((await h.say('button', { data: `cs:${id}:x` })).text, /How much \*\*\$PEPE\*\* do you want to sell into USDC/);

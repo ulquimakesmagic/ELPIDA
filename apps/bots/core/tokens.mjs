@@ -89,7 +89,7 @@ export function installTokenTools(Engine) {
         const w = this.store.wallet(userId, d.wallet), sym = net.nativeCurrency.symbol;
         // The user's own amounts, and Custom, as on the token card (Ulquiorra, 29 Dec 2026: "any part involving
         // amounts/balance should not be limited to buttons there so there should also be a custom button").
-        const cancel = { label: 'Cancel', data: 'cancel', icon: 'cancel' }, custom = { label: 'Custom', data: 'ka:x', icon: 'edit' };
+        const cancel = { label: 'Cancel', data: 'cancel', icon: 'cancel' }, custom = { label: s.flow === 'buy' || s.flow === 'sell' ? `X ${sym}` : 'Custom', data: 'ka:x', icon: 'edit' };
         const rows = side => { const l = this.presetsOf(userId, side, sym).map(v => ({ label: presetText(v, sym), data: `ka:${amountData(v)}` })); return [l.slice(0, 2), [l[2], custom], [cancel]]; };
         if (s.flow === 'buy') {
           const bal = await provider.getBalance(w.address); d.balance = bal.toString();

@@ -277,7 +277,7 @@ export function installSwap(Engine) {
   /** A Relay step went out: tell the user, then wait for Relay in the background. */
   P.swapSent = async function (userId, io, p, fresh, hash, origin) {
     this.store.audit(userId, 'swap', { from: p.from.chain, fromAsset: p.from.asset?.address ?? 'native', to: p.to.chain, toAsset: p.to.asset?.address ?? 'native', units: p.units, tx: hash, requestId: fresh.requestId });
-    await io.send({ text: `{e:pending} Sent. Relay is delivering it now, usually in ${relayEta(fresh.seconds)}. I will message you when it lands.\n${this.txLink(origin, hash)}` });
+    await io.send({ text: `{e:pending} Sent. Relay is delivering it now, usually in ${relayEta(fresh.seconds)}. You'll be alerted when it lands.\n${this.txLink(origin, hash)}` });
     this.watchRelay(userId, io, fresh.requestId ?? fresh.checked?.requestId, { kind: 'swap', card: null, units: BigInt(p.units), origin, plan: { ...p, toLabel: `${this.swapSymbol(p.to)} on ${this.chainName(p.to.chain)}` } });
     return undefined;
   };
