@@ -48,8 +48,7 @@ To keep the packs there are and only make more (Ulquiorra, 29 December 2026: "no
 more"), use `--new` in step 3 instead of `--replace`. It deletes nothing, makes packs with only the icons no pack
 has yet, and adds their ids to `config/bot-emoji-more.json`, which the bot reads beside the ids it already has, so
 `ELPIDA_BOT_EMOJI` stays as it is. If it stops partway, run the same command again.
-To do since 29 December 2026: one more pack this way, 118 launchpads and DEXes (Pons, Flap, Brew, StonkFun, FloatLaunch
-and more). Until its ids are in, those show plain emoji.
+The 118 launchpads and DEXes added on 29 December 2026 are in their own pack, "Elpida chains and protocols 2", made that day.
 Details: docs/CHAT_BOTS.md, "Elpida's custom emoji pack".
 
 ## Bot admin and trading any token (21 December 2026)
