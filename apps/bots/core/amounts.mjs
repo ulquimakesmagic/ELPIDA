@@ -141,7 +141,10 @@ const NEAR_BPS = 50n;
 export async function unitsWorth({ target, held, guess = null, quote }) {
   let units = guess != null && guess > 0n ? (guess < held ? guess : held) : held, q = null, last = null;
   for (let i = 0; i < 4; i++) {
-    q = await quote(units);
+    // A first guess from a wrong market price can be too small to quote: everything held is then the start.
+    const guessed = i === 0 && units < held;
+    try { q = await quote(units); } catch (e) { if (!guessed) throw e; q = null; }
+    if (guessed && !(q?.out > 0n)) { units = held; continue; }
     if (q.out <= 0n) throw new Error('No price for this sale right now. Try again shortly.');
     const off = q.out > target ? q.out - target : target - q.out;
     if (off * 10000n <= target * NEAR_BPS) return { units, quote: q };
