@@ -284,7 +284,7 @@ export function installSwap(Engine) {
   /** The second step did not hold to the review: what the first gave stays as cash. */
   P.swapLeftInCash = async function (userId, io, units, sig) {
     this.store.audit(userId, 'swap_left_in_cash', { units: units.toString(), tx: sig });
-    return io.send({ text: `{e:warning} The first step went through: you now have about ${dollars(units)} more in cash. The price for the second step moved past your review, so I stopped there. Nothing else was sent.\n${this.txLink(SOLANA, sig)}`,
+    return io.send({ text: `{e:warning} The first step went through: you now have about ${dollars(units)} more in cash. The price for the second step moved past your review, so the swap stopped there. Nothing else was sent.\n${this.txLink(SOLANA, sig)}`,
       buttons: [[{ label: 'Swap again', data: 'go:swap', icon: 'swap' }, { label: 'Cash', data: 'cash', icon: 'usdc' }]] });
   };
 }

@@ -32,7 +32,7 @@ export function installAdmin(Engine) {
   P.isAdmin = function (userId) { return this.admins?.has(userId) ?? false; };
 
   P.showAdmin = async function (userId, io) {
-    if (!this.isAdmin(userId)) return io.send({ text: 'Tap a button or send /menu to see what I can do.' });
+    if (!this.isAdmin(userId)) return io.send({ text: 'Tap a button or send /menu to see what this bot can do.' });
     return io.send({ text: '{e:shield} **Admin**\nOnly the admins set on the server see this.', buttons: [
       [{ label: 'Stats', data: 'ad:stats', icon: 'chart' }, { label: 'New users', data: 'ad:users', icon: 'user' }],
       [{ label: `New user alerts: ${this.newUserAlertsOn(userId) ? 'on' : 'off'}`, data: 'ad:alerts', icon: 'bell' }, { label: 'Broadcast', data: 'ad:bc', icon: 'bell' }],
@@ -159,9 +159,9 @@ export function installAdmin(Engine) {
       if (!text || text.length > MAX_BROADCAST_CHARS) throw new Error(`Keep it to ${MAX_BROADCAST_CHARS} characters.`);
       const n = this.store.userIds('telegram').length;
       s.flow = null; s.step = null;
-      return this.ask(io, userId, { action: 'broadcast', payload: { text }, text: [`{e:bell} **Broadcast to ${n} Telegram user${n === 1 ? '' : 's'}?** Preview:`, '', '———', text, '———', '', 'Users who blocked the bot are skipped. I report the counts when it is done.'].join('\n') });
+      return this.ask(io, userId, { action: 'broadcast', payload: { text }, text: [`{e:bell} **Broadcast to ${n} Telegram user${n === 1 ? '' : 's'}?** Preview:`, '', '———', text, '———', '', 'Users who blocked the bot are skipped. The counts are shown when it is done.'].join('\n') });
     }
-    if (s.step === 'dmUser') { d.to = parseUserId(text); if (!this.store.user(d.to)) throw new Error('No user with that id has used the bot.'); s.step = 'dmText'; return io.send({ text: `What should I send to ${d.to}?`, input: { label: 'Message', max: MAX_BROADCAST_CHARS, long: true } }); }
+    if (s.step === 'dmUser') { d.to = parseUserId(text); if (!this.store.user(d.to)) throw new Error('No user with that id has used the bot.'); s.step = 'dmText'; return io.send({ text: `What should be sent to ${d.to}?`, input: { label: 'Message', max: MAX_BROADCAST_CHARS, long: true } }); }
     if (s.step === 'dmText') {
       if (!text || text.length > MAX_BROADCAST_CHARS) throw new Error(`Keep it to ${MAX_BROADCAST_CHARS} characters.`);
       const to = d.to; s.flow = null; s.step = null;
@@ -216,7 +216,7 @@ export function installAdmin(Engine) {
     if (action === 'broadcast') {
       const ids = this.store.userIds('telegram');
       this.store.audit(userId, 'admin_broadcast', { recipients: ids.length });
-      await io.send({ text: `{e:pending} Sending to ${ids.length} users. I'll report when it's done.` });
+      await io.send({ text: `{e:pending} Sending to ${ids.length} users. The counts are shown when it's done.` });
       this.broadcasting = this.broadcast(ids, p.text).then(r => this.deliver(userId, { text: `{e:check} **Broadcast done:** ${r.sent} sent, ${r.blocked} skipped (blocked the bot or deleted their account), ${r.failed} failed.` }).catch(() => {}));
       return undefined;
     }

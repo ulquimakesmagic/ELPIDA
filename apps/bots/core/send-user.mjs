@@ -57,7 +57,7 @@ export function installSendUser(Engine) {
     try { c = await withTimeout(this.telegramProfile(id), 10_000); }
     catch (e) {
       if (Number(e.code) === 400 || Number(e.code) === 403) return null;
-      throw new Error('I could not check that username with Telegram right now, so nothing was sent. Try again in a moment.');
+      throw new Error('That username could not be checked with Telegram right now, so nothing was sent. Try again in a moment.');
     }
     if (!c || String(c.id) !== id) return null;
     return { id: userId, username: c.username ?? null, name: cleanName([c.first_name, c.last_name].filter(Boolean).join(' ')), names: [c.username, ...(c.active_usernames ?? [])].filter(Boolean).map(n => String(n).toLowerCase()) };
@@ -86,7 +86,7 @@ export function installSendUser(Engine) {
   };
   P.inviteToSend = function (userId, io, name) {
     const link = this.refLink(userId), text = 'Open the Elpida bot once so I can send you crypto there.';
-    return io.send({ text: [`{e:user} I can't find **@${name}** among this bot's Telegram users, so there is no wallet to send to. Nothing was sent.`, '', `Ask them to open the bot once with your link, then send again:`, `\`${link}\``, '', 'You can also type another username.'].join('\n'),
+    return io.send({ text: [`{e:user} **@${name}** is not among this bot's Telegram users, so there is no wallet to send to. Nothing was sent.`, '', `Ask them to open the bot once with your link, then send again:`, `\`${link}\``, '', 'You can also type another username.'].join('\n'),
       buttons: [[{ label: 'Invite them', url: `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(text)}`, icon: 'refer', style: 'primary' }, CANCEL]], input: { label: 'Telegram @username', max: 64 } });
   };
 
@@ -257,7 +257,7 @@ export function installSendUser(Engine) {
       this.store.audit(userId, failed ? 'send_failed' : 'send_unknown', { ...trail, tx: e.hash ?? null });
       // An error from the network can name the wallets, which Send never shows.
       if (failed) throw new Error(friendly(e).split(p.to).join('their wallet').split(w.address).join('your wallet'));
-      return io.send({ text: [`{e:warning} **I could not confirm this transfer.** ${what} to ${whom} may still arrive.`, '', `Do not send it again until you have checked ${e.hash ? 'the transaction' : 'your balance'}.`, ...(e.hash ? [this.txLink(p.chain, e.hash)] : [])].join('\n'), buttons: [[{ label: 'Balances', data: 'bal', icon: 'balance' }, HOME]] });
+      return io.send({ text: [`{e:warning} **This transfer could not be confirmed.** ${what} to ${whom} may still arrive.`, '', `Do not send it again until you have checked ${e.hash ? 'the transaction' : 'your balance'}.`, ...(e.hash ? [this.txLink(p.chain, e.hash)] : [])].join('\n'), buttons: [[{ label: 'Balances', data: 'bal', icon: 'balance' }, HOME]] });
     }
     // The money has moved: from here on nothing may be reported as a failed send.
     const safely = async (step, fn) => { try { return await fn(); } catch (e) { this.log({ event: 'bot_send_after', step, code: String(e.code ?? e.name ?? 'Error').slice(0, 40) }); return null; } };
@@ -265,7 +265,7 @@ export function installSendUser(Engine) {
     await safely('record', () => this.store.recordTransfer({ from: userId, to: p.user.id, network: p.chain, token: p.asset?.address ?? null, kind: !p.asset ? 'native' : p.known && !this.isDollar(p.chain, p.asset) ? 'token' : 'other', amount: value, tx: hash }));
     const told = await safely('notify', () => this.notifyReceived(userId, p, what, hash));
     const receipt = { text: ['{e:check} **Sent**', '', `${what} to ${whom} on ${this.chainName(p.chain)}`, this.txLink(p.chain, hash),
-      ...(!told ? ['', `I could not message @${p.user.username}, so tell them it has arrived.`] : [])].join('\n'), buttons: [[{ label: 'Send again', data: 'go:send', icon: 'send' }, HOME]] };
+      ...(!told ? ['', `@${p.user.username} could not be messaged, so tell them it has arrived.`] : [])].join('\n'), buttons: [[{ label: 'Send again', data: 'go:send', icon: 'send' }, HOME]] };
     if (await safely('receipt', async () => { await io.send(receipt); return true; })) return undefined;
     return safely('receipt', () => this.deliver?.(userId, receipt));
   };

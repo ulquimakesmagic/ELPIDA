@@ -117,7 +117,7 @@ export class TelegramApi {
     const file = await this.call('getFile', { file_id: fileId });
     if (!file.file_path || (file.file_size ?? 0) > maxBytes) throw new Error(tooBig);
     const response = await this.fetch(`${API}/file/bot${this.token}/${file.file_path}`, { signal: AbortSignal.timeout(60_000) }).catch(() => null);
-    if (!response?.ok) throw new Error('I could not download that file. Send it again.');
+    if (!response?.ok) throw new Error('That file could not be downloaded. Send it again.');
     const bytes = Buffer.from(await response.arrayBuffer());
     if (bytes.length > maxBytes) throw new Error(tooBig);
     return bytes;
@@ -134,7 +134,7 @@ export class TelegramApi {
     const file = await this.call('getFile', { file_id: fileId });
     if (!file.file_path || (file.file_size ?? 0) > MAX_PHOTO_BYTES) throw new Error('Use a logo up to 5 MB.');
     const response = await this.fetch(`${API}/file/bot${this.token}/${file.file_path}`, { signal: AbortSignal.timeout(30_000) }).catch(() => null);
-    if (!response?.ok) throw new Error('I could not download that picture. Send it again.');
+    if (!response?.ok) throw new Error('That picture could not be downloaded. Send it again.');
     const bytes = Buffer.from(await response.arrayBuffer());
     if (bytes.length > MAX_PHOTO_BYTES) throw new Error('Use a logo up to 5 MB.');
     const type = imageType(bytes);
@@ -158,7 +158,7 @@ export const COMMANDS = [
   ['cash', 'Your USDC cash: buy and launch on any chain'], ['swap', 'Swap any coin into any other, on any network'], ['orders', 'Take profit, stop loss and trailing stops'], ['alerts', 'Which messages reach you, and token alerts'], ['rewards', 'Your tier, cashback and referral rewards'], ['referrals', 'People you referred'], ['stats', 'Your volume, PnL and stats card'], ['deposit', 'Where to send coins'], ['withdraw', 'Send coins out'], ['wallets', 'Your wallets'], ['profiles', 'Wallet sets to trade with'], ['generate', 'Make new wallets'], ['balance', 'Balances on every network'],
   ['split', 'Split funds across your wallets'], ['consolidate', 'Gather funds into one wallet'], ['send', 'Send to a Telegram @username'], ['burn', 'Burn a token'], ['lock', 'Lock a token'],
   ['launches', 'Tokens you launched'], ['chains', 'Networks and what each supports'], ['settings', 'Slippage and authenticator code'], ['import', 'Import a wallet'],
-  ['export', 'Show a private key'], ['2fa', 'Set up your authenticator code'], ['docs', 'How Elpida works'], ['support', 'Get help'], ['myid', 'Your Telegram user id'], ['help', 'What I can do'], ['cancel', 'Stop what you are doing']];
+  ['export', 'Show a private key'], ['2fa', 'Set up your authenticator code'], ['docs', 'How Elpida works'], ['support', 'Get help'], ['myid', 'Your Telegram user id'], ['help', 'What this bot can do'], ['cancel', 'Stop what you are doing']];
 /** Shown only in the admins' own chats (Telegram's per-chat command scope). */
 export const ADMIN_COMMANDS = [['admin', 'Admin: stats, broadcast, message, ban']];
 

@@ -116,7 +116,7 @@ test('the card says when received tokens are left out, and is not drawn when not
   const cards = photos(h).length;
   h.state.held = 0n; await pnl(); assert.ok(h.sent.some(m => /left your wallets without being sold/.test(m.text)));
   h.engine.tokenTools.tokenBalance = async () => { throw new Error('node down'); };
-  await pnl(); assert.ok(h.sent.some(m => /could not read your \$FOMO balance/.test(m.text))); assert.equal(photos(h).length, cards);
+  await pnl(); assert.ok(h.sent.some(m => /Your \$FOMO balance could not be read/.test(m.text))); assert.equal(photos(h).length, cards);
 });
 
 test('a PnL card: always 4K, sent as a picture and as the file Telegram leaves alone; its switches swap both in place', async () => {
@@ -158,7 +158,7 @@ test('the 4K file under a card is replaced once the switches rest, not on every 
 test('trade replay and video edit: one at a time, and no replay without real prices', async () => {
   const h = harness(), card = await bought(h);
   await h.say('button', { data: `pm:${card}:replay` });
-  assert.match(h.sent.at(-1).text, /could not get the price history of \$FOMO/); assert.equal(h.calls.filter(c => c[0] === 'video').length, 0);
+  assert.match(h.sent.at(-1).text, /price history of \$FOMO could not be read/); assert.equal(h.calls.filter(c => c[0] === 'video').length, 0);
   const now = h.engine.now() / 1000;
   h.state.history = { bars: Array.from({ length: 8 }, (_, i) => ({ t: now - 80 + i * 10, o: .3, h: .5, l: .3, c: .3 + i * .02 })), seconds: 10, source: 'geckoterminal' };
   await h.say('button', { data: `pm:${card}:replay` });
@@ -281,7 +281,7 @@ test('token cards are saved: Refresh works after the session ends and after a re
   // A new engine on the same database (a restart) still knows the card.
   const again = new BotEngine({ store: h.store, wallets: h.engine.wallets, codes: h.engine.codes, networks: [BNB], providerFor: h.engine.providerFor, now: h.engine.now, eventsPerMinute: 1000, market: async () => [], publishMetadata: async () => 'x' });
   assert.equal(again.cardOf('tg:1', id).address.toLowerCase(), OUTSIDE.toLowerCase());
-  assert.throws(() => again.cardOf('tg:2', id), /no longer have that card/, 'only its owner can use it');
+  assert.throws(() => again.cardOf('tg:2', id), /That card is no longer saved/, 'only its owner can use it');
 });
 
 test('the user\'s own background (Telegram): a photo or clip up to 15 MB behind the card and both videos, switched off by any artwork', async () => {

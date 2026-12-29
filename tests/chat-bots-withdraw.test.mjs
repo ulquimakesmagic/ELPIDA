@@ -66,7 +66,7 @@ test('without 2FA a withdrawal goes ahead after Confirm, and the review advises 
   await h.type('40');
   let m = await h.type(to);
   assert.match(m.text, /Review your withdrawal/); assert.match(m.text, /5 USDC on Solana/); assert.match(m.text, /Network fee: about 0\.002044 SOL/);
-  assert.match(m.text, /2FA is off/); assert.doesNotMatch(m.text, /I will ask for your authenticator code/);
+  assert.match(m.text, /2FA is off/); assert.doesNotMatch(m.text, /you will be asked for your authenticator code/);
   assert.ok(data(m).includes('go:2fa'));
   assert.equal(h.moved.length, 0, 'nothing before Confirm');
   m = await h.tap(confirm(m));
@@ -92,7 +92,7 @@ test('with 2FA on, the code is always asked, also when it was turned on after th
   // The next review says so, with no 2FA button.
   await h.open('solana', 'dollar'); await h.tap('tmax');
   m = await h.type(to);
-  assert.match(m.text, /I will ask for your authenticator code/); assert.ok(!data(m).includes('go:2fa'));
+  assert.match(m.text, /you will be asked for your authenticator code/); assert.ok(!data(m).includes('go:2fa'));
 });
 
 test('keys are never exported without 2FA: the command and its buttons ask to turn it on', async () => {
@@ -217,7 +217,7 @@ test('a transfer that went out but was not confirmed never says try again', asyn
     const h = harness({ send: () => { throw error; } });
     await h.open('solana', 'dollar'); await h.tap('tmax');
     const m = await h.tap(confirm(await h.type(solAddress())));
-    assert.match(m.text, /could not confirm this withdrawal/); assert.match(m.text, /not paid twice/); assert.doesNotMatch(m.text, /Try again|Nothing was sent/);
+    assert.match(m.text, /withdrawal could not be confirmed/); assert.match(m.text, /not paid twice/); assert.doesNotMatch(m.text, /Try again|Nothing was sent/);
     assert.equal(/View on Solscan/.test(m.text), link);
     assert.equal(h.store.auditLog(h.user)[0].action, 'withdraw_unknown');
   }

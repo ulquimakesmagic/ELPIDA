@@ -65,7 +65,7 @@ export const COMMANDS = [
   ['cash', 'Your USDC cash: buy and launch on any chain'], ['orders', 'Take profit, stop loss and trailing stops'], ['alerts', 'Which messages reach you, and token alerts'], ['rewards', 'Your tier, cashback and referral rewards'], ['referrals', 'People you referred'], ['stats', 'Your volume, PnL and stats card'], ['deposit', 'Where to send coins'], ['withdraw', 'Send coins out'], ['wallets', 'Your wallets'], ['balance', 'Balances on every network'], ['split', 'Split funds across your wallets'],
   ['consolidate', 'Gather funds into one wallet'], ['export', 'Show a private key'], ['send', 'Send to a Telegram @username'], ['burn', 'Burn a token'], ['lock', 'Lock a token'], ['2fa', 'Set up your authenticator code'],
   ['launches', 'Tokens you launched'], ['chains', 'Networks and what each supports'], ['settings', 'Slippage and authenticator code'], ['docs', 'How Elpida works'], ['support', 'Get help'],
-  ['menu', 'Main menu'], ['help', 'What I can do'], ['cancel', 'Stop what you are doing']];
+  ['menu', 'Main menu'], ['help', 'What this bot can do'], ['cancel', 'Stop what you are doing']];
 const WINDOW = { name: 'window', description: 'Time window', type: 3, required: false, choices: ['5m', '1h', '6h', '24h'].map(v => ({ name: v, value: v })) };
 const KIND = { name: 'kind', description: 'EVM or Solana', type: 3, required: false, choices: [{ name: 'EVM', value: 'evm' }, { name: 'Solana', value: 'solana' }] };
 /** Global slash commands, usable in servers, in DMs with the bot and as a user-installed app. */
@@ -113,7 +113,7 @@ export class DiscordApi {
     if (url.protocol !== 'https:' || !['cdn.discordapp.com', 'media.discordapp.net'].includes(url.hostname)) throw new Error('Attach the logo as a picture.');
     if ((attachment.size ?? 0) > MAX_PHOTO_BYTES) throw new Error('Use a logo up to 5 MB.');
     const response = await this.fetch(url.href, { signal: AbortSignal.timeout(30_000) }).catch(() => null);
-    if (!response?.ok) throw new Error('I could not download that picture. Attach it again.');
+    if (!response?.ok) throw new Error('That picture could not be downloaded. Attach it again.');
     const bytes = Buffer.from(await response.arrayBuffer());
     if (bytes.length > MAX_PHOTO_BYTES) throw new Error('Use a logo up to 5 MB.');
     const type = imageType(bytes);
@@ -184,7 +184,7 @@ export class DiscordBot {
         const id = data.options?.find(o => o.name === 'image')?.value, attachment = data.resolved?.attachments?.[id];
         return { response: { type: RESPONSE.DEFERRED_MESSAGE, data: { flags: EPHEMERAL } }, after: () => this.enqueue(base.userId, async () => {
           const io = this.io(token, { original: true });
-          if (this.engine.wantsPhoto && !this.engine.wantsPhoto(base.userId)) return io.send({ text: 'Start with /launch: I ask for the logo once the name and ticker are in.' });
+          if (this.engine.wantsPhoto && !this.engine.wantsPhoto(base.userId)) return io.send({ text: 'Start with /launch. The logo comes after the name and ticker.' });
           let dataUrl; try { dataUrl = await this.api.downloadImage(attachment); } catch (error) { return io.send({ text: error.message, input: { kind: 'image' } }); }
           return this.engine.handle({ ...base, type: 'photo', photo: { dataUrl } }, io);
         }) };

@@ -95,7 +95,7 @@ test('with an authenticator code on, the send waits for it; a wrong code sends n
   await a.say('text', { text: codeAt(secret, stepOf(h.now())) });
   await toWhom(a);
   let m = await a.say('text', { text: '@bob_b' });
-  assert.match(m.text, /ask for your authenticator code/);
+  assert.match(m.text, /asked for your authenticator code/);
   m = await a.say('button', { data: ok(m) });
   assert.match(m.text, /6-digit/);
   await a.say('text', { text: '000000' });
@@ -109,7 +109,7 @@ test('someone who never opened the bot gets an invite, and nothing is sent or he
   const { h, a } = await pair();
   await toWhom(a);
   let m = await a.say('text', { text: '@stranger' });
-  assert.match(m.text, /can't find \*\*@stranger/); assert.match(m.text, /start=ref_/);
+  assert.match(m.text, /@stranger\*\* is not among/); assert.match(m.text, /start=ref_/);
   assert.ok(m.buttons.flat().some(b => /^https:\/\/t\.me\/share\/url/.test(b.url ?? '')));
   m = await a.say('text', { text: '@bob_b' });
   assert.match(m.text, /Review your send/, 'another name can be typed straight away');
@@ -122,7 +122,7 @@ test('a username that moved to someone else never pays its old owner', async () 
   h.profiles.set('2', { username: 'bob_new', first_name: 'Bob' });
   await toWhom(a);
   let m = await a.say('text', { text: '@bob_b' });
-  assert.match(m.text, /can't find/);
+  assert.match(m.text, /is not among/);
   // Carol takes the name and opens the bot: the send goes to her.
   const c = h.person(3, 'bob_b'); await c.say('command', { command: 'menu' });
   assert.equal(h.store.username('tg:2'), null, 'the old owner loses the name');
@@ -139,7 +139,7 @@ test('nothing is sent when Telegram cannot be asked, the receiver changed wallet
   const { h, a, b } = await pair();
   await toWhom(a);
   h.state.telegramDown = true;
-  assert.match((await a.say('text', { text: '@bob_b' })).text, /could not check that username/);
+  assert.match((await a.say('text', { text: '@bob_b' })).text, /That username could not be checked/);
   h.state.telegramDown = false;
   assert.match((await a.say('text', { text: '@alice' })).text, /That is you/);
   const m = await a.say('text', { text: '@bob_b' });
@@ -226,7 +226,7 @@ test('an unclear result is never called a failure: no "try again", and the trans
   const { h, a } = await pair(), hash = '0x' + 'f'.repeat(64);
   const send = async error => { h.state.sendError = error; await toWhom(a); const m = await a.say('text', { text: '@bob_b' }); return a.say('button', { data: ok(m) }); };
   let m = await send(Object.assign(new Error('timeout'), { code: 'TIMEOUT', hash }));
-  assert.match(m.text, /could not confirm/); assert.match(m.text, /Do not send it again/); assert.ok(m.text.includes(hash)); assert.ok(!/try again/i.test(m.text));
+  assert.match(m.text, /could not be confirmed/); assert.match(m.text, /Do not send it again/); assert.ok(m.text.includes(hash)); assert.ok(!/try again/i.test(m.text));
   m = await send(Object.assign(new Error('insufficient funds'), { code: 'INSUFFICIENT_FUNDS' }));
   assert.match(m.text, /Not enough funds/);
   assert.equal(h.delivered.length, 0, 'the receiver hears only about money that moved');
@@ -251,7 +251,7 @@ test('when the receiver cannot be messaged, the sender is told', async () => {
   await toWhom(a);
   let m = await a.say('text', { text: '@bob_b' });
   m = await a.say('button', { data: ok(m) });
-  assert.match(m.text, /could not message @Bob_B/); assert.equal(h.moves.length, 1);
+  assert.match(m.text, /@Bob_B could not be messaged/); assert.equal(h.moves.length, 1);
 });
 
 test('username to username only: addresses are refused, and no screen, receipt, alert or error shows a wallet', async () => {
@@ -271,7 +271,7 @@ test('username to username only: addresses are refused, and no screen, receipt, 
     h.state.sendError = new Error('fetch failed');
     await toWhom(a, { chain, amount: '0.1' });
     m = await a.say('text', { text: '@bob_b' });
-    assert.match((await a.say('button', { data: ok(m) })).text, /could not confirm/);
+    assert.match((await a.say('button', { data: ok(m) })).text, /could not be confirmed/);
     h.state.sendError = Object.assign(new Error(`rejected: ${h.moves[0].from} to ${h.moves[0].to}`), { name: 'SendTransactionError' });
     await toWhom(a, { chain, amount: '0.1' });
     m = await a.say('text', { text: '@bob_b' });

@@ -181,7 +181,7 @@ export class BotEngine {
    */
   async ask(io, userId, { action, payload, text, needsCode = false, guarded = false }) {
     const s = this.session(userId), id = randomBytes(4).toString('hex'), advise = guarded && !this.codes.enabled(userId);
-    if (guarded) text += advise ? `\n\n${TWO_FA_ADVICE}` : '\n\n{e:shield} After you confirm, I will ask for your authenticator code.';
+    if (guarded) text += advise ? `\n\n${TWO_FA_ADVICE}` : '\n\n{e:shield} After you confirm, you will be asked for your authenticator code.';
     s.pending = { id, action, payload, needsCode, guarded, expires: this.now() + CONFIRM_MS };
     s.flow = null; s.step = null;
     await io.send({ text: `${text}\n\n{e:clock} This review is valid for 2 minutes.`, buttons: [[{ label: 'Confirm', data: `ok:${id}`, icon: 'check', style: 'success' }, { label: 'Cancel', data: `no:${id}`, icon: 'cancel', style: 'danger' }], ...(advise ? [[TWO_FA_BUTTON]] : [])] });
@@ -340,7 +340,7 @@ export class BotEngine {
       case 'docs': return io.send({ text: '{e:docs} How Elpida works, fees, rewards and risks are in the docs.', buttons: [[{ label: 'Open the docs', url: this.links.docs, icon: 'docs' }]] });
       case 'support': return io.send({ text: '{e:support} For help, message Elpida on Telegram or X. Never share a private key or authenticator code with anyone, including support.', buttons: [[{ label: 'Telegram', url: this.links.support, icon: 'support' }, { label: 'X', url: this.links.x, icon: 'x' }]] });
       case 'myid': return io.send({ text: `Your ${event.platform === 'discord' ? 'Discord' : 'Telegram'} user id is \`${String(userId).split(':')[1] ?? userId}\`.` });
-      default: return io.send({ text: 'I do not know that command. Send /help to see what I can do.' });
+      default: return io.send({ text: 'That is not a command here. Send /help to see what this bot can do.' });
     }
   }
 
@@ -479,11 +479,11 @@ export class BotEngine {
     if (!kind) return io.send({ text: 'Which kind of wallet are you importing?', buttons: [[{ label: 'EVM', data: 'imp:evm' }, { label: 'Solana', data: 'imp:solana' }]] });
     const s = this.session(userId); s.flow = 'import'; s.step = 'key'; s.draft = { kind };
     await io.send({ text: [`Paste the ${KINDS[kind]} private key${kind === 'evm' ? ' or recovery phrase' : ''} as your next message.`, '',
-      'I delete your message as soon as I read it, and the key is stored encrypted. Only import a wallet you are happy for Elpida to hold, and never share this key with anyone else. Send /cancel to stop.'].join('\n'), input: { label: kind === 'evm' ? 'Private key or recovery phrase' : 'Private key', max: 400, long: true, secret: true } });
+      'Your message is deleted as soon as it is read, and the key is stored encrypted. Only import a wallet you are happy for Elpida to hold, and never share this key with anyone else. Send /cancel to stop.'].join('\n'), input: { label: kind === 'evm' ? 'Private key or recovery phrase' : 'Private key', max: 400, long: true, secret: true } });
   }
   /** Keys are shown only with 2FA on (Malik, 26 Dec 2026): the one action that still requires it. */
   exportNeeds2fa(io) {
-    return io.send({ text: '{e:shield} **Turn on 2FA to export a key.** Anyone who sees a private key can take everything in that wallet, so I ask for your authenticator code first. For safety, keys unlock 24 hours after you turn it on.', buttons: [[TWO_FA_BUTTON], [{ label: 'Home', data: 'menu', icon: 'home' }]] });
+    return io.send({ text: '{e:shield} **Turn on 2FA to export a key.** Anyone who sees a private key can take everything in that wallet, so your authenticator code is asked for first. For safety, keys unlock 24 hours after you turn it on.', buttons: [[TWO_FA_BUTTON], [{ label: 'Home', data: 'menu', icon: 'home' }]] });
   }
   /**
    * True when an export was refused: 2FA is off, or was turned on less than 24 hours ago. The wait gives the owner time to
@@ -520,7 +520,7 @@ export class BotEngine {
     const s = this.session(userId); s.flow = 'totp'; s.step = 'confirm';
     await io.send({ secret: true, deleteAfterMs: 5 * 60_000, text: ['**Set up your authenticator code**', '',
       'In Google Authenticator, Authy or 1Password, add an account with this setup key:', `\`${secret}\``, '', `Or open: ${uri}`, '',
-      'Then send me the 6-digit code it shows. This message deletes itself in 5 minutes.'].join('\n'), input: { label: '6-digit code', max: 6 },
+      'Then send the 6-digit code it shows here. This message deletes itself in 5 minutes.'].join('\n'), input: { label: '6-digit code', max: 6 },
       buttons: [[{ label: 'Back', data: 'back:0', icon: 'back' }, { label: 'Cancel', data: 'cancel', icon: 'cancel' }]] });
   }
 
@@ -566,7 +566,7 @@ export class BotEngine {
   fundingCard(chain, list, balances, { need, sym, dec, name, extra }) {
     const best = balances.reduce((m, b) => (b > m ? b : m), 0n), w = list[Math.max(0, balances.indexOf(best))];
     return { text: [`{e:warning} **Fund a wallet first.** Launching on ${name} needs about **${fmt(need, dec, 4)} ${sym}**: ${extra}.`,
-      `Your best-funded ${name} wallet holds ${fmt(best, dec, 4)} ${sym}.`, '', `Send ${sym} on ${name} to \`${w.address}\`, then tap Check again. I ask for the token details once a wallet can pay, so nothing you type is wasted.`].join('\n'),
+      `Your best-funded ${name} wallet holds ${fmt(best, dec, 4)} ${sym}.`, '', `Send ${sym} on ${name} to \`${w.address}\`, then tap Check again. The token details come once a wallet can pay, so nothing you type is wasted.`].join('\n'),
       buttons: [[{ label: 'Copy address', copy: w.address, icon: 'copy' }, { label: 'Check again', data: `lc:${chain}`, icon: 'refresh', style: 'primary' }], [CANCEL]] };
   }
   async launchStep(userId, io) {
@@ -703,7 +703,7 @@ export class BotEngine {
       for (let i = 0; i < found.length; i += 2) rows.push(found.slice(i, i + 2).map(t => ({ label: `${t.symbol}`.slice(0, 12), data: `ta:${t.address}` })));
       rows.push([{ label: 'Other token', data: 'ta:other', icon: 'search' }, CANCEL]);
       const lines = found.map(t => `${esc(t.symbol)}: ${fmt(t.amount, t.decimals, 4)}`);
-      return io.send({ text: [`What do you want to ${s.flow === 'split' ? 'split' : 'gather'}? ${s.flow === 'split' ? `${esc(this.store.wallet(userId, d.source).label)} holds` : 'Your wallets hold'} these tokens on ${this.chainName(d.chain)}:`, ...(lines.length ? lines : ['None found among the tokens I check. Tap Other token to paste any address.']), '', `Fees are paid in ${mover.symbol}.`].join('\n'), buttons: rows });
+      return io.send({ text: [`What do you want to ${s.flow === 'split' ? 'split' : 'gather'}? ${s.flow === 'split' ? `${esc(this.store.wallet(userId, d.source).label)} holds` : 'Your wallets hold'} these tokens on ${this.chainName(d.chain)}:`, ...(lines.length ? lines : ['None found among the tokens checked here. Tap Other token to paste any address.']), '', `Fees are paid in ${mover.symbol}.`].join('\n'), buttons: rows });
     }
     if (s.flow === 'split') {
       if (s.step === 'source') {
@@ -817,7 +817,7 @@ export class BotEngine {
       const quiet = /timeout|timed out|ETIMEDOUT|ECONNRESET|fetch failed|could not detect network|not confirmed|block height exceeded|socket|429|50\d/i.test(`${error?.code ?? ''} ${error?.shortMessage ?? ''} ${error?.message ?? ''}`);
       if (failed || (!sent && !quiet)) throw error;
       this.store.audit(userId, 'withdraw_unknown', { chain: p.chain, asset: p.asset?.address ?? null, from: w.address, to: p.to, value: p.value, tx: sent });
-      return io.send({ text: [`{e:warning} **I could not confirm this withdrawal.** ${what} to \`${p.to}\` may still arrive.`, sent ? this.txLink(p.chain, sent) : '', 'Check the address and your balance before you send it again, so it is not paid twice.'].filter(Boolean).join('\n'), buttons: MENU });
+      return io.send({ text: [`{e:warning} **This withdrawal could not be confirmed.** ${what} to \`${p.to}\` may still arrive.`, sent ? this.txLink(p.chain, sent) : '', 'Check the address and your balance before you send it again, so it is not paid twice.'].filter(Boolean).join('\n'), buttons: MENU });
     }
     this.store.audit(userId, 'withdraw', { chain: p.chain, asset: p.asset?.address ?? null, from: w.address, to: p.to, value: p.value, tx: hash });
     await io.send({ text: `{e:check} Sent ${what} to \`${p.to}\` on ${this.chainName(p.chain)}.\n${this.txLink(p.chain, hash)}`, buttons: MENU });
@@ -911,10 +911,10 @@ export class BotEngine {
         if (allKind) {
           const n = this.store.wallets(userId, allKind).length;
           if (!n) throw new Error('Wallet not found.');
-          return this.ask(io, userId, { action: 'exportAll', needsCode: true, payload: { kind: allKind }, text: `**Show the private keys of all ${n} ${KINDS[allKind]} wallets?**\n\nAnyone who sees them can take everything in these wallets. Make sure nobody is looking at your screen. The keys are shown once and deleted after a minute. After you confirm, I will ask for your authenticator code.` });
+          return this.ask(io, userId, { action: 'exportAll', needsCode: true, payload: { kind: allKind }, text: `**Show the private keys of all ${n} ${KINDS[allKind]} wallets?**\n\nAnyone who sees them can take everything in these wallets. Make sure nobody is looking at your screen. The keys are shown once and deleted after a minute. After you confirm, you will be asked for your authenticator code.` });
         }
         const w = this.store.wallet(userId, arg); if (!w) throw new Error('Wallet not found.');
-        return this.ask(io, userId, { action: 'export', needsCode: true, payload: { wallet: w.id }, text: `**Show the private key of ${esc(w.label)}?**\n\`${w.address}\`\n\nAnyone who sees it can take everything in this wallet. Make sure nobody is looking at your screen. The key is shown once and deleted after a minute. After you confirm, I will ask for your authenticator code.` });
+        return this.ask(io, userId, { action: 'export', needsCode: true, payload: { wallet: w.id }, text: `**Show the private key of ${esc(w.label)}?**\n\`${w.address}\`\n\nAnyone who sees it can take everything in this wallet. Make sure nobody is looking at your screen. The key is shown once and deleted after a minute. After you confirm, you will be asked for your authenticator code.` });
       }
       case 'def': {
         const rows = [...this.store.wallets(userId, 'evm'), ...this.store.wallets(userId, 'solana')].map(w => [{ label: `${KINDS[w.kind]} · ${w.label} · ${shortAddress(w.address)}`, data: `setdef:${w.id}` }]);
@@ -1044,7 +1044,7 @@ export class BotEngine {
       this.codes.check(userId, text);
       this.reset(userId);
       this.store.audit(userId, 'code_enabled', {});
-      await io.send({ text: 'Your authenticator code is on. I will ask for it before every withdrawal and key export. For safety, you can export keys from 24 hours from now.', buttons: MENU });
+      await io.send({ text: 'Your authenticator code is on. You will be asked for it before every withdrawal and key export. For safety, you can export keys from 24 hours from now.', buttons: MENU });
       return this.securityAlert(userId, io, '**2FA was just turned on** for your Elpida bot wallets.');
     }
     if (s.flow === 'code' && s.pending) {
@@ -1099,11 +1099,11 @@ export class BotEngine {
     }
     if (event.type === 'text' && /^(0x)?[0-9a-fA-F]{64}$|^[1-9A-HJ-NP-Za-km-z]{80,90}$/.test(text)) {
       await io.deleteIncoming();
-      return io.send({ text: 'That looked like a private key, so I deleted it. To import a wallet, use /import first.' });
+      return io.send({ text: 'That looked like a private key, so it was deleted. To import a wallet, use /import first.' });
     }
     // Paste-to-trade (Malik, 21 Dec 2026): a contract address on its own opens its token card, whichever network.
     if (event.type === 'text' && addressKind(text)) return this.pasteAddress(userId, io, text);
-    return io.send({ text: 'Tap a button or send /menu to see what I can do.', buttons: MENU });
+    return io.send({ text: 'Tap a button or send /menu to see what this bot can do.', buttons: MENU });
   }
   async launchInput(event, io) {
     const { userId } = event, s = this.session(userId), d = s.draft, text = String(event.text ?? '').trim();
@@ -1260,7 +1260,7 @@ export const MENU = [
   [{ label: 'Wallets', data: 'wal', icon: 'wallets' }, { label: 'Settings', data: 'go:settings', icon: 'settings' }],
 ];
 
-export const HELP = ['{e:docs} **What I can do**', '',
+export const HELP = ['{e:docs} **What this bot can do**', '',
   '/home: your addresses, balances and positions',
   '/launch: launch a token (network, name, ticker, logo, links, fee, first buy, then review)',
   '/buy and /sell: trade an Elpida token with one of your wallets',
@@ -1290,7 +1290,7 @@ export const HELP = ['{e:docs} **What I can do**', '',
   '/chains: the networks and what each one supports',
   '/settings: trade slippage, your buy and sell buttons, and your authenticator code',
   '/export: show one wallet\'s private key, or all of one kind (2FA needed)',
-  '/2fa: set up an authenticator code. Recommended: I then ask for it before every withdrawal. Exporting a key needs it, from 24 hours after you turn it on',
+  '/2fa: set up an authenticator code. Recommended: you are then asked for it before every withdrawal. Exporting a key needs it, from 24 hours after you turn it on',
   '/docs and /support: the docs and how to reach Elpida',
   '/cancel: stop what you are doing', '',
   '{e:fee} **Fees:** 1% of each trade; on Elpida tokens their own trading fee comes on top. 30% or more of the fee comes back to you as cashback, more as your volume grows (/rewards).',
