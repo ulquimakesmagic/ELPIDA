@@ -4,8 +4,10 @@
 // - The chain itself: how much of the main pool's LP supply is burned, or locked in Raydium's locker.
 // GoPlus and the free GeckoTerminal API carry these too, but their terms ask for written consent or a paid plan before
 // commercial use, so they are not read here. GMGN's do too: it has its own switch, off by default (gmgn.mjs).
+// Elpida's own test sale, on every EVM network and for Solana mints: sell-check.mjs.
 // People trade on these two, so null always means "not measured" and is never shown as a pass.
 import { Contract, getAddress, isAddress } from 'ethers';
+import { sellersProve, TRAP_TAX } from './sell-check.mjs';
 
 const SOLANA = 'solana';
 const HONEYPOT_API = 'https://api.honeypot.is/v2/IsHoneypot', HONEYPOT_CHAINS = Object.freeze({ 'ethereum-mainnet': 1, 'bnb-mainnet': 56, 'base-mainnet': 8453 });
@@ -69,22 +71,38 @@ export async function lpBurned({ chain, pool, connection = null, provider = null
   } catch { return null; }
 }
 
-const pct = v => `${v >= 10 ? v.toFixed(1) : v.toFixed(2)}%`;
-/** The card's honeypot line. `sale`: simulateSale's answer; `sellTax`: a measured or known sell tax in percent. */
-export function honeypotLine({ chain, sale, sellTax = null, gmgn = null }) {
-  const tax = sale?.sellTax ?? sellTax, taxed = tax != null ? ` · sell tax ${pct(tax)}` : '';
-  if (sale?.honeypot) return `{e:warning} Honeypot: **Yes, a test sale failed**${sale.reason ? ` (${sale.reason})` : ''}`;
-  // Either source saying honeypot is a warning; GMGN's "no" counts only when no test sale ran, and says whose it is.
-  if (gmgn?.honeypot) return '{e:warning} Honeypot: **Yes, GMGN flags it**';
-  if (tax != null && tax >= 50) return `{e:warning} Honeypot: **Likely**, selling takes ${pct(tax)}`;
-  if (sale) return `{e:shield} Honeypot: **No**, a test sale went through${taxed}`;
-  if (gmgn?.honeypot === false) return `{e:shield} Honeypot: **No**, says GMGN${taxed}`;
-  return `{e:shield} Honeypot: not checked${HONEYPOT_CHAINS[chain] ? '' : ' on this network'}${taxed}`;
+/** Codex's own contract analysis (token.risk): true for a proven trap, false when it sold the token in a test, null otherwise. */
+export function codexTrap(risk) {
+  if (!risk) return null;
+  const why = new Set(risk.reasons ?? []), tax = risk.sellTax == null ? null : Number(risk.sellTax);
+  if (['PROOF_HONEYPOT_SIM', 'PROOF_POOL_TRAP_SIM', 'PROOF_NON_TRANSFERABLE', 'PROOF_TRANSFER_FEE_100', 'PROOF_DEFAULT_FROZEN', 'TAX_PAUSED'].some(r => why.has(r))) return true;
+  if (['TAX_HONEYPOT_UNCONFIRMED', 'TAX_POOL_TRAP', 'TAX_SELL_RESTRICTED'].some(r => why.has(r))) return null;
+  // A sell tax is only there when its test sale went through.
+  return tax != null && Number.isFinite(tax) && risk.coverage === 'ANALYZED' ? tax * 100 >= TRAP_TAX : null;
 }
-/** The card's burned and locked liquidity line. */
-export function lpLine({ elpida = false, lp, gmgn = null }) {
-  if (elpida) return '{e:lock} LP locked: **100%** (locked at launch)';
-  if (!lp && gmgn?.lpBurned) return '{e:lock} LP burned: **Yes**, says GMGN';
-  if (!lp) return '{e:lock} LP burned or locked: not available';
-  return `{e:lock} LP burned: **${pct(lp.burned)}**${lp.locked != null ? ` · locked: **${pct(lp.locked)}**` : lp.burned < 95 ? ' · lockers not checked' : ''} (main pool)`;
+/**
+ * Whether a token is a honeypot: true, false, or null when nothing measured it. Any source that found a trap wins. "No"
+ * needs a sale that went through (Elpida's own test, honeypot.is, Codex, GMGN), a Solana mint nobody can block sales
+ * with, or many different wallets selling today.
+ */
+export function isHoneypot({ own = null, sale = null, codex = null, gmgn = null, sellTax = null, sellers = null, buyers = null } = {}) {
+  const said = [own && !own.sells, sale?.honeypot ?? null, codexTrap(codex), gmgn?.honeypot ?? null];
+  if (said.includes(true) || [sale?.sellTax, sellTax].some(t => t != null && t >= TRAP_TAX)) return true;
+  return said.includes(false) || sellersProve(sellers, buyers) ? false : null;
+}
+const yn = v => (v ? 'Yes' : 'No');
+/** The card's honeypot line, Yes or No alone; null (no line) when nothing measured it, never a "No" nobody checked. */
+export function honeypotLine(facts) {
+  const v = isHoneypot(facts); return v == null ? null : `{e:${v ? 'warning' : 'shield'}} Honeypot: **${yn(v)}**`;
+}
+/**
+ * The card's burned and locked liquidity, Yes or No on a line each: Yes from 95% of the main pool's LP. Nothing for a pool
+ * that has no LP token, and no locked line where lockers are not read.
+ */
+export function lpLines({ elpida = false, lp, gmgn = null }) {
+  if (elpida) return ['{e:lock} LP locked: **Yes**'];
+  if (!lp) return gmgn?.lpBurned ? ['{e:burn} LP burned: **Yes**'] : [];
+  // Part burned and part locked, together out of reach, is a Yes for the larger part.
+  const all = lp.burned + (lp.locked ?? 0) >= 95, burned = lp.burned >= 95 || (all && lp.burned >= (lp.locked ?? 0));
+  return [`{e:burn} LP burned: **${yn(burned)}**`, ...(lp.locked != null ? [`{e:lock} LP locked: **${yn(lp.locked >= 95 || (all && !burned))}**`] : [])];
 }

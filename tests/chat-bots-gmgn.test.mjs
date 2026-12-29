@@ -1,9 +1,9 @@
 // GMGN's token security data: off without a key, named as GMGN's, and never a pass it did not give (Ulquiorra, 28 Dec 2026).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { GmgnSource, readSecurity } from '../apps/bots/core/gmgn.mjs';
+import { GmgnSource, readSecurity, readInfo, readHolders } from '../apps/bots/core/gmgn.mjs';
 import { botConfig } from '../apps/bots/index.mjs';
-import { honeypotLine, lpLine } from '../apps/bots/core/token-safety.mjs';
+import { honeypotLine, lpLines } from '../apps/bots/core/token-safety.mjs';
 
 const TOKEN = '0x6982508145454Ce325dDbE47a25d4ec3d2311933', KEY = 'test-key';
 const data = { is_honeypot: 'no', sell_tax: '0.03', burn_status: 'burn', top_10_holder_rate: 0.21, suspected_insider_hold_rate: 0.004, bundler_trader_amount_rate: 0, sniper_count: 7 };
@@ -48,12 +48,22 @@ test('one request a token with the key in a header only, and silence during a ra
   assert.ok(!JSON.stringify([logs, g, g.why]).includes(KEY), 'the key is never logged');
 });
 
-test('the card: a test sale comes first, a warning from either source shows, and GMGN is named', () => {
-  const chain = 'robinhood-mainnet', sale = { honeypot: false, sellTax: 1 };
-  assert.match(honeypotLine({ chain, sale: null, gmgn: { honeypot: false } }), /\*\*No\*\*, says GMGN/);
-  assert.match(honeypotLine({ chain, sale: null, gmgn: { honeypot: null } }), /not checked/);
-  assert.match(honeypotLine({ chain, sale, gmgn: { honeypot: true } }), /warning.*GMGN flags it/);
-  assert.match(honeypotLine({ chain, sale: null, sellTax: 60, gmgn: { honeypot: false } }), /Likely/);
-  assert.match(lpLine({ lp: null, gmgn: { lpBurned: true } }), /says GMGN/); assert.match(lpLine({ lp: { burned: 10, locked: null }, gmgn: { lpBurned: true } }), /10\.0%/);
-  assert.match(lpLine({ lp: null, gmgn: { lpBurned: null } }), /not available/);
+test('info and holders: the maker\'s texts cut short, pools left out, kept for a minute, and a heavy request waits its turn', async () => {
+  const i = readInfo({ link: { description: ` ${'a'.repeat(900)}`, website: 'https://x.example' }, pool: { liquidity: '717000.5' }, ath_price: 0.12, holder_count: 0 });
+  assert.equal(i.description.length, 600); assert.equal(i.liquidity, 717000.5); assert.equal(i.athPrice, 0.12); assert.equal(i.holders, null); assert.equal(readInfo(null), null);
+  const list = [{ address: TOKEN, addr_type: 2, amount_percentage: 0.4 }, { address: TOKEN, addr_type: 0, amount_percentage: 0.056 }, { address: `0x${'0'.repeat(36)}dEaD`, addr_type: 0, amount_percentage: 0.3 }, { address: 'nonsense', amount_percentage: 0.2 }];
+  assert.deepEqual(readHolders({ list }).map(x => [x.address, +x.pct.toFixed(2)]), [[TOKEN, 5.6]]); assert.equal(readHolders({ list: [] }), null);
+  let now = 0; const waits = [], urls = [];
+  const g = new GmgnSource({ key: KEY, now: () => now, sleep: async ms => { waits.push(ms); }, fetchImpl: async url => { urls.push(url); return reply({ code: 0, data: { list, link: {} } }); } });
+  await Promise.all([g.security(TOKEN, 'base-mainnet'), g.info(TOKEN, 'base-mainnet'), g.holders(TOKEN, 'base-mainnet')]);
+  assert.deepEqual(waits, [250, 1500]); assert.match(urls.at(-1), /\/v1\/market\/token_top_holders\?/);
+  await g.info(TOKEN, 'base-mainnet'); assert.equal(urls.length, 3, 'kept'); now = 61_000; await g.info(TOKEN, 'base-mainnet'); assert.equal(urls.length, 4);
+});
+
+test('the card: a warning from any source wins, and only Yes or No shows', () => {
+  const sale = { honeypot: false, sellTax: 1 }, yes = '{e:warning} Honeypot: **Yes**', no = '{e:shield} Honeypot: **No**';
+  assert.equal(honeypotLine({ gmgn: { honeypot: false } }), no); assert.equal(honeypotLine({ gmgn: { honeypot: null } }), null);
+  assert.equal(honeypotLine({ sale, gmgn: { honeypot: true } }), yes); assert.equal(honeypotLine({ sellTax: 60, gmgn: { honeypot: false } }), yes);
+  assert.deepEqual(lpLines({ lp: null, gmgn: { lpBurned: true } }), ['{e:burn} LP burned: **Yes**']); assert.deepEqual(lpLines({ lp: { burned: 10, locked: null }, gmgn: { lpBurned: true } }), ['{e:burn} LP burned: **No**']);
+  assert.deepEqual(lpLines({ lp: null, gmgn: { lpBurned: null } }), []);
 });

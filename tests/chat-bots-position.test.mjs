@@ -60,10 +60,10 @@ test('details: unknown figures are left out, a zero tax is shown', () => {
 
 test('Codex details: read in one request; a refused part does not take the others with it', async () => {
   const full = { stats: { results: [{ volume24: '1000.5', totalFees24: '12', poolFees24: '10' }] }, holders: { results: [{ top10HoldersPercent: 18.5 }] }, risk: { risk: { buyTax: 0, sellTax: 0.05 } },
-    life: { t: [1], totalFees: ['3'], volume: ['100'], volumeNativeToken: ['1'] }, recent: { t: [1], volume: ['100'], volumeNativeToken: ['0.5'], poolFees: ['1'], feeBreakdown: [{ pool: '1', tokenTax: '0' }] } };
+    life: { t: [1], totalFees: ['3'], feeBreakdown: [{ base: '0.5', priority: '1', l1Data: '0', tip: '0.5' }], volume: ['100'], volumeNativeToken: ['1'] }, recent: { t: [1], volume: ['100'], volumeNativeToken: ['0.5'], poolFees: ['1'], feeBreakdown: [{ pool: '1', tokenTax: '0' }] } };
   let calls = 0;
   const ok = async (url, o) => { calls++; assert.match(JSON.parse(o.body).query, /filterTokens.*top10HoldersPercent.*sellTax/); return { ok: true, json: async () => ({ data: full }) }; };
-  assert.deepEqual(await codexDetails(TOKEN, { chain: 'bnb-mainnet', apiKey: 'k', fetchImpl: ok }), { volume24: 1000.5, fees24: 12, fees24Native: 0.06, poolFees24: 10, top10: 18.5, buyTax: 0, sellTax: 5, feesTotal: 3, feesTotalNative: 0.03, poolFeePct: 1, tokenTaxPct: 0 });
+  assert.deepEqual(await codexDetails(TOKEN, { chain: 'bnb-mainnet', apiKey: 'k', fetchImpl: ok }), { volume24: 1000.5, fees24: 2, fees24Native: 0.01, poolFees24: 10, top10: 18.5, buyTax: 0, sellTax: 5, feesTotal: 2, feesTotalNative: 0.02, poolFeePct: 1, tokenTaxPct: 0 });
   assert.equal(calls, 1);
   const logs = [], picky = async (url, o) => { const q = JSON.parse(o.body).query; return { ok: true, json: async () => (/risk/.test(q) ? { errors: [{ message: 'plan' }] } : { data: /stats/.test(q) ? { stats: full.stats } : { holders: full.holders } }) }; };
   const d = await codexDetails(TOKEN, { chain: 'bnb-mainnet', apiKey: 'k', fetchImpl: picky, log: x => logs.push(x) });
@@ -74,9 +74,10 @@ test('Codex details: read in one request; a refused part does not take the other
 });
 
 test('pool tax and fees paid: measured from what traders paid, exact to the cent (Malik, 26 Dec 2026)', async () => {
-  // A pump.fun-style pool: 1.25% of $4,000 traded in the last day went to the pool; $812.40 in fees since launch.
+  // A pump.fun-style pool: 1.25% of $4,000 traded in the last day went to the pool. Since launch traders paid $812.40 on
+  // top of the pool's $202.60, which is not in fees paid (Ulquiorra, 29 Dec 2026).
   // Coin prices: $150 a SOL on day one, $120 on day three (volume in dollars over volume in SOL).
-  const bars = { life: { t: [1, 2, 3], totalFees: ['500.25', null, '312.15'], volume: ['15000', '0', '1200'], volumeNativeToken: ['100', '0', '10'] }, recent: { t: [1, 2], volume: ['3000', '1000'], poolFees: ['37.5', '12.5'], feeBreakdown: [{ pool: '37.5', tokenTax: '0' }, { pool: '12.5', tokenTax: '0' }] } };
+  const bars = { life: { t: [1, 2, 3], totalFees: ['690.25', null, '324.75'], poolFees: ['190', null, '12.6'], volume: ['15000', '0', '1200'], volumeNativeToken: ['100', '0', '10'] }, recent: { t: [1, 2], volume: ['3000', '1000'], poolFees: ['37.5', '12.5'], feeBreakdown: [{ pool: '37.5', tokenTax: '0' }, { pool: '12.5', tokenTax: '0' }] } };
   let body = null;
   const f = async (url, o) => { body ??= JSON.parse(o.body); return { ok: true, json: async () => ({ data: { ...bars, risk: { risk: { buyTax: 0, sellTax: 0 } } } }) }; };
   const d = await codexDetails('G8GPqV87VZBTTSueNFujM9BKcHUPr1zPJbjpTuUhpump', { chain: 'solana', apiKey: 'k', fetchImpl: f, now: 1_800_000_000_000 });
@@ -89,7 +90,7 @@ test('pool tax and fees paid: measured from what traders paid, exact to the cent
   assert.match(detailLines({ feesTotal: 90000, feesTotalNative: 500.234, nativeSymbol: 'SOL' })[0], /\(500 SOL\)/, 'whole coins, no decimals');
   assert.match(detailLines({ feesTotal: 1e6, feesTotalNative: 4321.9, nativeSymbol: 'SOL' })[0], /\(4,322 SOL\)/);
   assert.match(detailLines({ feesTotal: 50, feesTotalNative: 0.4231, nativeSymbol: 'SOL' })[0], /\(0\.42 SOL\)/, 'under one coin keeps two digits');
-  const unpriced = await codexDetails('G8GPqV87VZBTTSueNFujM9BKcHUPr1zPJbjpTuUhpump', { chain: 'solana', apiKey: 'k', fetchImpl: async () => ({ ok: true, json: async () => ({ data: { life: { totalFees: ['5'], volume: ['0'], volumeNativeToken: ['0'] } } }) }) });
+  const unpriced = await codexDetails('G8GPqV87VZBTTSueNFujM9BKcHUPr1zPJbjpTuUhpump', { chain: 'solana', apiKey: 'k', fetchImpl: async () => ({ ok: true, json: async () => ({ data: { life: { totalFees: ['5'], poolFees: ['0'], volume: ['0'], volumeNativeToken: ['0'] } } }) }) });
   assert.equal(unpriced.feesTotal, 5); assert.equal(unpriced.feesTotalNative, null, 'no price that day: unknown, not guessed'); assert.match(text, /Pool tax: \*\*1\.25%\*\*/);
   // A token that takes 5% on sells adds to the pool's fee on that side; too little volume measures no pool fee at all.
   assert.match(detailLines({ poolFeePct: 1.25, buyTax: 0, sellTax: 5 })[0], /Pool tax: \*\*1\.25% buy \/ 6\.25% sell/);

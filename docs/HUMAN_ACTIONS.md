@@ -45,9 +45,11 @@ account that owns the bot, send `/myid` to the bot, then on the server in the El
    partway, run it again without `--replace` and it carries on. Commit the `config/bot-emoji.json`
    it writes on a branch (or paste it into `ELPIDA_BOT_EMOJI` on both servers) and restart.
 To keep the packs there are and only make more (Ulquiorra, 29 December 2026: "not replacing the packs, just making
-more"), use `--new` in step 3 instead of `--replace`. It deletes nothing, makes packs with only the icons the first two
-do not have, and writes `config/bot-emoji-more.json`, which the bot reads beside the ids it already has, so
+more"), use `--new` in step 3 instead of `--replace`. It deletes nothing, makes packs with only the icons no pack
+has yet, and adds their ids to `config/bot-emoji-more.json`, which the bot reads beside the ids it already has, so
 `ELPIDA_BOT_EMOJI` stays as it is. If it stops partway, run the same command again.
+To do since 29 December 2026: one more pack this way, 118 launchpads and DEXes (Pons, Flap, Brew, StonkFun, FloatLaunch
+and more). Until its ids are in, those show plain emoji.
 Details: docs/CHAT_BOTS.md, "Elpida's custom emoji pack".
 
 ## Bot admin and trading any token (21 December 2026)

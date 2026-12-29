@@ -192,9 +192,9 @@ one row of Cash 25%/50%/100%/X% buttons that sell into it.
   cancels the other orders on that token. `/orders` lists and cancels them; at most 20 per user.
 - **Refresh** on a token card, /cash and the trending and runners tabs edits the message in place.
 - **Token data:** a pool DexScreener lists without a liquidity figure now shows as unknown, not $0 (that was the cause
-  of "$0 liquidity" on cards). With `CODEX_API_KEY` set, Codex's aggregated figures are used where it has them, with
-  DexScreener for the rest and for the chart link. Codex counts one side of a pool, so its liquidity reads about half
-  of DexScreener's.
+  of "$0 liquidity" on cards). With `CODEX_API_KEY` set, Codex's price and market cap are used where it has them, with
+  DexScreener for the rest and for the chart link. Liquidity is the deepest pool's, both sides, from DexScreener (since 29
+  Dec 2026; it was a sum over pools, one side only from Codex); Codex's is used only when DexScreener has none.
 
 ## PnL cards, videos and sell buttons (22 December 2026)
 
@@ -405,10 +405,10 @@ Code: `apps/bots/core/position.mjs`; data in `any-token.mjs` (`tokenDetails`, `c
 - Details: DEX paid or not (DexScreener orders: an approved profile or community takeover) beside fees paid since launch,
   24h volume and pool tax, then top 10 holders. Anything a source does not know is left out, never shown as zero. Kept for
   two minutes per token.
-- Fees paid: every fee the token's traders paid since its first trade (the pool's fee with the creator's share in it,
-  network fees, priority fees and tips), summed from Codex's daily `getTokenBars` (`totalFees`, exact dollars, up to 1,500
-  days). The same figure GMGN calls total fees: a token pushed up by bundled wallets shows very little of it for its market
-  cap. Shown in dollars with the network's coin in brackets, like $50 (0.5 SOL): each day's fees at that day's coin price (the day's volume in dollars
+- Fees paid: what the token's traders paid to land their trades since its first one: network and priority fees, tips to
+  block builders and a rollup's data fees, summed from Codex's daily `getTokenBars` (`feeBreakdown`, or `totalFees` less
+  `poolFees`, up to 1,500 days). The pool's own fee is left out since 29 Dec 2026: it follows volume, and made STONK read
+  94,752 SOL. App, router and token tax fees are left out too. Shown in dollars with the network's coin in brackets, like $50 (0.5 SOL): each day's fees at that day's coin price (the day's volume in dollars
   over its volume in the coin); dollars alone when a day cannot be priced. When the bars do not answer, the 24-hour figure
   from `filterTokens` is shown and labelled 24h.
 - Pool tax: what a trade actually pays, measured on the last 24 hours of hourly bars: the pool's fee (`feeBreakdown.pool`,
@@ -602,25 +602,40 @@ paid, age, 24h volume, buyers/sellers for 1h and 5m, fees paid, ATH, links, imag
   | Holders, 24h change, buyers/sellers 1h | Codex `filterTokens`; without it, DexScreener's 1h and 5m trade counts, shown as "Buys/sells" |
   | Buyers/sellers 5m | Codex `filterTokens` (`uniqueBuys5m`, asked alone) |
   | Bundles, snipers, insiders, dev hold | Codex `tokenWalletStats` amounts over the supply, when it covers the token; then `filterTokens` percentages of 0 or above 1 (Codex does not say whether they run to 1 or 100). Dev hold falls back to the chain's balance |
-  | Top 10 and each wallet's share | Codex `holders`, over total supply |
-  | Renounced, freeze revoked | The chain: Solana mint and freeze authority; EVM `owner()`. A contract without `owner()` reads "Owner: none in the contract", not renounced |
-  | Honeypot | honeypot.is simulates a buy and a sell on Ethereum, BNB Chain and Base. A sell tax of 50% or more reads "Likely". Otherwise "not checked" |
+  | Top 10 and each wallet's share | Codex `holders` without pools, over the chain's supply; then the chain's largest accounts (Solana, addresses no key can sign for left out); then GMGN |
+  | Renounced, freeze revoked | The chain: Solana mint and freeze authority; EVM `owner()`. For a contract without `owner()`, GMGN's reading, or no line |
+  | Honeypot | See "The honeypot check" below |
   | DEX paid, 24h volume, fees paid | The card's existing details (DexScreener, Codex) |
-  | All-time high | Codex daily bars' highs, as a market cap over total supply |
-  | LP burned or locked | The main pool (DexScreener's deepest) on the chain: V2 pairs' LP at the dead addresses; PumpSwap, Raydium AMM and CPMM LP issued less LP left, plus Raydium's locker for CPMM. V3/V4 pools, Meteora and bonding curves read "not available". Elpida's own EVM tokens are locked at launch |
+  | All-time high | Codex daily bars' highs, as a market cap at today's supply, with how far the price is from it; GMGN's when Codex has none |
+  | LP burned or locked | The main pool (DexScreener's deepest) on the chain: V2 pairs' LP at the dead addresses; PumpSwap, Raydium AMM and CPMM LP issued less LP left, plus Raydium's locker for CPMM. Yes from 95%. V3/V4 pools, Meteora and bonding curves have no LP token, so no line. Elpida's own EVM tokens are locked at launch |
   | Bubblemaps | A link for Solana, BNB, Base, Ethereum and Arbitrum |
 
   Each Codex part is asked alone, so one a plan does not carry leaves the rest. `/admin → Data sources` lists the
   info parts as "Info: …" with whether each answers.
 
-- **Honeypot, LP and bundles/snipers always show a line**, which says "not checked" or "not available" when nothing measured
-  them (`core/token-safety.mjs`). People trade on these, so a blank or failed answer is never shown as a pass.
+- **Layout** (Ulquiorra, 29 Dec 2026): one field to a line, each with its own icon; yes/no fields say only Yes or No; DEX
+  paid is a tick or a cross; `ATH: $1.20M (-58.3%)`; the top 10 shares on the line under Top 10, each linked to its wallet;
+  "Paired Stock" with the stock's icon, for the main pool or one beside it with at least 5% of its liquidity and $1,000. The
+  card also holds all the trade card's market details. A field nothing measured has no line, so it is never shown as a pass.
+  Description falls back to GMGN's, and reads None when a source answered without one.
+- **The honeypot check** (`core/sell-check.mjs`, `core/token-safety.mjs`). Any proof of a trap reads Yes; No needs a sale
+  that went through:
+  - EVM, Elpida's own test: `SellCheck.sol` is lent to an empty address inside one `eth_call` (state overrides; nothing is
+    signed, sent or deployed). It buys from the token's main pool and sells back the way a router does. Pools paired with
+    something other than the network's coin lend the tokens for the test. V2 and V3 pools and forks; for v4 the token is
+    tested without its hook, so real sellers are needed beside it. `node scripts/build-sell-check.mjs` compiles it again.
+  - honeypot.is (Ethereum, BNB, Base), Codex's contract analysis (`token.risk`) and GMGN's flag.
+  - Solana: a mint with no freeze authority, pause, hook or delegate cannot stop a sale: No. Non-transferable, frozen by
+    default, paused, or a transfer fee of 50% or more: Yes. With a live freeze authority: Yes when three of the 20 largest
+    accounts are frozen, No when many wallets are selling.
+  - A sell tax of 50% or more: Yes. At least 20 different wallets selling in 24 hours, and one for every five buyers: No.
+  - Otherwise the line is left off. It says what is true now: an owner who keeps control can change a token later.
 - **Sources looked at and not used** (28 Dec 2026, after Malik asked for "other sources for data not available on codex prolly
   gmgn"). Each has the data, but not on free terms a bot that charges a fee may use:
   - GMGN's OpenAPI (free key, 5 requests a second): its terms, section 13.2, ask for GMGN's prior written consent for
     commercial use or redistribution of its data.
     Ulquiorra says GMGN allowed it for their projects (28 Dec 2026). Built in `core/gmgn.mjs` and off until the server has
-    `GMGN_API_KEY`. It keeps to 4 requests a second. It fills what the sources above leave empty, always with GMGN's name: honeypot (Ethereum and other EVM
+    `GMGN_API_KEY`. It keeps to 4 requests a second. It fills what the sources above leave empty, without naming GMGN (yes/no fields carry no other text): description, all-time high, renounced, honeypot (Ethereum and other EVM
     networks), burned LP, top 10, sell tax, bundled volume, sniper wallets and insiders. A 0 is left out, as GMGN does not
     say whether it means none or not measured. After a rate limit it asks nothing until the limit ends.
   - GoPlus (free, 30 calls a minute): its API licence, section 6, asks for written permission for commercial use. It also flags
@@ -646,8 +661,8 @@ protocols as possible expansion/inclusion could still happen".
     1inch, Odos, OKX DEX, 0x, CoW Swap, ParaSwap, DexScreener, Birdeye, Bubblemaps, GMGN and Codex.
 - `scripts/bot-icons-draw.mjs --style elpida` draws each one from its own logo (Ulquiorra, 28 Dec 2026: "use the actual
   icons of the stocks/protocols and not just text in a square"). The logos and where each came from are in
-  `apps/web/assets/venues/` (`README.md` there). Boop and Story have no confirmed logo, so they show a plain emoji until
-  one is added. The `preview-protocols` and `preview-stocks` pages show them on Telegram's dark theme, and the `-light`
+  `apps/web/assets/venues/` (`README.md` there). Story has no confirmed logo, so it shows a plain emoji until
+  one is added. 118 more launchpads and DEXes were added on 29 Dec 2026 (Pons, Flap, Brew, StonkFun, FloatLaunch, NOXA, Bankr …). The `preview-protocols` and `preview-stocks` pages show them on Telegram's dark theme, and the `-light`
   ones on its light theme. Then make the pack again with `scripts/bot-emoji-pack.mjs` (needs the bot token, on Malik's machine) and
   commit the new `config/bot-emoji.json`.
 - **More stocks** (Ulquiorra, 28 Dec 2026: "more stock icons, as much as possible or check stonkfun and other stock
