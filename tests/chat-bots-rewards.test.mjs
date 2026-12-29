@@ -37,7 +37,7 @@ function harness({ vaultBalance = 10n ** 18n } = {}) {
 const data = m => (m?.buttons ?? []).flat().map(b => b.data).filter(Boolean);
 async function buyOutside(h, user, amount = '0.1') {
   let m = await h.say(user, 'text', { text: OUTSIDE });
-  m = await h.say(user, 'button', { data: data(m).find(d => d.endsWith(`:${amount}`) && d.startsWith('xb:')) });
+  m = await h.say(user, 'button', { data: `xb:${data(m).find(d => d.startsWith('xr:')).split(':')[1]}:a${amount}` });
   const review = m;
   await h.say(user, 'button', { data: data(m).find(d => d.startsWith('ok:')) });
   return { review, trade: h.calls.filter(c => c[0] === 'evmTrade').at(-1)[1] };

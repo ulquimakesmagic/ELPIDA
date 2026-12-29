@@ -24,14 +24,14 @@ const ROOT_BUTTONS = new Set(['menu', 'cancel', 'ok', 'no']);
 const SKIP_BUTTONS = new Set(['setdef', 'slip', 'pv', 'pf', 'pm', 'xp', 'stc', 'alx', 'ox']);
 const ROOT_COMMANDS = new Set(['start', 'menu', 'home', 'cancel']);
 /** Typed answers in these flows are secrets or change something by themselves. */
-const SKIP_TEXT_FLOWS = new Set(['import', 'totp', 'code', 'alert', 'sellset', 'admin', 'pnlclip']);
+const SKIP_TEXT_FLOWS = new Set(['import', 'totp', 'code', 'alert', 'pset', 'slip', 'order', 'admin', 'pnlclip']);
 
 /** 'root' ends the path, 'command' and 'screen' add to it, 'skip' leaves it as it is. */
 export function navKind(event, before) {
   if (event.type === 'button') {
     const data = String(event.data ?? ''), [key, a, b] = data.split(':');
     if (ROOT_BUTTONS.has(key)) return 'root';
-    if (SKIP_BUTTONS.has(key) || data === 'sellset:reset') return 'skip';
+    if ((SKIP_BUTTONS.has(key) && data !== 'slip:x') || (key === 'pset' && data.split(':').length > 3)) return 'skip';
     if (key === 'gen' && b) return 'skip';                         // makes wallets
     if (key === 'al' && b !== 'x' && b !== undefined) return 'skip'; // sets an alert
     if (key === 'rw' && a === 'c') return 'skip';                   // a claim review

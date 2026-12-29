@@ -9,6 +9,7 @@
 // - Fee on those: 1% (OUTSIDE_FEE_BPS) to the same treasury the launchpad pays: net.v2.shared.treasury on EVM, taken by
 //   Kyber in the native coin; the LaunchLab launch-fee treasury on Solana, sent in SOL after the swap lands. With no
 //   treasury configured the bot refuses the trade rather than trade without the fee.
+import { MIN_SLIPPAGE_BPS, MAX_SLIPPAGE_BPS } from './amounts.mjs';
 import { Contract, getAddress, isAddress } from 'ethers';
 import * as web3 from '@solana/web3.js';
 import { createSwap, NATIVE, KYBER_CHAINS, KYBER_ROUTER } from '../../api/swap.mjs';
@@ -265,7 +266,7 @@ export const defaultAnyTools = {
       if (await erc.balanceOf(signer.address) < amountIn) throw new Error('This wallet holds less than that. Nothing was sent.');
       if (await erc.allowance(signer.address, KYBER_ROUTER) < amountIn) { progress('Approving exactly this amount for the swap router…'); await (await erc.approve(KYBER_ROUTER, amountIn)).wait(); }
     }
-    const b = await swap.build({ network: net.key, routeSummary: q.routeSummary, sender: signer.address, slippageBps: Math.min(500, Math.max(10, slippageBps)) });
+    const b = await swap.build({ network: net.key, routeSummary: q.routeSummary, sender: signer.address, slippageBps: Math.min(MAX_SLIPPAGE_BPS, Math.max(MIN_SLIPPAGE_BPS, slippageBps)), maxSlippageBps: MAX_SLIPPAGE_BPS });
     if (String(b.to).toLowerCase() !== KYBER_ROUTER.toLowerCase()) throw new Error('Unexpected swap router; nothing was sent.');
     const tx = await signer.sendTransaction({ to: b.to, data: b.data, value: BigInt(b.value) }), r = await tx.wait();
     if (!r || r.status !== 1) throw Object.assign(new Error('The trade failed on chain.'), { hash: tx.hash });
@@ -283,7 +284,9 @@ export const defaultAnyTools = {
     const d = await r.json().catch(() => null);
     if (!r.ok || !d || String(d.inputMint) !== inputMint || String(d.outputMint) !== outputMint || !/^\d+$/.test(String(d.outAmount ?? ''))) throw new Error(/route/i.test(String(d?.error ?? '')) ? 'No route for this trade right now. Try a smaller amount.' : 'Solana trading is unavailable right now. Try again shortly.');
     if (taker && (d.router !== 'metis' || !d.transaction || !/^[A-Za-z0-9_-]{8,128}$/.test(String(d.requestId ?? '')))) throw new Error(Number(d.errorCode) === 1 ? 'Not enough balance for this trade.' : Number(d.errorCode) === 2 ? 'Not enough SOL for the network fee.' : 'Jupiter could not build this trade. Try again shortly.');
-    return { out: BigInt(d.outAmount), transaction: d.transaction ?? null, requestId: d.requestId ?? null };
+    // Jupiter's price impact is in percent, negative for a loss (developers.jup.ag, swap/order, read 29 Dec 2026).
+    const impact = d.priceImpact == null ? NaN : Number(d.priceImpact);
+    return { priceImpact: Number.isFinite(impact) ? Math.max(0, -impact) : null, out: BigInt(d.outAmount), transaction: d.transaction ?? null, requestId: d.requestId ?? null };
   },
   /** Checks Jupiter's transaction (paid and signed only by `keypair`, Jupiter's programs only), signs it and lands it. */
   async solExecute({ apiKey, keypair, order, fetchImpl = fetch }) {

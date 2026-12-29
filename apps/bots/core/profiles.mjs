@@ -104,26 +104,33 @@ export function installProfiles(Engine) {
   };
 
   /* ---------- trading from several wallets ---------- */
-  /** The review of one trade per picked wallet. Buy: { amount } (split or spent from each); sell: { pct } of each holding. */
-  P.multiReview = async function (userId, io, id, side, { amount = null, pct = null }) {
+  /**
+   * The review of one trade per picked wallet. Buy: { amount } (split or spent from each) or { pct } of each one's coin;
+   * sell: { pct } of each holding, or { units } in all, taken from each in proportion to what it holds.
+   */
+  P.multiReview = async function (userId, io, id, side, { amount = null, pct = null, units: want = null }) {
     const card = this.cardOf(userId, id), kind = kindOf(card.chain), nat = this.nativeOf(card.chain), profile = this.activeProfile(userId);
     const wallets = this.pickedWallets(userId, kind, profile), slippageBps = this.slippageOf(userId), n = BigInt(wallets.length);
     const read = this.balanceReader(card, side), have = await Promise.all(wallets.map(w => within(read(w), 6_000)));
-    const each = side === 'buy' ? (profile.spend === 'each' ? amount : amount / n) : null;
-    if (side === 'buy' && each <= 0n) throw new Error('That amount is too small to split.');
+    const share = side === 'buy' && pct != null, held = have.reduce((a, b) => a + (b ?? 0n), 0n);
+    const each = side === 'buy' && !share ? (profile.spend === 'each' ? amount : amount / n) : null;
+    if (each !== null && each <= 0n) throw new Error('That amount is too small to split.');
     const reserve = card.chain === SOLANA ? SOL_FEE_RESERVE : EVM_FEE_RESERVE, legs = [], skipped = [];
     wallets.forEach((w, i) => {
       const b = have[i];
-      if (side === 'buy') { if (b != null && b >= each + reserve) legs.push({ wallet: w.id, amount: each.toString() }); else skipped.push(`${esc(w.label)}: ${b == null ? 'could not be read' : `has ${fmt(b, nat.decimals, 4)} ${nat.symbol}`}`); }
-      else { const units = b ? shareOf(b, pct) : 0n; if (units > 0n) legs.push({ wallet: w.id, amount: units.toString() }); else skipped.push(`${esc(w.label)}: ${b == null ? 'could not be read' : `holds no $${esc(card.symbol)}`}`); }
+      if (share) { const v = b ? this.spendable(card.chain, b, pct) : 0n; if (v > 0n) legs.push({ wallet: w.id, amount: v.toString() }); else skipped.push(`${esc(w.label)}: ${b == null ? 'could not be read' : `has ${fmt(b, nat.decimals, 4)} ${nat.symbol}`}`); }
+      else if (side === 'buy') { if (b != null && b >= each + reserve) legs.push({ wallet: w.id, amount: each.toString() }); else skipped.push(`${esc(w.label)}: ${b == null ? 'could not be read' : `has ${fmt(b, nat.decimals, 4)} ${nat.symbol}`}`); }
+      else { const units = !b ? 0n : want != null ? b * want / held : shareOf(b, pct); if (units > 0n) legs.push({ wallet: w.id, amount: units.toString() }); else skipped.push(`${esc(w.label)}: ${b == null ? 'could not be read' : `holds no $${esc(card.symbol)}`}`); }
     });
-    if (!legs.length) throw new Error(side === 'buy' ? `None of the selected wallets has ${fmt(each, nat.decimals)} ${nat.symbol} plus the network fee.` : `None of the selected wallets holds $${esc(card.symbol)}.`);
-    const total = legs.reduce((a, l) => a + BigInt(l.amount), 0n), { out, fee } = await this.cardQuote(card, side, side === 'buy' ? BigInt(legs[0].amount) : total, slippageBps);
+    if (!legs.length) throw new Error(side === 'buy' ? `None of the selected wallets has ${share ? nat.symbol : `${fmt(each, nat.decimals)} ${nat.symbol}`} ${share ? 'beyond' : 'plus'} the network fee.` : `None of the selected wallets holds $${esc(card.symbol)}.`);
+    const total = legs.reduce((a, l) => a + BigInt(l.amount), 0n), { out, fee } = await this.cardQuote(card, side, side === 'buy' && !share ? BigInt(legs[0].amount) : total, slippageBps);
     const label = w => esc(this.store.wallet(userId, w)?.label ?? 'wallet');
     const lines = [`{e:${side}} **Review your ${side} from ${legs.length} wallet${legs.length === 1 ? '' : 's'}**`, '',
-      side === 'buy' ? `Spend ${fmt(BigInt(legs[0].amount), nat.decimals)} ${nat.symbol} from each, ${fmt(total, nat.decimals)} ${nat.symbol} in all, on $${esc(card.symbol)} on ${this.chainName(card.chain)}`
-        : `Sell ${pct}% of $${esc(card.symbol)} from each wallet, ${fmt(total, card.decimals, 2)} in all, on ${this.chainName(card.chain)}`,
-      side === 'buy' ? `You get about ${fmt(out, card.decimals, 2)} $${esc(card.symbol)} in each wallet` : `You get about ${fmt(out, nat.decimals, 6)} ${nat.symbol} in all`,
+      share ? `Spend ${pct}% of the ${nat.symbol} in each, ${fmt(total, nat.decimals)} ${nat.symbol} in all, on $${esc(card.symbol)} on ${this.chainName(card.chain)}`
+        : side === 'buy' ? `Spend ${fmt(BigInt(legs[0].amount), nat.decimals)} ${nat.symbol} from each, ${fmt(total, nat.decimals)} ${nat.symbol} in all, on $${esc(card.symbol)} on ${this.chainName(card.chain)}`
+        : want != null ? `Sell ${fmt(total, card.decimals, 2)} $${esc(card.symbol)} in all, from each wallet in proportion to what it holds, on ${this.chainName(card.chain)}`
+          : `Sell ${pct}% of $${esc(card.symbol)} from each wallet, ${fmt(total, card.decimals, 2)} in all, on ${this.chainName(card.chain)}`,
+      side === 'buy' ? `You get about ${fmt(out, card.decimals, 2)} $${esc(card.symbol)} in ${share ? 'all' : 'each wallet'}` : `You get about ${fmt(out, nat.decimals, 6)} ${nat.symbol} in all`,
       ...legs.map(l => `{e:wallets} ${label(l.wallet)}: ${side === 'buy' ? `${fmt(BigInt(l.amount), nat.decimals)} ${nat.symbol}` : `${fmt(BigInt(l.amount), card.decimals, 2)} $${esc(card.symbol)}`}`),
       ...(skipped.length ? ['', `Left out: ${skipped.join('; ')}.`] : []),
       '', 'Each wallet trades in its own transaction.'];

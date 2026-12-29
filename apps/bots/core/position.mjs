@@ -13,7 +13,7 @@ import { SolanaTokenMover, TOKEN_PROGRAM } from './token-movers.mjs';
 import { marketCap } from './market.mjs';
 
 const SOLANA = 'solana';
-export const LIVE_EVERY_MS = 15_000, LIVE_FOR_MS = 2 * 60 * 60_000, MAX_LIVE = 300, MAX_LIVE_PER_USER = 5, DETAILS_WAIT_MS = 2_500;
+export const LIVE_EVERY_MS = 15_000, LIVE_FOR_MS = 2 * 60 * 60_000, MAX_LIVE = 300, MAX_LIVE_PER_USER = 5, DETAILS_WAIT_MS = 2_500, IMPACT_LIVE_MS = 5 * 60_000;
 const DETAILS_MS = 2 * 60_000, READ_MS = 4_000;
 const units = (v, d) => Number(BigInt(v)) / 10 ** Number(d);
 const esc = s => String(s ?? '').replace(/[*`{}]/g, '');
@@ -226,6 +226,7 @@ export function installPosition(Engine) {
     const card = this.cardOf(job.userId, job.id), row = await within(this.livePrice(card), READ_MS), last = this.now() + LIVE_EVERY_MS > job.until;
     const now = row ? { ...card, dex: { ...card.dex, ...row } } : card;
     if (row) this.saveCardAs(job.userId, job.id, now);
+    this.impactOf?.(card, IMPACT_LIVE_MS).catch(() => {});   // the next update shows it
     // The wallets are read again only after a trade in this token (a buy from the card shows its position on it).
     const trades = this.profileTrades(job.userId, card.chain, card.address).length;
     if (trades !== job.trades) { job.trades = trades; job.held = undefined; job.balances = await within(this.cardBalances(job.userId, now), READ_MS, job.balances); }

@@ -429,6 +429,8 @@ test('token tools: trades check the pair, amounts stay within the balance, and a
   await h.say('button', { data: 'kc:base-mainnet' });
   await h.say('text', { text: TOKEN });
   m = await h.say('text', { text: '5000' });
+  assert.match(m.text, /What do you mean by 5000\?/, 'a bare number on a sale is never guessed');
+  m = await h.say('button', { data: 'ka:t5000' });
   assert.match(m.text, /more than this wallet holds/);
   // Burn: to the dead address, after Confirm.
   await h.say('command', { command: 'burn' });

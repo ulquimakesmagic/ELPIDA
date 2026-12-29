@@ -120,7 +120,7 @@ export function installSwap(Engine) {
     const w = this.swapWallet(userId, chain), dollar = this.dollarOf(chain);
     const found = held ? (await this.holdings(userId, chain, [w.address]).catch(() => [])).filter(t => t.amount > 0n) : [];
     const items = [{ label: this.nativeOf(chain).symbol, data: `sw:${op}:native`, icon: chainIcon(chain) }];
-    if (dollar && !found.some(t => t.address.toLowerCase() === dollar.address.toLowerCase())) items.push({ label: dollar.symbol, data: `sw:${op}:${dollar.address}`, icon: 'usdc' });
+    if (dollar && !found.some(t => t.address.toLowerCase() === dollar.address.toLowerCase())) items.push({ label: dollar.symbol, data: `sw:${op}:${dollar.address}`, icon: dollar.symbol === 'USDG' ? 'usdg' : 'usdc' });
     for (const t of found.slice(0, 8)) items.push({ label: String(t.symbol).slice(0, 12), data: `sw:${op}:${t.address}` });
     const rows = []; for (let i = 0; i < items.length; i += 2) rows.push(items.slice(i, i + 2));
     rows.push([{ label: 'Other token', data: `sw:${op}:other`, icon: 'search' }, CANCEL]);
@@ -136,7 +136,7 @@ export function installSwap(Engine) {
       const b = await this.swapBalance(userId, d.from);
       if (b <= 0n) { s.step = 'fromAsset'; throw new Error(`Your default ${this.chainName(d.from.chain)} wallet holds no ${esc(this.swapSymbol(d.from))}. Choose something else, or add funds.`); }
       return io.send({ text: `{e:swap} Your wallet holds ${amt(b, this.swapDecimals(d.from))} ${esc(this.swapSymbol(d.from))} on ${this.chainName(d.from.chain)}. How much do you want to swap? Tap a share, or type an amount or a share like 37%.`,
-        buttons: [[...[25, 50, 100].map(p => ({ label: `${p}%`, data: `sw:p:${p}` })), CANCEL]], input: { label: `Amount in ${this.swapSymbol(d.from)}, or a %`, max: 40 } });
+        buttons: [[...[25, 50, 100].map(p => ({ label: `${p}%`, data: `sw:p:${p}` })), { label: 'Custom', data: 'sw:p:x' }], [CANCEL]], input: { label: `Amount in ${this.swapSymbol(d.from)}, or a %`, max: 40 } });
     }
     if (s.step === 'to') return io.send({ text: `Swap ${amt(BigInt(d.units), this.swapDecimals(d.from))} ${esc(this.swapSymbol(d.from))} into what? First, which network?`, buttons: [...this.chainButtons('sw:t'), [CANCEL]] });
     if (s.step === 'toAsset') {
@@ -187,6 +187,7 @@ export function installSwap(Engine) {
       if (v === 'other') return io.send({ text: `Paste the token's address on ${this.chainName(d.from.chain)}.`, buttons: [[CANCEL]], input: { label: 'Token address', max: 64 } });
       d.from.asset = v === 'native' ? null : await this.tokenInfo(d.from.chain, v); s.step = 'amount'; return this.swapStep(userId, io);
     }
+    if (op === 'p' && v === 'x' && s.step === 'amount') return io.send({ text: `How much ${esc(this.swapSymbol(d.from))} do you want to swap? Send an amount, like ${d.from.asset ? '100' : '0.2'}, or a percent, like 25%.`, input: { label: 'Amount or percent', max: 40 } });
     if (op === 'p' && s.step === 'amount') return this.swapInput(userId, io, `${v}%`);
     if (op === 't' && s.step === 'to') {
       if (v !== SOLANA && !this.netByKey(v)) throw new Error('Choose a network from the list.');

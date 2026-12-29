@@ -16,6 +16,10 @@ import { chainIcon } from './icons.mjs';
 
 export const ORDER_CHECK_MS = 30_000, MAX_ORDERS_PER_USER = 20, ORDERS_PER_TICK = 100;
 export const LEVELS = Object.freeze({ tp: [2500, 5000, 10000, 20000], sl: [1000, 2000, 3000, 5000], trail: [1000, 1500, 2000, 3000] });
+/** The levels Custom takes, in basis points: a rise up to 100x, a fall short of everything. */
+const RANGE = { tp: [100, 990_000], sl: [100, 9_900], trail: [100, 9_900] };
+export const validLevel = (kind, bps) => !!RANGE[kind] && Number.isInteger(bps) && bps >= RANGE[kind][0] && bps <= RANGE[kind][1];
+const validShare = p => Number.isInteger(p) && p >= 1 && p <= 100;
 const NAMES = { tp: 'Take profit', sl: 'Stop loss', trail: 'Trailing stop' };
 const SOLANA = 'solana';
 const esc = s => String(s ?? '').replace(/[*`{}]/g, '');
@@ -61,12 +65,13 @@ export function installOrders(Engine) {
       '**Take profit:** sells when the price rises by the level.', '**Stop loss:** sells when it falls by the level.', '**Trailing stop:** follows the highest price and sells when it falls by the level from there.',
       ...(open.length ? ['', `Active on this token: ${open.map(o => `${NAMES[o.kind]} ${pctText(o.bps)}`).join(', ')}. See /orders.`] : [])].join('\n'),
       buttons: [row('tp'), row('sl'), LEVELS.trail.map(b => ({ label: `Trail ${pctText(b)}`, data: `oc:${id}:trail:${b}` })),
+        [{ label: 'Custom +%', data: `oc:${id}:tp:x`, style: 'success' }, { label: 'Custom -%', data: `oc:${id}:sl:x`, style: 'danger' }, { label: 'Trail %', data: `oc:${id}:trail:x` }],
         [{ label: 'My orders', data: 'orders', icon: 'history' }, { label: 'Token', data: `xr:${id}`, icon: 'refresh' }]] });
   };
 
   /** The review: current value, the level in price, how much sells. Confirm creates the order. */
   P.orderReview = async function (userId, io, id, kind, bps, sellPct) {
-    if (!LEVELS[kind]?.includes(bps) || ![50, 100].includes(sellPct)) return undefined;
+    if (!validLevel(kind, bps) || !validShare(sellPct)) return undefined;
     const card = this.cardOf(userId, id), nat = this.orderNative(card), kindOf = card.chain === SOLANA ? 'solana' : 'evm', w = this.wallets.defaultWallet(userId, kindOf);
     if (this.store.orders(userId).length >= MAX_ORDERS_PER_USER) throw new Error(`You have ${MAX_ORDERS_PER_USER} active orders, the most at once. Cancel one in /orders first.`);
     this.tradeFee(card);   // refuses here, as a trade would, when this network has no fee wallet
@@ -97,14 +102,39 @@ export function installOrders(Engine) {
     return io.send({ text: ['{e:history} **Your orders**', '', ...list.map((o, i) => `${i + 1}. ${NAMES[o.kind]} ${o.kind === 'tp' ? '+' : '-'}${pctText(o.bps)} on $${esc(o.card.symbol)} (${this.chainName(o.chain)}), sells ${o.sell_pct}%`)].join('\n'),
       buttons: [...list.slice(0, 10).map((o, i) => [{ label: `Cancel ${i + 1}: ${NAMES[o.kind]} $${esc(o.card.symbol).slice(0, 8)}`, data: `ox:${o.id}`, style: 'danger' }]), [{ label: 'Home', data: 'menu', icon: 'home' }]] });
   };
+  P.askOrderShare = function (userId, io, id, kind, bps) {
+    const card = this.cardOf(userId, id);
+    return io.send({ text: `How much of your $${esc(card.symbol)} should the ${NAMES[kind].toLowerCase()} sell at ${kind === 'tp' ? '+' : '-'}${pctText(Number(bps))}?`, buttons: [[...[25, 50, 100].map(p => ({ label: `${p}%`, data: `os:${id}:${kind}:${bps}:${p}` })), { label: 'Custom', data: `os:${id}:${kind}:${bps}:x` }], [{ label: 'Cancel', data: 'cancel', icon: 'cancel' }]] });
+  };
+  /** A typed level or share for an order. */
+  P.orderInput = async function (userId, io, text) {
+    const s = this.session(userId), { id, kind, bps } = s.draft, raw = String(text).trim().replace(/^[+-]/, '').replace(/\s*%$/, '').replace(/^(\d+),(\d+)$/, '$1.$2'), n = /^\d+(\.\d{1,2})?$/.test(raw) ? Number(raw) : NaN;
+    if (s.step === 'level') {
+      const level = Math.round(n * 100), [lo, hi] = RANGE[kind];
+      if (!validLevel(kind, level)) throw new Error(`Send a percent from ${lo / 100} to ${hi / 100}.`);
+      s.flow = null; s.step = null;
+      return this.askOrderShare(userId, io, id, kind, level);
+    }
+    if (!validShare(n)) throw new Error('Send a whole number from 1 to 100.');
+    s.flow = null; s.step = null;
+    return this.orderReview(userId, io, id, kind, bps, n);
+  };
   P.orderButton = async function (key, arg, event, io) {
     const { userId } = event, [id, kind, bps, share] = arg.split(':');
     if (key === 'orders') return this.showOrders(userId, io);
     if (key === 'xo') return this.showOrderMenu(userId, io, id);
     if (key === 'oc') {
-      if (!LEVELS[kind]?.includes(Number(bps))) return undefined;
-      const card = this.cardOf(userId, id);
-      return io.send({ text: `How much of your $${esc(card.symbol)} should the ${NAMES[kind].toLowerCase()} sell?`, buttons: [[50, 100].map(p => ({ label: `${p}%`, data: `os:${id}:${kind}:${bps}:${p}` })), [{ label: 'Cancel', data: 'cancel', icon: 'cancel' }]] });
+      if (bps === 'x' && RANGE[kind]) {
+        const card = this.cardOf(userId, id), s = this.session(userId), [lo, hi] = RANGE[kind];
+        s.flow = 'order'; s.step = 'level'; s.draft = { id, kind };
+        return io.send({ text: `At what level should the ${NAMES[kind].toLowerCase()} on $${esc(card.symbol)} sell? Send a percent from ${lo / 100} to ${hi / 100}, for example ${kind === 'tp' ? '40 for up 40%' : '15 for down 15%'}.`, input: { label: 'Percent', max: 8 } });
+      }
+      if (!validLevel(kind, Number(bps))) return undefined;
+      return this.askOrderShare(userId, io, id, kind, bps);
+    }
+    if (key === 'os' && share === 'x' && validLevel(kind, Number(bps))) {
+      const s = this.session(userId); s.flow = 'order'; s.step = 'share'; s.draft = { id, kind, bps: Number(bps) };
+      return io.send({ text: 'What percent of what the wallet holds should it sell? Send a whole number from 1 to 100.', input: { label: 'Percent to sell', max: 4 } });
     }
     if (key === 'os') return this.orderReview(userId, io, id, kind, Number(bps), Number(share));
     if (key === 'ox') {

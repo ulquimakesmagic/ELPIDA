@@ -18,7 +18,8 @@ import { ZeroAddress } from 'ethers';
 import { V2 } from '../../../packages/core/v2-economics.mjs';
 import { KINDS, shortAddress, MAX_WALLETS_PER_KIND } from './wallets.mjs';
 import { launchNetworks, launchTiers, quoteLaunch, executeLaunch, fmt, parseNative, supplyPercent, feeSplitText, launchesLeft } from './evm-launch.mjs';
-import { installTokenTools, TOKEN_FLOWS, DEFAULT_SELL_PRESETS, parseSellPresets, parsePercent, shareOf } from './tokens.mjs';
+import { installTokenTools, TOKEN_FLOWS, SLIPPAGES, parsePercent, shareOf } from './tokens.mjs';
+import { installAmounts, readAmount, toUnits, parseSlippage, presetText, MIN_SLIPPAGE_BPS, MAX_SLIPPAGE_BPS } from './amounts.mjs';
 import { installSolanaLaunch, SOLANA_CHAIN, GAS_RESERVE as SOL_LAUNCH_RESERVE } from './solana-flow.mjs';
 import { installMarketTools, MarketFeed, WINDOWS } from './market.mjs';
 import { installAnyToken } from './any-token-flow.mjs';
@@ -205,11 +206,13 @@ export class BotEngine {
       const parent = !inFlow && event?.type === 'button' ? NAV_PARENTS.find(([re]) => re.test(String(event.data ?? '')))?.[1] : null;
       if (parent && !datas.includes(parent.data)) row.push({ ...parent, label: `Back to ${parent.label}`, icon: 'back' });
     }
-    if (!hasNav) row.push(inFlow ? CANCEL : { label: 'Home', data: 'menu', icon: 'home' });
+    // A token card carries Menu in its own text, so it gets no Home button (29 Dec 2026).
+    if (!hasNav && !m.card) row.push(inFlow ? CANCEL : { label: 'Home', data: 'menu', icon: 'home' });
     if (!row.length) return m;
     // Back sits beside Home when the screen's last row has room for it.
     const rows = m.buttons ?? [], last = rows.at(-1) ?? [];
     const joined = [...last.slice(0, -1), ...row, last.at(-1)];
+    if (m.card && !hasNav && last.length < 3 && fitsRow([...row, ...last])) return { ...m, buttons: [...rows.slice(0, -1), [...row, ...last]] };
     if (hasNav && last.length < 3 && last.at(-1)?.data === 'menu' && fitsRow(joined)) return { ...m, buttons: [...rows.slice(0, -1), joined] };
     return { ...m, buttons: [...rows, row] };
   }
@@ -232,6 +235,7 @@ export class BotEngine {
       event = back ? { ...event, ...back, data: back.data, replay: true } : { ...event, data: 'menu' };
       if (back && back.type !== 'button') delete event.data;
     }
+    event = this.cardLinkEvent(event);
     const before = this.navState(userId), nav = { sent: 0, secret: false, failed: false, target: this.navTarget(userId, event, before) };
     const seen = m => { if (m && !m.notice) nav.sent++; if (m?.secret) nav.secret = true; return this.withNav(userId, m, event, nav.target); };
     // Remember what typed input the engine last asked for, so an error can ask for it again (Discord's form button).
@@ -264,6 +268,19 @@ export class BotEngine {
     }
   }
 
+  /**
+   * Alert, Share, Info and Menu on a card are links to this bot (any-token-flow.mjs, cardLinks): tapped, they arrive as
+   * "/start t_a_<card>". They run as the buttons they stand for, so Back works. A link to a card that is not this user's
+   * opens Home, like a plain /start.
+   */
+  cardLinkEvent(event) {
+    if (event.type !== 'command' || event.command !== 'start') return event;
+    const [, menu, op, id] = String(event.args?.[0] ?? '').match(/^t_(?:(menu)|([asi])_(c[0-9a-z]{1,10}))$/) ?? [];
+    if (!menu && !op) return event;
+    const { command, args, ...rest } = event;
+    if (op) { try { this.cardOf(event.userId, id); return { ...rest, type: 'button', data: `${{ a: 'xa', s: 'xsh', i: 'xi' }[op]}:${id}` }; } catch { /* Home */ } }
+    return { ...rest, type: 'command', command: 'start', args: [] };
+  }
   async command(event, io) {
     const { userId } = event, name = String(event.command ?? '').toLowerCase();
     const s = this.session(userId);
@@ -379,13 +396,20 @@ export class BotEngine {
     await io.send({ text: lines.join('\n'), buttons: [[{ label: 'Launch', data: 'go:launch', icon: 'launch', style: 'success' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
   }
   async showSettings(userId, io) {
-    const slip = this.slippageOf(userId), code = this.codes.enabled(userId), sells = this.sellPresetsOf(userId);
+    const slip = this.slippageOf(userId), code = this.codes.enabled(userId), own = !SLIPPAGES.includes(slip);
+    const line = side => this.presetCoins().map(c => this.presetsOf(userId, side, c).map(v => presetText(v, c)).join(', ')).slice(0, 1).concat(this.cashOn() ? [this.presetsOf(userId, side, 'USD').map(v => presetText(v, 'USD')).join(', ')] : []).join(' · ');
     await io.send({ text: ['{e:settings} **Settings**', '', `{e:chart} Trade slippage: **${slip / 100}%** (how far the price may move before a buy or sell stops)`,
-      `{e:sell} Sell buttons on token cards: **${sells.map(p => `${p}%`).join(', ')}**, plus Sell X% for any other share`,
+      ...(slip > 1000 ? ['{e:warning} That is high: a trade can fill at a much worse price.'] : []),
+      `{e:buy} Buy buttons: **${line('buy')}**`, `{e:sell} Sell buttons: **${line('sell')}**`, 'Each network\'s coin has its own. Custom always stays on the card.',
       `{e:${code ? 'on' : 'off'}} 2FA (authenticator code): ${code ? 'on' : 'off. Recommended: it protects your withdrawals, and exporting a key needs it'}`, '{e:wallets} Default wallets: set them in /wallets'].join('\n'),
-      buttons: [[100, 300, 500, 1000].map(b => ({ label: `${b === slip ? '• ' : ''}${b / 100}%`, data: `slip:${b}`, style: b === slip ? 'primary' : undefined })),
-        [{ label: 'Sell buttons', data: 'sellset', icon: 'sell' }, { label: 'PnL cards', data: 'pnlset', icon: 'pnl' }],
-        [...(code ? [] : [{ label: '2FA', data: 'go:2fa', icon: 'shield', style: 'primary' }]), { label: 'Wallets', data: 'wal', icon: 'wallets' }, { label: 'Home', data: 'menu', icon: 'home' }]] });
+      buttons: [[...SLIPPAGES.map(b => ({ label: `${b === slip ? '• ' : ''}${b / 100}%`, data: `slip:${b}`, style: b === slip ? 'primary' : undefined }))], [{ label: own ? `• Custom slippage: ${slip / 100}%` : 'Custom slippage', data: 'slip:x', icon: 'edit', style: own ? 'primary' : undefined }],
+        [{ label: 'Buy buttons', data: 'pset:buy', icon: 'buy' }, { label: 'Sell buttons', data: 'pset:sell', icon: 'sell' }],
+        [{ label: 'PnL cards', data: 'pnlset', icon: 'pnl' }, { label: 'Wallets', data: 'wal', icon: 'wallets' }],
+        [...(code ? [] : [{ label: '2FA', data: 'go:2fa', icon: 'shield', style: 'primary' }]), { label: 'Home', data: 'menu', icon: 'home' }]] });
+  }
+  async setSlippage(userId, io, bps) {
+    this.store.setSetting(userId, 'slippageBps', bps); this.store.audit(userId, 'settings', { slippageBps: bps });
+    return this.showSettings(userId, io);
   }
 
   /* ---------- wallets ---------- */
@@ -576,8 +600,8 @@ export class BotEngine {
         const sym = q.symbol, dec = q.decimals;
         const steps = [q.cap / 20n, q.cap / 4n, q.cap / 2n, q.cap].filter(v => v > 0n);
         return io.send({ text: [`How much ${sym} for your **first buy**? It is required, and can take at most 3% of the supply (up to ${fmt(q.cap, dec)} ${sym}).`,
-          `Launch fee: about ${fmt(q.launchValue, dec)} ${sym} ($${q.feeUsd}). Wallet balance: ${fmt(q.balance, dec)} ${sym}.`, '', 'Tap an amount or type one.'].join('\n'),
-          buttons: [steps.slice(0, 2).map(v => ({ label: `${v === q.cap ? 'Max ' : ''}${fmt(v, dec, 4)} ${sym}`, data: `lb:${v.toString()}` })), steps.slice(2).map(v => ({ label: `${v === q.cap ? 'Max ' : ''}${fmt(v, dec, 4)} ${sym}`, data: `lb:${v.toString()}` })), [CANCEL]], input: { label: `First buy in ${sym}`, max: 30 } });
+          `Launch fee: about ${fmt(q.launchValue, dec)} ${sym} ($${q.feeUsd}). Wallet balance: ${fmt(q.balance, dec)} ${sym}.`, '', 'Tap an amount, or send one. A percent like 25% is a share of the wallet\'s balance.'].join('\n'),
+          buttons: [steps.slice(0, 2).map(v => ({ label: `${v === q.cap ? 'Max ' : ''}${fmt(v, dec, 4)} ${sym}`, data: `lb:${v.toString()}` })), steps.slice(2).map(v => ({ label: `${v === q.cap ? 'Max ' : ''}${fmt(v, dec, 4)} ${sym}`, data: `lb:${v.toString()}` })), [{ label: 'Custom', data: 'lb:x', icon: 'edit' }, CANCEL]], input: { label: `First buy in ${sym}, or a percent`, max: 30 } });
       }
       case 'review': return this.launchReview(userId, io);
       default: return undefined;
@@ -690,7 +714,7 @@ export class BotEngine {
       }
       if (s.step === 'amount') {
         const m = this.assetMover(d.chain, d.asset), held = await m.balance(this.store.wallet(userId, d.source).address).catch(() => null);
-        return io.send({ text: `How much ${esc(m.symbol)} should **each** wallet receive?${held === null ? '' : ` The wallet holds ${fmt(held, m.decimals, 4)}.`} Type an amount like ${d.asset ? '100' : '0.01'}.`, input: { label: `${m.symbol} for each wallet`, max: 30 } });
+        return io.send({ text: `How much ${esc(m.symbol)} should **each** wallet receive?${held === null ? '' : ` The wallet holds ${fmt(held, m.decimals, 4)}.`} Type an amount like ${d.asset ? '100' : '0.01'}, or a percent of what the wallet holds, like 10%.`, input: { label: `${m.symbol} or a percent, for each`, max: 30 } });
       }
       if (s.step === 'review' && d.asset) {
         const src = this.store.wallet(userId, d.source), m = this.assetMover(d.chain, d.asset), each = BigInt(d.amount);
@@ -917,7 +941,11 @@ export class BotEngine {
       case 'lskip': { if (s.flow !== 'launch' || s.step !== arg) return undefined; s.step = arg === 'description' ? 'links' : 'fee'; return this.launchStep(userId, io); }
       case 'lf': { if (s.flow !== 'launch' || s.step !== 'fee') return undefined; const bps = Number(arg); if (!FEE_CHOICES.includes(bps) || bps < (d.minFeeBps ?? 100)) throw new Error('Choose a fee from the list.'); d.feeBps = bps; s.step = 'wallet'; return this.launchStep(userId, io); }
       case 'lw': { if (s.flow !== 'launch' || s.step !== 'wallet') return undefined; const w = this.store.wallet(userId, arg); if (w?.kind !== (d.chain === SOLANA_CHAIN ? 'solana' : 'evm')) throw new Error('Choose a wallet from the list.'); d.wallet = w.id; s.step = 'buy'; return this.launchStep(userId, io); }
-      case 'lb': { if (s.flow !== 'launch' || s.step !== 'buy') return undefined; return this.setFirstBuy(userId, io, BigInt(arg)); }
+      case 'lb': {
+        if (s.flow !== 'launch' || s.step !== 'buy') return undefined;
+        if (arg === 'x') { const sym = this.nativeOf(d.chain === SOLANA_CHAIN ? SOLANA : d.chain).symbol; return io.send({ text: `How much ${sym} for your first buy? Send an amount, like 0.2, or a percent of this wallet's ${sym}, like 25%.`, input: { label: `First buy in ${sym}, or a percent`, max: 30 } }); }
+        return this.setFirstBuy(userId, io, BigInt(arg));
+      }
       case 'lreview': { if (!d.firstBuy) return undefined; s.flow = 'launch'; s.step = 'review'; return this.launchReview(userId, io); }
       case 'tc': {
         if (!['withdraw', 'split', 'consolidate'].includes(s.flow) || s.step !== 'chain') return undefined;
@@ -937,16 +965,16 @@ export class BotEngine {
         s.step = arg === 'pct' ? 'percent' : 'typed'; return this.transferStep(userId, io);
       }
       case 'slip': {
-        const b = Number(arg); if (![100, 300, 500, 1000].includes(b)) throw new Error('Choose a slippage from the list.');
-        this.store.setSetting(userId, 'slippageBps', b); this.store.audit(userId, 'settings', { slippageBps: b });
-        return this.showSettings(userId, io);
+        if (arg === 'x') {
+          s.flow = 'slip'; s.step = 'input'; s.draft = {};
+          return io.send({ text: `{e:chart} Your trade slippage is ${this.slippageOf(userId) / 100}%. Send a new percent from ${MIN_SLIPPAGE_BPS / 100} to ${MAX_SLIPPAGE_BPS / 100}, for example 2.5. A high one lets a trade fill at a much worse price.`, input: { label: 'Slippage in percent', max: 6 } });
+        }
+        const b = Number(arg); if (!SLIPPAGES.includes(b)) throw new Error('Choose a slippage from the list.');
+        return this.setSlippage(userId, io, b);
       }
-      case 'sellset': {
-        if (arg === 'reset') { this.store.setSetting(userId, 'sellPresets', [...DEFAULT_SELL_PRESETS]); this.store.audit(userId, 'settings', { sellPresets: DEFAULT_SELL_PRESETS }); return this.showSettings(userId, io); }
-        s.flow = 'sellset'; s.step = 'input'; s.draft = {};
-        return io.send({ text: `Your sell buttons are ${this.sellPresetsOf(userId).map(p => `${p}%`).join(', ')}. Send three new percents from 1 to 100, for example: 10 33 100`, input: { label: 'Three percents', max: 20 },
-          buttons: [[{ label: 'Reset to 25, 50, 100', data: 'sellset:reset', icon: 'refresh' }, { label: 'Cancel', data: 'cancel', icon: 'cancel' }]] });
-      }
+      // sellset: the sell buttons' editor on messages sent before 29 Dec 2026.
+      case 'pset': return this.presetButton(userId, io, arg);
+      case 'sellset': return this.presetButton(userId, io, 'sell');
       case 'mk': { const [k, w, c, r] = arg.split(':'); return this.showMarket(userId, io, { kind: k === 'r' ? 'runners' : 'trending', window: w, chain: c || 'all', replace: r === 'r' }); }
       case 'qb': return this.quickBuy(userId, io, arg);
       case 'ss': { if (s.flow !== 'split' || s.step !== 'source') return undefined; const w = this.store.wallet(userId, arg); if (!w) throw new Error('Wallet not found.'); d.source = w.id; s.step = 'asset'; return this.transferStep(userId, io); }
@@ -967,7 +995,7 @@ export class BotEngine {
       case 'sn': return this.sendButton(arg, event, io);
       case 'sw': return this.swapButton(arg, event, io);
       case 'nt': return this.messageButton(arg, event, io);
-      case 'xc': case 'xb': case 'xs': case 'xr': case 'xx': case 'xi': return this.cardButton(key, arg, event, io);
+      case 'xc': case 'xb': case 'xs': case 'xr': case 'xx': case 'xi': case 'xsh': return this.cardButton(key, arg, event, io);
       case 'wc': return this.walletChooser(userId, io, arg);
       case 'prf': return this.profilesButton(arg, event, io);
       case 'ad': return this.adminButton(arg, event, io);
@@ -1025,13 +1053,10 @@ export class BotEngine {
     if (s.flow === 'card' && s.step === 'amount') return this.cardInput(userId, io, text);
     if (s.flow === 'profile' && s.step === 'name') return this.profileInput(userId, io, text);
     if (s.flow === 'alert' && s.step === 'level') return this.alertInput(userId, io, text);
-    if (s.flow === 'sellset') {
-      const list = parseSellPresets(text); s.flow = null; s.step = null;
-      this.store.setSetting(userId, 'sellPresets', list); this.store.audit(userId, 'settings', { sellPresets: list });
-      await io.send({ text: `{e:check} Sell buttons set to ${list.map(p => `${p}%`).join(', ')}. Sell X% still sells any other share.` });
-      return this.showSettings(userId, io);
-    }
-    if (s.flow === 'cash' && ['amount', 'percent'].includes(s.step)) return this.cashInput(userId, io, text);
+    if (s.flow === 'pset') return this.presetInput(userId, io, text);
+    if (s.flow === 'slip') { const bps = parseSlippage(text); s.flow = null; s.step = null; return this.setSlippage(userId, io, bps); }
+    if (s.flow === 'order') return this.orderInput(userId, io, text);
+    if (s.flow === 'cash' && s.step === 'amount') return this.cashInput(userId, io, text);
     if (s.flow === 'admin') return this.adminInput(userId, io, text);
     if (s.flow === 'launch') return this.launchInput(event, io);
     if (s.flow === 'send') return this.sendInput(userId, io, text);
@@ -1061,7 +1086,7 @@ export class BotEngine {
       }
     }
     if (s.flow === 'split' && s.step === 'amount') {
-      const value = parseNative(text, (d.asset ?? this.mover(d.chain)).decimals);
+      const m = this.assetMover(d.chain, d.asset), value = /%$/.test(text) ? shareOf(BigInt(await m.balance(this.store.wallet(userId, d.source).address)), parsePercent(text)) : parseNative(text, m.decimals);
       if (value <= 0n) throw new Error('Enter an amount above zero.');
       d.amount = value.toString(); d.max = false; s.step = 'review';
       return this.transferStep(userId, io);
@@ -1096,9 +1121,11 @@ export class BotEngine {
         s.step = 'fee'; return this.launchStep(userId, io);
       }
       case 'buy': {
-        if (d.chain === SOLANA_CHAIN) return this.setFirstBuy(userId, io, parseNative(text, 9));
-        const net = this.netByKey(d.chain);
-        return this.setFirstBuy(userId, io, parseNative(text, net.nativeCurrency.decimals ?? 18));
+        const chain = d.chain === SOLANA_CHAIN ? SOLANA : d.chain, nat = this.nativeOf(chain);
+        // Zero is allowed here on Solana (no first buy); setFirstBuy refuses it elsewhere.
+        if (/^0+([.,]0+)?$/.test(text)) return this.setFirstBuy(userId, io, 0n);
+        const v = readAmount(text, { coin: nat.symbol, side: 'buy' });
+        return this.setFirstBuy(userId, io, v.pct ? shareOf(BigInt(await this.mover(chain).balance(this.store.wallet(userId, d.wallet).address)), v.pct) : toUnits(v.amount, nat.decimals, nat.symbol));
       }
       default: return io.send({ text: 'Tap one of the buttons above, or send /cancel.' });
     }
@@ -1214,7 +1241,7 @@ const CANCEL = Object.freeze({ label: 'Cancel', data: 'cancel', icon: 'cancel' }
 // Screens opened from inside another screen, and the screen their Back button returns to (22 Dec 2026).
 const NAV_PARENTS = [
   [/^(imp|bal|def|setdef:\d+)$/, { label: 'Wallets', data: 'wal' }],
-  [/^(sellset:reset)$/, { label: 'Settings', data: 'go:settings' }],
+  [/^(pset:.+|slip:x)$/, { label: 'Settings', data: 'go:settings' }],
 ];
 /** The main buttons (the home card adds Docs, X and Support links below them). */
 export const MENU = [
@@ -1255,16 +1282,18 @@ export const HELP = ['{e:docs} **What I can do**', '',
   '/burn and /lock: burn a token for good, or lock it until a date',
   '/launches: tokens you launched here',
   '/chains: the networks and what each one supports',
-  '/settings: trade slippage and your authenticator code',
+  '/settings: trade slippage, your buy and sell buttons, and your authenticator code',
   '/export: show one wallet\'s private key, or all of one kind (2FA needed)',
   '/2fa: set up an authenticator code. Recommended: I then ask for it before every withdrawal. Exporting a key needs it, from 24 hours after you turn it on',
   '/docs and /support: the docs and how to reach Elpida',
   '/cancel: stop what you are doing', '',
   '{e:fee} **Fees:** 1% of each trade; on Elpida tokens their own trading fee comes on top. 30% or more of the fee comes back to you as cashback, more as your volume grows (/rewards).',
-  '{e:usdc} **Blue buttons** on a token card buy with your cash (USDC); its last row sells into cash.',
+  '{e:usdc} **Blue buttons** on a token card buy with your cash (USDC, or USDG on Robinhood Chain); the red row below them sells into it.',
+  '**Custom** on any amount takes a percent like 25%, or an amount like 0.2 SOL or $30. Set your own buttons in /settings.',
   '**Slippage:** how far the price may move before a trade stops. Set it in /settings.', '',
   'Every launch, trade and transfer shows a review first and needs your Confirm. Wallets here are held by Elpida for you: keep only what you need.'].join('\n');
 
+installAmounts(BotEngine);
 installTokenTools(BotEngine);
 installSolanaLaunch(BotEngine);
 installMarketTools(BotEngine);

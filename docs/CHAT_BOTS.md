@@ -110,7 +110,8 @@ Malik, after looking at Cove's bot: "Add these to the bot". Both bots now have:
   Trending ranks by traders, then trades, then volume; runners by price rise. Volume and market cap are in each
   token's quote coin, not dollars.
 - **Search** (/s on Telegram, /search on Discord): by ticker, name or contract address.
-- **Settings** (/settings): trade slippage 1%, 3% (default), 5% or 10%, used by every buy and sell review.
+- **Settings** (/settings): trade slippage 1%, 3% (default), 5%, 10% or Custom (0.1% to 20%), used by every buy and sell
+  review, and the buy and sell buttons.
 - **/chains, /docs, /support, /positions** (same as /tokens), and **/myid** (shows the user's own Telegram or Discord id).
 - **Buttons that fit**: every label fits its row on a phone (a test checks every screen), and Telegram splits any row
   that would not fit. The starting market cap buttons read "$3K → $30K" with the detail in the message.
@@ -234,7 +235,7 @@ one row of Cash 25%/50%/100%/X% buttons that sell into it.
 - **Site (`apps/web/pnl-share.mjs`):** "Share PnL" opens the same card with the same switches, saves a 4K PNG, copies
   it, and records the video in the browser (MP4 where the browser can, otherwise WebM). "Design my own" opens the
   layered PnL Studio as before.
-- **Sell buttons:** each user sets three sell shares (25%, 50% and 100% until changed) in /settings; token cards show
+- **Sell buttons** (on the bot, replaced on 29 December 2026 by the fixed amounts below): each user sets three sell shares (25%, 50% and 100% until changed) in /settings; token cards show
   them with Sell X% for any other share. On the site the token page shows the person's own shares, X% and a pencil to
   change them (saved in the browser), and Swap uses them too.
 - **Token cards are saved** in the bot's database (the last 2,000 per user), so their buttons keep working after the
@@ -418,10 +419,10 @@ Code: `apps/bots/core/position.mjs`; data in `any-token.mjs` (`tokenDetails`, `c
 - If a Codex plan refuses one part, the others still show and the log has `bot_codex_details_missing` with the part's name.
   Codex's docs say holder data needs a Growth plan.
 - Average entry and current market cap are on lines of their own, on the card and on `/positions`.
-- Sell to cash: one row, Cash 25%, 50%, 100% and X%, like the sells above it.
+- Sell to cash: one row, like the sells above it (amounts: see 29 December 2026).
 - `/positions` names each token by its ticker (from the market's data when the chain has no metadata, as on many Solana
   tokens) and shows its worth, average entry and current market cap, and PnL.
-- Share: every token card has a Share button that opens Telegram's share sheet with
+- Share: every token card's Share (a message with post buttons since 29 December 2026) opens Telegram's share sheet with
   `t.me/<bot>?start=ref_<code>-<token>`. It opens that token's card for whoever taps it and links a new user to the sharer
   as a referral. The token is a 10-character code kept in `bot_settings` under `sys:shares` (Telegram allows 64 characters
   there, too few for an address).
@@ -590,7 +591,7 @@ paid, age, 24h volume, buyers/sellers for 1h and 5m, fees paid, ATH, links, imag
   comes from Codex (`token.launchpad`, with `migrated`/`completed`) and the DEX from DexScreener's pool (`dexId`).
   Migrated tokens show both, e.g. "Pump.fun → PumpSwap". Elpida's own tokens show Elpida. Each launchpad and DEX has an
   icon (`VENUE_ICONS`, a third emoji pack). A token paired with a tokenized stock shows the chain's icon and the stock's.
-- **Price impact:** under the quote, a constant-product estimate for one coin against the pool's liquidity (half of it
+- **Price impact** (until 29 December 2026): under the quote, a constant-product estimate for one coin against the pool's liquidity (half of it
   on the coin's side). The review still quotes the real route before anything is sent.
 - **(i) Info** (`core/token-info.mjs`), from the card's Info button, with Refresh and the banner shown above. Where each
   field comes from (a field no source answered is left off):
@@ -661,6 +662,28 @@ protocols as possible expansion/inclusion could still happen".
 - **Rewards:** each tier has its icon (Standard, Gold, Platinum). Progress to the next tier is a bar in the pack's own
   pieces, from the tier you're in to the one you're reaching. In the tier lists, tiers you passed are checked, yours is in
   bold and the ones above are locked.
+
+## Trade card, amounts and Settings (29 December 2026)
+
+Ulquiorra's list, with Cove's bot as the reference for the card.
+
+- **Card:** name, address, market cap, liquidity, price, quote, `Price Impact: 0.132%`, position, balances. The DEX fields
+  (volume, holders, fees, DEX paid) are on the Info card only. Alert, Share, Info and Menu are links in the text:
+  `t.me/<bot>?start=t_a_<card>`, which arrive as `/start` and run as the buttons they replace (`cardLinkEvent`). Discord keeps
+  them as buttons. PnL card shows once the user has bought the token.
+- **Price impact** is measured for a buy of one coin: Jupiter's own figure on Solana; on EVM networks the rate for one coin
+  against the rate for a hundredth of one, from the route a buy takes. No answer, no line. Kept for a minute, five on live cards.
+- **Buttons** (`core/amounts.mjs`): fixed amounts on both sides. SOL 0.5, 1, 5 and dollars 50, 100, 500 are Ulquiorra's; ETH 0.02,
+  0.05, 0.2, BNB 0.1, 0.2, 0.5, HYPE and OKB 0.5, 1, 5 are ours. A sale of "1 SOL" sells what brings about 1 SOL after the
+  fee; a holding worth less is not sold, and the user is offered Sell 100%.
+- **Custom** takes a percent (25%) or an amount (0.2, 0.2 SOL, $30). A unit that is not the button's is refused. On a sale a
+  bare number from 1 to 100 asks which was meant. Also on first buy, swap, split, TP / SL level and share, and slippage.
+- **Settings:** three values per coin and side (`bot_settings.tradePresets`), amounts or percents. Sell percents a user had
+  chosen before stay. Buttons on older cards keep their meaning (`readAmountData`).
+- **Slippage:** a setting above 5% acted as 5% on KyberSwap trades until now. It is used as set, up to 20%. The site keeps 5%.
+- **Robinhood Chain:** the dollar buttons spend and return USDG in the default EVM wallet, through Relay on that network
+  (`cardDollar`). Short of USDG, the bot offers the same buy from USDC cash as a separate button and never swaps unasked.
+- Not tested live: Relay's same-network USDG routes, Jupiter, KyberSwap and Telegram's link taps.
 
 ## Risks to keep in mind
 
