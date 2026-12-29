@@ -1,0 +1,168 @@
+{
+ "steps": [
+  {
+   "id": "deposit",
+   "action": "Confirm transaction in your wallet",
+   "description": "Depositing funds to the relayer to execute the swap for ETH",
+   "kind": "transaction",
+   "items": [
+    {
+     "status": "incomplete",
+     "data": {
+      "instructions": [
+       {
+        "keys": [
+         {
+          "pubkey": "Dodg2HifwU8rmaVVyMyUZDGTRbqAJTyVYxXPwcbNpBKc",
+          "isSigner": false,
+          "isWritable": false
+         },
+         {
+          "pubkey": "DRpbCBMxVnDK7maPM5tGv6MvB3v1sRMC86PZ8okm21hy",
+          "isSigner": true,
+          "isWritable": true
+         },
+         {
+          "pubkey": "DRpbCBMxVnDK7maPM5tGv6MvB3v1sRMC86PZ8okm21hy",
+          "isSigner": false,
+          "isWritable": false
+         },
+         {
+          "pubkey": "7uTT8Xi5RWXzy7h9XL244GRgEycDYDhLjr3ZyNdXi8pZ",
+          "isSigner": false,
+          "isWritable": false
+         },
+         {
+          "pubkey": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "isSigner": false,
+          "isWritable": false
+         },
+         {
+          "pubkey": "9VNyfogF9yTFNQRpCnYFaCaaEybXwoC2ffzf4gGydLrn",
+          "isSigner": false,
+          "isWritable": true
+         },
+         {
+          "pubkey": "4nvJ5zWdVspxJiNZzB127U6amPH98SFFkBx2JZrAduia",
+          "isSigner": false,
+          "isWritable": true
+         },
+         {
+          "pubkey": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          "isSigner": false,
+          "isWritable": false
+         },
+         {
+          "pubkey": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+          "isSigner": false,
+          "isWritable": false
+         },
+         {
+          "pubkey": "11111111111111111111111111111111",
+          "isSigner": false,
+          "isWritable": false
+         }
+        ],
+        "programId": "99vQwtBwYtrqqD9YSXbdum3KBdxPAVxYTaQ3cfnJSrN2",
+        "data": "0b9c60da27a3b413f82f320000000000f2e0b3be068466960187a2df687b5fdb0fc0ac18759e04d2dcfac4daca690a5f"
+       }
+      ],
+      "addressLookupTableAddresses": [
+       "Hm9fUgcn7qwDaiNTFiGh6pNtVATgnaRcmK6Bbx6EMZfP"
+      ]
+     },
+     "check": {
+      "endpoint": "/intents/status/v3?requestId=0x1798584713521ad0879ef2e4bd7e1e865def790cc1410cd003afcbd8c1fa0fe8",
+      "method": "GET"
+     }
+    }
+   ],
+   "requestId": "0x1798584713521ad0879ef2e4bd7e1e865def790cc1410cd003afcbd8c1fa0fe8",
+   "depositAddress": ""
+  }
+ ],
+ "details": {
+  "recipient": "0x000000000000000000000000000000000000dEaD",
+  "currencyIn": {
+   "currency": {
+    "chainId": 792703809,
+    "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+   },
+   "amount": "3289080",
+   "amountUsd": "3.288389"
+  },
+  "currencyOut": {
+   "currency": {
+    "chainId": 8453,
+    "address": "0x0000000000000000000000000000000000000000"
+   },
+   "amount": "2100000000000000",
+   "amountUsd": "3.225773"
+  },
+  "timeEstimate": 1
+ },
+ "protocol": {
+  "v2": {
+   "orderId": "0xf2e0b3be068466960187a2df687b5fdb0fc0ac18759e04d2dcfac4daca690a5f",
+   "hubType": "onchain",
+   "orderData": {
+    "version": "v1",
+    "solverChainId": "base",
+    "solver": "0xf70da97812cb96acdf810712aa562db8dfa3dbef",
+    "salt": "0xb0ab66b6dd294e827b523b6dc6ed74c0ad746742e13bca1b02c54c4476629504",
+    "inputs": [
+     {
+      "payment": {
+       "chainId": "solana",
+       "currency": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+       "amount": "3289080",
+       "weight": "1"
+      },
+      "refunds": [
+       {
+        "chainId": "solana",
+        "recipient": "DRpbCBMxVnDK7maPM5tGv6MvB3v1sRMC86PZ8okm21hy",
+        "currency": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+        "minimumAmount": "0",
+        "deadline": 1799189513,
+        "extraData": "0x"
+       },
+       {
+        "chainId": "base",
+        "recipient": "0x000000000000000000000000000000000000dEaD",
+        "currency": "0x0000000000000000000000000000000000000000",
+        "minimumAmount": "0",
+        "deadline": 1799189513,
+        "extraData": "0x0000000000000000000000000729e2a4716d9f7dd17858d5d504426d228697f7"
+       }
+      ]
+     }
+    ],
+    "output": {
+     "chainId": "base",
+     "payments": [
+      {
+       "recipient": "0x0729e2a4716d9f7dd17858d5d504426d228697f7",
+       "currency": "0x0000000000000000000000000000000000000000",
+       "minimumAmount": "2100000000000000",
+       "expectedAmount": "2100000000000000"
+      }
+     ],
+     "calls": [
+      "0x0000000000000000000000001908cf65f0650ccf0a211986442f6ff9ed342119000000000000000000000000000000000000000000000000000000000000006000000000000000000000000000000000000000000000000000071afd498d0000000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000a4c2019d420000000000000000000000006fba8eb5dffe122b2c6d959c273355dd225d37a900000000000000000000000000000000000000000000000000071afd498d00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000dead000000000000000000000000000000000000000000000000000000006b343be100000000000000000000000000000000000000000000000000000000",
+      "0x000000000000000000000000000000000000000000000000000000000000dead000000000000000000000000000000000000000000000000000000000000006000000000000000000000000000000000000000000000000000005af3107a400000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000000"
+     ],
+     "deadline": 1799189513,
+     "extraData": "0x0000000000000000000000000729e2a4716d9f7dd17858d5d504426d228697f7"
+    },
+    "fees": []
+   },
+   "paymentDetails": {
+    "chainId": "solana",
+    "depository": "99vQwtBwYtrqqD9YSXbdum3KBdxPAVxYTaQ3cfnJSrN2",
+    "currency": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    "amount": "3289080"
+   }
+  }
+ }
+}

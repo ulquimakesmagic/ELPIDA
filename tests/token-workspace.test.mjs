@@ -136,8 +136,8 @@ test('an unsupported chart network falls back to Elpida and unpriced totals stay
 
 test('the swap button connects the wallet when none is connected, and the curve uses plain words', async () => {
   const src = (await import('node:fs')).readFileSync(new URL('../apps/web/token-page.mjs', import.meta.url), 'utf8');
-  assert.match(src, /submit\.textContent = connected \? `\$\{tr\(side === 'buy' \? 'Buy' : 'Sell'\)\} \$\$\{token\.symbol\}` : tr\('Connect wallet'\);/);
-  assert.match(src, /if \(!connected\) submit\.addEventListener\('click', event => \{ event\.preventDefault\(\); document\.getElementById\('account-button'\)\?\.click\(\); \}\);/);
+  assert.match(src, /submit\.textContent = cash\(\) && !connected && ctx\.evmAccount \? tr\('Connect Solana wallet'\) : connected \? `\$\{tr\(side === 'buy' \? 'Buy' : 'Sell'\)\} \$\$\{token\.symbol\}` : tr\('Connect wallet'\);/);
+  assert.match(src, /submit\.addEventListener\('click', event => \{ if \(connected\) return; event\.preventDefault\(\); if \(cash\(\) && ctx\.evmAccount\) linkSolana\(\); else document\.getElementById\('account-button'\)\?\.click\(\); \}\);/);
   assert.doesNotMatch(src, /Connect your wallet using the button above/);
   assert.match(src, /Curve remaining: /); assert.match(src, /'Complete curve'/);
   assert.doesNotMatch(src, /Left until graduation|'Buy all remaining'/);

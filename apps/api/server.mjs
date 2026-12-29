@@ -27,6 +27,7 @@ import {feeSplitOf} from '../../packages/core/v2-economics.mjs';
 import {scannerFeed,scannerToken} from './scanner-feed.mjs';
 import {createSwap,swapTokens,swapFeeFor,KYBER_CHAINS} from './swap.mjs';
 import {createSolanaSwap} from './solana-swap.mjs';
+import { createCashQuotes } from './cash-quotes.mjs';
 import {createXStockIcons} from './xstock-icons.mjs';
 import {latestUpdate as pythLatestUpdate,PYTH_ID} from './pyth-hermes.mjs';
 import {StockPrices} from './stock-prices.mjs';
@@ -48,7 +49,7 @@ import { solanaLaunchTiers, executeSolanaLaunch } from '../bots/solana/launch.mj
 import { RotatingRpcProvider as BotRpcProvider } from './rotating-provider.mjs';
 import { KeeperLease } from '../../packages/core/keeper-lease.mjs';
 // Reads the site makes with POST: served on a standby server too (nothing is saved).
-const STANDBY_POSTS = new Set(['/api/swap/build', '/api/telemetry', '/api/identity/status', '/api/identity/names', '/api/identity/native', '/api/identity/activity', '/api/identity/holdings', '/api/solana-swap/order', '/api/metadata/challenge']);
+const STANDBY_POSTS = new Set(['/api/swap/build', '/api/telemetry', '/api/identity/status', '/api/identity/names', '/api/identity/native', '/api/identity/activity', '/api/identity/holdings', '/api/solana-swap/order', '/api/metadata/challenge', '/api/cash/quote']);
 import { LaunchLabClaims } from './launchlab-claims.mjs';
 import { validateSolanaRpc, solanaRpcList, rpcHost, rpcRotation } from '../../packages/solana/rpc-config.mjs';
 import * as solanaWeb3 from '@solana/web3.js';
@@ -169,6 +170,7 @@ resources.set('/hype-bridge.mjs', ['hype-bridge.mjs', 'text/javascript']);
 resources.set('/relay-bridge.mjs', ['relay-bridge.mjs', 'text/javascript']);
 resources.set('/solana-cash.mjs', ['solana-cash.mjs', 'text/javascript']);
 resources.set('/solana-cash-view.mjs', ['solana-cash-view.mjs', 'text/javascript']);
+resources.set('/cash-buy.mjs', ['cash-buy.mjs', 'text/javascript']);
 resources.set('/rewards-cash-view.mjs', ['rewards-cash-view.mjs','text/javascript']);
 resources.set('/launch-countdown.mjs', ['launch-countdown.mjs', 'text/javascript']);
 resources.set('/v2-rewards-view.mjs', ['v2-rewards-view.mjs', 'text/javascript']);
@@ -611,6 +613,8 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   // Elpida's 1% fee on Solana USDC cash trades on the site (apps/web/solana-cash.mjs), paid as a Relay app fee to the same
   // EVM address the bot uses (Malik, 28 December 2026). Without it the site's cash panel stays hidden.
   const cashFeeConfig = /^0x[0-9a-fA-F]{40}$/.test(String(process.env.ELPIDA_RELAY_FEE_ADDRESS ?? '').trim()) ? { address: String(process.env.ELPIDA_RELAY_FEE_ADDRESS).trim(), bps: 100 } : null;
+  // The site's Relay quotes, asked with the bot's Relay key (cash-quotes.mjs); without a key browsers ask Relay themselves.
+  const cashQuotes = createCashQuotes({ apiKey: process.env.RELAY_API_KEY?.trim() || null, backupKey: process.env.RELAY_API_KEY_BACKUP?.trim() || null, networks: evmNetworks, fee: cashFeeConfig });
   const profiles=new WalletProfiles({path:port===0?':memory:':dataFile('wallet-profiles.sqlite'),
     networks:[...evmNetworks,...(solana.disabled?[]:[solanaNet])],mainnet:evm.mode==='mainnet'||!!solana.mainnet,restricted:consentConfig.restricted});
   const nativeBalance=nativeBalanceReader({publicIndex,solanaIndex,priceSnapshot});
@@ -1137,6 +1141,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
         else return send(404,{error:'Unknown network.'});
         return send(202,{queued:true});
       }
+      if(action==='cash/quote'){try{return send(200,await cashQuotes.quote(body,clientAddress(req)));}catch(error){return send(error.status??502,{error:error.message});}}
       if(action==='solana-swap/execute'){try{return send(200,await solanaSwap.execute({signedTransaction:body.signedTransaction,requestId:body.requestId}));}catch(error){return send(error.status??502,{error:error.message,signature:error.signature??null});}}
       if(action==='swap/build'){try{return send(200,await swap.build({network:String(body.network??''),routeSummary:body.routeSummary,sender:String(body.sender??''),slippageBps:body.slippageBps,purpose:['first-buy','pair'].includes(body.purpose)?body.purpose:null}));}catch(error){return send(error.status??502,{error:error.message});}}
       if(action==='telemetry'){

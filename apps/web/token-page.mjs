@@ -9,6 +9,9 @@ import { assetIcon, chainIcon, pairAssetIcon } from './chain-ui.mjs';
 import { h, icon, short, number, compact, avatar, tokenBanner, fmtValue, progressOf, lifecycle, copyButton, errorText, toast, usdRate, formatPrice, bar } from './ui.mjs';
 import { tr } from './i18n.mjs';
 import { solanaCashPanel } from './solana-cash-view.mjs';
+import { cashBuyApplies, cashBuyEstimate, cashBalance, buyWithCash, parseUsdc, afterSlippage } from './cash-buy.mjs';
+import { ensureSolanaWeb3, solanaWallets } from './solana-wallet.mjs';
+import { usdcText } from './solana-cash.mjs';
 import { withWalletTimeout, walletErrorText } from './wallet.mjs';
 import { compactTradeAmount, exceedsRemaining } from './amounts.mjs';
 import { workspaceChart } from './token-workspace-chart.mjs';
@@ -405,7 +408,11 @@ export function tradePanel(ctx, token, { dex, solana }) {
   let settlement='pair',nativeQuote=null;
   const native=ctx.wallet?.net?.nativeCurrency?.symbol??(solana?'SOL':q);
   const routed=()=>settlement==='native'&&token.pair!=='native';
-  const currency=()=>routed()?native:q;
+  // Cash (USDC in the linked Solana wallet) pays a buy on this network in one signature (cash-buy.mjs).
+  const cashOffered=!solana&&cashBuyApplies(ctx,token);
+  const cash=()=>cashOffered&&side==='buy'&&settlement==='cash';
+  let cashHeld=null,cashFloor=0n;
+  const currency=()=>cash()?'USDC':routed()?native:q;
   let side = 'buy', revision = 0, timer, quoteReady = false, submitting = false;
   let syncCash = () => {};
   const amount = h('input.input#trade-amount', { type: 'number', min: '0', step: 'any', inputmode: 'decimal', placeholder: '0.00', required: true, 'aria-describedby': 'trade-balance' });
@@ -413,10 +420,11 @@ export function tradePanel(ctx, token, { dex, solana }) {
   const currencyIcon = symbol => symbol === q ? pairAssetIcon(token, q) : assetIcon(symbol);
   const chip=(symbol,isToken=false)=>h('span.swap-asset',isToken?avatar(token,'',{size:128}):currencyIcon(symbol),h('span',symbol));
   function picker(){
-    if(token.pair==='native')return chip(q);
+    if(token.pair==='native'&&!(cashOffered&&side==='buy'))return chip(q);
     const menu=h('div.swap-asset-menu',{hidden:true});
     const button=h('button.swap-asset',{type:'button','aria-label':'Choose trading currency','aria-expanded':'false',on:{click:()=>{menu.hidden=!menu.hidden;button.setAttribute('aria-expanded',String(!menu.hidden));}}},currencyIcon(currency()),currency(),icon('chevron-down','icon-sm'));
-    for(const [value,symbol,label] of [['pair',q,'Paired token'],['native',native,'Native coin']])menu.append(h('button.swap-asset-option',{type:'button','aria-pressed':String(settlement===value),on:{click:()=>{if(submitting)return;settlement=value;setSide(side);}}},currencyIcon(symbol),h('span',h('strong',symbol),h('small',label)),settlement===value?icon('check','icon-sm'):null));
+    const choices=token.pair==='native'?[['cash','USDC','From your Solana wallet','Cash (USDC)'],['pair',q,'From this network']]:[['pair',q,'Paired token'],['native',native,'Native coin']];
+    for(const [value,symbol,label,title=symbol] of choices)menu.append(h('button.swap-asset-option',{type:'button','aria-pressed':String(settlement===value),on:{click:()=>{if(submitting)return;settlement=value;rememberPay();setSide(side);}}},currencyIcon(symbol),h('span',h('strong',title),h('small',label)),settlement===value?icon('check','icon-sm'):null));
     menu.addEventListener('keydown',e=>{if(e.key==='Escape'){menu.hidden=true;button.setAttribute('aria-expanded','false');button.focus();}});
     return h('div.swap-picker',button,menu);
   }
@@ -440,10 +448,21 @@ export function tradePanel(ctx, token, { dex, solana }) {
   const error = h('p.error-text', { role: 'alert' });
   const slippage = h('select.select#trade-slippage', [['0.1', '0.1%'], ['0.5', '0.5%'], ['1', '1%'], ['3', '3%'], ['5', '5%']].map(([v, l]) => h('option', { value: v, selected: v === '1' }, l)));
   const submit = h('button.btn.btn-block.btn-lg', { type: 'submit', disabled:true });
-  const connected=ctx.mode!=='testnet'||!!ctx.wallet?.address;
+  const walletHere=ctx.mode!=='testnet'||!!ctx.wallet?.address;
+  // Cash needs only the two linked accounts, not a wallet connected to this network.
+  const cashReady=()=>!!ctx.solWallet?.address&&!!ctx.evmAccount;
+  let connected=walletHere;
+  const rememberPay=()=>{if(cashOffered)try{localStorage.setItem('elpida:pay-with',settlement);}catch{}};
   // Not connected (Malik, 7 December 2026): the swap button connects the wallet instead of a disabled Buy.
   const updateSubmit = () => { submit.disabled = connected ? (!quoteReady || submitting) : false; };
-  if (!connected) submit.addEventListener('click', event => { event.preventDefault(); document.getElementById('account-button')?.click(); });
+  // The cash amounts shown; the minimum shown is the least the purchase may deliver.
+  const showCash=tokens=>{
+    const whole=v=>Number(v/10n**9n)/1e9;
+    cashFloor=afterSlippage(tokens,slippage.value);
+    out.textContent=compactTradeAmount(whole(tokens));out.title=String(whole(tokens));
+    minOut.textContent=`${compactTradeAmount(whole(cashFloor))} $${token.symbol}`;
+  };
+  submit.addEventListener('click', event => { if (connected) return; event.preventDefault(); if (cash() && ctx.evmAccount) linkSolana(); else document.getElementById('account-button')?.click(); });
   const remainingDisplay = token.remainingBase ?? token.remainingBuy;
   const remaining = !token.complete && !token.graduated && Number(token.remainingBuy) > 0;
   const remainingHint = h('p.hint.swap-remaining', {title:remaining?`${remainingDisplay} ${q} remains to complete the curve`:''}, remaining ? `Curve remaining: ${compactTradeAmount(remainingDisplay)} ${q}` : '');
@@ -457,31 +476,45 @@ export function tradePanel(ctx, token, { dex, solana }) {
     if(held!=null)return `${number(held,4)} ${q}`;
     return ctx.state.balanceSymbol===q?`${number(ctx.state.balance,4)} ${q}`:null;
   };
+  // The Solana side when one connect could not link it (a wallet without Solana): the visitor picks one here.
+  const cashRow=h('div.shortcuts',{hidden:true});
+  async function linkSolana(id){
+    const found=solanaWallets('solana:mainnet');error.textContent='';
+    if(!found.length){error.textContent=tr('Install Phantom, Solflare or Backpack to pay from Solana USDC.');return;}
+    if(!id&&found.length>1){cashRow.replaceChildren(...found.map(w=>h('button.chip-btn',{type:'button',on:{click:()=>linkSolana(w.id)}},w.name)));cashRow.hidden=false;return;}
+    try{await ensureSolanaWeb3();await ctx.solWallet.connect(id??found[0].id);cashRow.hidden=true;setSide(side);}catch(e){error.textContent=errorText(e);}
+  }
+  async function readCash(){
+    if(!cash()||!cashReady())return;
+    try{await ensureSolanaWeb3();cashHeld=(await cashBalance(ctx))?.usdc??null;}catch{return;}
+    if(cash()&&!submitting&&cashHeld!=null)balance.textContent=`Available: ${usdcText(cashHeld)} USDC`;
+  }
   function setSide(next) {
-    if(submitting)return; side = next; amount.dataset.settlement=settlement;amount.dataset.context=[ctx.mode,token.network??ctx.wallet?.net?.key,token.address,ctx.wallet?.address??ctx.state.wallet??''].join(':').toLowerCase(); nativeQuote=null; slippage.disabled=routed();if(routed())slippage.value='1'; revision++; clearTimeout(timer);
+    if(submitting)return; side = next; connected=cash()?cashReady():walletHere;cashRow.hidden=true; amount.dataset.settlement=settlement;amount.dataset.context=[ctx.mode,token.network??ctx.wallet?.net?.key,token.address,ctx.wallet?.address??ctx.state.wallet??''].join(':').toLowerCase(); nativeQuote=null; slippage.disabled=routed();if(routed())slippage.value='1'; revision++; clearTimeout(timer);
     form?.querySelectorAll('.swap-slippage button').forEach(b=>{b.disabled=routed();b.setAttribute('aria-pressed',String(b.dataset.value===slippage.value));});
-    quoteReady = false; updateSubmit(); useRemaining.hidden = true; remainingHint.hidden = side !== 'buy' || routed();
+    quoteReady = false; updateSubmit(); useRemaining.hidden = true; remainingHint.hidden = side !== 'buy' || routed() || cash();
     syncCash();
     tabs.querySelectorAll('button').forEach(b => { b.setAttribute('aria-selected', String(b.dataset.side === side)); b.tabIndex = b.dataset.side === side ? 0 : -1; });
     form?.querySelector('label[for=trade-amount]')?.replaceChildren(tr('You pay'));
     unit.replaceChildren(side==='buy'?picker():chip('$'+token.symbol,true));receiveUnit.replaceChildren(side==='buy'?chip('$'+token.symbol,true):picker());routeLabel.textContent=side==='buy'?`${currency()} → $${token.symbol}`:`$${token.symbol} → ${currency()}`;
-    submit.textContent = connected ? `${tr(side === 'buy' ? 'Buy' : 'Sell')} $${token.symbol}` : tr('Connect wallet');
+    submit.textContent = cash() && !connected && ctx.evmAccount ? tr('Connect Solana wallet') : connected ? `${tr(side === 'buy' ? 'Buy' : 'Sell')} $${token.symbol}` : tr('Connect wallet');
     submit.type = connected ? 'submit' : 'button';
     submit.className = `btn btn-block btn-lg ${!connected ? 'btn-accent' : side === 'buy' ? 'btn-buy' : 'btn-sell'}`;
     amount.value = ''; out.textContent = '0.00'; fee.textContent = '—'; minOut.textContent = '—'; feeNote.textContent = ''; error.textContent = '';
     const qb=routed()?`${number(ctx.state.nativeBalance??0,6)} ${native}`:quoteBalance();
-    balance.textContent = tr(side === 'buy' ? (qb ? `Available: ${qb}` : '') : `Available: ${number(token.balance, 4)} $${token.symbol}`);
+    if (cash()) { balance.textContent = cashHeld != null && cashReady() ? `Available: ${usdcText(cashHeld)} USDC` : ''; readCash(); }
+    else balance.textContent = tr(side === 'buy' ? (qb ? `Available: ${qb}` : '') : `Available: ${number(token.balance, 4)} $${token.symbol}`);
     // 25/50/75/Max of the spendable balance. Buys keep a small native reserve for network fees.
-    const decimals = side === 'buy' ? (routed() || token.pair === 'native' ? (solana ? 9 : 18) : (token.quoteDecimals ?? 18)) : (token.decimals ?? 18);
-    const available = side === 'buy' ? (routed() || token.pair === 'native' ? ctx.state.nativeBalance : Object.entries(ctx.state.pairBalances ?? {}).find(([k]) => k.toLowerCase() === String(token.quoteAddress).toLowerCase() || k === token.config)?.[1] ?? null) : token.balance;
-    const gasReserve = side === 'buy' && (routed() || token.pair === 'native') ? (solana ? 0.02 : 0.0005) : 0;
+    const decimals = cash() ? 6 : side === 'buy' ? (routed() || token.pair === 'native' ? (solana ? 9 : 18) : (token.quoteDecimals ?? 18)) : (token.decimals ?? 18);
+    const available = cash() ? null : side === 'buy' ? (routed() || token.pair === 'native' ? ctx.state.nativeBalance : Object.entries(ctx.state.pairBalances ?? {}).find(([k]) => k.toLowerCase() === String(token.quoteAddress).toLowerCase() || k === token.config)?.[1] ?? null) : token.balance;
+    const gasReserve = side === 'buy' && !cash() && (routed() || token.pair === 'native') ? (solana ? 0.02 : 0.0005) : 0;
     const toUnits = text => { const [w, f = ''] = String(text ?? '0').split('.'); return BigInt(w || '0') * 10n ** BigInt(decimals) + BigInt((f.slice(0, decimals) || '0').padEnd(decimals, '0')); };
     const fromUnits = n => `${n / 10n ** BigInt(decimals)}.${(n % 10n ** BigInt(decimals)).toString().padStart(decimals, '0')}`.replace(/\.?0+$/, '') || '0';
     // Buys: one-tap sizes in the pair asset, then Max. Sells: a share of the tokens held.
     const funded = available != null && Number(available) > gasReserve;
     const quick = side === 'buy' ? quickAmounts(currency()).map(v => `quick:${v}`) : [];
     // Sells: the person's own three shares (sell-presets.mjs), then X% for any other share and a pencil to change them.
-    const presets = [...quick, ...(funded ? (side === 'buy' ? [100] : [...sellPresets(), 'x', 'edit']) : []), ...(!routed() && side === 'buy' && !token.complete && token.remainingBuy ? ['curve'] : [])];
+    const presets = [...quick, ...(funded ? (side === 'buy' ? [100] : [...sellPresets(), 'x', 'edit']) : []), ...(!routed() && !cash() && side === 'buy' && !token.complete && token.remainingBuy ? ['curve'] : [])];
     const spendableUnits = () => { const v = toUnits(available) - toUnits(String(gasReserve)); return v > 0n ? v : 0n; };
     const sellPanel = (kind) => {
       const input = h('input.input', { type: 'text', inputMode: 'decimal', maxLength: 20, 'aria-label': kind === 'x' ? 'Percent to sell' : 'Your three sell buttons', placeholder: kind === 'x' ? 'Percent, e.g. 37' : sellPresets().join(' ') });
@@ -503,13 +536,13 @@ export function tradePanel(ctx, token, { dex, solana }) {
       if (value === 'curve') amount.value = token.remainingBuy;
       else if (String(value).startsWith('quick:')) {
         amount.value = String(value).slice(6);
-        if (!routed() && remaining && exceedsRemaining(amount.value, token.remainingBuy) && !solana && !token.partialFill) amount.value = token.remainingBuy;
+        if (!routed() && !cash() && remaining && exceedsRemaining(amount.value, token.remainingBuy) && !solana && !token.partialFill) amount.value = token.remainingBuy;
       }
       else {
         // Integer arithmetic so Max never exceeds the actual balance.
         const spendable = toUnits(available) - toUnits(String(gasReserve));
         amount.value = fromUnits((spendable > 0n ? spendable : 0n) * BigInt(value) / 100n);
-        if (!routed() && side === 'buy' && remaining && exceedsRemaining(amount.value, token.remainingBuy)) amount.value = token.remainingBuy;
+        if (!routed() && !cash() && side === 'buy' && remaining && exceedsRemaining(amount.value, token.remainingBuy)) amount.value = token.remainingBuy;
       }
       quote();
     } } }, value === 'x' ? 'X%' : value === 'edit' ? '✎' : value === 'curve' ? 'Complete curve' : String(value).startsWith('quick:') ? String(value).slice(6) : value === 100 ? 'Max' : `${value}%`)));
@@ -524,7 +557,7 @@ export function tradePanel(ctx, token, { dex, solana }) {
       error.textContent = tr('Every curve token is sold. This curve was reopened after graduation did not happen, so holders can sell now; buying resumes as soon as someone sells.');
       return;
     }
-    if (!routed() && side === 'buy' && remaining && exceedsRemaining(value,token.remainingBuy) && !solana && !token.partialFill) {
+    if (!routed() && !cash() && side === 'buy' && remaining && exceedsRemaining(value,token.remainingBuy) && !solana && !token.partialFill) {
       out.textContent = tr('Amount exceeds the curve limit'); fee.textContent = '—'; minOut.textContent = '—'; feeNote.textContent = '';
       error.textContent = `About ${number(token.remainingBuy,8)} ${q} remains on the bonding curve. Use the remaining-amount button to fill the exact limit, then graduate to the locked pool.`;
       useRemaining.hidden = false; return;
@@ -533,6 +566,16 @@ export function tradePanel(ctx, token, { dex, solana }) {
     out.textContent = '…';
     timer = setTimeout(async () => {
       try {
+        if (cash()) {
+          const units = parseUsdc(value), usd = usdRate(token);
+          if (!units) throw new Error(tr('Enter dollars with up to 6 decimals, for example 25.'));
+          if (cashHeld != null && units > cashHeld) throw new Error(`Your cash is ${usdcText(cashHeld)} USDC. Enter a smaller amount.`);
+          const { tokens, gas } = await cashBuyEstimate(ctx, token, units, usd);
+          if (rev !== revision) return;
+          showCash(tokens); fee.textContent = tr('Included'); quoteReady = true; updateSubmit();
+          feeNote.textContent = `One approval in your Solana wallet. The tokens go to your wallet ${short(ctx.evmAccount)} on ${ctx.wallet.net.name}. Fees are included.${gas ? ` A little ${q} comes along so you can sell later.` : ''}`;
+          return;
+        }
         if(routed()&&typeof ctx.wallet?.getNativePairTradeQuote!=='function')throw new Error('Native routing is not supported by this wallet or network. Choose the paired token.');
         const result = routed() ? await ctx.wallet.getNativePairTradeQuote({token:token.address,side,amount:value}) : ctx.mode === 'local' ? await ctx.api('quote', { token: token.address, side, amount: value }) : await ctx.wallet.getQuote({ token: token.address, side, amount: value });
         if (rev !== revision) return;
@@ -554,6 +597,14 @@ export function tradePanel(ctx, token, { dex, solana }) {
     event.preventDefault(); error.textContent = '';
     if (!(Number(amount.value) > 0)) { error.textContent = tr('Enter an amount greater than zero.'); amount.focus(); return; }
     if (!quoteReady || submitting) { quote(); return; }
+    if (cash()) {
+      submitting = true; updateSubmit();
+      const units = parseUsdc(amount.value);
+      try { await ctx.run(report => buyWithCash(ctx, token, { units, usd: usdRate(token), slippage: slippage.value, floor: cashFloor }, report)); }
+      catch (e) { error.textContent = errorText(e); if (e.moved) showCash(e.tokens); }
+      finally { submitting = false; updateSubmit(); }
+      return;
+    }
     if (ctx.mode === 'testnet' && !ctx.wallet.address) { error.textContent = tr('Connect your wallet first.'); return; }
     // Issuer eligibility: a visitor in a blocked region may sell but not buy into a stock-paired token.
     if (side === 'buy' && token.pair === 'xstock' && stockRegionOff()) { error.textContent = `${stockRegionOff()} Selling stays open.`; return; }
@@ -563,7 +614,7 @@ export function tradePanel(ctx, token, { dex, solana }) {
     finally { submitting = false; updateSubmit(); }
   } } },
     tabs,
-    h('div.pay-box',h('div.swap-card-top',h('label',{for:'trade-amount'},'You pay'),balance),h('div.pay-input',amount,unit),shortcuts),
+    h('div.pay-box',h('div.swap-card-top',h('label',{for:'trade-amount'},'You pay'),balance),h('div.pay-input',amount,unit),shortcuts,cashRow),
     h('div.swap-direction',icon('chevron-down','icon-sm')),h('div.receive',h('div.swap-card-top',h('span','You receive'),h('span','Estimated')),h('div.swap-receive-row',out,receiveUnit)),routeLabel,remainingHint,useRemaining,
     h('div.trade-meta', h('span', 'Trading fee'), fee),
     h('div.trade-meta', h('span', 'Minimum received'), minOut),
@@ -580,6 +631,8 @@ export function tradePanel(ctx, token, { dex, solana }) {
     setSide(event.key === 'Home' ? 'buy' : event.key === 'End' ? 'sell' : side === 'buy' ? 'sell' : 'buy');
     tabs.querySelector(`[data-side=${side}]`).focus();
   });
+  // The last choice is kept; without a wallet on this network, linked cash is the way to pay.
+  if (cashOffered) { let saved = null; try { saved = localStorage.getItem('elpida:pay-with'); } catch {} if (saved === 'cash' || (!saved && !walletHere && cashReady())) settlement = 'cash'; }
   setSide('buy');
   tickFeeWindow();
   const section = h('section.panel.trade-panel.tk-trade', { 'aria-labelledby': 'trade-title' }, h('div.swap-heading',h('h2#trade-title','Swap'),h('button.icon-btn',{type:'button','aria-label':'Toggle slippage settings',on:{click:()=>{const d=form.querySelector('.trade-settings');d.open=!d.open;}}},icon('sliders-horizontal','icon-sm'))),
@@ -588,7 +641,7 @@ export function tradePanel(ctx, token, { dex, solana }) {
     isV2Token(token) && !token.solanaV2 ? null : h('p.small.muted.tk-trade-note', token.solanaV2 ? `ELPIDA V2 test on Solana (not audited). Every trade pays this token's ${((token.v2FeeBps ?? token.feeBps ?? 125) / 100).toFixed(2)}% fee, on the curve and ${token.lockedPool ? 'in Elpida\u2019s locked pool' : 'after graduation'} (higher in the first minute, which locks extra liquidity). Each fee is shared: 30% creator, 30% traders' monthly airdrop, 10% flywheel buy-and-burn, 10% holder rewards, 20% treasury.` : isV2Token(token) ? `ELPIDA V2 ${ctx.wallet?.net?.mainnet ? 'mainnet beta' : 'test'} (Uniswap v4, not audited). Every trade pays this token's ${(ownFeeBps(token) / 100).toFixed(2)}% fee, before and after graduation (higher in the first minute, which locks extra liquidity). Each fee is shared: ${v2DeploymentOf(ctx.wallet?.net, token)?.model === 'v2.3-hook' ? "50% traders' monthly airdrop, 30% creator, 20% Elpida" : "30% creator, 30% traders' monthly airdrop, 10% flywheel buy-and-burn, 10% holder rewards, 20% treasury"}. Liquidity is locked from launch.` : isV4Token(token) ? (token.graduated ? 'Model 11 test (Uniswap v4, not audited). Past the milestone: a 1% fee in the pair asset on every trade, split as before. The liquidity has been locked since launch.' : 'Model 11 test (Uniswap v4, not audited). The curve runs inside its v4 pool and the liquidity is locked from launch: there is no graduation step. 1.25% fee (higher in the first minute, which locks extra liquidity), split 50/50.') : token.tax ? `Buy tax ${token.tax.buyBps/100}% / sell tax ${token.tax.sellBps/100}%, fixed at launch. Tax revenue: 30% Elpida / 70% creator allocations. ${token.graduated?'The V2 pool fee is additional; the curve fee has stopped. LP fees compound in locked liquidity. Creator tax claims are paid in this token.':'The 1.25% curve fee remains additional, split 50/50. First-minute protection adds locked liquidity.'}` : token.launchlab ? launchlabTradeNote(token) : token.graduated ? `Trading on ${dex === 'test' ? 'the locked test pool' : dex}. Liquidity is locked permanently. The curve fee has stopped; the DEX pool fee applies.${token.venue === 'PumpSwap' ? ' Pool trading fees pay the creator share and any buyback when they are harvested.' : ''}` : 'Trades on the bonding curve. Each trade pays 1.25%, plus a higher launch-protection fee during the first minute.'));
   // Solana USDC as cash (solana-cash-view.mjs): pay a native-pair buy from Solana USDC, or send the coin back after a sell.
   if (token.pair === 'native') {
-    const cashIn = solanaCashPanel(ctx, { mode: 'in', amount: () => amount.value, symbol: q });
+    const cashIn = cashOffered ? null : solanaCashPanel(ctx, { mode: 'in', amount: () => amount.value, symbol: q });
     const cashOut = solanaCashPanel(ctx, { mode: 'out', symbol: q });
     if (cashIn || cashOut) {
       form.after(...[cashIn, cashOut].filter(Boolean));
@@ -597,7 +650,7 @@ export function tradePanel(ctx, token, { dex, solana }) {
     }
   }
   // Preserve the selected trade side and currency during background refreshes.
-  section.selectCurrency = value => {if(!['native','pair'].includes(value)||submitting)return;settlement=value;setSide(side);};
+  section.selectCurrency = value => {if(!['native','pair',...(cashOffered?['cash']:[])].includes(value)||submitting)return;settlement=value;setSide(side);};
   section.selectSide = (next,{focus=true}={}) => { if (next !== side) setSide(next); if(focus)amount.focus({ preventScroll: true }); };
   return section;
 }

@@ -21,6 +21,8 @@ import { startResilience } from './resilience.mjs';
 import { connectTradeStream, mergeTrades } from './live-trades.mjs';
 
 let config, evmWallet, solWallet, wallet;
+// The EVM account linked by one connect (linkAccounts). It outlives a network switch, which clears `evmWallet.address`.
+let linkedEvm = null;
 let mode = 'local', account = '0', state = null, busy = false, refreshRevision = 0, progressHook = null;
 // Whether every network's token list has been read once. Until then Explore shows its skeleton rather than an empty
 // list that fills in network by network: that filling-in pushed the list down and was most of the home page's layout
@@ -58,13 +60,13 @@ async function run(action, body = {}, { quiet = false, onProgress } = {}) {
   if (busy) throw new Error('Another request is still in progress.');
   busy = true; updateChrome(); document.body.dataset.busy = 'true'; progressHook = onProgress ?? null;
   try {
-    const result = action === 'deploy' ? await wallet.deploy(body) : action === 'deploy-test-dex' ? await wallet.deployTestDex() : mode === 'local' ? await api(action, body) : await wallet.transact(action, body);
+    const result = action === 'deploy' ? await wallet.deploy(body) : action === 'deploy-test-dex' ? await wallet.deployTestDex() : mode === 'local' ? await api(action, body) : typeof action === 'function' ? await action(onWalletProgress) : await wallet.transact(action, body);
     if (!quiet) toast(result.message ?? 'Done.', { kind: 'success', link: txLink(result.hash) });
     // Confirmed on chain: ask the server to index this network now, so the trade appears everywhere within seconds.
     if (mode === 'testnet' && result?.hash) api('index-now', { network: wallet.net.key }).catch(() => {});
     try { await refresh(); } catch {}
     return result;
-  } catch(error){api('client-error',{stage:action,code:error.code??error.name??'UNKNOWN'}).catch(()=>{});throw error;
+  } catch(error){api('client-error',{stage:typeof action==='function'?'cash-buy':action,code:error.code??error.name??'UNKNOWN'}).catch(()=>{});throw error;
   } finally { busy = false; delete document.body.dataset.busy; progressHook = null; updateChrome(); }
 }
 /** Same as run, but reports errors as notifications (for one-click actions). */
@@ -153,6 +155,36 @@ async function chooseChain(key){
   try{localStorage.setItem('elpida:network',key);}catch{}
   updateChrome();await refresh();
 }
+/**
+ * One connect for every chain (Ulquiorra, 29 December 2026): after a wallet connects on one side, its account on the
+ * other side (Solana or EVM) is linked too, when the same wallet has one. Wallets approve the two separately, so some ask
+ * twice the first time. Nothing here switches networks or asks for a signature, and a refusal leaves the first connect as
+ * it is.
+ */
+async function linkAccounts({silent=false}={}) {
+  if(config.solana.disabled||!config.solana.mainnet)return;
+  const active=wallet,name=active.walletName;
+  if(active!==solWallet){
+    linkedEvm={address:active.address,provider:active.eth,name};
+    if(solWallet.address&&solWallet.walletName===name)return;
+    const other=solanaWallets('solana:mainnet').find(w=>w.name.toLowerCase()===name.toLowerCase());
+    if(!other)return;
+    await ensureSolanaWeb3();await solWallet.connect(other.id,{silent});
+  }else{
+    const other=evmWallets().find(w=>w.name.toLowerCase()===name.toLowerCase());
+    if(!other)return;
+    const [address]=await withWalletTimeout(other.provider.request({method:silent?'eth_accounts':'eth_requestAccounts'}),name);
+    if(/^0x[0-9a-fA-F]{40}$/.test(address??''))linkedEvm={address,provider:other.provider,name};
+  }
+  updateChrome();
+}
+/** The linked EVM account, checked with the wallet right before something is sent to it. */
+async function confirmEvmAccount() {
+  if(!linkedEvm)throw new Error('Connect a wallet that has an Ethereum account too: your tokens arrive there.');
+  const [address]=await withWalletTimeout(linkedEvm.provider.request({method:'eth_accounts'}),linkedEvm.name);
+  if(String(address??'').toLowerCase()!==linkedEvm.address.toLowerCase())throw new Error('Your wallet account changed. Connect again to refresh it.');
+  return linkedEvm.address;
+}
 async function connect(key, walletId, {silent=false}={}) {
   if(connecting)throw Error('Finish the existing wallet request first.');
   connecting=true;updateChrome();
@@ -181,6 +213,8 @@ async function connect(key, walletId, {silent=false}={}) {
     try { localStorage.setItem('elpida:network', key); } catch {}
     state = {wallet:wallet.address,balance:'0',tokens:previousKey===key?state?.tokens??[]:[],activity:[]};
     await refresh({walletRead:true});
+    // Not awaited: a second wallet prompt left open must not hold up the connection that already worked.
+    linkAccounts({silent}).then(()=>{if(!busy&&currentRoute.name==='token')rerender('background');}).catch(()=>{});
     // A notification for each reward payment this browser hasn't shown yet (Malik, 28 December 2026: "for every payout
     // round user gets notifed").
     if(!sol)import('./rewards-cash-view.mjs').then(m=>m.payoutNotices(ctx)).catch(()=>{});
@@ -231,7 +265,7 @@ function walletChoices(net, { onDone = () => {}, onError = () => {} } = {}) {
 }
 const ctx = {
   get config() { return config; }, get state() { return state; }, get mode() { return mode; }, get wallet() { return wallet; }, get account() { return account; },
-  get busy() { return busy; }, get solWallet() { return solWallet; }, get evmWallet() { return evmWallet; }, api, run, act, refresh, connect, useLocal, chooseChain, currentChain, networks, networkByKey, txLink, walletButtons, openWalletDialog,
+  get busy() { return busy; }, get solWallet() { return solWallet; }, get evmWallet() { return evmWallet; }, get evmAccount() { return linkedEvm?.address ?? null; }, confirmEvmAccount, api, run, act, refresh, connect, useLocal, chooseChain, currentChain, networks, networkByKey, txLink, walletButtons, openWalletDialog,
   /** The EVM provider for signatures outside a launch (ownership verification): the chosen wallet. */
   evmProvider: () => evmWallet.eth,
   navigate: hash => { if (location.hash === hash) route(); else location.hash = hash; },
