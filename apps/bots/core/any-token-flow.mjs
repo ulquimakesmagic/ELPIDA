@@ -154,7 +154,11 @@ export function installAnyToken(Engine) {
     const [balances, dex, , coinUsd] = await Promise.all([this.cardBalances(userId, card), waited, details, this.nativeUsd?.(card.chain).catch(() => null), this.translate?.([card.symbol, card.name]),
       card.pending ? null : Promise.race([this.impactOf(card), new Promise(r => { const t = setTimeout(r, DETAILS_WAIT_MS); t.unref?.(); })])]);
     if (coinUsd > 0) { card = { ...card, coinUsd }; this.saveCardAs(userId, id, card); }
-    const keep = row => { if (row) { card = { ...this.cardOf(userId, id), dex: row, symbol: row.symbol || card.symbol, name: row.name || card.name }; this.saveCardAs(userId, id, card); } };
+    const keep = found => {
+      // DexScreener did not answer this time: what only it knows (the main pool, its liquidity, links) stays as last read.
+      const old = card.dex, row = found?.partial && old ? { ...old, ...Object.fromEntries(Object.entries(found).filter(([, v]) => v != null)), liquidityUsd: old.liquidityUsd ?? found.liquidityUsd } : found;
+      if (row) { card = { ...this.cardOf(userId, id), dex: row, symbol: row.symbol || card.symbol, name: row.name || card.name }; this.saveCardAs(userId, id, card); }
+    };
     if (dex) keep(dex); else if (fresh) fresh.then(keep).catch(() => {});
     // The position stays on the card for as long as it is held, however often the address is pasted (26 Dec 2026).
     const position = await this.positionFor(userId, card, { known: balances.held == null ? {} : { [balances.w.id]: balances.held } }).catch(() => null);
