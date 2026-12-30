@@ -327,15 +327,19 @@ export function checkCashBuy(quote, { solana, evm, chainId, maxUsdc, ...call }) 
   return q;
 }
 
+/** Elysium HYPE to HyperEVM HYPE for the same wallet (relay-bridge.mjs). No Elpida fee. */
+const hypeRequest = ({ evm, amount }) => ({ user: evm, recipient: evm, originChainId: 99901, destinationChainId: 999, originCurrency: NATIVE, destinationCurrency: NATIVE, amount: String(amount), tradeType: 'EXACT_INPUT' });
+
 /** The Relay quote body for one of the site's cash requests. The server builds it from the same values (cash-quotes.mjs). */
 export function cashQuoteBody({ kind, ...p }, fee) {
-  const build = { in: cashInRequest, out: cashOutRequest, move: moveRequest, buy: cashBuyRequest }[kind];
+  const build = { in: cashInRequest, out: cashOutRequest, move: moveRequest, buy: cashBuyRequest, hype: hypeRequest }[kind];
   if (!build) throw new Error('Unknown cash request.');
   return build({ ...p, fee });
 }
 /**
  * A Relay quote through Elpida's server, which holds the Relay key: Relay throttles quotes without one since 11 December
- * 2026. A server without a key says so, and the browser then asks Relay itself, as before. A busy answer is shown.
+ * 2026. A server without a key says so, and the browser then asks Relay's old endpoint itself, which works until Relay
+ * retires it on 23 February 2027. A busy answer is shown.
  */
 export async function cashQuote({ api, fetchFn, fee }, params) {
   const plain = Object.fromEntries(Object.entries(params).map(([k, v]) => [k, typeof v === 'bigint' ? v.toString() : v]));

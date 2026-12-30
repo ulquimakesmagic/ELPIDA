@@ -360,7 +360,7 @@ function renderRelayWithdraw(ctx, source, destination, flip, fetchFn = (...a) =>
     timer = setTimeout(async () => {
       if (!activeWallet()) return;
       try {
-        const q = await quoteRelayWithdraw(fetchFn, { address, amount: value });
+        const q = await quoteRelayWithdraw(fetchFn, ctx.api, { address, amount: value });
         if (id !== revision || !activeWallet()) return;
         if (gasShort(q)) { received.textContent = '—'; error.textContent = gasMessage(q); updateButton(); return; }
         quote = q;
@@ -380,7 +380,7 @@ function renderRelayWithdraw(ctx, source, destination, flip, fetchFn = (...a) =>
       await w.checkNetwork();
       const value = amount;
       // A fresh quote right before signing; the one on screen may be stale.
-      const q = await quoteRelayWithdraw(fetchFn, { address, amount: value });
+      const q = await quoteRelayWithdraw(fetchFn, ctx.api, { address, amount: value });
       if (gasShort(q)) throw new Error(gasMessage(q));
       await w.checkNetwork();
       if (!activeWallet()) throw new Error('Reconnect the original wallet on Elysium and try again.');
