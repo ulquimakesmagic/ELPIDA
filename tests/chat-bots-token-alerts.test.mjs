@@ -211,3 +211,29 @@ test('a ticker in an alert is a link that opens the token\'s card, for anyone an
   await h.engine.showAlerts('tg:77', io);
   const list = seen.at(-1).text; assert.ok(list.length <= 3900); assert.match(list, /\n1\. \[\$FOMO\]/); assert.match(list, /\n50\. \$FOMO \(BNB Chain\)/);
 });
+
+/** Codex counts 750M tokens where DexScreener counts a billion, as for STONK on 30 Dec 2026. */
+function twoSupplies() {
+  const h = harness({ codexKey: 'k' }), t = h.engine.anyTokenTools, dex = t.lookup; h.codex = true; h.lookups = 0;
+  t.lookup = async () => { h.lookups++; return (await dex()).map(r => (h.codex ? { ...r, mcap: r.priceUsd * 7.5e8, source: 'codex' } : r)); };
+  return h;
+}
+test('the alert screen and a market cap alert count the market cap as the card does', async () => {
+  const h = twoSupplies(), { menu, card } = await openMenu(h);
+  assert.match(menu.text, /MC now: \*\*\$750K\*\*/);
+  assert.match((await h.say('button', { data: `al:${card}:mc:1000000` })).text, /reaches a \*\*\$1M\*\* market cap\. It is \$750K now/);
+  h.state.price = 0.0011; await h.tick(); assert.equal(h.delivered.length, 0, '$1.1M on DexScreener, $825K on the card');
+  const n = h.lookups; await h.tick(); await h.tick(); assert.equal(h.lookups, n, 'the supply is not asked every pass');
+  h.codex = false; h.state.price = 0.0012; await h.tick(61 * MIN); assert.equal(h.delivered.length, 0, 'kept while Codex does not answer');
+  h.state.price = 0.00134; await h.tick(); assert.equal(h.delivered.length, 1);
+  assert.match(h.delivered[0].text, /MC now: \*\*\$1M\*\*\nIt was \*\*\$750K\*\*/);
+});
+test('an alert saved at the other market cap keeps its level and is counted again', async () => {
+  const h = twoSupplies(); await h.say('command', { command: 'start' });
+  const add = target => h.store.addTokenAlert({ userId: 'tg:1', chain: 'bnb-mainnet', token: TOKEN, card: { symbol: 'FOMO' }, kind: 'mc', target, refPrice: 0.001, refValue: 1e6 });
+  add(9e5); add(5e5);                                  // set at "$1M", which the card shows as $750K
+  await h.tick(); assert.equal(h.delivered.length, 0, '$900K was not passed on the way down');
+  const list = (await h.say('command', { command: 'alerts' })).text; assert.match(list, /MC above \$900K/); assert.match(list, /MC below \$500K/);
+  h.state.price = 0.0006; await h.tick(); assert.match(h.delivered[0].text, /fell to your \$500K/); assert.match(h.delivered[0].text, /It was \*\*\$750K/);
+  h.state.price = 0.00121; await h.tick(); assert.match(h.delivered[1].text, /reached your \$900K/);
+});

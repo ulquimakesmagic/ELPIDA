@@ -111,6 +111,8 @@ export class BotStore {
     const alertCols = this.db.prepare('PRAGMA table_info(bot_alerts)').all().map(c => c.name);
     if (!alertCols.includes('kind')) this.db.exec("ALTER TABLE bot_alerts ADD COLUMN kind TEXT NOT NULL DEFAULT 'hold'");
     if (!alertCols.includes('target')) this.db.exec('ALTER TABLE bot_alerts ADD COLUMN target REAL');
+    // 1 once ref_value is counted with the card's supply (30 Dec 2026).
+    if (!alertCols.includes('counted')) this.db.exec('ALTER TABLE bot_alerts ADD COLUMN counted INTEGER NOT NULL DEFAULT 0');
     // What the token watch last saw (core/token-watch.mjs). paid and mig: 1 yes, 0 not yet, null unknown. *_no_at: the
     // last time it was seen as not yet; *_at: the last check. curve: the launchpad's DexScreener id while on its curve.
     this.db.exec('CREATE TABLE IF NOT EXISTS bot_token_watch (chain TEXT NOT NULL, token TEXT NOT NULL, symbol TEXT, decimals INTEGER, paid INTEGER, paid_at INTEGER, paid_no_at INTEGER, mig INTEGER, mig_at INTEGER, mig_no_at INTEGER, launchpad TEXT, curve TEXT, PRIMARY KEY (chain, token))');
@@ -239,11 +241,13 @@ export class BotStore {
   activeAlerts(limit = 200, after = 0) { return this.db.prepare("SELECT * FROM bot_alerts WHERE state = 'active' AND kind = 'hold' AND id > ? ORDER BY id LIMIT ?").all(after, limit).map(r => ({ ...r, card: JSON.parse(r.card) })); }
   /** Every active alert on a token itself: market cap, price move, DEX paid, migration. */
   tokenAlerts() { return this.db.prepare("SELECT * FROM bot_alerts WHERE state = 'active' AND kind != 'hold' ORDER BY id").all().map(r => ({ ...r, card: JSON.parse(r.card) })); }
-  addTokenAlert({ userId, chain, token, card, kind, bps = 0, target = null, refPrice = '', refValue = '' }) {
+  addTokenAlert({ userId, chain, token, card, kind, bps = 0, target = null, refPrice = '', refValue = '', counted = false }) {
     const t = this.now();
-    return Number(this.db.prepare('INSERT INTO bot_alerts (user_id, chain, token, wallet, card, bps, ref_price, ref_value, created_at, updated_at, kind, target) VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(userId, chain, token, JSON.stringify(card), bps, String(refPrice ?? ''), String(refValue ?? ''), t, t, kind, target).lastInsertRowid);
+    return Number(this.db.prepare('INSERT INTO bot_alerts (user_id, chain, token, wallet, card, bps, ref_price, ref_value, created_at, updated_at, kind, target, counted) VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(userId, chain, token, JSON.stringify(card), bps, String(refPrice ?? ''), String(refValue ?? ''), t, t, kind, target, counted ? 1 : 0).lastInsertRowid);
   }
+  /** The market cap an alert was set at, counted again with the card's supply. */
+  recountAlert(id, refValue) { this.db.prepare('UPDATE bot_alerts SET ref_value = ?, counted = 1 WHERE id = ?').run(String(refValue), id); }
   /* The token watch (core/token-watch.mjs). Tokens are keyed as trades are: Solana mints as given, EVM lower-case. */
   tokenWatch(chain, token) { return this.db.prepare('SELECT * FROM bot_token_watch WHERE chain = ? AND token = ?').get(chain, token) ?? { chain, token, symbol: null, decimals: null, paid: null, paid_at: null, paid_no_at: null, mig: null, mig_at: null, mig_no_at: null, launchpad: null, curve: null }; }
   setTokenWatch(chain, token, set) {

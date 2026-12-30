@@ -69,11 +69,11 @@ test('presets: SOL and dollar defaults, own ones, older sell percents kept; thre
   assert.deepEqual(presetsOf({ sellPresets: [10, 50, 100] }, 'sell', 'SOL'), ['10%', '50%', '100%']);
   assert.deepEqual(presetsOf({ sellPresets: [25, 50, 100] }, 'sell', 'SOL'), ['0.5', '1', '5'], 'the old default is not a choice');
   assert.deepEqual(presetsOf({ tradePresets: { buy: { SOL: ['2', '3', '25%'] } } }, 'buy', 'SOL'), ['2', '3', '25%']);
-  assert.deepEqual(presetsOf({ tradePresets: { buy: { SOL: ['2', 'x', '25%'] } } }, 'buy', 'SOL'), ['0.5', '1', '5'], 'a damaged setting falls back');
-  assert.deepEqual(readPresets('0.2 0.5 25%', { coin: 'SOL', side: 'buy' }), { list: ['0.2', '0.5', '25%'] });
+  assert.deepEqual(presetsOf({ tradePresets: { buy: { SOL: ['2', 'x', '25%'] } } }, 'buy', 'SOL'), ['0.5', '1', '2', '5'], 'a damaged setting falls back');
+  assert.deepEqual(readPresets('0.2 0.5 3 25%', { coin: 'SOL', side: 'buy' }), { list: ['0.2', '0.5', '3', '25%'] });
   assert.deepEqual(readPresets('0.5 SOL, 1 SOL, 100 %', { coin: 'SOL', side: 'sell' }), { list: ['0.5', '1', '100%'] });
   assert.deepEqual(readPresets('25 50 100', { coin: 'USD', side: 'sell' }), { ask: ['25', '50', '100'] });
-  assert.throws(() => readPresets('1 2', { coin: 'SOL', side: 'buy' }), /three values/);
+  assert.throws(() => readPresets('1 2', { coin: 'SOL', side: 'buy' }), /four values/); assert.throws(() => readPresets('1 2', { coin: 'USD', side: 'buy' }), /three values/);
   assert.equal(validPreset('0'), false);
   assert.equal(parseSlippage('12.5%'), 1250); assert.throws(() => parseSlippage('0'), /from 0\.1 to 20/); assert.throws(() => parseSlippage('21'), /from 0\.1 to 20/);
 });
@@ -142,7 +142,7 @@ test('Settings: own buy and sell buttons land on the card, unclear percents ask,
   let m = await h.say('command', { command: 'settings' });
   for (const d of ['pset:buy', 'pset:sell', 'slip:x']) assert.ok(data(m).includes(d), d);
   assert.ok(data(await h.press('pset:buy')).includes('pset:buy:SOL'));
-  await h.press('pset:buy:SOL'); await h.text('0.3 2 25%');
+  await h.press('pset:buy:SOL'); await h.text('0.3 2 3 25%');
   await h.press('pset:sell:USD'); m = await h.text('25 50 100');
   assert.match(m.text, /percents of your holding, or amounts in dollars/);
   await h.press(data(m).find(d => d.includes('p25')));
@@ -204,11 +204,21 @@ test('labels (29 Dec 2026): X SOL and $X, Sell on the first native button only; 
   const h = harness(), { id } = await h.sol(), labels = (m, i) => m.buttons[i].map(b => b.label);
   h.engine.saveCardAs(h.user, id, { ...h.engine.cardOf(h.user, id), dex: { priceUsd: 0.5, mcap: 1e6, liquidityUsd: 5e4 } });
   const m = h.engine.cardMessage(h.user, id, h.engine.cardOf(h.user, id), { coin: 0n, nat: { symbol: 'SOL', decimals: 9 } });
-  assert.deepEqual([0, 1, 2, 3].map(i => labels(m, i)), [['0.5 SOL', '1 SOL', '5 SOL', 'X SOL'], ['Sell 0.5', '1 SOL', '5 SOL', 'X SOL'], ['$50', '$100', '$500', '$X'], ['$50', '$100', '$500', '$X']]);
+  assert.deepEqual([0, 1, 2, 3, 4].map(i => labels(m, i)), [['0.5 SOL', '1 SOL', '2 SOL'], ['5 SOL', 'X SOL'], ['Sell 0.5', '1 SOL', '5 SOL', 'X SOL'], ['$50', '$100', '$500', '$X'], ['$50', '$100', '$500', '$X']]);
   assert.match(m.text, /Liq: \$50\.0K\n\{e:balance\} Price: \$0\.500\n/);
   assert.match(m.text.split('\n').at(-1), /\[Alert\].* · .*\[Share\].* · .*\[Info\].* · .*\[Menu\]/);
   // Too wide for one row: still one Sell.
   h.engine.savePresets(h.user, 'sell', 'SOL', ['0.125', '0.25', '10']);
   const wide = h.engine.presetRow(h.user, 'sell', 'SOL', { prefix: 'xs:c1', custom: 'xx:c1:sell', style: 'danger', word: 'Sell' });
   assert.deepEqual(wide.map(r => r.map(b => b.label)), [['Sell 0.125 SOL', '0.25 SOL'], ['10 SOL', 'X SOL']]);
+});
+
+test('five green buy buttons (30 Dec 2026): three on top, two below, from 0.5; three saved before stay; long ones go two to a row', async () => {
+  const h = harness(), row = () => h.engine.presetRow(h.user, 'buy', 'SOL', { prefix: 'xb:c1', custom: 'xx:c1:buy', style: 'success' }).map(r => r.map(b => b.label));
+  assert.deepEqual(row(), [['0.5 SOL', '1 SOL', '2 SOL'], ['5 SOL', 'X SOL']]);
+  h.engine.savePresets(h.user, 'buy', 'SOL', ['0.3', '2', '25%']);
+  assert.deepEqual(row(), [['0.3 SOL', '2 SOL', '25%'], ['X SOL']]);
+  h.engine.savePresets(h.user, 'buy', 'SOL', ['0.12345678', '1', '2', '3']);
+  assert.deepEqual(row(), [['0.12345678 SOL', '1 SOL'], ['2 SOL', '3 SOL'], ['X SOL']]);
+  assert.match((await h.press('pset:buy:SOL')).text, /Send four new ones/); assert.match((await h.press('pset:sell:SOL')).text, /Send three new ones/);
 });

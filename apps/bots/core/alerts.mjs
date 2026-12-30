@@ -122,7 +122,7 @@ export function installAlerts(Engine) {
     if (target === row.mcap) throw new Error(`$${esc(card.symbol)} is at that market cap now. Choose another level.`);
     const level = shortUsd(target), up = target > row.mcap;
     if (this.alertsOn(userId, card).some(a => a.kind === 'mc' && Number(a.target) === target)) throw new Error(`You already have a ${level} market cap alert on $${esc(card.symbol)}.`);
-    const alertId = this.store.addTokenAlert({ userId, chain: card.chain, token: card.address, card: { ...card, dex: null }, kind: 'mc', target, refPrice: row.priceUsd, refValue: row.mcap });
+    const alertId = this.store.addTokenAlert({ userId, chain: card.chain, token: card.address, card: { ...card, dex: null }, kind: 'mc', target, refPrice: row.priceUsd, refValue: row.mcap, counted: row.counted });
     this.store.audit(userId, 'alert_set', { id: alertId, chain: card.chain, token: card.address, mc: target });
     return io.send({ text: [`{e:check} Alert set: you'll be alerted when ${this.tickerLink(userId, card.chain, card.address, card.symbol)} ${up ? 'reaches' : 'falls to'} a **${level}** market cap. It is ${shortUsd(row.mcap)} now.`, ...this.offNote(userId, 'price')].join('\n'), buttons: setButtons(id) });
   };
@@ -131,7 +131,7 @@ export function installAlerts(Engine) {
     const card = this.cardOf(userId, id), nat = this.nativeOf(card.chain); this.alertRoom(userId);
     const row = await this.watchRow(card.chain, card.address).catch(() => null);
     if (row?.priceUsd > 0) {
-      const alertId = this.store.addTokenAlert({ userId, chain: card.chain, token: card.address, card: { ...card, dex: null }, kind: 'move', bps, refPrice: row.priceUsd, refValue: row.mcap ?? '' });
+      const alertId = this.store.addTokenAlert({ userId, chain: card.chain, token: card.address, card: { ...card, dex: null }, kind: 'move', bps, refPrice: row.priceUsd, refValue: row.mcap ?? '', counted: row.counted });
       this.store.audit(userId, 'alert_set', { id: alertId, chain: card.chain, token: card.address, bps });
       const at = row.mcap > 0 ? `, about a **${shortUsd(row.mcap * (1 + bps / 10000))}** market cap (${shortUsd(row.mcap)} now)` : '';
       return io.send({ text: [`{e:check} Alert set: you'll be alerted when ${this.tickerLink(userId, card.chain, card.address, card.symbol)} is ${bps > 0 ? 'up' : 'down'} ${Math.abs(bps) / 100}% from now${at}.`, ...this.offNote(userId, 'price')].join('\n'), buttons: setButtons(id) });

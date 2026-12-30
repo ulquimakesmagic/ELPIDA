@@ -22,10 +22,12 @@ import { DEX_CHAINS, DEX_BATCH, pricesApart } from './any-token.mjs';
 import { venueOf } from './token-info.mjs';
 
 const SOLANA = 'solana', MIN = 60_000;
-export const MAX_BATCHES = 40, SINGLE_PER_PASS = 10, META_PER_PASS = 5, PAID_PER_PASS = 12, CODEX_PER_PASS = 2;
+export const MAX_BATCHES = 40, SINGLE_PER_PASS = 10, META_PER_PASS = 5, PAID_PER_PASS = 12, CODEX_PER_PASS = 2, SUPPLY_PER_PASS = 5;
 export const PAID_EVERY_MS = 2 * MIN, CODEX_EVERY_MS = 15 * MIN, CODEX_UNKNOWN_MS = 6 * 60 * MIN, SINGLE_EVERY_MS = MIN, SINGLE_MISS_MS = 5 * MIN;
 /** A holder who bought within this long after a token was last seen unpaid (or on its curve) is still told. */
 export const NEWS_MS = 15 * MIN;
+/** How long a token's supply is kept, and when one that was not answered is asked again. */
+export const SUPPLY_EVERY_MS = 60 * MIN, SUPPLY_MISS_MS = 15 * MIN;
 const SEND_GAP_MS = 50, READ_MS = 5_000;
 const esc = s => String(s ?? '').replace(/[*`{}[\]]/g, '');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -76,7 +78,28 @@ export function installTokenWatch(Engine) {
       for (const token of b.list) { const row = rows.get(token.toLowerCase()); if (row?.priceUsd > 0) out.set(`${b.chain}|${token}`, row); else single.push({ chain: b.chain, token }); }
     }));
     await this.watchSingles(single, out);
+    for (const [key, row] of out) out.set(key, this.countedRow(key, row));
     return out;
+  };
+  /**
+   * A row with its market cap counted as on the card: its price times the supply behind the card's figure. DexScreener,
+   * which the batches come from, can count another supply (30 Dec 2026: 1B STONK where the chain has 747.7M, so an alert
+   * read $63M when the card said $47M). The row as it is while that supply is not known.
+   */
+  P.countedRow = function (key, row) { const supply = this.watchSupply?.get(key)?.supply; return supply > 0 && row?.priceUsd > 0 ? { ...row, mcap: row.priceUsd * supply, counted: true } : row; };
+  /** Keeps the supply behind the card's market cap (`all`: the card's own lookup). Only Codex counts one of its own. */
+  P.keepSupply = function (key, all) {
+    this.watchSupply ??= new Map();
+    const supply = all?.source === 'codex' && all.mcap > 0 && all.priceUsd > 0 ? all.mcap / all.priceUsd : null, old = this.watchSupply.get(key)?.supply ?? null;
+    if (this.watchSupply.size > 5000) this.watchSupply.clear();
+    this.watchSupply.set(key, { supply: supply ?? old, next: this.now() + (supply ? SUPPLY_EVERY_MS : SUPPLY_MISS_MS) });
+  };
+  /** Asks the supply of the tokens whose turn it is ([key, { chain, token }]), a few a pass, those waiting longest first. */
+  P.checkSupply = async function (tokens) {
+    if (!this.codexKey) return;
+    const at = k => this.watchSupply?.get(k)?.next ?? 0;
+    const due = tokens.filter(([k]) => at(k) <= this.now()).sort((a, b) => at(a[0]) - at(b[0])).slice(0, SUPPLY_PER_PASS);
+    await Promise.all(due.map(async ([key, x]) => this.keepSupply(key, await this.marketOf({ chain: x.chain, address: x.token }).catch(() => null))));
   };
   /** Tokens no batch had: Elpida's index first (free), then the card's own lookup, those waiting longest first. */
   P.watchSingles = async function (list, out) {
@@ -93,12 +116,13 @@ export function installTokenWatch(Engine) {
   };
   /**
    * A row before something is told or set by it: when the sources together put the price somewhere else, theirs. The
-   * batch answers with one pool a token, which can be one with a wrong price.
+   * batch answers with one pool a token, which can be one with a wrong price. Its market cap is the card's.
    */
   P.sureRow = async function (chain, token, row) {
     if (!(row?.priceUsd > 0)) return row;
     const all = await this.marketOf({ chain, address: token }).catch(() => null);
-    return pricesApart(all?.priceUsd, row.priceUsd) ? all : row;
+    const key = `${chain}|${token}`; this.keepSupply(key, all);
+    return this.countedRow(key, pricesApart(all?.priceUsd, row.priceUsd) ? all : row);
   };
   /** One token's market row now, from the source the watch itself uses, so an alert is set against what it is checked with. */
   P.watchRow = async function (chain, address) {
@@ -166,6 +190,8 @@ export function installTokenWatch(Engine) {
       for (const p of positions) if (['milestones', 'dexpaid', 'migration'].some(k => wants(p.userId, k))) tokens.set(`${p.chain}|${p.token}`, { chain: p.chain, token: p.token });
       const since = Number(this.store.metaOnce('milestones_since', this.now()));
       if (!tokens.size) return;
+      const levels = new Set(alerts.filter(a => a.kind === 'mc' || a.kind === 'move').map(a => `${a.chain}|${tokenKey(a.chain, a.token)}`));
+      await this.checkSupply([...tokens].filter(([k]) => levels.has(k)));
       const rows = await this.watchRows([...tokens.values()]), budget = { meta: META_PER_PASS, codex: CODEX_PER_PASS };
       const step = async (name, run) => { try { await run(); } catch (e) { this.log({ event: 'bot_watch_failed', step: name, code: String(e.code ?? e.name ?? 'Error').slice(0, 40) }); } };
       for (const a of alerts) if (a.kind === 'mc' || a.kind === 'move') await step('price', () => this.priceAlert(a, rows.get(`${a.chain}|${tokenKey(a.chain, a.token)}`)));
@@ -183,6 +209,8 @@ export function installTokenWatch(Engine) {
   /** A market cap or price alert: fires once, when the token is at or past the level. */
   P.priceAlert = async function (a, row, checked = false) {
     if (!row) return;
+    // Set before 30 Dec 2026, at DexScreener's market cap: the level stays as chosen, what it was set at is counted again.
+    if (row.counted && !a.counted && Number(a.ref_price) > 0) { a = { ...a, counted: 1, ref_value: String(Number(a.ref_price) * row.mcap / row.priceUsd) }; this.store.recountAlert(a.id, a.ref_value); }
     const ref = Number(a.kind === 'mc' ? a.ref_value : a.ref_price), value = a.kind === 'mc' ? row.mcap : row.priceUsd; if (!(value > 0) || !(ref > 0)) return;
     const level = a.kind === 'mc' ? Number(a.target) : ref * (1 + a.bps / 10000), up = level > ref;
     if (up ? value < level : value > level) return;
@@ -250,6 +278,7 @@ export function installTokenWatch(Engine) {
   };
   /** Tells everyone who set this alert or holds the token, once each. */
   P.tellNews = async function (kind, key, { chain, token }, row) {
+    if (row) row = await this.sureRow(chain, token, row);
     const s = this.store.tokenWatch(chain, token), seen = key === 'paid' ? s.paid_no_at : s.mig_no_at, users = new Map();
     for (const a of this.store.tokenAlerts()) if (a.kind === key && a.chain === chain && tokenKey(chain, a.token) === token && this.store.setAlertState(a.id, 'active', 'done')) users.set(a.user_id, a.card.symbol);
     const asked = new Set(users.keys());
