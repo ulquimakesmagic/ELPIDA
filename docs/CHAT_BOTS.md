@@ -344,6 +344,11 @@ Code: `core/alerts.mjs` (what a user sets) and `core/token-watch.mjs` (the check
 - **Alert on a token card** (button data `xa:<card>`, `showAlertMenu`) works on any token, held or not: round market caps
   above and below today's, a move from now (+25% to -50%), and Custom, which takes a market cap (500k, 2m), a percent
   (+30, -15) or a multiple (3x). A bare number under 1,000 is a percent, from 1,000 up a market cap. 50 per user.
+- **Market cap** is counted as on the card: the price times the supply behind the card's figure (Codex's). DexScreener, which
+  the pass reads, can count another supply: on 30 December 2026 it had 1B STONK where the chain has 747.7M, so alerts ran
+  about a third over the card. The supply is asked for tokens with a market cap or price alert, 5 a pass and once an hour each
+  (`checkSupply`), and before any alert goes out. Alerts saved before this keep the level the user chose; the market cap they
+  were set at is counted again once (`bot_alerts.counted`), so the level can turn out to be on the other side of it.
 - **DEX paid** and **Migration** can be switched on there for a token the user does not hold, while they can still happen.
 - **Automatic for tokens bought here and still held:** milestones (+25%, +50%, 2x, 5x, 10x, 20x, 50x, 100x and on), DEX
   paid and migration. Each has its own On, Silent or Off in `/alerts` (default On).
@@ -733,7 +738,10 @@ Ulquiorra's list, with Cove's bot as the reference for the card.
   fee; a holding worth less is not sold, and the user is offered Sell 100%.
 - **Custom** takes a percent (25%) or an amount (0.2, 0.2 SOL, $30). A unit that is not the button's is refused. On a sale a
   bare number from 1 to 100 asks which was meant. Also on first buy, swap, split, TP / SL level and share, and slippage.
-- **Settings:** three values per coin and side (`bot_settings.tradePresets`), amounts or percents. Sell percents a user had
+- **Green buy buttons** (30 December 2026, Ulquiorra: five, "3 up and 2 down", "start from 0.5"): four amounts and X. SOL 0.5, 1, 2, 5;
+  ETH 0.02, 0.05, 0.1, 0.2; BNB 0.1, 0.2, 0.5, 1; HYPE and OKB as SOL (`DEFAULT_BUYS`). A user who had saved three keeps those
+  three on top and X below until they set four. Sells and dollars keep three and X in one row.
+- **Settings:** four values for a buy in the network's coin, three for the rest (`bot_settings.tradePresets`), amounts or percents. Sell percents a user had
   chosen before stay. Buttons on older cards keep their meaning (`readAmountData`).
 - **Slippage:** a setting above 5% acted as 5% on KyberSwap trades until now. It is used as set, up to 20%. The site keeps 5%.
 - **Robinhood Chain:** the dollar buttons spend and return USDG in the default EVM wallet, through Relay on that network

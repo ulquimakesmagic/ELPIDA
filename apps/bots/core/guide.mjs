@@ -5,7 +5,7 @@
 // - Pages differ slightly on Discord, where cards have buttons instead of links and the bot cannot message first.
 // - A change to a screen described here needs its page changed too.
 import { chainIcon } from './icons.mjs';
-import { DEFAULT_PRESETS, MAX_SLIPPAGE_BPS, MIN_SLIPPAGE_BPS, presetText } from './amounts.mjs';
+import { defaultsOf, MAX_SLIPPAGE_BPS, MIN_SLIPPAGE_BPS, presetText } from './amounts.mjs';
 import { ELPIDA_BOT_FEE_BPS, OUTSIDE_FEE_BPS } from './any-token.mjs';
 import { SWAP_FEE_BPS } from './swap.mjs';
 import { DEFAULT_SLIPPAGE_BPS } from './evm-trade.mjs';
@@ -22,7 +22,7 @@ import { fmt } from './evm-launch.mjs';
 
 const pct = bps => `${bps / 100}%`;
 const list = a => (a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a.at(-1)}`);
-const amounts = coin => list((DEFAULT_PRESETS[coin] ?? []).map(v => presetText(v, coin)));
+const amounts = (side, coin) => list(defaultsOf(side, coin).map(v => presetText(v, coin)));
 
 /**
  * The topics in reading order: { key, label, icon, lines(c), open(c) }. `c` is what this server and front-end offer
@@ -167,7 +167,7 @@ export const GUIDE = Object.freeze([
   { key: 'settings', label: 'Settings', icon: 'settings', lines: c => [
     'Open **Settings** from Home.', '',
     `{e:chart} **Slippage:** ${pct(DEFAULT_SLIPPAGE_BPS)} to start with, or your own from ${pct(MIN_SLIPPAGE_BPS)} to ${pct(MAX_SLIPPAGE_BPS)}. A high one can fill at a much worse price.`,
-    `{e:edit} **Buy and sell buttons:** three amounts for each coin. They start at ${amounts(c.coin)}${c.cash ? `, and ${amounts('USD')}` : ''}. You can use percents too, like \`25% 50% 100%\`.`,
+    `{e:edit} **Buy and sell buttons:** your own amounts for each coin. Buys start at ${amounts('buy', c.coin)}, sells at ${amounts('sell', c.coin)}${c.cash ? `, and cash at ${amounts('buy', 'USD')}` : ''}. You can use percents too, like \`25%\`.`,
     '{e:pnl} **PnL cards:** how your cards look', '{e:shield} **2FA:** a code from an authenticator app',
     ...(c.tg ? ['', '{e:bell} Message sounds are in /alerts.'] : [])],
   open: () => [{ label: 'Settings', data: 'go:settings', icon: 'settings' }] },
@@ -184,8 +184,8 @@ export const GUIDE = Object.freeze([
 
 /** What each example button on the colour page does. */
 const EXAMPLES = {
-  buy: c => [`{e:buy} **Green: buy with ${c.coin}**`, '', `This spends ${c.coin} from your wallet. On another network it spends that network's own coin.`, '', `The amounts start at ${amounts(c.coin)}. **X ${c.coin}** takes any amount.`],
-  cashbuy: c => ['{e:usdc} **Blue: buy with USDC**', '', 'This spends your cash: the USDC in your default Solana wallet, whichever network the token is on.', ...(c.usdg ? ['', `{e:usdg} On ${c.usdg} it spends USDG from your EVM wallet there.`] : []), '', `The amounts start at ${amounts('USD')}. **$X** takes any amount.`],
+  buy: c => [`{e:buy} **Green: buy with ${c.coin}**`, '', `This spends ${c.coin} from your wallet. On another network it spends that network's own coin.`, '', `The amounts start at ${amounts('buy', c.coin)}. **X ${c.coin}** takes any amount.`],
+  cashbuy: c => ['{e:usdc} **Blue: buy with USDC**', '', 'This spends your cash: the USDC in your default Solana wallet, whichever network the token is on.', ...(c.usdg ? ['', `{e:usdg} On ${c.usdg} it spends USDG from your EVM wallet there.`] : []), '', `The amounts start at ${amounts('buy', 'USD')}. **$X** takes any amount.`],
   sell: c => [`{e:sell} **Red: sell for ${c.coin}**`, '', `This sells the token and brings back ${c.coin}, or the network's own coin elsewhere.`, '', `"1 ${c.coin}" sells enough to bring back about 1 ${c.coin}. **X ${c.coin}** also takes a percent, like \`50%\`.`],
   cashsell: c => ['{e:usdc} **Red with the dollar icon: sell for USDC**', '', 'This sells the token into your cash.', ...(c.usdg ? ['', `{e:usdg} On ${c.usdg} it brings back USDG.`] : []), '', '"$50" sells enough to bring back about $50. **$X** also takes a percent, like `50%`.'],
 };

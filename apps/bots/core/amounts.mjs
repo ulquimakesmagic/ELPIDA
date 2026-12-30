@@ -10,11 +10,20 @@
 // Presets are kept in bot_settings under `tradePresets`: { buy: { SOL: ['0.5', '1', '25%'] }, sell: { USD: [...] } }.
 import { parseNative } from './evm-launch.mjs';
 
-/** Three amounts per coin. SOL and dollars are Ulquiorra's; the other coins are about the same worth on 29 Dec 2026. */
+/** Three amounts per coin, for sales and for cash on both sides. SOL and dollars are Ulquiorra's; the other coins are about the same worth on 29 Dec 2026. */
 export const DEFAULT_PRESETS = Object.freeze({
   SOL: Object.freeze(['0.5', '1', '5']), ETH: Object.freeze(['0.02', '0.05', '0.2']), BNB: Object.freeze(['0.1', '0.2', '0.5']),
   HYPE: Object.freeze(['0.5', '1', '5']), OKB: Object.freeze(['0.5', '1', '5']), USD: Object.freeze(['50', '100', '500']),
 });
+/** The green buy buttons have four and X, three on top and two below (Ulquiorra, 30 Dec 2026: "native buy 5 buttons 3 up and 2 down", "start from 0.5"). */
+export const DEFAULT_BUYS = Object.freeze({
+  SOL: Object.freeze(['0.5', '1', '2', '5']), ETH: Object.freeze(['0.02', '0.05', '0.1', '0.2']), BNB: Object.freeze(['0.1', '0.2', '0.5', '1']),
+  HYPE: Object.freeze(['0.5', '1', '2', '5']), OKB: Object.freeze(['0.5', '1', '2', '5']),
+});
+const isBuys = (side, coin) => side === 'buy' && coin !== 'USD';
+/** The amounts a side and coin start with; how many there are is how many a user sets. */
+export const defaultsOf = (side, coin) => [...(isBuys(side, coin) ? DEFAULT_BUYS[coin] ?? DEFAULT_BUYS.SOL : DEFAULT_PRESETS[coin] ?? FALLBACK)];
+const NUMBER = { 3: 'three', 4: 'four' };
 const FALLBACK = Object.freeze(['0.5', '1', '5']), SIDES = new Set(['buy', 'sell']);
 /** The slippage a user can set, in basis points. The top is the most KyberSwap takes without switching its cap off. */
 export const MIN_SLIPPAGE_BPS = 10, MAX_SLIPPAGE_BPS = 2000;
@@ -32,13 +41,13 @@ const share = v => { const n = /^\d{1,3}(\.\d{1,2})?$/.test(v) ? Number(v) : NaN
 /** Whether a kept preset can go on a button: "25%" or a plain amount above zero, short enough for its data. */
 export const validPreset = v => typeof v === 'string' && v.length <= 10 && (isPct(v) ? share(v.slice(0, -1)) !== null : PLAIN.test(v) && Number(v) > 0);
 
-/** The user's three presets for a side and coin. Sell percents set before 29 Dec 2026 stay as they were chosen. */
+/** The user's presets for a side and coin. Three buy amounts set before 30 Dec 2026, when there were three, stay. Sell percents set before 29 Dec 2026 stay as they were chosen. */
 export function presetsOf(settings, side, coin) {
   const mine = settings?.tradePresets?.[side]?.[coin];
-  if (Array.isArray(mine) && mine.length === 3 && mine.every(validPreset)) return mine;
+  if (Array.isArray(mine) && (mine.length === 3 || mine.length === defaultsOf(side, coin).length) && mine.every(validPreset)) return mine;
   const old = side === 'sell' && Array.isArray(settings?.sellPresets) ? settings.sellPresets.map(Number) : [];
   if (old.length === 3 && old.every(n => Number.isInteger(n) && n >= 1 && n <= 100) && old.join() !== '25,50,100') return old.map(n => `${n}%`);
-  return [...(DEFAULT_PRESETS[coin] ?? FALLBACK)];
+  return defaultsOf(side, coin);
 }
 
 /** Button data for a preset or a picked amount: "p25" is a share, "a0.5" an amount. */
@@ -100,7 +109,8 @@ export function toUnits(amount, decimals, symbol) {
 export const presetText = (v, coin) => (isPct(v) ? v : coin === 'USD' ? `$${v}` : `${v} ${coin}`);
 
 /**
- * Reads three typed presets ("0.5 1 5", "25% 50% 100%", "0.5 SOL, 1 SOL, 100%"). Returns { list }, or { ask: [n, n, n] }
+ * Reads the typed presets, four for a buy in the network's coin and three otherwise ("0.5 1 5", "25% 50% 100%",
+ * "0.5 SOL, 1 SOL, 100%"). Returns { list }, or { ask: [n, n, n] }
  * when sell numbers could be shares or amounts.
  */
 export function readPresets(text, { coin, dollar, side }) {
@@ -108,8 +118,8 @@ export function readPresets(text, { coin, dollar, side }) {
   const joined = String(text ?? '').trim().replace(/(\d)\s+(?=%|\$?[a-z])/gi, '$1').replace(/\$\s+(?=\d)/g, '$');
   let parts = joined.split(/[\s;/]+/).map(x => x.replace(/,+$/, '')).filter(Boolean);
   if (parts.length === 1) parts = joined.split(',').map(x => x.trim()).filter(Boolean);
-  const eg = `${DEFAULT_PRESETS[coin]?.join(' ') ?? FALLBACK.join(' ')}`;
-  if (parts.length !== 3) throw new Error(`Send three values with a space between them, for example ${eg}, or 25% 50% 100%.`);
+  const start = defaultsOf(side, coin), eg = start.join(' '), shares = start.length === 4 ? '10% 25% 50% 100%' : '25% 50% 100%';
+  if (parts.length !== start.length) throw new Error(`Send ${NUMBER[start.length]} values with a space between them, for example ${eg}, or ${shares}.`);
   const read = parts.map(p => readAmount(p, { coin, dollar, side })), clear = read.filter(r => !r.ask);
   if (read.some(r => r.ask)) {
     // With one clearly an amount and none a share, the bare ones are amounts too.
@@ -177,7 +187,7 @@ export function installAmounts(Engine) {
     this.store.setSetting(userId, 'tradePresets', { ...all, [side]: { ...all[side], [coin]: list } });
     this.store.audit(userId, 'settings', { tradePresets: { side, coin, list } });
   };
-  /** pset:<side>[:<coin>[:r | :<data>,<data>,<data>]]: the coins, one coin's three values, back to the defaults, or a picked reading. */
+  /** pset:<side>[:<coin>[:r | :<data>,<data>,...]]: the coins, one coin's values, back to the defaults, or a picked reading. */
   P.presetButton = async function (userId, io, arg) {
     const [side, coin, value] = String(arg ?? '').split(':');
     if (!SIDES.has(side)) return undefined;
@@ -191,16 +201,17 @@ export function installAmounts(Engine) {
     if (!coins.includes(coin)) throw new Error('Choose a coin from the list.');
     const done = async () => { const s = this.session(userId); s.flow = null; s.step = null; s.draft = {};
       await io.send({ text: `{e:check} ${word} buttons for ${COIN_NAMES[coin] ?? coin}: ${this.presetsOf(userId, side, coin).map(v => presetText(v, coin)).join(', ')}.` }); return this.showSettings(userId, io); };
-    if (value === 'r') { this.savePresets(userId, side, coin, [...(DEFAULT_PRESETS[coin] ?? FALLBACK)]); return done(); }
+    if (value === 'r') { this.savePresets(userId, side, coin, defaultsOf(side, coin)); return done(); }
     if (value) {
       const list = value.split(',').map(x => readAmountData(x, null)).map(r => (r?.pct ? `${r.pct}%` : r?.amount));
-      if (list.length !== 3 || !list.every(v => validPreset(v))) return undefined;
+      if (list.length !== defaultsOf(side, coin).length || !list.every(v => validPreset(v))) return undefined;
       this.savePresets(userId, side, coin, list); return done();
     }
     const s = this.session(userId); s.flow = 'pset'; s.step = 'input'; s.draft = { side, coin };
-    const now = this.presetsOf(userId, side, coin), eg = coin === 'USD' ? '$20 $75 $250' : `${DEFAULT_PRESETS[coin]?.[0] ?? '0.5'} ${coin}, 25%, 100%`;
-    return io.send({ text: `{e:${side}} Your ${word.toLowerCase()} buttons for ${COIN_NAMES[coin] ?? coin} are **${now.map(v => presetText(v, coin)).join(', ')}**. Send three new ones: amounts, percents or both. For example: ${eg}`,
-      input: { label: 'Three amounts or percents', max: 60 }, buttons: [[{ label: 'Reset', data: `pset:${side}:${coin}:r`, icon: 'refresh' }, { label: 'Cancel', data: 'cancel', icon: 'cancel' }]] });
+    const now = this.presetsOf(userId, side, coin), start = defaultsOf(side, coin), n = NUMBER[start.length];
+    const eg = coin === 'USD' ? '$20 $75 $250' : start.length === 4 ? `${start[0]} ${coin}, ${start[1]} ${coin}, 25%, 100%` : `${start[0]} ${coin}, 25%, 100%`;
+    return io.send({ text: `{e:${side}} Your ${word.toLowerCase()} buttons for ${COIN_NAMES[coin] ?? coin} are **${now.map(v => presetText(v, coin)).join(', ')}**. Send ${n} new ones: amounts, percents or both. For example: ${eg}`,
+      input: { label: `${n[0].toUpperCase()}${n.slice(1)} amounts or percents`, max: 60 }, buttons: [[{ label: 'Reset', data: `pset:${side}:${coin}:r`, icon: 'refresh' }, { label: 'Cancel', data: 'cancel', icon: 'cancel' }]] });
   };
   P.presetInput = async function (userId, io, text) {
     const { side, coin } = this.session(userId).draft, r = readPresets(text, { coin, dollar: 'USDC', side });
@@ -213,7 +224,7 @@ export function installAmounts(Engine) {
     return this.presetButton(userId, io, `${side}:${coin}:${r.list.map(amountData).join(',')}`);
   };
   /**
-   * One row of preset buttons and X, which takes any amount ("X SOL", "$X"; Ulquiorra, 29 Dec 2026: "custom text should be
+   * The preset buttons and X: one row, or for a buy in the network's coin three on top and the rest below. X takes any amount ("X SOL", "$X"; Ulquiorra, 29 Dec 2026: "custom text should be
    * replace with X(sol, or any other chains), for usdc/usdg $X"). `prefix`: the data before the amount; `word`: put before
    * the first button only ("sell text should only be in the first sell button").
    */
@@ -221,6 +232,8 @@ export function installAmounts(Engine) {
     const list = this.presetsOf(userId, side, coin), extra = { style, ...(icon ? { icon } : {}) };
     // In one row the first sell button has no room for the coin's name; the buttons beside it carry it.
     const make = short => [...list.map((v, i) => ({ label: word && !i ? `${word} ${short && !isPct(v) && coin !== 'USD' ? v : presetText(v, coin)}` : presetText(v, coin), data: `${prefix}:${amountData(v)}`, ...extra })), { label: presetText('X', coin), data: custom, ...extra }];
+    // Three to a row where every label fits a third of a phone's width, else two.
+    if (isBuys(side, coin)) { const all = make(false), n = all.every(b => [...b.label].length <= 11) ? 3 : 2, rows = []; for (let i = 0; i < all.length; i += n) rows.push(all.slice(i, i + n)); return rows; }
     const row = make(true);
     // Too wide for one row on a phone: two rows.
     return row.every(b => [...b.label].length + (b.icon ? 2 : 0) <= 8) ? [row] : (r => [r.slice(0, 2), r.slice(2)])(make(false));
