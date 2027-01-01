@@ -285,7 +285,7 @@ function updateChrome() {
   $$('[data-busy-disable]').forEach(button => { button.disabled = busy; });
 }
 /* ---------- Routing ---------- */
-const toolTitles = { profile: 'Wallet profile', pulse: 'Pulse', creator: 'Creator profile', studio: 'Launch Studio', practice: 'Academy', transparency: 'Transparency', traders: 'Trader rewards' };
+const toolTitles = { profile: 'Wallet profile', pulse: 'Pulse', creator: 'Creator profile', studio: 'Launch Studio', practice: 'Academy', transparency: 'Transparency', traders: 'Trader rewards', payouts: 'Airdrop payouts' };
 let toolView;
 let currentRoute = { name: 'explore' }, pendingSearchReveal=false;
 function parseRoute() {
@@ -294,7 +294,7 @@ function parseRoute() {
   const tool = hash.slice(1);
   if (hash.startsWith('/') && Object.hasOwn(toolTitles, tool)) {
     const params = new URLSearchParams(query);
-    return { name: tool, address: params.get('wallet'), chain: params.get('chain') };
+    return { name: tool, address: params.get('wallet'), chain: params.get('chain'), ...(tool === 'payouts' ? { month: params.get('month') } : {}) };
   }
   const doc = hash.match(/^\/docs\/([a-z-]+)$/);
   if (doc) return { name: 'docs', section: doc[1] };
@@ -679,6 +679,9 @@ async function init() {
   // Public markets can be browsed without granting wallet access.
   if(saved!=='local'){mode='testnet';}
   if (location.pathname === '/analytics') history.replaceState({}, '', '/#/analytics');
+  // A shared payout link (/payouts/2026-12) carries its own preview picture; the page itself is #/payouts.
+  const sharedPayout = location.pathname.match(/^\/payouts(?:\/(\d{4}-\d{2}))?$/);
+  if (sharedPayout) history.replaceState({}, '', `/#/payouts${sharedPayout[1] ? `?month=${sharedPayout[1]}` : ''}`);
   if (location.pathname === '/launch') history.replaceState({}, '', '/#/launch');
   $$('dialog').forEach(d => { closeOnBackdrop(d); d.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => d.close())); });
   const selectChain=key=>chooseChain(key).catch(e=>{toast(errorText(e),{kind:'error'});updateChrome();});
