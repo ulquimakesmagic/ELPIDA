@@ -112,7 +112,7 @@ On the token page, the creator fees card shows what is claimable now, what waits
 
 A signature works for five minutes and only once. The money still goes to the pool's creator, whoever asks.
 
-After each calendar month (UTC) it pays that month's trader airdrop with the EVM rules (`airdropRound`): traders must qualify, small traders come first, each trader is capped, creators are excluded, and dust carries over to the next month. Payouts go out as pushed SOL transfers in batches fixed when the round is planned.
+After each calendar month (UTC) it pays that month's trader airdrop by the published rules, the same as on EVM (EWPR, `ewprAssetRound`; December 2026's round used older, looser ones): $100 traded, 8 trades of $1 or more, 4 active days over 2 weeks and $1 in fees, counted over all of a trader's Solana trades together. Each asset's pool is shared by score among the qualifying traders who traded in that asset. Creators are excluded, and shares under $1 carry over to the next month; with nobody qualifying the whole pool does. If a price is missing the round waits for it, up to three days. Linked wallets are not detected on Solana. Payouts go out as pushed SOL transfers in batches fixed when the round is planned.
 
 Every transaction is signed and its signature journaled before it is sent. After a timeout or a restart, the keeper asks the chain whether the transaction landed, so nobody is paid twice. The keeper keeps 0.05 SOL for gas and never pays that out.
 

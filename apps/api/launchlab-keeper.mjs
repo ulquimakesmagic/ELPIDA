@@ -13,9 +13,9 @@
 //   2. sends 20% to the treasury at once, reserves 30% for creators and keeps 50% for the trader airdrop;
 //   3. pays a token's creator, when asked (payCreator), 30% of the fees of that token's trades that a claim has
 //      already swept, minus what that creator was paid for it before, always to the pool's creator on chain;
-//   4. once a calendar month (UTC) has ended, pays the month's trader airdrop from what it kept, with the same
-//      allocation as the EVM airdrop (packages/core/v2-keeper-plan.mjs airdropRound: qualification, small traders
-//      first, a per-trader cap, creators excluded, dust carried to the next month), pushed in batches and journaled
+//   4. once a calendar month (UTC) has ended, pays the month's trader airdrop from what it kept, by the same
+//      published rules as the EVM airdrop (EWPR: packages/core/v2-keeper-plan.mjs ewprAssetRound; since January 2027's
+//      round), creators excluded, shares under $1 carried to the next month, pushed in batches and journaled
 //      so a restart resumes without paying anyone twice.
 // Every amount is in a SQLite ledger; nothing depends on the wallet's balance except a gas reserve it never spends.
 // Quote assets (16 Dec 2026): tokens pair with SOL or USDC. Each asset has its own fee vault, and its own ledger here
@@ -34,8 +34,11 @@ import { holderPayouts, eligibleHolders, minimumFromUsd, HOLDER_ROUND_RULES } fr
 import { createCpmm, decodeCpmmPool } from '../../packages/solana/cpmm.mjs';
 import { lpFeesIn } from '../../packages/solana/launchlab-lp-fees.mjs';
 import { jupiterSwapper } from './launchlab-holder-swap.mjs';
-import { airdropRound } from '../../packages/core/v2-keeper-plan.mjs';
+import { ewprAssetRound } from '../../packages/core/v2-keeper-plan.mjs';
 import { schedule, countdown, roundStats } from '../../packages/core/v2-rounds.mjs';
+
+/** Seconds after a month ends that its airdrop waits for a missing price before going on without it. */
+const PRICE_WAIT = 3 * 86_400;
 
 export const SPLIT = Object.freeze({ airdrop: 50n, creators: 30n, treasury: 20n, of: 100n });
 /** The platform fee rates (millionths) the split assumes: 1% platform, 0% LaunchLab creator fee. */
@@ -74,14 +77,14 @@ const STOCK_MINIMUMS = Object.freeze({ claim: 5, creator: 1 });
 export const roundId = (month, symbol) => (symbol === 'SOL' ? month : `${month}:${symbol}`);
 
 export class LaunchLabKeeper {
-  constructor({ web3, connection, launchlab, network, payer, treasury, index, path = ':memory:', log = () => {}, now = () => Date.now() / 1000, priceUsd, metadataDocument = null, swapper = null, holderAccounts = null, canSign = null,
+  constructor({ web3, connection, launchlab, network, payer, treasury, index, path = ':memory:', log = () => {}, now = () => Date.now() / 1000, priceUsd, stockUsd = null, metadataDocument = null, swapper = null, holderAccounts = null, canSign = null,
     minClaimLamports = 10_000_000n, minCreatorPayLamports = 1_000_000n, gasReserveLamports = 50_000_000n, batchSize = 10, settleSeconds = 3_600 }) {
     if (!launchlab || !payer || !treasury || !index) throw new Error('LaunchLab keeper needs the platform record, its claim wallet, a treasury and the index.');
     if (payer.publicKey.toBase58() !== launchlab.claimFeeWallet) throw new Error('ELPIDA_LAUNCHLAB_KEEPER_KEY is not the platform\'s fee-claim wallet.');
     if (String(launchlab.feeRate) !== EXPECTED_FEES.feeRate || String(launchlab.creatorFeeRate) !== EXPECTED_FEES.creatorFeeRate)
       throw new Error('The LaunchLab platform must charge a 1% platform fee and a 0% creator fee: run scripts/launchlab-platform.mjs set-fees --fee-bps 100 --creator-fee-bps 0 first.');
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
-    Object.assign(this, { web3, connection, launchlab, network, payer, index, log, now, priceUsd, metadataDocument, swapper, canSign, minClaimLamports: BigInt(minClaimLamports), minCreatorPayLamports: BigInt(minCreatorPayLamports), gasReserveLamports: BigInt(gasReserveLamports), batchSize, settleSeconds });
+    Object.assign(this, { web3, connection, launchlab, network, payer, index, log, now, priceUsd, stockUsd, metadataDocument, swapper, canSign, minClaimLamports: BigInt(minClaimLamports), minCreatorPayLamports: BigInt(minCreatorPayLamports), gasReserveLamports: BigInt(gasReserveLamports), batchSize, settleSeconds });
     // Creators earn from trades made once the platform charged 1% / 0% (before that LaunchLab paid them its creator fee).
     this.creatorsSince = launchlab.feesChangedAt ? Math.floor(Date.parse(launchlab.feesChangedAt) / 1000) : 0;
     this.queue = Promise.resolve();
@@ -801,35 +804,38 @@ export class LaunchLabKeeper {
     const id = roundId(month.id, q.symbol), carriedTotal = this.carriedOf(q.symbol);
     const pool = this.airdropAvailable(q.symbol) + carriedTotal;
     const carried = new Map(this.db.prepare('SELECT wallet, amount FROM carried_assets WHERE asset=?').all(q.symbol).map(r => [r.wallet, BigInt(r.amount)]));
-    // Dollars per unit of the asset: SOL at the reference price, USDC at $1.
-    const usd = q.wsol ? await this.priceUsd?.() : 1;
-    const unit = 10 ** q.decimals;
-    // This asset's trades: weights come from trading in the asset paid out (rows from before USDC pairs are SOL).
+    // Every Solana trade of the month, in dollars: a trader qualifies on all of them (rows from before USDC pairs are SOL).
     const trades = this.index.db.prepare("SELECT data, timestamp FROM trades WHERE timestamp >= ? AND timestamp < ? AND json_extract(data,'$.launchlab')=1").all(month.start, month.end)
-      .map(r => ({ r, t: JSON.parse(r.data) })).filter(({ t }) => this.quoteOfMint(t.quoteMint ?? null)?.symbol === q.symbol)
-      .map(({ r, t }) => ({ account: t.account, timestamp: r.timestamp, feeRaw: t.feeRaw ?? 0, quoteDecimals: q.decimals, asset: q.symbol, quoteUsd: usd ? Number(t.quoteRaw) / unit * usd : 0 }));
+      .map(r => { const t = JSON.parse(r.data); return { r, t, a: this.quoteOfMint(t.quoteMint ?? null) }; }).filter(({ a }) => a)
+      .map(({ r, t, a }) => ({ account: t.account, timestamp: r.timestamp, feeRaw: t.feeRaw ?? 0, quoteRaw: t.quoteRaw, quoteDecimals: a.decimals, asset: a.symbol }));
+    // Dollars per unit: SOL and stocks at their reference price, USDC at $1. A missing price would wrongly shut traders
+    // out, so the round waits for it, up to PRICE_WAIT; after that, trades without a price count for nothing.
+    const prices = new Map();
+    for (const a of this.quotes) if (trades.some(t => t.asset === a.symbol)) prices.set(a.symbol, a.wsol ? await this.priceUsd?.() : a.stock ? await this.stockUsd?.(a.mint) : 1);
+    if ([...prices.values()].some(p => !p) && this.now() < month.end + PRICE_WAIT) { this.log({ event: 'launchlab_airdrop_waiting', network: this.network?.key, month: month.id, asset: q.symbol, reason: 'no_price' }); return; }
+    for (const t of trades) t.quoteUsd = Number(t.quoteRaw) / 10 ** t.quoteDecimals * (prices.get(t.asset) || 0);
+    const traded = trades.some(t => t.asset === q.symbol), usd = prices.get(q.symbol);
     const creators = this.index.db.prepare('SELECT creator FROM ll_launches').all().map(r => r.creator);
     // USDC batches are smaller: each recipient may need a token account opened in the same transaction.
     const size = q.wsol ? this.batchSize : Math.max(1, Math.floor(this.batchSize / 2));
     const insert = this.db.prepare('INSERT INTO sends(month, wallet, lamports, batch) VALUES(?,?,?,?)'), keep = this.db.prepare('INSERT INTO carried_assets(asset, wallet, amount) VALUES(?,?,?) ON CONFLICT(asset, wallet) DO UPDATE SET amount=excluded.amount');
-    if (!usd || pool <= 0n || !trades.length) {
+    if (!usd || pool <= 0n || !traded) {
       this.db.prepare("INSERT INTO rounds(month, at, pool, traders, status, asset) VALUES(?,?,?,?,'empty',?)").run(id, Math.floor(this.now()), String(pool), 0, q.symbol);
-      this.log({ event: 'launchlab_airdrop_empty', network: this.network?.key, month: month.id, asset: q.symbol, reason: !usd ? 'no_price' : pool <= 0n ? 'no_funds' : 'no_trades' });
+      this.log({ event: 'launchlab_airdrop_empty', network: this.network?.key, month: month.id, asset: q.symbol, reason: pool <= 0n ? 'no_funds' : !traded ? 'no_trades' : 'no_price' });
       return;
     }
     // Funds already carried for small wallets are part of the pool; the round re-allocates the rest.
-    const result = airdropRound({ trades, start: month.start, end: month.end, usdPerUnit: () => usd, firstSeen: w => this.index.firstSeen?.(w) ?? null,
-      pools: { [q.symbol]: pool - carriedTotal }, carried: { [q.symbol]: carried }, decimals: { [q.symbol]: q.decimals }, creatorLinked: creators });
-    const { payouts, carried: next } = result.byAsset[q.symbol];
+    const { payouts, carried: next, traders } = ewprAssetRound({ trades, start: month.start, end: month.end, usdPerUnit: a => prices.get(a) || 0, asset: q.symbol, decimals: q.decimals,
+      pool: pool - carriedTotal, carried, creatorLinked: creators });
     this.db.exec('BEGIN');
     try {
       this.db.prepare('DELETE FROM carried_assets WHERE asset=?').run(q.symbol);
       for (const [wallet, amount] of next) keep.run(q.symbol, wallet, String(amount));
       [...payouts].sort(([a], [b]) => (a < b ? -1 : 1)).forEach(([wallet, amount], i) => insert.run(id, wallet, String(amount), Math.floor(i / size)));
-      this.db.prepare("INSERT INTO rounds(month, at, pool, traders, status, asset) VALUES(?,?,?,?,'sending',?)").run(id, Math.floor(this.now()), String(pool), result.traders, q.symbol);
+      this.db.prepare("INSERT INTO rounds(month, at, pool, traders, status, asset) VALUES(?,?,?,?,?,?)").run(id, Math.floor(this.now()), String(pool), traders, payouts.size ? 'sending' : 'empty', q.symbol);
       this.db.exec('COMMIT');
     } catch (error) { this.db.exec('ROLLBACK'); throw error; }
-    this.log({ event: 'launchlab_airdrop_planned', network: this.network?.key, month: month.id, asset: q.symbol, pool: String(pool), recipients: payouts.size, traders: result.traders });
+    this.log({ event: 'launchlab_airdrop_planned', network: this.network?.key, month: month.id, asset: q.symbol, pool: String(pool), recipients: payouts.size, traders });
   }
 
   tick() { return this.serial(() => this.#tick()); }
@@ -842,7 +848,7 @@ export class LaunchLabKeeper {
 }
 
 /** The keeper from the environment, or null when it is not configured. */
-export function configuredLaunchLabKeeper({ env, web3, connection, solanaNet, index, path, log, priceUsd, metadataDocument = null, swap = null, canSign = null }) {
+export function configuredLaunchLabKeeper({ env, web3, connection, solanaNet, index, path, log, priceUsd, stockUsd = null, metadataDocument = null, swap = null, canSign = null }) {
   if (!env.ELPIDA_LAUNCHLAB_KEEPER_KEY || !solanaNet?.launchlab) return null;
   // Spaces, quotes or a line ending around the value (easy to add in a .env file) are not part of the address.
   // The treasury defaults to the platform record's launch-fee treasury (the Squads vault on mainnet).
@@ -851,7 +857,7 @@ export function configuredLaunchLabKeeper({ env, web3, connection, solanaNet, in
   if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(treasury)) throw new Error('ELPIDA_LAUNCHLAB_TREASURY is not a Solana address (check the .env line for extra characters).');
   let payer;
   try { payer = web3.Keypair.fromSecretKey(Uint8Array.from(JSON.parse(env.ELPIDA_LAUNCHLAB_KEEPER_KEY))); } catch { throw new Error('ELPIDA_LAUNCHLAB_KEEPER_KEY must be a keypair JSON byte array'); }
-  const keeper = new LaunchLabKeeper({ web3, connection, launchlab: solanaNet.launchlab, network: solanaNet, payer, treasury, index, path, log, priceUsd, metadataDocument, canSign });
+  const keeper = new LaunchLabKeeper({ web3, connection, launchlab: solanaNet.launchlab, network: solanaNet, payer, treasury, index, path, log, priceUsd, stockUsd, metadataDocument, canSign });
   // Holder rounds paid in the other asset swap through Jupiter (JUPITER_API_KEY), checked on the wallet's balances.
   const usdc = keeper.quotes.find(q => q.symbol === 'USDC')?.mint;
   if (swap?.available) keeper.swapper = jupiterSwapper(keeper, swap, { usdOf: async mint => (mint === WSOL_MINT ? await priceUsd?.() : mint === usdc ? 1 : null) });
