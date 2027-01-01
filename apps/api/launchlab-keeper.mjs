@@ -569,6 +569,17 @@ export class LaunchLabKeeper {
     return { payouts, held, lpIncome };
   }
 
+  /** The trader airdrop's payments (each with its signature) and the sends still waiting, for the payouts page. */
+  airdropPayouts() {
+    const payouts = [], unsent = [];
+    for (const r of this.db.prepare('SELECT month, at, asset FROM rounds').all()) {
+      const q = this.quote(r.asset), month = r.month.slice(0, 7), sends = this.db.prepare('SELECT wallet, lamports, signature FROM sends WHERE month=?').all(r.month);
+      for (const s of sends) if (s.signature) payouts.push({ month, wallet: s.wallet, asset: q.wsol ? 'native' : String(q.mint).toLowerCase(), symbol: q.symbol, decimals: q.decimals, dollar: !q.wsol && !q.stock, amount: s.lamports, time: r.at, tx: s.signature });
+      unsent.push({ month, count: sends.filter(s => !s.signature).length });
+    }
+    return { network: this.network?.key, name: this.network?.name ?? 'Solana', explorer: null, mainnet: !!this.network?.mainnet, error: false, payouts, unsent };
+  }
+
   status() {
     const per = Object.fromEntries(this.quotes.map(q => [q.symbol, { claimed: String(this.sum('SELECT lamports AS v FROM claims WHERE asset=?', q.symbol)),
       toTreasury: String(this.sum('SELECT treasury AS v FROM claims WHERE treasury_sig IS NOT NULL AND asset=?', q.symbol)), airdropAvailable: String(this.airdropAvailable(q.symbol)),

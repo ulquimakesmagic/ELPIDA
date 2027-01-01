@@ -182,6 +182,8 @@ export function renderAnalytics({api,mainnetSite=false}){
         r?h('li',h('b','You score. '),`Your score is your fees to the power 0.8, times a consistency factor that rises from 0.8 to 1 as you trade on more days, up to ${r.maxDays}. Paying more fees raises your score, but with diminishing returns.`):null,
         h('li',h('b','You get paid. '),'When the month ends, the pool is shared by score among everyone who qualified, and sent to their wallets in USDC. There is nothing to claim. Linked wallets count as one trader, and wallets linked to a token\'s creator are left out.'))),
       pool.unpriced.size?h('p.pa-note',`Not in the pool total until priced: ${[...pool.unpriced].join(', ')}.`):null,
+      h('div.pa-actions',h('a.btn.btn-secondary',{href:'#/payouts'},icon('receipt-text','icon-sm'),'See every payout'),
+        h('a.btn.btn-secondary',{href:'/api/public/airdrop-payouts.csv',download:'elpida-airdrop-payouts.csv'},icon('file-text','icon-sm'),'Download payouts spreadsheet')),
       h('button.pa-link',{type:'button',on:{click:()=>document.getElementById('rw-ewpr')?.scrollIntoView({behavior:'smooth',block:'start'})}},'See this month\'s rounds and past payouts below →'));
   }
 

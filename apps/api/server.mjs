@@ -98,6 +98,8 @@ import { solanaDevnet, solanaLocalnet, solanaMainnet } from '../../packages/core
 // whose V2 deployment record is ready (apps/api/evm-networks.mjs).
 import { evm, evmNetworks } from './evm-networks.mjs';
 import { siteHtml, seoText } from './site-copy.mjs';
+import { payoutReport, payoutsCsv, payoutPageHtml, validMonth } from './airdrop-payouts.mjs';
+import { payoutGraphic } from './payout-graphic.mjs';
 import { isDexModel } from '../../packages/core/curve-model.mjs';
 import { V2RewardsService } from './v2-rewards-service.mjs';
 import { usdOracles } from '../../packages/core/usd-oracles.mjs';
@@ -162,6 +164,7 @@ resources.set('/launch-conversion.mjs', ['launch-conversion.mjs','text/javascrip
 resources.set('/usdc-funding.mjs', ['usdc-funding.mjs','text/javascript']);
 resources.set('/payment-errors.mjs', ['payment-errors.mjs','text/javascript']);
 resources.set('/analytics', ['index.html', 'text/html']);
+resources.set('/payouts-view.mjs', ['payouts-view.mjs', 'text/javascript']);
 resources.set('/analytics-view.mjs', ['analytics-view.mjs', 'text/javascript']);
 resources.set('/swap-view.mjs', ['swap-view.mjs', 'text/javascript']);
 resources.set('/solana-swap-view.mjs', ['solana-swap-view.mjs', 'text/javascript']);
@@ -378,7 +381,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
   const dataDir=resolve(process.env.ELPIDA_DATA_DIR??process.env.RAILWAY_VOLUME_MOUNT_PATH??fileURLToPath(new URL('../../local-data/',import.meta.url)));
   const dataFile=name=>resolve(dataDir,dataPrefix+name);
   const circle = circleFunding ?? createCircleFunding({ path: port === 0 ? null : dataFile('circle-test-wallets.json') });
-  const graphic=graphicCache();
+  const graphic=graphicCache(),payoutCard=graphicCache(payoutGraphic);
   const thumbnails=new Thumbnails({dir:port===0?null:dataFile('thumbnails')});
   const metadataStore=new MetadataStore({path:port===0?null:dataFile('ipfs-content'),publicOrigin:publicUrl,chainBound:Boolean(publicUrl),...(process.env.ELPIDA_METADATA_MAX_BYTES?{maxBytes:Number(process.env.ELPIDA_METADATA_MAX_BYTES)}:{}),...(process.env.ELPIDA_METADATA_MAX_PENDING_BYTES?{maxPendingBytes:Number(process.env.ELPIDA_METADATA_MAX_PENDING_BYTES)}:{})});
   const walletTokenLists=new WalletTokenLists({path:port===0?null:dataFile('wallet-tokenlists.json')});
@@ -573,6 +576,18 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
     // fees from the keeper's ledger (empty when the keeper does not run on this server).
     if(solanaIndex){let ledger=null;try{ledger=launchlabKeeper?.feeLedger?.()??null;}catch{}sources.push({key:solanaIndex.network.key,name:solanaIndex.network.name,mainnet:!!solanaIndex.network.mainnet,tokens:solanaIndex.listings().map(t=>({...t,model:t.launchlab?'launchlab':(t.model??'solana-curve')})),trades:solanaIndex.tradeRows(),launchFees:{complete:true,rows:solanaIndex.launchFeeRows()},feePayouts:[],payouts:ledger?.payouts??[],held:ledger?.held??[],lpIncome:ledger?.lpIncome??[]});}
     return sources;
+  };
+  // Trader airdrop payouts (1 Jan 2027): the payments every chain's indexer and the Solana keeper recorded, kept 30 s. On
+  // the mainnet site test networks are left out. Without the Solana keeper on this server its payouts are unknown, not zero.
+  let payoutCache={at:0,report:null};
+  const airdropPayouts=()=>{
+    if(payoutCache.report&&Date.now()-payoutCache.at<30_000)return payoutCache.report;
+    const prices=priceSnapshot(),chains=v2Rewards.airdropPayouts(key=>publicIndex.listings(key));
+    if(launchlabKeeper)chains.push(launchlabKeeper.airdropPayouts());
+    else if(solanaNet.launchlab&&!solanaNet.disabled)chains.push({network:solanaNet.key,name:solanaNet.name,mainnet:!!solanaNet.mainnet,error:true});
+    const report=payoutReport({chains:chains.filter(c=>evm.mode!=='mainnet'||c.mainnet),usdAt:(n,a,t)=>priceHistory.usdAt(n,a,t),
+      usdNow:(n,a)=>a==='native'&&prices[n]?.status==='fresh'&&prices[n].usd>0?prices[n].usd:null});
+    payoutCache={at:Date.now(),report};return report;
   };
   // The home page's first trending logos, ranked as the browser ranks them, named as preloads in the HTML (60 s cache).
   // The home page's first trending cards, ranked as the browser ranks them: worked out in the background every minute and
@@ -827,6 +842,18 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
         {const m=url.pathname.match(/^\/api\/public\/v2-rewards\/manifest\/(\d+)\/(0x[0-9a-fA-F]{40})\/(\d+)\/(0x[0-9a-fA-F]{40})$/);if(m){const manifest=v2Keeper.manifest(m[1],m[2],m[3],m[4]);return manifest?send(200,manifest):send(404,{error:'No published payout list for that round.'});}}
         // Trader rewards (EWPR, 22 Nov 2026): this month's progress, estimated from indexed trades; finalized amounts are the posted rounds.
         if(url.pathname==='/api/public/v2-rewards/ewpr'){const w=url.searchParams.get('wallet');if(w&&!/^0x[0-9a-fA-F]{40}$/.test(w))return send(400,{error:'Enter a 0x wallet address.'});const out=v2Keeper.ewprStatus?.(w||null)??null;return out?send(200,toJson(out)):send(404,{error:'Trader rewards are not running on this server.'});}
+        if(url.pathname==='/api/public/airdrop-payouts'||url.pathname==='/api/public/airdrop-payouts.csv'){
+          const month=url.searchParams.get('month');if(month&&!validMonth(month))return send(400,{error:'Use a month like 2026-12.'});
+          const report=airdropPayouts(),selected=report.months.find(m=>m.month===month)??(month?null:report.months[0]??null);
+          if(url.pathname.endsWith('.csv')){
+            // Every month unless one is asked for; the file is the same list the page shows.
+            const body=payoutsCsv(month?report.payouts.filter(p=>p.month===month):report.payouts);
+            res.writeHead(200,{'Content-Type':'text/csv; charset=utf-8','Content-Disposition':`attachment; filename="elpida-airdrop-payouts${month?'-'+month:''}.csv"`,'Cache-Control':'public, max-age=30'});return res.end(body);
+          }
+          const rows=selected?report.payouts.filter(p=>p.month===selected.month):[],offset=Math.max(0,Math.floor(Number(url.searchParams.get('offset')))||0);
+          res.setHeader('Cache-Control','public, max-age=30');
+          return send(200,{months:report.months.map(({chains,...m})=>m),selected,total:rows.length,offset,payouts:rows.slice(offset,offset+100)});
+        }
         if(url.pathname==='/api/public/v2-rewards/payouts'){try{return send(200,v2Rewards.payouts(url.searchParams.get('wallet')));}catch(error){return send(400,{error:error.message});}}
         // The verified stock list for a chain (config/stocks/<network>.json, built by scripts/stock-list.mjs): what the operator approves.
         if(url.pathname==='/api/public/stock-list'){const key=String(url.searchParams.get('network')??'');if(!/^[a-z0-9-]{2,40}$/.test(key))return send(400,{error:'Choose a network.'});let list=null;try{list=JSON.parse(readFileSync(fileURLToPath(new URL(`../../config/stocks/${key}.json`,import.meta.url)),'utf8'));}catch{list=null;}res.setHeader('Cache-Control','public, max-age=300');return list?send(200,list):send(404,{error:'No verified stock list for this network yet.'});}
@@ -1039,6 +1066,22 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
             : failure ? renderTokenUnavailable({ origin: canonicalOrigin(), networkName: nets.get(key) }) : renderTokenNotFound({ origin: canonicalOrigin(), unknownNetwork: !nets.has(key) }));
         }
         function publicErrorCode(error){return String(error?.code??error?.name??'LOOKUP_FAILED').replace(/[^a-zA-Z0-9_]/g,'').slice(0,64)||'LOOKUP_FAILED';}
+        // A month's airdrop payouts at an address of its own, so a shared link previews that payout's picture on X.
+        const payoutRoute = url.pathname.match(/^\/payouts(?:\/(\d{4}-\d{2})(\/card\.png)?)?$/);
+        if (payoutRoute) {
+          const report = airdropPayouts(), month = report.months.find(m => m.month === payoutRoute[1]) ?? (payoutRoute[1] ? null : report.months[0] ?? null);
+          if (payoutRoute[2]) {
+            if (!month) return send(404, { error: 'No payouts for that month.' });
+            const rows = report.payouts.filter(p => p.month === month.month), bytes = await payoutCard(JSON.stringify(month), { month, payouts: rows, origin: canonicalOrigin() });
+            if (!bytes) { res.setHeader('Cache-Control', 'no-store'); return send(503, { error: 'Graphic busy. Retry shortly.' }); }
+            res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': bytes.length, 'Cache-Control': 'public, max-age=300' });
+            return res.end(bytes);
+          }
+          const page = siteHtml(staticAssets.html(await readFile(resolve(webRoot, 'index.html'), 'utf8')), { mode: evm.mode, names: siteNames() });
+          // Not through sendCompressed: it keeps a page by address and size, and a new amount can have the same size.
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
+          return res.end(payoutPageHtml(page, month, canonicalOrigin()));
+        }
         const resource = resources.get(url.pathname);
         if (resource) {
           // App code changes with every deploy: unversioned URLs are revalidated, versioned ones (?v=<build>, which

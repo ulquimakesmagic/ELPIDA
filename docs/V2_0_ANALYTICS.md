@@ -49,3 +49,12 @@ now carries `fees: [{asset, total, creator}]`) and `/api/public/analytics` (all 
 deployed are left out, never shown as zero; dollars only with a fresh price. Fees for Model 10 tokens are not in the
 fee tile: their trades carry no fee field, so they would have to be estimated. Tests: `tests/analytics-headline.test.mjs`
 and the creator-share check in `tests/v2-rewards-indexer.test.mjs`.
+
+## Airdrop payouts page (1 January 2027)
+
+`#/payouts` lists every payment of the monthly trader airdrop with its explorer link; `/payouts/<YYYY-MM>` is the same page at an address whose link preview is that month's picture (`/payouts/<YYYY-MM>/card.png`, 2400 × 1260). The Analytics page's Trader airdrop card links to it and downloads every payment as a spreadsheet (`/api/public/airdrop-payouts.csv`, `?month=` for one month).
+
+- Sources: the distributors' `Claimed` events on EVM chains (moves into a USDC distributor and keeper gas are not payments) and, on Solana, the sends in the LaunchLab keeper's ledger that have a signature. Nothing is entered by hand, so a month appears once its first payment lands (reports are kept 30 seconds).
+- A chain with nothing paid for the month says "No payout". A posted round whose payments have not gone out says how many are waiting. A chain whose index is failing, or Solana on a server without its keeper, says its records can't be read.
+- Dollar values use the hourly price at the payout (`price-history.mjs`), so a shared figure does not move later. Without one, today's price is used and the spreadsheet says so; without either there is no dollar value.
+- Code: `apps/api/airdrop-payouts.mjs`, `apps/api/payout-graphic.mjs`, `apps/web/payouts-view.mjs`; tests: `tests/airdrop-payouts.test.mjs`.
