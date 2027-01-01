@@ -18,10 +18,10 @@ Everything below is new work.
 
 | Part | What it does | State on 1 January 2027 |
 | --- | --- | --- |
-| `PQAccount`, `PQAccountFactory` | A smart account that only an ML-DSA-65 key can control, with an optional offline SLH-DSA recovery key | Live on testnet |
+| `PQAccount`, `PQAccountFactory` | A smart account that only an ML-DSA-65 key can control, with an optional offline SLH-DSA recovery key. The owner can also grant a bot a limited, expiring session | Live on testnet |
 | `PQPassport` | A non-transferable badge minted to each new account | Live on testnet |
 | `ElpidaPQGuardian` | An emergency stop for new launches, signed with an offline ML-DSA-65 key. An ordinary backup wallet may pause too | Live on testnet, against a demo factory |
-| `ElpidaPQFairLaunch` | A pooled first buy at one price | Not built yet |
+| `ElpidaPQFairLaunch` | A pooled first buy at one price. Each deposit carries an ML-DSA-signed intent | Live on testnet, against a demo launchpad whose tokens cannot be traded |
 | Quantum Mode in the site and bot | Launch from a PQAccount and collect creator fees in it | In progress |
 | Elpida launchpads on X Layer | V2.3 and $3K, unchanged contracts | Rehearsed on a mainnet fork, not deployed |
 
@@ -42,9 +42,12 @@ An ordinary relayer wallet pays the gas. It cannot move the account's funds.
 
 | Testnet contract | Address |
 | --- | --- |
-| PQAccountFactory | `0x248eaB786Ed85Ee8122cA350ea8Ea945dc817031` |
-| PQPassport | `0xD286b906bb8903eac0d1Bb8ceF1C6806b8602fEE` |
-| ElpidaPQGuardian | `0x31be0a38327A6b58910b6673d0271e38c997c960` |
+| PQAccountFactory | `0xCf1f20460637Afff7063c442497767d5a7d742dB` |
+| PQPassport | `0x0aC7faA0Bdc9D7398A0419159c6cA672F90F976D` |
+| ElpidaPQGuardian | `0x4c5645D001194960879f091007B01691Ea6A5fbf` |
+| ElpidaPQFairLaunch | `0x45718af74e7996728A7a5905eeDB0Ce0Ba742Af3` |
+
+These are version 2, deployed on 1 January 2027. Accounts made on version 1 stay on the old factory.
 
 After a mainnet deploy:
 
@@ -55,7 +58,16 @@ node scripts/pq-config.mjs check --chain 196
 
 ## Evidence
 
-[A guardian pause signed with ML-DSA-65](https://www.okx.com/web3/explorer/xlayer-test/tx/0x4977bbbc5c9e011b458133989cf3c5da24a71d2f4bd53224dc5afb6be3214ac1) on testnet used 154,870 gas. Mainnet transactions: none yet.
+Mainnet transactions: none yet. On testnet:
+
+| Action | Gas used |
+| --- | --- |
+| [Guardian pause, ML-DSA-65](https://www.okx.com/web3/explorer/xlayer-test/tx/0x81102604b110632af117c4ccf332df9d663f2334eb70aaecd5e949acbcfe8ffb) | 155,080 |
+| [Open a fair-launch round](https://www.okx.com/web3/explorer/xlayer-test/tx/0xcaa54c7a5a1755b191eac2e655c1d9ae296ad1ddee7f098ce5f726b506b3add0) | 550,676 |
+| [Deposit with a signed intent](https://www.okx.com/web3/explorer/xlayer-test/tx/0xbc75d9c095b0d234e0a005c0fc137b4a67e5c356a3f66f4a656b1ee926fd8b3c) | 294,826 |
+| [Finalize: launch and buy for everyone](https://www.okx.com/web3/explorer/xlayer-test/tx/0x8c012f89e567f63b9a3cae096af2391350ce5bc9f2b14659e3732f57c67d7309) | 665,493 |
+
+The demo launchpad makes `finalize` cheaper than it will be: pq-one measured about 1.4 million gas with Elpida's real launchpad on a mainnet fork.
 
 Anyone can repeat the address check with `node scripts/pq-config.mjs check --chain 1952`. It needs no key.
 
@@ -64,6 +76,8 @@ Anyone can repeat the address check with `node scripts/pq-config.mjs check --cha
 - Only the creator's account is post-quantum. Traders, the relayer and the treasury Safe still use secp256k1.
 - The guardian stops new launches only. Its backup wallet is an ordinary one.
 - Recovery helps with a lost key, not a stolen one.
+- A fair-launch round can spend only what the 3% first-buy limit allows: about $623 on the $20K launchpad and $94 on the $3K one, at $90.59 per OKB. The rest is returned.
+- A session bot can lose up to its session limits if its own key is stolen.
 - Accounts are free to create, so "one per account" does not mean one per person.
 - Keys made in the Telegram bot are held by the bot. Keys made on the website stay with the user.
 

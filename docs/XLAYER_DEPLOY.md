@@ -13,6 +13,17 @@ On 1 January the live `check` failed on two things only:
 
 The Safe owner who executes also needs a little OKB (0.001 is plenty). So do the guardian `0xfC08505EfEf934c3fF19d82D189f60f28a0255eB` (without it the emergency stop cannot be sent) and the keeper `0x10299c3Cff25C3e775e91463c5D9c8670483d39F` (it sends the payouts). Both hold none today.
 
+## Order
+
+Two post-quantum steps depend on this deploy, so the order matters:
+
+1. Steps 1 to 3 below: both launchpads deployed, their Safe batches executed, and `verify` all `ok`.
+2. Steps 4 and 5: source published and records saved.
+3. Step 7: point each factory at the PQ Guardian. **Never before `verify`**, which expects the original guardian wallet.
+4. Step 8: deploy `ElpidaPQFairLaunch`. **Never before both launchpads pass `verify`.** It stores both factory addresses for good and reads their OKB price.
+
+The PQ core and the guardian contract themselves do not depend on the launchpads and can be deployed earlier, from the `pq-one` repository (`docs/DEPLOY.md` there). Step 6, the USDC payouts, can happen at any point after step 5.
+
 ## Commands (PowerShell, in the Elpida folder)
 
 `0x9c99387c63A5d893D3bDe9c71CF2fe2b1191F08E` is the deployer used on most other chains. Replace it if you use another.
@@ -102,6 +113,27 @@ node scripts/v2-usdc-airdrop.mjs deploy --plan deployments/plans/xlayer-mainnet-
 ```
 
 `deploy` asks for the key and for the word `DEPLOY`. It adds the address to the record, so commit the record again. Rerun step 4 to publish the new contracts.
+
+### 7. Hand the emergency stop to the PQ Guardian (optional for the demo)
+
+Only after both `verify` commands passed, and only if `ElpidaPQGuardian` was deployed with `GUARDIAN_BACKUP` set to the current guardian `0xfC08505EfEf934c3fF19d82D189f60f28a0255eB`. Without the backup, that wallet loses its stop button. Its stop is then `pauseAsBackup(factory)` on the guardian contract, no longer `pauseLaunches()` on the factory.
+
+In the Safe's Transaction Builder, add one call per factory (`contracts.factory` in each record), using this ABI and the mainnet `ElpidaPQGuardian` address:
+
+```json
+[{"type":"function","name":"setGuardian","inputs":[{"name":"guardian_","type":"address"}],"outputs":[],"stateMutability":"nonpayable"}]
+```
+
+It takes effect at once. Running `verify` again afterwards will show `FAIL guardian`; that is expected. To undo it, call `setGuardian` with the old wallet.
+
+### 8. Batch fair launch
+
+Only after both `verify` commands passed. In `pq-one`, follow "Fair launch" in `docs/DEPLOY.md` with `LAUNCHPADS` set to the two factory addresses, V2.3 first. Then, back in this repository:
+
+```powershell
+node scripts/pq-config.mjs sync --from <pq-one folder>/deployments --chain 196
+node scripts/pq-config.mjs check --chain 196
+```
 
 ## What the rehearsal covered
 

@@ -1,15 +1,15 @@
 {
-  "version": 1,
+  "version": 2,
   "chainId": 1952,
-  "block": 50371842,
+  "block": 50374366,
   "core": {
-    "PQAccountImpl": "0x6F0aeF98a68dAC6567847FF1120d78d965ea9062",
-    "PQAccountFactory": "0x248eaB786Ed85Ee8122cA350ea8Ea945dc817031",
-    "PQPassport": "0xD286b906bb8903eac0d1Bb8ceF1C6806b8602fEE"
+    "PQAccountImpl": "0xA475776b9FB7697cB090c2c2bC6d793872C361f2",
+    "PQAccountFactory": "0xCf1f20460637Afff7063c442497767d5a7d742dB",
+    "PQPassport": "0x0aC7faA0Bdc9D7398A0419159c6cA672F90F976D"
   },
   "elpida": {
-    "ElpidaPQGuardian": "0x31be0a38327A6b58910b6673d0271e38c997c960",
-    "ElpidaPQFairLaunch": null
+    "ElpidaPQGuardian": "0x4c5645D001194960879f091007B01691Ea6A5fbf",
+    "ElpidaPQFairLaunch": "0x45718af74e7996728A7a5905eeDB0Ce0Ba742Af3"
   },
   "precompiles": {
     "mlDsa65": "0x786C617965720000000000000000000000000100",

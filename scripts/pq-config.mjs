@@ -13,15 +13,16 @@ import { Contract, JsonRpcProvider, getAddress } from 'ethers';
 
 const DIR = fileURLToPath(new URL('../config/pq/', import.meta.url));
 /** Contracts Elpida calls. PQ One's own contracts stay in its repository. */
-export const ABIS = ['PQAccount', 'PQAccountFactory', 'PQPassport', 'ElpidaPQGuardian', 'ElpidaPQFairLaunch'];
+export const ABIS = ['PQAccount', 'PQAccountFactory', 'PQPassport', 'ElpidaPQGuardian', 'ElpidaPQFairLaunch', 'ElpidaPQRound'];
 export const CHAINS = { 196: 'https://rpc.xlayer.tech', 1952: 'https://testrpc.xlayer.tech/terigon' };
 const SHAPE = { core: ['PQAccountImpl', 'PQAccountFactory', 'PQPassport'], elpida: ['ElpidaPQGuardian', 'ElpidaPQFairLaunch'], precompiles: ['mlDsa65', 'slhDsa128s'] };
 
 /** Keeps the parts Elpida uses, checksums every address, and refuses a record that is incomplete or for another chain. */
 export function pqConfig(record, chainId) {
   if (Number(record?.chainId) !== Number(chainId)) throw new Error(`The record is for chain ${record?.chainId}, not ${chainId}.`);
-  if (record.version !== 1) throw new Error(`Record version ${record.version} is not supported.`);
-  const out = { version: 1, chainId: Number(chainId), block: record.block ?? null };
+  // pq-one raises `version` each time it redeploys with new addresses.
+  if (!Number.isInteger(record.version) || record.version < 1) throw new Error('The record has no version number.');
+  const out = { version: record.version, chainId: Number(chainId), block: record.block ?? null };
   for (const [group, keys] of Object.entries(SHAPE)) {
     out[group] = {};
     for (const k of keys) {
@@ -50,6 +51,10 @@ export async function checkOnChain(config, provider, abi) {
   if (config.elpida.ElpidaPQGuardian) {
     const g = new Contract(config.elpida.ElpidaPQGuardian, abi('ElpidaPQGuardian'), provider);
     add('guardian uses the ML-DSA-65 precompile', (await g.ML_DSA_VERIFIER()) === config.precompiles.mlDsa65);
+  }
+  if (config.elpida.ElpidaPQFairLaunch) {
+    const l = new Contract(config.elpida.ElpidaPQFairLaunch, abi('ElpidaPQFairLaunch'), provider);
+    add('fair launch uses the same passport', (await l.PASSPORT()) === config.core.PQPassport);
   }
   return out;
 }
