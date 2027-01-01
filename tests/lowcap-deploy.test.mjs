@@ -12,7 +12,7 @@ import { APPROVAL_MAX_AGE_DAYS } from '../packages/core/v2-deploy-gate.mjs';
 
 const plansDir = new URL('../deployments/plans/', import.meta.url);
 const read = name => JSON.parse(readFileSync(new URL(name, plansDir), 'utf8'));
-const chains = ['base', 'bnb', 'robinhood', 'ethereum', 'hyperevm', 'elysium', 'xlayer', 'ink'];
+const chains = ['base', 'bnb', 'robinhood', 'ethereum', 'arbitrum', 'hyperevm', 'elysium', 'xlayer', 'ink'];
 
 test('every chain with a V2.3 plan has a low-cap plan that is exactly what the generator writes', () => {
   for (const chain of chains) {
