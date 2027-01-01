@@ -29,6 +29,8 @@ const DAY = 86_400, BATCH = 80;
 // per tick, so a fresh cursor never replays a whole history in one go (BE-07).
 /** Seconds between token-verification passes (24 November 2026: was hourly; now a minute or two after launch). */
 export const VERIFY_EVERY = 30;
+/** Seconds before payouts that could not be sent are tried again. */
+const PUSH_RETRY = 3600;
 const CONFIRMATIONS = 2, MAX_ROUNDS_PER_TICK = 3, DAILY_GAS = 25n * 10n ** 16n;
 // Time limits (1 December 2026). On 1 December the keeper finished Base's airdrop at 00:03 UTC and then logged nothing on
 // any chain for over ten hours, through a restart: one step waited forever, and every later tick was skipped because
@@ -118,7 +120,11 @@ export class V2Keeper {
   async send(w, build) {
     this.lease.renew();
     if (this.dailyGas > 0n && this.spent(w.chain) >= this.dailyGas) throw Object.assign(new Error(`budget_reached: the keeper's 24-hour gas budget on ${w.chain} is spent`), { code: 'budget_reached' });
-    const tx = await build(), receipt = await tx.wait(Number(w.net.chainId) === 31337 ? 1 : this.confirmations, this.txWaitMs);
+    let tx;
+    // ethers' NonceManager counts a nonce before it estimates gas, so one failed estimate (an empty wallet, a revert) left
+    // every later transaction on the chain one nonce ahead and never mined (found 1 January 2027). Read it again instead.
+    try { tx = await build(); } catch (e) { w.signer?.reset?.(); throw e; }
+    const receipt = await tx.wait(Number(w.net.chainId) === 31337 ? 1 : this.confirmations, this.txWaitMs);
     if (!receipt || receipt.status !== 1) throw new Error(`transaction ${tx.hash} failed`);
     const price = receipt.gasPrice ?? receipt.effectiveGasPrice ?? tx.gasPrice ?? 0n;
     this.db.prepare('INSERT INTO v2k_spend(chain,at,wei) VALUES(?,?,?)').run(w.chain, this.now(), (BigInt(receipt.gasUsed ?? 0n) * BigInt(price)).toString());
@@ -309,25 +315,56 @@ export class V2Keeper {
    * Pushes a posted round's payouts in batches, remembering how far it got, so a crash or a failed batch resumes where
    * it stopped on the next tick (resumePushes) instead of leaving the rest unpaid. `kind`: 'distributor' (claimMany
    * by round and asset) or 'vault' (a creator vault's claimMany by round). A distributor batch that fails is retried
-   * one wallet at a time, so one stale leaf (on contracts from before audit EVM-02) never blocks the others.
+   * one wallet at a time, so one stale leaf (on contracts from before audit EVM-02) never blocks the others. Payouts that
+   * could not be sent (no gas, an RPC error) keep the push open from their batch, retried every PUSH_RETRY seconds.
    */
   async pushRound(w, contract, kind, m) {
     const key = [w.chain, lower(contract.target), Number(m.round), lower(m.asset)];
     this.db.prepare('INSERT OR IGNORE INTO v2k_pushes VALUES(?,?,?,?,?,0)').run(...key, kind);
-    let next = this.db.prepare('SELECT next FROM v2k_pushes WHERE chain=? AND distributor=? AND round=? AND asset=?').get(...key)?.next ?? 0, pushed = 0;
+    let next = this.db.prepare('SELECT next FROM v2k_pushes WHERE chain=? AND distributor=? AND round=? AND asset=?').get(...key)?.next ?? 0, pushed = 0, failedFrom = null, lastError = null;
     const told = (entries, receipt) => this.tellPaid({ network: w.chain, kind: this.payoutKind(w, contract, kind), round: Number(m.round), asset: m.asset, vault: kind === 'vault' ? contract : null, tx: receipt?.hash ?? null, payments: entries.map(e => ({ account: e.account, amount: String(e.amount) })) });
     for (; next < m.entries.length; next += BATCH) {
       const slice = m.entries.slice(next, next + BATCH), batch = slice.map(e => [e.account, e.amount, e.proof]);
       try { told(slice, await this.send(w, () => kind === 'vault' ? contract.claimMany(m.round, batch) : contract.claimMany(m.round, m.asset, batch))); }
       catch (e) {
         if (e.code === 'lease_lost' || e.code === 'budget_reached') throw e;
-        for (const x of slice) { try { told([x], await this.send(w, () => kind === 'vault' ? contract.claim(m.round, x.account, x.amount, x.proof) : contract.claim(m.round, m.asset, x.account, x.amount, x.proof))); } catch (err) { if (err.code === 'lease_lost' || err.code === 'budget_reached') throw err; } }
+        for (const x of slice) { try { told([x], await this.send(w, () => kind === 'vault' ? contract.claim(m.round, x.account, x.amount, x.proof) : contract.claim(m.round, m.asset, x.account, x.amount, x.proof))); } catch (err) { if (err.code === 'lease_lost' || err.code === 'budget_reached') throw err; failedFrom ??= next; lastError = err; } }
       }
       pushed += slice.length;
       this.db.prepare('UPDATE v2k_pushes SET next=? WHERE chain=? AND distributor=? AND round=? AND asset=?').run(next + BATCH, ...key);
     }
+    // A claim also fails when the wallet already claimed for itself, so the chain decides whether anything is left to pay.
+    if (failedFrom !== null && await this.unpaid(contract, kind, m)) {
+      this.db.prepare('UPDATE v2k_pushes SET next=? WHERE chain=? AND distributor=? AND round=? AND asset=?').run(failedFrom, ...key);
+      this.set(this.retryKey(...key), this.now() + PUSH_RETRY);
+      this.record(w.chain, 'push', 'failed', { distributor: key[1], round: key[2], asset: key[3], error: lastError, note: 'some payouts were not sent; they are retried' });
+      return pushed;
+    }
     this.db.prepare('DELETE FROM v2k_pushes WHERE chain=? AND distributor=? AND round=? AND asset=?').run(...key);
     return pushed;
+  }
+
+  retryKey(chain, distributor, round, asset) { return `${chain}:push-retry:${distributor}:${round}:${asset}`; }
+
+  /** Whether a posted round still has payouts to send. Vesting vault rounds pay over time (creatorVesting), so never here. */
+  async unpaid(contract, kind, m) {
+    const r = kind === 'vault' ? await contract.rounds(m.round) : await contract.rounds(m.round, m.asset);
+    if (kind === 'vault' && r.vesting > 0n) return false;
+    return r.root !== ZERO_ROOT && !r.expired && r.claimed < r.total;
+  }
+
+  /**
+   * Weekly: reopens posted airdrop rounds the chain shows as not fully paid. Until 1 January 2027 a push whose claims all
+   * failed was dropped as if it were done (Ethereum and BNB Chain, November's round), which left that money waiting.
+   */
+  async reopenPushes(w) {
+    const ours = [w.deployment?.airdrop, w.deployment?.usdcAirdrop].filter(Boolean).map(lower);
+    if (!ours.length || !this.due(w, 'reopen', 7 * DAY)) return;
+    for (const r of this.db.prepare("SELECT distributor, round, asset FROM v2k_manifests WHERE chain_id=? AND status='published'").all(Number(w.net.chainId))) {
+      if (!ours.includes(r.distributor)) continue;
+      if (await this.unpaid(new Contract(r.distributor, DISTRIBUTOR, w.provider), 'distributor', r)) this.db.prepare("INSERT OR IGNORE INTO v2k_pushes VALUES(?,?,?,?,'distributor',0)").run(w.chain, r.distributor, r.round, r.asset);
+    }
+    this.done(w, 'reopen');
   }
 
   /** What a pushed round pays, for the bots' payout messages: the trader airdrop, holder rewards, or a token's rewards. */
@@ -351,7 +388,9 @@ export class V2Keeper {
 
   /** Finishes pushes a previous tick or process left half done. */
   async resumePushes(w) {
+    try { await this.reopenPushes(w); } catch (e) { this.record(w.chain, 'push', 'failed', { error: e }); }
     for (const r of this.db.prepare('SELECT * FROM v2k_pushes WHERE chain=?').all(w.chain)) {
+      if (this.now() < this.get(this.retryKey(r.chain, r.distributor, r.round, r.asset), 0)) continue;
       const m = this.manifest(w.net.chainId, r.distributor, r.round, r.asset);
       if (!m) { this.db.prepare('DELETE FROM v2k_pushes WHERE chain=? AND distributor=? AND round=? AND asset=?').run(r.chain, r.distributor, r.round, r.asset); continue; }
       const contract = new Contract(r.distributor, r.kind === 'vault' ? CREATOR : USDC_DISTRIBUTOR, w.signer);
