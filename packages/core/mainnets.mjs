@@ -89,7 +89,8 @@ export const EVM_MAINNETS = Object.freeze([
     chainId: 196, rpcUrl: 'https://rpc.xlayer.tech', explorer: 'https://www.oklink.com/x-layer',
     nativeCurrency: Object.freeze({ name: 'OKB', symbol: 'OKB', decimals: 18 }), gasFaucet: null,
     // Chainlink OKB / USD on X Layer: 24-hour heartbeat, 0.5% deviation (Chainlink's X Layer reference data directory).
-    usdMaxAge: 86400,
+    // Source goes to Sourcify, not to X Layer's own explorer, so the launch page does not claim the explorer shows it.
+    usdMaxAge: 86400, explorerSourceVerified: false,
     // Uniswap v3 on X Layer (developers.uniswap.org, v3 X Layer deployments): SwapRouter02 and QuoterV2, WOKB.
     payoutDex: Object.freeze({ name: 'Uniswap v3', router: '0x4f0C28f5926AFDA16bf2506D5D9e57Ea190f9bcA', quoter: '0xD1b797D92d87B688193A2B976eFc8D577D204343', weth: '0xe538905cf8410324e03A5A23C1c177a474D59b2b', routerVersion: 2 }),
   }),
