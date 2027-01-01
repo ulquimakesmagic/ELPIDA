@@ -163,7 +163,7 @@ export function renderDocs(ctx, section) {
     card(4, SECTIONS[4],
       h('p', `The creator picks the token’s fee at launch, from ${pct(V2_PROPOSED_MIN_FEE_BPS)} to ${pct(V2.maxFeeBps)} (${pct(V2.defaultFeeBps)} by default). It never changes, before or after graduation. Every fee is shared three ways:`),
       h('div.dc-options',
-        tile(`${pct(V23_FEE_SPLIT.traderAirdrop)} traders`, 'A monthly airdrop in USDC to every qualifying trader, by score: fees paid count with diminishing returns (fees^0.8), and trading on more days counts more, up to 12.'),
+        tile(`${pct(V23_FEE_SPLIT.traderAirdrop)} traders`, 'A monthly airdrop in USDC to every qualifying trader, by score: fees paid count with diminishing returns (fees^0.8), and trading on more days counts more, up to 12. A reward is never more than the fees the trader paid that month, and what is left stays in the pool for the next month. The launch-protection fee does not count.'),
         tile(`${pct(V23_FEE_SPLIT.creator)} creator`, 'To the creator’s rewards: their wallet, other verified wallets, X accounts, websites or GitHub accounts and repositories, as chosen at launch.'),
         tile(`${pct(V23_FEE_SPLIT.treasury)} Elpida`, 'Platform revenue, to the Elpida treasury.')),
       h('p', 'Cash trades: paying with USDC from your Solana wallet, or turning tokens or a network’s coin back into it, on the website or through the bots, costs a 1% Elpida fee on top of the token’s own fee. Relay or Jupiter carries out the trade and charges its own fee. The amount shown before you confirm includes both.'),

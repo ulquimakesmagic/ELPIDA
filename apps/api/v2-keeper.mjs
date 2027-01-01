@@ -562,7 +562,7 @@ export class V2Keeper {
       const out = { chain: w.chain, available: true, payout: this.usdcDistributor(w, 'airdrop') ? 'USDC' : null, participants: scored.length, traders: groups.size, totalScore: total.toString() };
       if (me) {
         const g = [...groups.values()].find(x => x.wallets.has(me) || x.id === me) ?? null;
-        out.you = g ? { feesUsd: g.feesUsd, volumeUsd: g.volumeUsd, trades: g.trades, days: g.days, weeks: g.weeks, linkedWallets: g.wallets.size, checks: g.eligibility.checks, eligible: g.eligibility.eligible,
+        out.you = g ? { feesUsd: g.feesUsd, maxRewardUsd: g.maxRewardUsd, volumeUsd: g.volumeUsd, trades: g.trades, days: g.days, weeks: g.weeks, linkedWallets: g.wallets.size, checks: g.eligibility.checks, eligible: g.eligibility.eligible,
           multiplier: Number(g.multiplierScaled) / 12_000, score: g.score.toString(), share: total > 0n && g.score > 0n ? Number(g.score * 1_000_000n / total) / 1_000_000 : 0 } : null;
         const history = [];
         for (let round = 0; round < this.get(`${w.chain}:airdrop:next`, 0); round++) {

@@ -4,6 +4,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { Contract, Interface, ZeroAddress, formatUnits, parseUnits } from 'ethers';
 import { supplyPercent } from '../core/curve-model.mjs';
+import { normalFeeRaw } from '../core/ewpr.mjs';
 import {creatorRecipients} from '../../apps/web/tax-allocation.mjs';
 
 const dead = '0x000000000000000000000000000000000000dead';
@@ -348,10 +349,13 @@ export class EvmIndexer {
   /** Trades above a height, oldest first: what a live feed needs to publish exactly the new ones. */
   tradesSince(height,limit=200){return this.db.prepare('SELECT data FROM trades WHERE height>? ORDER BY height,idx LIMIT ?').all(Number(height)||0,Math.max(1,Math.min(500,limit))).map(r=>decode(r.data));}
   trades(address,limit=100){return this.db.prepare('SELECT data FROM trades WHERE address=? ORDER BY height DESC,idx DESC LIMIT ?').all(address.toLowerCase(),Math.max(1,Math.min(500,limit))).map(r=>decode(r.data));}
-  /** Every trade in [from, to) (seconds) across listed tokens, oldest first, with its token and quote asset (keepers). */
+  /**
+   * Every trade in [from, to) (seconds) across listed tokens, oldest first, with its token and quote asset (keepers).
+   * `scoreFeeRaw`: its fee without the launch-protection extra.
+   */
   tradesBetween(from,to){
     const records=new Map(this.tokens().map(t=>[t.address,t]));
-    return this.db.prepare('SELECT address,timestamp,data FROM trades WHERE timestamp>=? AND timestamp<? ORDER BY height,idx').all(Math.floor(from),Math.floor(to)).map(r=>{const t=decode(r.data),k=records.get(r.address);return {...t,token:r.address,timestamp:r.timestamp,asset:(k?.quoteAddress??k?.quote??ZeroAddress).toLowerCase(),quoteDecimals:k?.quoteDecimals??18,creator:k?.creator?.toLowerCase()??null,pair:k?.pair};});
+    return this.db.prepare('SELECT address,timestamp,data FROM trades WHERE timestamp>=? AND timestamp<? ORDER BY height,idx').all(Math.floor(from),Math.floor(to)).map(r=>{const t=decode(r.data),k=records.get(r.address);return {...t,token:r.address,timestamp:r.timestamp,asset:(k?.quoteAddress??k?.quote??ZeroAddress).toLowerCase(),quoteDecimals:k?.quoteDecimals??18,creator:k?.creator?.toLowerCase()??null,pair:k?.pair,scoreFeeRaw:normalFeeRaw(t.feeRaw,t.feeBps,k?.feeSchedule?.base).toString()};});
   }
   /**
    * Time-weighted average spot price (quote per token, display units) over the `seconds` before `now`, from the stored

@@ -83,3 +83,20 @@ test('V2 launches, trades and fee ledgers are indexed for the site', async t => 
   assert.equal(a.testnet.shares.flywheel.outstandingUsd, 0);
   assert.equal(a.testnet.launches, 1); assert.equal(a.mainnet.feesGeneratedUsd, 0, 'test networks never count as mainnet');
 });
+
+test('a launch-minute trade is scored at the token\'s own fee, exactly the part the hook shares out', async t => {
+  const f = await v2Fixture(t, { vaults: true });
+  const index = new V2Indexer({ provider: f.provider, factory: f.factory.target, hook: f.hook.target, poolManager: f.manager.target, router: f.router.target });
+  t.after(() => index.close());
+  const l = await launchV2(f, { feeBps: 300, symbol: 'HOPE' });
+  const [early] = parse(f.hook, await trade(f, l, { signer: f.signers[1], buy: true, amount: parseEther('0.1') }), 'Fee');
+  await f.advance(61);
+  const [later] = parse(f.hook, await trade(f, l, { signer: f.signers[1], buy: true, amount: parseEther('0.1') }), 'Fee');
+  await index.sync();
+  const [a, b] = index.tradesBetween(0, 1e11);
+  assert.ok(early.args.lockedBonus > 0n, 'the first trade paid the launch-protection fee');
+  assert.equal(a.feeRaw, early.args.fee.toString(), 'the whole fee is still recorded');
+  const shared = early.args.fee - early.args.lockedBonus, diff = shared - BigInt(a.scoreFeeRaw);
+  assert.ok(diff >= -1n && diff <= 1n, `${a.scoreFeeRaw} of ${shared}`);
+  assert.equal(b.scoreFeeRaw, later.args.fee.toString()); assert.equal(later.args.lockedBonus, 0n);
+});

@@ -27,7 +27,7 @@ prices, analytics and token pages work from the record alone. No Model 10 or Mod
 | `ELPIDA_RPC_56`, `ELPIDA_RPC_4663`, `ELPIDA_RPC_1` | The same for BNB Chain, Robinhood Chain and Ethereum, once each has a ready record (Alchemy covers all three: `bnb-mainnet`, `robinhood-mainnet`, `eth-mainnet`). Browsers use the public RPC in `packages/core/mainnets.mjs` |
 | `ELPIDA_RPC_42161` | Private HTTPS Arbitrum One RPC. Set it in `/etc/elpida/elpida.env` on Oracle before merging the Arbitrum ready record. |
 | `ELPIDA_V2_KEEPER_KEY` | The keeper wallet named in the plan: collects fees and pays creator rewards. Fund it with about 0.002 ETH on Base |
-| `ELPIDA_V2_DISTRIBUTIONS` | `airdrop`: pays the monthly trader airdrop on every EVM chain. Without it nothing is paid and that 50% of fees only builds up (December 2026) |
+| `ELPIDA_V2_DISTRIBUTIONS` | `airdrop`: pays the monthly trader airdrop on every EVM chain. Without it nothing is paid and that 50% of fees only builds up (December 2026). Rewards are capped at each trader's own fees and the rest rolls over; before adding this, check that `/api/public/v2-rewards/ewpr` answers `"model":"ewpr-2"`, the version with that cap |
 | `ELPIDA_PUBLIC_URL`, `PINATA_JWT`, a volume, `ELPIDA_BACKUP_*` | As for any mainnet (`PRODUCTION_GUARD.md`) |
 
 Leave out everything test-only: Circle test funding, tokenized-stock flags (they stay off for the mainnet beta), the

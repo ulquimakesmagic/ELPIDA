@@ -9,15 +9,21 @@
 //     least $0.10 in fees. Buys and sells count the same.
 //   Score:   S = F^0.8 × C,  C = 0.8 + 0.2 × min(D, 12) / 12
 //     F: the group's fees in dollars, D: its qualified days.
-//   Reward:  R = V × S / ΣS, rounded down; the rounding dust stays in the vault for the next month.
+//   Reward:  R = min(V × S / ΣS, cap), rounded down. What the cap leaves, and the rounding dust, stay in the vault for
+//     the next month.
+//   Cap (Ulquiorra, 1 January 2027): at most the group's own fees of the month (100%), so nobody is paid more than they
+//     paid in; without it a trader who was alone in qualifying took the whole vault. As the cap is a flat share of fees,
+//     splitting one trader over many wallets never raises it. It does not count the creator's 30%: a creator trading
+//     their own token from a wallet that is not linked to them can still get back up to 130% of the fee.
+//   Fees are the token's own trading fee everywhere here. The launch-protection fee of the first minute goes into the
+//     token's locked liquidity, not to the vault, so it counts for nothing (normalFeeRaw).
 //
 // Exact and reproducible: F is in micro-dollars, F^0.8 is the integer fifth root of F^4 (rounded down), and C is
-// scaled by 12,000, so S is an integer anyone can recompute from the published trades. No cap: the 0.8 exponent already
-// gives diminishing returns, and wallet linking stops splitting one trader into many (v2-keeper-plan.mjs linkGroups).
+// scaled by 12,000, so S is an integer anyone can recompute from the published trades.
 import { linkWallets } from './v2-airdrop.mjs';
 
 export const EWPR_RULES = Object.freeze({
-  version: 'ewpr-1',
+  version: 'ewpr-2', // 'ewpr-1' (to December 2026): no cap, and the launch-protection fee counted
   minVolumeUsd: 100,
   minTrades: 8,
   minDays: 4,
@@ -29,6 +35,8 @@ export const EWPR_RULES = Object.freeze({
   minDayFeesUsd: 0.1,
   /** D is capped here: C reaches 1.0 at 12 qualified days. */
   maxDays: 12,
+  /** The most a month's reward may be, as a share of the group's own fees that month (basis points). */
+  maxRewardBps: 10_000,
   /** Payouts below this are carried to the next month (gas would eat them). */
   minPayoutUsd: 1,
 });
@@ -39,7 +47,7 @@ export const EWPR_RULES = Object.freeze({
  */
 export const EWPR_TESTNET_RULES = Object.freeze({
   ...EWPR_RULES,
-  version: 'ewpr-1-testnet',
+  version: 'ewpr-2-testnet',
   minVolumeUsd: 1, minTrades: 2, minDays: 1, minWeeks: 1, minFeesUsd: 0.01, minTradeUsd: 0.01, minDayFeesUsd: 0.001, minPayoutUsd: 0.01,
 });
 
@@ -52,6 +60,15 @@ export const EWPR_FROM_ROUND = 0;
 const DAY = 86_400;
 const MICRO = 1_000_000;
 const C_SCALE = 12_000n; // C × 12,000 = 9,600 + 200 × min(D, 12)
+
+/**
+ * The part of a trade's fee charged at the token's own rate. For the first minute after launch the contract charges more
+ * (`feeBps` of the trade above `ownBps`) and locks the difference into the liquidity; only this part is shared out.
+ */
+export function normalFeeRaw(feeRaw, feeBps, ownBps) {
+  const fee = BigInt(feeRaw ?? 0);
+  return Number(ownBps) > 0 && Number(feeBps) > Number(ownBps) ? fee * BigInt(ownBps) / BigInt(feeBps) : fee;
+}
 
 /** Integer n-th root (floor) of a non-negative BigInt. */
 export function iroot(value, n) {
@@ -104,6 +121,7 @@ export function groupActivity(trades, { groupOf = w => w, isCreatorLinked = () =
     groups.set(g, x);
   }
   for (const x of groups.values()) {
+    x.maxRewardUsd = x.feesUsd * rules.maxRewardBps / 10_000;
     const days = [...x.dayFees].filter(([, f]) => f + 1e-12 >= rules.minDayFeesUsd).map(([d]) => d);
     x.days = days.length;
     x.weeks = new Set(days.map(d => weekOf(d * DAY))).size;
@@ -126,8 +144,9 @@ export function eligibility(stats, rules = EWPR_RULES) {
 }
 
 /**
- * Splits `pool` (base units of the payout asset) among groups by score. `scored`: [{ id, score }]. Returns
- * { allocations: Map(id → amount), unallocated } with Σ allocations ≤ pool. No eligible group: nothing is allocated
+ * Splits `pool` (base units of the payout asset) among groups by score. `scored`: [{ id, score, cap? }], `cap` the most
+ * the group may get (base units). Returns { allocations: Map(id → amount), unallocated } with Σ allocations ≤ pool. What
+ * a cap cuts off is not given to the others: it is unallocated and stays for the next month. No eligible group: nothing is allocated
  * and the whole pool stays for the next month (never sent to the treasury).
  */
 export function allocateEwpr(pool, scored) {
@@ -138,18 +157,19 @@ export function allocateEwpr(pool, scored) {
     const id = String(t.id), score = BigInt(t.score);
     if (seen.has(id)) throw new Error(`Trader ${id} listed twice.`);
     seen.add(id);
-    if (score > 0n) list.push({ id, score });
+    if (score > 0n) list.push({ id, score, cap: t.cap === undefined ? null : BigInt(t.cap) });
   }
   list.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const total = list.reduce((a, t) => a + t.score, 0n), allocations = new Map();
   if (total === 0n || pool === 0n) return { allocations, unallocated: pool };
   let given = 0n;
-  for (const t of list) { const r = pool * t.score / total; if (r > 0n) { allocations.set(t.id, r); given += r; } }
+  for (const t of list) { const share = pool * t.score / total, r = t.cap !== null && share > t.cap ? t.cap : share; if (r > 0n) { allocations.set(t.id, r); given += r; } }
   return { allocations, unallocated: pool - given };
 }
 
 /**
- * The month's scores from indexed trades. `trades`: [{ account, timestamp, feeRaw, quoteDecimals, asset, quoteUsd }];
+ * The month's scores from indexed trades. `trades`: [{ account, timestamp, feeRaw, quoteDecimals, asset, quoteUsd }]
+ * (`feeRaw` at the token's own rate: tradesBetween's `scoreFeeRaw` when the trade has it);
  * `usdPerUnit(asset)`: dollars per whole unit at the round's end. `links`: [[a, b]] wallets that count as one;
  * `creatorLinked`: wallets linked to a token's creator; `exclude`: protocol contracts. Returns { groups, scored, wallets } where `wallets` is
  * [{ wallet, group, fees }] (fees in micro-dollars) for splitting each group's reward among its wallets.
@@ -164,7 +184,8 @@ export function ewprScores({ trades, start, end, usdPerUnit, links = [], creator
   const groupOf = w => map.get(lower(w)) ?? lower(w);
   const rows = window.map(t => {
     const unit = usdPerUnit(lower(t.asset)) ?? 0;
-    return { account: lower(t.account), timestamp: t.timestamp, feeUsd: Number(BigInt(t.feeRaw ?? 0)) / 10 ** (t.quoteDecimals ?? 18) * unit, valueUsd: Number(t.quoteUsd ?? 0) };
+    const feeUsd = Number(BigInt(t.scoreFeeRaw ?? t.feeRaw ?? 0)) / 10 ** (t.quoteDecimals ?? 18) * unit;
+    return { account: lower(t.account), timestamp: t.timestamp, feeUsd, valueUsd: Number(t.quoteUsd ?? 0) };
   });
   const groups = groupActivity(rows, { groupOf, isCreatorLinked: w => flagged.has(groupOf(w)) }, rules);
   const scored = [], wallets = [];

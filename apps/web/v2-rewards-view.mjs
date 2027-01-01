@@ -277,8 +277,9 @@ export function rewardsSection({ walletLookup = false, api, onData = () => {}, m
         tile('This month', `${dateOf(ewpr.epoch.start)}–${dateOf(ewpr.epoch.end - 1)}`, 'Calendar month, UTC · paid in USDC after it ends', 'clock'),
         tile('Qualifying so far', number(live.reduce((n, c) => n + c.participants, 0), 0), `of ${number(live.reduce((n, c) => n + c.traders, 0), 0)} traders this month${live.length > 1 ? ` · ${names(live.map(c => chainOf(c.chain).name))}` : ''}`, 'users'),
         tile('Score', 'fees^0.8 × C', 'C = 0.8 + 0.2 × min(active days, 12) ÷ 12', 'percent'),
-        tile('Your reward', 'pool × your score ÷ all scores', 'Pushed to your wallet in USDC · no claim needed', 'gift')),
-      h('p.small.muted', `To qualify in a month: ${reqs.join(', ')}. An active day is a UTC day with at least $${number(r.minDayFeesUsd, 2)} in fees. Buys and sells count the same. Linked wallets count as one trader; wallets linked to a token's creator, and Elpida's own contracts, are excluded.`),
+        tile('Your reward', 'pool × your score ÷ all scores', 'Never more than your own fees that month · sent in USDC, no claim needed', 'gift')),
+      h('p.small.muted', `To qualify in a month: ${reqs.join(', ')}. An active day is a UTC day with at least $${number(r.minDayFeesUsd, 2)} in fees. Buys and sells count the same. The launch-protection fee of a token's first minute does not count as fees. Linked wallets count as one trader; wallets linked to a token's creator, and Elpida's own contracts, are excluded.`),
+      h('p.small.muted', 'No trader gets back more than the fees they paid that month. What the limit leaves unpaid stays in the pool for the next month. On Solana, fees means Elpida\'s 1%, without Raydium\'s 0.25%.'),
       walletLookup ? null : ewprOut);
   }
 
@@ -300,7 +301,7 @@ export function rewardsSection({ walletLookup = false, api, onData = () => {}, m
       const line = (label, x, fmt = v => number(v, 0)) => h('li', { 'data-ok': String(!!x.ok) }, h('span', label), h('strong', done(x) ?? `${fmt(x.have)} / ${fmt(x.need)}`));
       const days = Math.min(y.days, max), fill = h('span.rw-progress-fill'); fill.style.width = `${(days / max * 100).toFixed(1)}%`;
       const pool = combine((chainOf(c.chain).airdrop?.assets ?? []).map(a => holding(chain, a.asset, a.size)));
-      const est = y.eligible && pool.usd !== null && !pool.extra.length ? usdText(pool.usd * y.share) : '—';
+      const est = y.eligible && pool.usd !== null && !pool.extra.length ? usdText(Math.min(pool.usd * y.share, y.maxRewardUsd ?? Infinity)) : '—';
       rows.push(h('div.rw-ewpr-chain',
         h('h4', chainTag(chain), h('span.badge', y.eligible ? 'Qualified' : 'Not yet qualified')),
         h('ul.rw-checks', line('Qualified volume', k.volume, v => usdText(v)), line('Qualified trades', k.trades), line('Active days', k.days), line('Distinct weeks', k.weeks), line('Minimum fees', k.fees, v => usdText(v)),
@@ -312,7 +313,7 @@ export function rewardsSection({ walletLookup = false, api, onData = () => {}, m
           tile('Fees paid', usdText(y.feesUsd), `${number(y.trades, 0)} qualified trades${y.linkedWallets > 1 ? ` · ${y.linkedWallets} linked wallets` : ''}`, 'receipt-text'),
           tile('Multiplier', number(y.multiplier, 4), `${days} of ${max} days`, 'trending-up'),
           tile('Share of scores', y.eligible ? `${number(y.share * 100, 2)}%` : '—', 'So far this month · changes as others trade', 'percent'),
-          tile('Estimated reward', est, 'Estimate at today\'s pool · final after the month is scored', 'gift')),
+          tile('Estimated reward', est, `At most ${usdText(y.maxRewardUsd)} (the fees you paid) · final after the month is scored`, 'gift')),
         c.history?.length ? h('div.analytics-table-scroll', h('table.analytics-table', h('thead', h('tr', ...['Month', 'Scoring', 'Your score', 'Fees', 'Days'].map(t => h('th', { scope: 'col' }, t)))),
           h('tbody', ...c.history.map(x => h('tr', h('td', `${dateOf(x.start)}–${dateOf(x.end - 1)}`), h('td', x.model), h('td', x.you ? x.you.score : 'Not qualified'), h('td', x.you ? usdText(x.you.feesUsd) : '—'), h('td', x.you ? String(x.you.days) : '—')))))) : null));
     }
@@ -334,7 +335,7 @@ export function rewardsSection({ walletLookup = false, api, onData = () => {}, m
       walletForm ? h('div.rw-block', h('h3', 'Wallet progress and payouts'),h('p.small.muted','Enter a public EVM address. No signature needed. Check again to refresh your estimate.'), walletForm, ewprOut) : null,
       h('div.rw-block', h('h3', 'Reward pool by chain'), h('p.small.muted', 'One pool across every chain. Each chain\'s share of what the trader airdrop vault holds now, in dollars at today\'s prices.'), breakdown()),
       h('div.rw-block', h('h3', 'Vault sizes by day'), h('p.small.muted', 'Earned from fees so far on every chain, less what has been paid out, in dollars at today\'s prices. Updated as trades confirm.'), sizeChart()),
-      ewpr ? h('div.rw-block', { id: 'rw-ewpr' }, h('h3', 'Trader rewards'), h('p.small.muted', 'Every month the trader airdrop vault is shared among qualifying traders by score: fees paid count with diminishing returns, and trading on more days counts more. Every qualifying trader gets a share; there is no leaderboard cut-off.'), ewprBlock()) : null,
+      ewpr ? h('div.rw-block', { id: 'rw-ewpr' }, h('h3', 'Trader rewards'), h('p.small.muted', 'Every month the trader airdrop vault is shared among qualifying traders by score: fees paid count with diminishing returns, and trading on more days counts more. Every qualifying trader gets a share; there is no leaderboard cut-off. A reward is never more than your own fees that month.'), ewprBlock()) : null,
       h('div.rw-block', { id: 'rw-distribution' }, h('h3', 'How the last airdrop was shared'), h('p.small.muted', 'Shared by score (see Trader rewards).'), distribution(), keeperGas())
     ].filter(Boolean));
     root.hidden = false;
