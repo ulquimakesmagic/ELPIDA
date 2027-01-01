@@ -25,7 +25,7 @@ prices, analytics and token pages work from the record alone. No Model 10 or Mod
 | `ELPIDA_MODE=mainnet` | Serve mainnets only |
 | `ELPIDA_RPC_8453` | Private Base RPC (Alchemy). The server's indexer, prices and keeper use it; browsers use `https://mainnet.base.org` |
 | `ELPIDA_RPC_56`, `ELPIDA_RPC_4663`, `ELPIDA_RPC_1` | The same for BNB Chain, Robinhood Chain and Ethereum, once each has a ready record (Alchemy covers all three: `bnb-mainnet`, `robinhood-mainnet`, `eth-mainnet`). Browsers use the public RPC in `packages/core/mainnets.mjs` |
-| `ELPIDA_RPC_42161` | Private HTTPS Arbitrum One RPC. Set it in `/etc/elpida/elpida.env` on Oracle before merging the Arbitrum ready record. |
+| `ELPIDA_RPC_42161` | Private HTTPS Arbitrum One RPC. Not needed when `ALCHEMY_API_KEYS` is set and the Alchemy app has Arbitrum switched on. With neither, the production guard stops the whole server from starting. |
 | `ELPIDA_V2_KEEPER_KEY` | The keeper wallet named in the plan: collects fees and pays creator rewards. Fund it with about 0.002 ETH on Base |
 | `ELPIDA_PUBLIC_URL`, `PINATA_JWT`, a volume, `ELPIDA_BACKUP_*` | As for any mainnet (`PRODUCTION_GUARD.md`) |
 
@@ -49,4 +49,4 @@ HTTPS URLs, comma-separated; the indexer fails over between them) to an endpoint
 only; the keeper, prices and the production guard keep `ELPIDA_RPC_<chainId>`. Indexer errors now log a short `reason`
 with URLs and keys removed.
 
-For Arbitrum One, set `ELPIDA_INDEX_RPC_42161=https://arb1.arbitrum.io/rpc,https://arbitrum-one-rpc.publicnode.com` alongside the private server RPC. Once `/api/public/status` shows Arbitrum caught up, review its public launch, buy and sell in Analytics. The Contracts section of Docs reads the factory, hook, router, USDC distributor and treasury from the same ready record.
+For Arbitrum One, `https://arb1.arbitrum.io/rpc` is the network's public RPC and takes wide log ranges (2,000 and 10,000 blocks checked on 1 January 2027), so the index needs no extra setting with `ELPIDA_INDEX_POOL=1`; without the pool set `ELPIDA_INDEX_RPC_42161=https://arb1.arbitrum.io/rpc`. `arbitrum-one-rpc.publicnode.com` refuses older blocks without a token. The index starts at the record's `scanFrom` block: no token had launched before it. Once `/api/public/status` shows Arbitrum caught up, review its public launch, buy and sell in Analytics. The Contracts section of Docs reads the factory, hook, router, USDC distributor and treasury from the same ready record.

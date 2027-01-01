@@ -55,9 +55,8 @@ export const EVM_MAINNETS = Object.freeze([
     payoutDex: Object.freeze({ name: 'Uniswap v3', router: '0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45', quoter: '0x61fFE014bA17989E743c5F6cB21bF9697530B21e', weth: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2', routerVersion: 2 }),
   }),
   Object.freeze({
-    // Retired 30 Nov 2026 (Malik: "let's totally remove arbitrum, i don't think it has much memetic potential"). The
-    // V2.3 contracts stay deployed and untouched; the site no longer lists, indexes or keeps the chain.
-    retired: true,
+    // Live 27 Nov, retired 30 Nov 2026, brought back 1 Jan 2027 (Ulquiorra: "The site should bring back Arbitrum"). The
+    // V2.3 contracts never changed. `retired: true` on a template hides a chain again without touching its contracts.
     key: 'arbitrum-mainnet', planKey: 'arbitrum-mainnet', name: 'Arbitrum One', short: 'ARB', kind: 'evm', mainnet: true,
     chainId: 42161, rpcUrl: 'https://arb1.arbitrum.io/rpc', explorer: 'https://arbiscan.io',
     nativeCurrency: Object.freeze({ name: 'Ether', symbol: 'ETH', decimals: 18 }), gasFaucet: null,
@@ -127,12 +126,18 @@ function unusable(template, record, plan) {
   return null;
 }
 
+/**
+ * The first block the indexer and keeper read: the deploy block, or the record's later `scanFrom`. That field is only for
+ * a launchpad checked to have had no launch before it (Arbitrum sat unused for 10.9 million blocks).
+ */
+const scanStart = record => (Number.isInteger(record.scanFrom) && record.scanFrom > record.block ? record.scanFrom : record.block);
+
 /** One launchpad's `v2.shared` entry from its record and plan. */
 function sharedOf(record, plan) {
   const c = record.contracts, v23 = isV23Record(record);
   return { factory: c.factory, hook: c.hook, router: c.router, airdrop: c.airdrop, ...(v23 ? {} : { holder: c.holder, flywheel: c.flywheel }),
     model: isLowCapRecord(record) ? 'lowcap-hook' : v23 ? 'v2.3-hook' : 'v2-hook', split: v23 ? { creator: 30, traders: 50, treasury: 20 } : { creator: 30, traders: 30, flywheel: 10, holders: 10, treasury: 20 },
-    keeper: plan.keeper, treasury: plan.treasury, block: record.block, minFeeBps: Number(plan.minFeeBps ?? 100), distributions: false,
+    keeper: plan.keeper, treasury: plan.treasury, block: scanStart(record), minFeeBps: Number(plan.minFeeBps ?? 100), distributions: false,
     // The USDC trader-airdrop distributor, once `usdc-airdrop` has deployed and recorded it (22 November 2026).
     ...(ADDRESS.test(String(c.usdcAirdrop ?? '')) ? { usdcAirdrop: c.usdcAirdrop } : {}),
     // The low-cap launchpad's terms as deployed (never read from the environment): the site, indexer and token pages use these.

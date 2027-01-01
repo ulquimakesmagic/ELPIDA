@@ -169,7 +169,7 @@ one row of Cash 25%/50%/100%/X% buttons that sell into it.
   cash than quoted plus slippage) or Jupiter on Solana (cash wallet only), and the launch review comes back to confirm.
 - Elpida's own EVM tokens: the dollar buttons buy the network's coin with cash first, then the usual curve buy is
   reviewed with 97% of the guaranteed amount (the rest stays for gas). Selling them into cash is not offered yet.
-- Networks: all seven are on Relay. Robinhood Chain's dollar is USDG, which cash also takes in. Relay carries only HYPE
+- Networks: all eight are on Relay (Arbitrum One checked 1 January 2027). Robinhood Chain's dollar is USDG, which cash also takes in. Relay carries only HYPE
   on Elysium, so cash can fund launches and Elpida token buys there but cannot take Elysium's USDC in.
 - Tokenized stocks: bought and sold with cash like any token. Malik turned on tokenized stocks for his Relay key and
   chose no region question in the bot (21 Dec 2026: "let it without a gate"), which keeps that responsibility with him.

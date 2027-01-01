@@ -83,7 +83,7 @@ export function installMarketTools(Engine) {
     const chains = [...new Set(all.map(r => r.chain))];
     const buttons = [WINDOWS.map(w => ({ label: w, data: `mk:${short}:${w}:${chain}:r`, ...(w === window ? { style: 'primary' } : {}) }))];
     // The chosen window and chain are blue rather than marked in the label, so every label fits three to a row.
-    const filter = [{ label: 'All', data: `mk:${short}:${window}:all:r`, icon: 'chains', ...(chain === 'all' ? { style: 'primary' } : {}) }, ...chains.slice(0, 8).map(c => ({ label: String(this.chainName(c)).replace(/ Chain$/, ''), data: `mk:${short}:${window}:${c}:r`, icon: chainIcon(c), ...(c === chain ? { style: 'primary' } : {}) }))];
+    const filter = [{ label: 'All', data: `mk:${short}:${window}:all:r`, icon: 'chains', ...(chain === 'all' ? { style: 'primary' } : {}) }, ...chains.map(c => ({ label: String(this.chainName(c)).replace(/ Chain$/, ''), data: `mk:${short}:${window}:${c}:r`, icon: chainIcon(c), ...(c === chain ? { style: 'primary' } : {}) }))];
     for (let i = 0; i < filter.length; i += 3) buttons.push(filter.slice(i, i + 3));
     const buys = list.map((r, i) => ({ r, i })).filter(({ r }) => this.canTrade(r.chain)).slice(0, 6).map(({ r, i }) => ({ label: `$${esc(r.symbol).slice(0, 7)}`, data: `qb:${i}`, icon: 'buy', style: 'success' }));
     if (buys.length) buttons.push(buys.slice(0, 3), ...(buys.length > 3 ? [buys.slice(3)] : []));

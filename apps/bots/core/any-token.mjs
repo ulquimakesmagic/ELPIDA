@@ -147,7 +147,7 @@ export async function dexMany(chain, addresses, { fetchImpl = fetch } = {}) {
 }
 
 /** Codex's network ids: EVM chain ids, and Solana's own. X Layer (196) and Ink (57073) are on Codex's network list (27 Dec 2026). */
-export const CODEX_NETWORKS = Object.freeze({ 'base-mainnet': 8453, 'bnb-mainnet': 56, 'ethereum-mainnet': 1, 'hyperevm-mainnet': 999, 'robinhood-mainnet': 4663, 'elysium-mainnet': 99901, 'xlayer-mainnet': 196, 'ink-mainnet': 57073, solana: 1399811149 });
+export const CODEX_NETWORKS = Object.freeze({ 'base-mainnet': 8453, 'bnb-mainnet': 56, 'ethereum-mainnet': 1, 'arbitrum-mainnet': 42161, 'hyperevm-mainnet': 999, 'robinhood-mainnet': 4663, 'elysium-mainnet': 99901, 'xlayer-mainnet': 196, 'ink-mainnet': 57073, solana: 1399811149 });
 const CODEX_API = 'https://graph.codex.io/graphql';
 const BIG = 1e15;   // Codex returns 9223372036854775806 for a market cap it could not compute
 /**

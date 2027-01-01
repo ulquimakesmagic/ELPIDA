@@ -234,6 +234,7 @@ const vendorFiles = new Map([
   ['/cpmm.mjs', fileURLToPath(new URL('../../packages/solana/cpmm.mjs', import.meta.url))],
   ['/pairs.mjs', fileURLToPath(new URL('../../packages/core/pairs.mjs', import.meta.url))],
   ['/stock-catalog.mjs', fileURLToPath(new URL('../../packages/core/stock-catalog.mjs', import.meta.url))],
+  ['/chain-brands.mjs', fileURLToPath(new URL('../../packages/core/chain-brands.mjs', import.meta.url))],
   ['/dex-router.mjs', fileURLToPath(new URL('../../packages/core/dex-router.mjs', import.meta.url))],
   ['/curve-model.mjs', fileURLToPath(new URL('../../packages/core/curve-model.mjs', import.meta.url))],
   ['/v4-model.mjs', fileURLToPath(new URL('../../packages/core/v4-model.mjs', import.meta.url))],
@@ -879,7 +880,7 @@ export async function startServer({ port = Number(process.env.PORT ?? 3000), see
         // The chat bots the site points to (Malik, 21 Dec 2026: "make it known that launches and trades can also be carried
         // out on the telegram bot"). The username is the one Telegram reported to the running bot, so the site never links a
         // guessed account; ELPIDA_TELEGRAM_BOT_USERNAME covers a server where the bot itself is off.
-        if(url.pathname==='/api/public/bots'){const name=String(chatBots?.telegram?.username||process.env.ELPIDA_TELEGRAM_BOT_USERNAME||'').replace(/^@/,'');return send(200,{telegram:/^[A-Za-z][A-Za-z0-9_]{3,30}[Bb][Oo][Tt]$/.test(name)?{username:name,url:`https://t.me/${name}`}:null});}
+        if(url.pathname==='/api/public/bots'){const name=String(chatBots?.telegram?.username||process.env.ELPIDA_TELEGRAM_BOT_USERNAME||'').replace(/^@/,'');return send(200,{telegram:/^[A-Za-z][A-Za-z0-9_]{3,30}[Bb][Oo][Tt]$/.test(name)?{username:name,url:`https://t.me/${name}`}:null,chains:siteNames().length});}
         if(url.pathname==='/api/public/status')return send(200,{stream:tradeFeed.status(),graduation:graduationKeeper.status(),buyback:buybackKeeper.status(),relay:feedRelay.status(),storage:{durable:durableStorage(),simulationEphemeral:!runtime.config.simulation?.durable,simulation:runtime.config.simulation},networks:{...Object.fromEntries(evmNetworks.map(n=>[n.key,publicIndex.status(n.key)])),...(solanaIndex?{[solanaIndex.network.key]:{enabled:true,...solanaIndex.status()}}:{})}});
         if(url.pathname==='/api/public/stream'){
           if(req.method!=='GET')return send(405,{error:'Use GET for the event stream.'});

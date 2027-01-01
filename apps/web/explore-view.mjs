@@ -12,11 +12,11 @@ import { isOfficial, OFFICIAL_LABEL } from './discovery.mjs';
 const officialTick = token => isOfficial(token) ? h('span.official-tick', { role: 'img', title: OFFICIAL_LABEL, 'aria-label': OFFICIAL_LABEL }, icon('badge-check', 'icon-xs')) : null;
 import { devLabel } from '/curve-model.mjs';
 import { PAIR_LIMITS } from '/pairs.mjs';
+import { chainShortName } from '/chain-brands.mjs';
 import { exploreModel, pageOf, pageButtons, trendingTokens, exploreStateFromHash, exploreHash, PER_PAGE_WIDE, isKothContender, kingOfTheHill, curveProgress, KOTH_PROGRESS } from './discovery.mjs';
 
 const reducedMotion = () => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } };
 const keyOf = t => `${t.network ?? 'local'}:${String(t.address).toLowerCase()}`;
-const CHAIN_FILTER_LABELS = { 'bnb-mainnet': 'BNB', 'robinhood-mainnet': 'Robinhood' };
 
 /* ---------- Relative times ---------- */
 function ago(seconds, { long = false } = {}) {
@@ -360,7 +360,7 @@ export function createExplore(source) {
     chainChips.replaceChildren(...[{ key: 'all', name: 'All chains' }, ...nets].map(net => {
       const count = counts.chain[net.key] ?? 0, active = state.chain === net.key;
       return h('button.filter-chip', { type: 'button', 'aria-pressed': String(active), disabled: !active && net.key !== 'all' && count === 0, title: net.key !== 'all' && count === 0 ? `No launches on ${net.name} yet` : undefined, on: { click: () => set({ chain: net.key, page: 1 }) } },
-        net.key === 'all' ? icon('globe', 'icon-sm') : chainIcon(net.key), h('span', CHAIN_FILTER_LABELS[net.key] ?? net.name), h('span.chip-count', number(count, 0)));
+        net.key === 'all' ? icon('globe', 'icon-sm') : chainIcon(net.key), h('span', net.key === 'all' ? net.name : chainShortName(net)), h('span.chip-count', number(count, 0)));
     }));
   }
   function drawPager(view) {

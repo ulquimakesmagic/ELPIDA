@@ -419,7 +419,9 @@ export function renderLaunch(ctx) {
       const label = n => n.key === 'local' ? 'Test funds' : n.mainnet ? 'Mainnet' : n.kind === 'solana' ? 'Devnet' : 'Testnet';
       const pick = async key => { if (key === draft.chain) return; networkError = ''; try { await ctx.chooseChain(key); draft.chain = launchChain(); save(); } catch (e) { networkError = errorText(e); } draw(); };
       const cards = choices.map((n, i) => h('button.network-card', { type: 'button', role: 'radio', 'aria-checked': String(n.key === draft.chain), tabIndex: n.key === draft.chain || (!draft.chain && i === 0) ? 0 : -1, 'data-busy-disable': '', disabled: ctx.busy, on: { click: () => pick(n.key) } }, chainIcon(n.key), h('span.network-name', n.name), h('small', label(n))));
-      const group = h('div.network-grid', { role: 'radiogroup', 'aria-label': 'Network' }, cards);
+      // Two even rows once the chains no longer fit in one, so no card is left alone on a row.
+      const columns = cards.length > 7 ? Math.ceil(cards.length / 2) : 0;
+      const group = h('div.network-grid', { role: 'radiogroup', 'aria-label': 'Network', 'data-columns': columns >= 4 && columns <= 7 ? String(columns) : undefined }, cards);
       // Arrow keys move between cards, as in any radio group.
       group.addEventListener('keydown', e => { if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return; e.preventDefault(); const at = cards.indexOf(document.activeElement), next = cards[(at + (['ArrowRight', 'ArrowDown'].includes(e.key) ? 1 : -1) + cards.length) % cards.length]; next?.focus(); });
       return h('div.stack', h('h3', 'Network'), group);

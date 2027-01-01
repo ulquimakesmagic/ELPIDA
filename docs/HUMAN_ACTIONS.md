@@ -11,6 +11,20 @@
 > `contracts, unit and full suite` and `solana program` checks on `main`; (2) create a Safe on Base for the treasury
 > and pick a guardian wallet for the launch stop; (3) a fresh, separate Base keeper key.
 
+## Arbitrum One is back (1 January 2027)
+
+The V2.3 contracts of 27 November are reused; nothing is redeployed. Read on chain on 1 January 2027: the code of all six
+contracts is the same as Ethereum's (only the addresses inside differ), `verify` passes, launches are open and no token
+has launched yet. Only the $20K start is there: the $3K launchpad was never deployed on Arbitrum.
+1. Before the restart: in the Alchemy dashboard, check that Arbitrum is switched on for the app behind `ALCHEMY_API_KEYS`.
+2. Send the keeper `0x10299c3Cff25C3e775e91463c5D9c8670483d39F` 0.002 ETH **on Arbitrum One**. It holds none there, and
+   without it no fees are collected and no airdrop is posted.
+3. Check `ELPIDA_V2_DISTRIBUTIONS=airdrop` is in the server's settings file, then restart.
+4. `/ready` lists `arbitrum-mainnet` with `fresh: true`, and `keeper.distributions` is not false.
+5. Launch one token, buy and sell it, and check it on Explore, its token page and in the bot, before announcing.
+
+To hide it again, put `retired: true` back on the Arbitrum entry in `packages/core/mainnets.mjs`.
+
 ## X Layer and Ink (staged 27 December 2026)
 
 **X Layer: follow [the step-by-step deploy guide](XLAYER_DEPLOY.md), which has the exact commands. The approvals stop working on 10 January 2027 at 00:00 UTC.**
