@@ -13,6 +13,8 @@
 
 ## X Layer and Ink (staged 27 December 2026)
 
+**X Layer: follow [the step-by-step deploy guide](XLAYER_DEPLOY.md), which has the exact commands. The approvals stop working on 10 January 2027 at 00:00 UTC.**
+
 Both chains are staged and hidden: plans in `deployments/plans/{xlayer,ink}-mainnet-{v23,lowcap}.json` and no records.
 X Layer's two plans carry Malik's approvals of 27 December 2026 (good for deploying until 10 January 2027); Ink has none. Nothing goes live until you approve and deploy. Per chain (X Layer gas is OKB, Ink gas is ETH):
 1. Add the network to the Elpida Treasury Safe in the Safe app (same address as the other chains). X Layer is on Safe;

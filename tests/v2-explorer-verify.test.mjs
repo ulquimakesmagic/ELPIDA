@@ -172,3 +172,34 @@ test('a $3K launchpad record verifies its own factory and hook, and the USDC dis
   assert.deepEqual([jobs.factory.ok, jobs.factory.contractName, jobs.factory.args], [true, low.factory, factoryArgs], 'built from ElpidaLowCapFactory, not the V2 factory artifact');
   assert.deepEqual([jobs.usdcAirdrop.ok, jobs.usdcAirdrop.args], [true, usdcArgs]);
 });
+
+test('X Layer verifies on Sourcify: no key, the creation transaction sent, failures and rate limits reported (1 Jan 2027)', async () => {
+  const { SOURCIFY, EXPLORERS, needsApiKey } = await import('../scripts/v2-explorer-verify.mjs');
+  assert.equal(needsApiKey(196), false); assert.equal(EXPLORERS[196], 'https://repo.sourcify.dev');
+  const sourcify = script => { const calls = []; return { calls, fetch: async (url, opts = {}) => {
+    calls.push({ url, post: opts.method === 'POST', body: opts.body ? JSON.parse(opts.body) : null });
+    const [status, body] = script(url, opts.method === 'POST', calls.length); return { ok: status < 400, status, json: async () => body }; } }; };
+  const xjob = { ...job, txHash: '0x' + 'a'.repeat(64) }, run = s => submit({ fetch: s.fetch, sleep, chainId: 196, apiKey: KEY, job: xjob, polls: 3 });
+  let polls = 0;
+  const good = sourcify((url, post) => url.includes('/v2/contract/') ? [404, {}] : post ? [202, { verificationId: 'job-1' }]
+    : ++polls < 2 ? [200, { isJobCompleted: false }] : [200, { isJobCompleted: true, contract: { match: 'exact_match' } }]);
+  assert.deepEqual(await run(good), { ok: true, detail: 'verified' });
+  for (const c of good.calls) { assert.ok(c.url.startsWith(SOURCIFY[196])); assert.ok(!(c.url + JSON.stringify(c.body)).includes(KEY), 'an Etherscan key is never sent to Sourcify'); }
+  const sent = good.calls.find(c => c.post);
+  assert.ok(sent.url.endsWith(`/v2/verify/196/${job.address}`));
+  assert.equal(sent.body.contractIdentifier, CONTRACTS.airdrop); assert.equal(sent.body.creationTransactionHash, xjob.txHash);
+  assert.match(sent.body.compilerVersion, /^0\.8\.26\+commit\.[0-9a-f]{8}$/); assert.equal(sent.body.stdJsonInput.language, 'Solidity');
+
+  assert.deepEqual(await run(sourcify((url, post) => post ? assert.fail('nothing submitted') : [200, { match: 'match' }])), { ok: true, detail: 'already verified' });
+  const bad = await run(sourcify((url, post) => url.includes('/v2/contract/') ? [404, {}] : post ? [202, { verificationId: 'j' }] : [200, { isJobCompleted: true, contract: { match: null }, error: { message: "The onchain and recompiled bytecodes don't match." } }]));
+  assert.equal(bad.ok, false); assert.match(bad.detail, /don't match/);
+  assert.match((await run(sourcify((url, post) => url.includes('/v2/contract/') ? [404, {}] : post ? [202, { verificationId: 'j' }] : [200, { isJobCompleted: false }]))).detail, /run this again/);
+  const limited = sourcify((url, post, n) => n < 3 ? [429, {}] : [200, { match: 'match' }]);
+  assert.deepEqual(await run(limited), { ok: true, detail: 'already verified' }); assert.equal(limited.calls.length, 3);
+  await assert.rejects(run(sourcify(() => [400, { message: 'bad request' }])), /HTTP 400: bad request/);
+
+  const provider = { getNetwork: async () => ({ chainId: 196n }), getTransaction: async () => ({ data: art.factory.bytecode + enc(['address', 'uint256', 'bool'], [addr(), 20_000, true]) }) };
+  const record = { contracts: { factory: job.address }, txs: { factory: { hash: '0x1' } } };
+  const out = await verifyOnExplorer({ provider, plan: { chainId: 196 }, record, apiKey: '', fetch: sourcify(() => [200, { match: 'match' }]).fetch, sleep });
+  assert.deepEqual(out, [{ check: 'factory', ok: true, detail: `already verified: https://repo.sourcify.dev/196/${job.address}` }]);
+});

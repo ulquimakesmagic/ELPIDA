@@ -1,0 +1,111 @@
+# X Layer deploy, step by step
+
+Checked 1 January 2027. Every command below was run against a local copy of X Layer (anvil fork, block about 80,061,000) except the public broadcast and the Sourcify submission. Nothing was sent to X Layer.
+
+**Deadline:** both launchpad approvals are dated 27 December 2026 and last 14 days. `deploy` refuses them after **10 January 2027, 00:00 UTC (01:00 in Lagos)**. The plan hashes still match the approvals. Do not edit the plan files: any change voids the approval.
+
+## Before you start
+
+On 1 January the live `check` failed on two things only:
+
+1. **The treasury Safe does not exist on X Layer yet.** In the Safe app, open the Elpida Treasury, choose "Add another network", pick X Layer, and activate it. The address must stay `0x8bB68257d69c717779B7f5c52DfEDDDb4c31Fd01`. The Safe 1.5.0 contracts it needs are already on X Layer.
+2. **The deployer holds no OKB.** Send **0.1 OKB** to the deployer. The script insists on 0.05 at the start of each deploy; the gas itself is far less (about 9.7 million gas for V2.3 and 10.1 million for the $3K launchpad, roughly 0.0004 OKB in total at 0.02 gwei).
+
+The Safe owner who executes also needs a little OKB. So do the guardian `0xfC08505EfEf934c3fF19d82D189f60f28a0255eB` (without it the emergency stop cannot be sent) and the keeper `0x10299c3Cff25C3e775e91463c5D9c8670483d39F` (it sends the payouts). Both hold none today.
+
+## Commands (PowerShell, in the Elpida folder)
+
+`0x9c99387c63A5d893D3bDe9c71CF2fe2b1191F08E` is the deployer used on most other chains. Replace it if you use another.
+
+```powershell
+git fetch origin; git checkout main; git pull; npm ci
+$env:ELPIDA_MAINNET_RPC_URL = "https://rpc.xlayer.tech"
+$deployer = "0x9c99387c63A5d893D3bDe9c71CF2fe2b1191F08E"
+```
+
+### 1. Check both plans. Every line must say `ok`.
+
+```powershell
+node scripts/v2-mainnet-deploy.mjs check --plan deployments/plans/xlayer-mainnet-v23.json --deployer $deployer
+node scripts/lowcap-mainnet-deploy.mjs check --plan deployments/plans/xlayer-mainnet-lowcap.json --deployer $deployer
+```
+
+### 2. V2.3 launchpad ($20,000 start)
+
+```powershell
+node scripts/v2-mainnet-deploy.mjs deploy --plan deployments/plans/xlayer-mainnet-v23.json
+```
+
+It asks for the deployer key with a hidden prompt. If it stops partway, run the same command again: finished steps are reused.
+
+In the Safe app on X Layer, open Transaction Builder, load `deployments/xlayer-mainnet-v23-safe-batch.json`, and check that it holds five calls: `setHook`, `configureUsdPricing`, `approveQuote`, `setGuardian`, `setDailyLaunchCap`. Sign with two owners and execute. Then:
+
+```powershell
+node scripts/v2-mainnet-deploy.mjs verify --plan deployments/plans/xlayer-mainnet-v23.json
+```
+
+### 3. $3K launchpad
+
+```powershell
+node scripts/lowcap-mainnet-deploy.mjs deploy --plan deployments/plans/xlayer-mainnet-lowcap.json
+```
+
+Load `deployments/xlayer-mainnet-lowcap-safe-batch.json` the same way. It has four calls (no daily cap). Execute, then:
+
+```powershell
+node scripts/lowcap-mainnet-deploy.mjs verify --plan deployments/plans/xlayer-mainnet-lowcap.json
+```
+
+### 4. Publish the source code
+
+```powershell
+node scripts/v2-explorer-verify.mjs --plan deployments/plans/xlayer-mainnet-v23.json
+node scripts/v2-explorer-verify.mjs --plan deployments/plans/xlayer-mainnet-lowcap.json
+```
+
+X Layer goes through Sourcify, so no API key is needed. Run it from the commit you deployed from. This does not publish on OKX's own explorer; that needs its verification form, by hand.
+
+### 5. Save the records
+
+```powershell
+git checkout -b xlayer-records
+git add deployments/xlayer-mainnet-v23.json deployments/xlayer-mainnet-v23-safe-batch.json deployments/xlayer-mainnet-lowcap.json deployments/xlayer-mainnet-lowcap-safe-batch.json
+git commit -m "X Layer: V2.3 and low-cap launchpads live"
+git push -u origin xlayer-records
+```
+
+`tests/xlayer-ink-staged.test.mjs` asserts that X Layer is hidden, so it must be updated in the same pull request. Once the records are merged and both servers are updated and restarted, X Layer appears. Alchemy keys already cover it; otherwise set `ELPIDA_RPC_196`.
+
+### 6. USDC trader payouts (not needed for launches)
+
+Until these are deployed, the traders' 50% share waits in the launchpad contracts. Malik approved both on 1 January 2027 (`deployments/approvals/xlayer-mainnet-{v23,lowcap}-usdc-airdrop.json`). Each still needs a passing fork rehearsal against the real record from step 5.
+
+In one terminal: `anvil --fork-url https://rpc.xlayer.tech`. In another:
+
+```powershell
+node scripts/v2-usdc-airdrop.mjs rehearse --plan deployments/plans/xlayer-mainnet-v23.json --node http://127.0.0.1:8545
+```
+
+Restart anvil (the rehearsal moves its clock to the month's end), then:
+
+```powershell
+node scripts/v2-usdc-airdrop.mjs rehearse --plan deployments/plans/xlayer-mainnet-lowcap.json --node http://127.0.0.1:8545
+```
+
+Then, with `ELPIDA_MAINNET_RPC_URL` still on X Layer:
+
+```powershell
+node scripts/v2-usdc-airdrop.mjs check --plan deployments/plans/xlayer-mainnet-v23.json
+node scripts/v2-usdc-airdrop.mjs deploy --plan deployments/plans/xlayer-mainnet-v23.json
+node scripts/v2-usdc-airdrop.mjs check --plan deployments/plans/xlayer-mainnet-lowcap.json
+node scripts/v2-usdc-airdrop.mjs deploy --plan deployments/plans/xlayer-mainnet-lowcap.json
+```
+
+`deploy` asks for the key and for the word `DEPLOY`. It adds the address to the record, so commit the record again. Rerun step 4 to publish the new contracts.
+
+## What the rehearsal covered
+
+- `node scripts/ink-fork.mjs xlayer v23` and `node scripts/ink-fork.mjs xlayer lowcap`: launch, buy, full sell, guardian stop and one USDC payout passed. Starting market caps were $20,017 and $3,000.
+- The commands in steps 1 to 3, and the step 6 check and rehearsal, passed with the unedited plans. The Treasury Safe was copied onto the fork from Ethereum and its batch sent by impersonation, so Safe signing itself was not exercised. A test key deployed.
+- The step 6 deploy was not run past its approval check, which stopped it while the approval files did not exist yet.
+- Step 4 was tested against simulated Sourcify answers only.
