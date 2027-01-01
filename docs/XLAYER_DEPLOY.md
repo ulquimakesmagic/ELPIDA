@@ -2,16 +2,16 @@
 
 Checked 1 January 2027. Every command below was run against a local copy of X Layer (anvil fork, block about 80,061,000) except the public broadcast and the Sourcify submission. Nothing was sent to X Layer.
 
-**Deadline:** both launchpad approvals are dated 27 December 2026 and last 14 days. `deploy` refuses them after **10 January 2027, 00:00 UTC (01:00 in Lagos)**. The plan hashes still match the approvals. Do not edit the plan files: any change voids the approval.
+**Deadline:** both launchpad approvals are dated 27 December 2026 and last 14 days. `deploy` refuses them after **10 January 2027, 00:00 UTC (01:00 in Lagos)**. The plan hashes still match the approvals. Do not edit the plan files: any change voids the approval. The approval check was run for a 5 January deploy and passes. No other plan value has a date in it, and the live checks run again at deploy time.
 
 ## Before you start
 
 On 1 January the live `check` failed on two things only:
 
 1. **The treasury Safe does not exist on X Layer yet.** In the Safe app, open the Elpida Treasury, choose "Add another network", pick X Layer, and activate it. The address must stay `0x8bB68257d69c717779B7f5c52DfEDDDb4c31Fd01`. The Safe 1.5.0 contracts it needs are already on X Layer.
-2. **The deployer holds no OKB.** Send **0.1 OKB** to the deployer. The script insists on 0.05 at the start of each deploy; the gas itself is far less (about 9.7 million gas for V2.3 and 10.1 million for the $3K launchpad, roughly 0.0004 OKB in total at 0.02 gwei).
+2. **The deployer holds no OKB.** Send **0.06 OKB** (about $5.50 at $90 per OKB). The script insists on a balance of 0.05 at the start of each deploy, but this is a floor, not the cost: both deploys together use about 0.0004 OKB (about 4 cents) at 0.02 gwei, and the rest stays in the wallet.
 
-The Safe owner who executes also needs a little OKB. So do the guardian `0xfC08505EfEf934c3fF19d82D189f60f28a0255eB` (without it the emergency stop cannot be sent) and the keeper `0x10299c3Cff25C3e775e91463c5D9c8670483d39F` (it sends the payouts). Both hold none today.
+The Safe owner who executes also needs a little OKB (0.001 is plenty). So do the guardian `0xfC08505EfEf934c3fF19d82D189f60f28a0255eB` (without it the emergency stop cannot be sent) and the keeper `0x10299c3Cff25C3e775e91463c5D9c8670483d39F` (it sends the payouts). Both hold none today.
 
 ## Commands (PowerShell, in the Elpida folder)
 

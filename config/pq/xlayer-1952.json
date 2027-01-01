@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "chainId": 1952,
+  "block": 50371842,
+  "core": {
+    "PQAccountImpl": "0x6F0aeF98a68dAC6567847FF1120d78d965ea9062",
+    "PQAccountFactory": "0x248eaB786Ed85Ee8122cA350ea8Ea945dc817031",
+    "PQPassport": "0xD286b906bb8903eac0d1Bb8ceF1C6806b8602fEE"
+  },
+  "elpida": {
+    "ElpidaPQGuardian": "0x31be0a38327A6b58910b6673d0271e38c997c960",
+    "ElpidaPQFairLaunch": null
+  },
+  "precompiles": {
+    "mlDsa65": "0x786C617965720000000000000000000000000100",
+    "slhDsa128s": "0x786C617965720000000000000000000000000101"
+  }
+}

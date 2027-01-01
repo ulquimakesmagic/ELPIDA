@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "chainId": 196,
+  "block": null,
+  "core": {
+    "PQAccountImpl": null,
+    "PQAccountFactory": null,
+    "PQPassport": null
+  },
+  "elpida": {
+    "ElpidaPQGuardian": null,
+    "ElpidaPQFairLaunch": null
+  },
+  "precompiles": {
+    "mlDsa65": "0x786C617965720000000000000000000000000100",
+    "slhDsa128s": "0x786C617965720000000000000000000000000101"
+  }
+}
