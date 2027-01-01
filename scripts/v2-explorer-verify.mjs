@@ -42,19 +42,25 @@ export const MODEL_CONTRACTS = {
   'lowcap-hook': { factory: 'contracts/evm/v2/ElpidaLowCapFactory.sol:ElpidaLowCapFactory', hook: 'contracts/evm/v2/ElpidaLowCapHook.sol:ElpidaLowCapHook' },
 };
 const ART_KEY = { create2: 'create2', factory: 'factory', airdrop: 'distributor', holder: 'distributor', flywheel: 'flywheel', hook: 'hook', router: 'router' };
-export const EXPLORERS = { 999: 'https://hyperevmscan.io', 8453: 'https://basescan.org', 84532: 'https://sepolia.basescan.org', 1: 'https://etherscan.io', 11155111: 'https://sepolia.etherscan.io', 56: 'https://bscscan.com', 97: 'https://testnet.bscscan.com', 4663: 'https://robinhoodchain.blockscout.com', 42161: 'https://arbiscan.io' };
+export const EXPLORERS = { 999: 'https://hyperevmscan.io', 8453: 'https://basescan.org', 84532: 'https://sepolia.basescan.org', 1: 'https://etherscan.io', 11155111: 'https://sepolia.etherscan.io', 56: 'https://bscscan.com', 97: 'https://testnet.bscscan.com', 4663: 'https://robinhoodchain.blockscout.com', 42161: 'https://arbiscan.io', 196: 'https://repo.sourcify.dev' };
 /**
  * Chains whose explorer is a Blockscout (Robinhood Chain, 23 November 2026): Etherscan API V2 does not cover them, so
  * the same calls go to the explorer's own Etherscan-compatible API, which needs no key.
  */
 export const BLOCKSCOUT = { 4663: 'https://robinhoodchain.blockscout.com/api' };
-export const needsApiKey = chainId => !BLOCKSCOUT[Number(chainId)];
+/**
+ * Chains verified on Sourcify (X Layer, 1 January 2027): Etherscan API V2 and Blockscout do not serve X Layer, and its
+ * own explorer has no Etherscan-compatible API this script can use. Sourcify needs no key and publishes the same
+ * Standard JSON source against the bytecode on chain.
+ */
+export const SOURCIFY = { 196: 'https://sourcify.dev/server' };
+export const needsApiKey = chainId => !BLOCKSCOUT[Number(chainId)] && !SOURCIFY[Number(chainId)];
 // With a Blockscout key (proapi_…, free at dev.blockscout.com) calls go to Blockscout's PRO API, which has far higher
 // limits than the explorer's own keyless API (that one answered 429 on Robinhood Chain, 24 November 2026).
 const BLOCKSCOUT_PRO = 'https://api.blockscout.com/v2/api';
 const endpoint = (chainId, key = '') => !BLOCKSCOUT[Number(chainId)] ? `${API}?chainid=${chainId}&`
   : String(key).startsWith('proapi_') ? `${BLOCKSCOUT_PRO}?chainid=${chainId}&` : `${BLOCKSCOUT[Number(chainId)]}?`;
-const codeLink = (site, chainId, address) => BLOCKSCOUT[Number(chainId)] ? `${site}/address/${address}?tab=contract` : `${site}/address/${address}#code`;
+const codeLink = (site, chainId, address) => SOURCIFY[Number(chainId)] ? `${site}/${chainId}/${address}` : BLOCKSCOUT[Number(chainId)] ? `${site}/address/${address}?tab=contract` : `${site}/address/${address}#code`;
 export const compilerVersion = () => 'v' + solc.version().replace(/\.Emscripten.*$/, '');
 const API = 'https://api.etherscan.io/v2/api';
 const CREATE2 = new Interface(['function deploy(bytes,bytes32) returns(address)']);
@@ -131,7 +137,7 @@ export async function explorerJobs({ provider, record, art = artifacts(), build 
       if (initCode.startsWith(built)) { eol = other; bytecode = built; }
     }
     const ok = initCode.startsWith(bytecode);
-    jobs.push({ key, address: getAddress(address), contractName, ok, eol, args: ok ? initCode.slice(bytecode.length) : null,
+    jobs.push({ key, address: getAddress(address), contractName, ok, eol, txHash: hash, args: ok ? initCode.slice(bytecode.length) : null,
       detail: ok ? null : 'the deployed creation code differs from this checkout\'s build with either line ending: check out the commit in the deployment record (gitCommit) and run this again' });
   }
   return jobs;
@@ -162,6 +168,37 @@ async function call(fetchImpl, chainId, params, post, sleep = wait) {
   }
 }
 
+/** One Sourcify API v2 call. 429 and 5xx answers are waited out; a 404 comes back as `null`. */
+async function sourcify(fetchImpl, chainId, path, body, sleep = wait) {
+  const headers = { accept: 'application/json', 'user-agent': 'elpida-verify/1.0 (+https://elpida.fun)', ...(body ? { 'content-type': 'application/json' } : {}) };
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetchImpl(SOURCIFY[Number(chainId)] + path, body ? { method: 'POST', headers, body: JSON.stringify(body) } : { headers });
+    if ((res.status === 429 || res.status >= 500) && attempt < 5) { await sleep(3_000 * (attempt + 1)); continue; }
+    if (res.status === 404) return null;
+    const answer = await res.json().catch(() => ({}));
+    // 409: this contract is already verified with an equal or better match.
+    if (!res.ok && res.status !== 409) throw new Error(`Sourcify answered HTTP ${res.status}${answer.message ? `: ${String(answer.message).slice(0, 200)}` : ''}`);
+    return answer;
+  }
+}
+
+/** Submits one job to Sourcify and waits for its verdict. Returns { ok, detail } like `submit`. */
+async function submitSourcify({ fetchImpl, sleep, chainId, job, input, polls }) {
+  const known = await sourcify(fetchImpl, chainId, `/v2/contract/${chainId}/${job.address}`, null, sleep);
+  if (known?.match) return { ok: true, detail: 'already verified' };
+  const sent = await sourcify(fetchImpl, chainId, `/v2/verify/${chainId}/${job.address}`, { stdJsonInput: input, compilerVersion: compilerVersion().slice(1),
+    contractIdentifier: job.contractName, ...(job.txHash ? { creationTransactionHash: job.txHash } : {}) }, sleep);
+  if (sent?.customCode === 'already_verified') return { ok: true, detail: 'already verified' };
+  if (!sent?.verificationId) return { ok: false, detail: String(sent?.message ?? 'Sourcify returned no verification job').slice(0, 200) };
+  for (let i = 0; i < polls; i++) {
+    await sleep(i === 0 ? 5_000 : 3_000);
+    const r = await sourcify(fetchImpl, chainId, `/v2/verify/${sent.verificationId}`, null, sleep);
+    if (!r?.isJobCompleted) continue;
+    return r.contract?.match ? { ok: true, detail: 'verified' } : { ok: false, detail: String(r.error?.message ?? 'no match').slice(0, 200) };
+  }
+  return { ok: false, detail: 'Sourcify has not answered yet; run this again in a few minutes' };
+}
+
 /** True when the explorer already shows this address's source. */
 export async function isVerified({ fetch: fetchImpl = fetch, sleep = wait, chainId, apiKey, address }) {
   const r = await call(fetchImpl, chainId, { module: 'contract', action: 'getsourcecode', address, apikey: apiKey }, false, sleep);
@@ -170,6 +207,7 @@ export async function isVerified({ fetch: fetchImpl = fetch, sleep = wait, chain
 
 /** Submits one job and waits for the explorer's verdict. Returns { ok, detail }. */
 export async function submit({ fetch: fetchImpl = fetch, sleep = wait, chainId, apiKey, job, input = standardInput(job.contractName, { eol: job.eol ?? 'disk' }), polls = 40 }) {
+  if (SOURCIFY[Number(chainId)]) return submitSourcify({ fetchImpl, sleep, chainId, job, input, polls });
   if (await isVerified({ fetch: fetchImpl, sleep, chainId, apiKey, address: job.address })) return { ok: true, detail: 'already verified' };
   const sent = await call(fetchImpl, chainId, { apikey: apiKey, module: 'contract', action: 'verifysourcecode', contractaddress: job.address, sourceCode: JSON.stringify(input),
     codeformat: 'solidity-standard-json-input', contractname: job.contractName, compilerversion: compilerVersion(), constructorArguements: job.args ?? '' }, true, sleep);

@@ -124,6 +124,13 @@ test('the month\'s airdrop goes to qualifying traders by the EVM rules, creators
   assert.equal(new Set(paid.map(([to]) => to)).size, paid.length, 'nobody paid twice');
   assert.ok(paid.reduce((a, [, v]) => a + v, 0n) <= 350_000_000n, 'never more than the 50% kept for the airdrop');
   assert.equal(k.db.prepare("SELECT COUNT(*) AS n FROM sends WHERE month='2026-12' AND signature IS NULL").get().n, 0);
+  // The payouts page gets every payment with the signature that paid it, and nothing waiting.
+  const page = k.airdropPayouts();
+  assert.deepEqual(page.payouts.map(p => [p.wallet, BigInt(p.amount)]).sort(), paid.map(([to, v]) => [to, v]).sort());
+  assert.ok(page.payouts.every(p => p.tx && p.month === '2026-12' && p.symbol === 'SOL' && p.decimals === 9));
+  assert.ok(page.unsent.every(u => u.count === 0));
+  k.db.prepare("UPDATE sends SET signature=NULL WHERE wallet=?").run(paid[0][0]);
+  assert.equal(k.airdropPayouts().unsent.reduce((n, u) => n + u.count, 0), 1, 'a send without a signature is not a payment');
 });
 
 test('creators claim per token: each token pays only its own fees, only to its pool creator, never twice', async () => {

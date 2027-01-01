@@ -1,13 +1,15 @@
 // Public V2 rewards (analytics page, Rewards section): one read-only rewards index per network that has a pinned V2
 // deployment in networks.mjs (`v2.shared`: hook, airdrop, holder, flywheel, block). No deployment, no section: the page
 // hides it rather than showing invented figures. Never takes user RPCs or keys.
-import { JsonRpcProvider, ZeroAddress, Contract } from 'ethers';
+import { JsonRpcProvider, ZeroAddress, Contract, getAddress } from 'ethers';
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { V2RewardsIndexer, rewardsSyncError, toJson } from '../../packages/indexer/v2-rewards.mjs';
 import { feeSplitOf, v2Launchpads, v2LaunchpadKey } from '../../packages/core/v2-economics.mjs';
 import { usdOracles } from '../../packages/core/usd-oracles.mjs';
 import { payoutStable } from '../../packages/core/payout-stable.mjs';
+import { schedule } from '../../packages/core/v2-rounds.mjs';
+import { monthOf } from './airdrop-payouts.mjs';
 import { testPairReference } from '../../packages/core/pairs.mjs';
 import { configuredIndexRpcUrls, serverRpcUrls } from '../../packages/core/mainnets.mjs';
 
@@ -130,6 +132,26 @@ export class V2RewardsService {
 
   /** The V2 flywheel's burns on one network (lowercase token → base units); empty where V2 is not deployed. */
   burnedByToken(key) { const out = new Map(); for (const e of this.entries.filter(x => x.net.key === key)) for (const [t, v] of e.index.burnedByToken()) out.set(t, v); return out; }
+
+  /**
+   * Each launchpad's trader airdrop payments and what its posted rounds have not sent yet, for the payouts page
+   * (airdrop-payouts.mjs). A payment is a Claimed event; moves into a USDC distributor and keeper gas are not payments.
+   */
+  airdropPayouts(quotes = () => []) {
+    return this.entries.map(({ net, index }) => {
+      const stable = payoutStable(net, this.oracles), listed = quotes(net.key) ?? [], s = index.schedules.airdrop;
+      const month = (round, at) => monthOf(s ? schedule(s).start(round) : at);
+      const meta = asset => {
+        if (BigInt(asset) === 0n) return { asset: 'native', symbol: net.nativeCurrency.symbol, decimals: 18, dollar: false };
+        if (stable && stable.address.toLowerCase() === asset) return { asset, symbol: stable.symbol, decimals: stable.decimals, dollar: true };
+        const t = listed.find(x => String(x?.quoteAddress).toLowerCase() === asset);
+        return { asset, symbol: t?.quoteSymbol ?? 'token', decimals: Number(t?.quoteDecimals ?? 18), dollar: t?.pair === 'usdc' };
+      };
+      return { network: net.key, name: net.name, explorer: net.explorer ?? null, mainnet: !!net.mainnet, error: !!index.lastError || !index.lastSync,
+        payouts: index.claims.filter(c => c.kind === 'airdrop').map(c => ({ month: month(c.round, c.time), wallet: getAddress(c.account), ...meta(c.asset), amount: c.amount, time: c.time, tx: c.tx })),
+        unsent: [...index.rounds.airdrop.values()].filter(r => !r.expired).map(r => ({ month: month(r.round, r.postedAt), count: Math.max(0, r.recipients - r.paid.length) })) };
+    });
+  }
 
   payouts(wallet) {
     if (!/^0x[0-9a-fA-F]{40}$/.test(String(wallet ?? ''))) throw new Error('Enter a wallet address.');
