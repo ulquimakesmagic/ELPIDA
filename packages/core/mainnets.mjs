@@ -60,6 +60,8 @@ export const EVM_MAINNETS = Object.freeze([
     key: 'arbitrum-mainnet', planKey: 'arbitrum-mainnet', name: 'Arbitrum One', short: 'ARB', kind: 'evm', mainnet: true,
     chainId: 42161, rpcUrl: 'https://arb1.arbitrum.io/rpc', explorer: 'https://arbiscan.io',
     nativeCurrency: Object.freeze({ name: 'Ether', symbol: 'ETH', decimals: 18 }), gasFaucet: null,
+    // Without a usable private RPC the server starts with this chain off instead of refusing to start (1 Jan 2027).
+    offWithoutRpc: true,
     usdMaxAge: 3600,
     payoutDex: Object.freeze({ name: 'Uniswap v3', router: '0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45', quoter: '0x61fFE014bA17989E743c5F6cB21bF9697530B21e', weth: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1', routerVersion: 2 }),
   }),
@@ -166,7 +168,7 @@ export function mainnetNetwork(template, record, plan, next = null, lowcap = nul
   // The low-cap launchpad beside it: only once its own record is ready and matches its plan; otherwise the chain runs without it.
   let lowcapEntry = null;
   if (lowcap?.record && isLowCapRecord(lowcap.record) && !unusable(template, lowcap.record, lowcap.plan)) { try { lowcapEntry = sharedOf(lowcap.record, lowcap.plan); } catch { lowcapEntry = null; } }
-  const { planKey, usdMaxAge, usdSource, payoutDex, stable, retired, ...facts } = template, p = main.plan, r = main.record;
+  const { planKey, usdMaxAge, usdSource, payoutDex, stable, retired, offWithoutRpc, ...facts } = template, p = main.plan, r = main.record;
   return {
     net: {
       ...facts, enabled: true,
@@ -194,6 +196,17 @@ const ALCHEMY_URL = /^(https:\/\/[a-z0-9-]+\.g\.alchemy\.com\/v2\/)[^/?#]+$/;
 export const alchemyKeys = (env = {}) => [...new Set(String(env.ALCHEMY_API_KEYS ?? '').split(',').map(k => k.trim()).filter(k => /^[A-Za-z0-9_-]{8,128}$/.test(k)))];
 /** True when the server has a private RPC for the network: ELPIDA_RPC_<chainId>, or Alchemy keys for a chain Alchemy serves. */
 export const hasPrivateRpc = (net, env = {}) => String(env[`ELPIDA_RPC_${net.chainId}`] ?? '').trim() !== '' || (Boolean(ALCHEMY_HOSTS[net.chainId]) && alchemyKeys(env).length > 0);
+/**
+ * What is wrong with the network's private RPC settings: 'missing' (none, and no Alchemy key covers the chain), 'invalid'
+ * (ELPIDA_RPC_<chainId> has an entry that is not hosted HTTPS), or null when it can be used.
+ */
+export function privateRpcProblem(net, env = {}) {
+  const own = String(env[`ELPIDA_RPC_${net.chainId}`] ?? '');
+  if (!own) return hasPrivateRpc(net, env) ? null : 'missing';
+  const urls = own.split(',').map(x => x.trim()).filter(Boolean);
+  const hosted = url => { try { const u = new URL(url); return u.protocol === 'https:' && !['127.0.0.1', 'localhost'].includes(u.hostname); } catch { return false; } };
+  return urls.length && urls.every(hosted) ? null : 'invalid';
+}
 
 /**
  * Every server-side RPC for a network, in the order they are tried (Malik, 25 Nov 2026: rotate Alchemy keys when one

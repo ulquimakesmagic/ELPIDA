@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Wallet } from 'ethers';
 import { EVM_MAINNETS, mainnetNetwork, serverRpcUrl } from '../packages/core/mainnets.mjs';
-import { loadEvmNetworks, siteMode } from '../apps/api/evm-networks.mjs';
+import { loadEvmNetworks, withoutUnconnected, siteMode } from '../apps/api/evm-networks.mjs';
 import { productionGuard } from '../apps/api/production-guard.mjs';
 import { configuredV2Keeper } from '../apps/api/v2-keeper.mjs';
 import { usdOracles } from '../packages/core/usd-oracles.mjs';
@@ -129,6 +129,24 @@ test('the production guard passes a ready mainnet site and names what is missing
   assert.deepEqual(codes(on), [], 'distributions on mainnet: allowed since 20 Nov'); assert.ok(on.warnings.some(w => w.code === 'distributions_on'));
   assert.deepEqual(codes(productionGuard({ env: goodEnv(), solana: { key: 'solana-devnet', mainnet: false, deployment: { programId: 'x' } }, evm: evm() })), ['solana_devnet_on_mainnet_site']);
   assert.match(productionGuard({ env: {}, evm: { mode: 'mainnet', networks: [], skipped: [{ reason: 'Base: the deployment record is "awaiting_safe", not "ready".' }] } }).errors.find(e => e.code === 'evm_mainnet_none').message, /awaiting_safe/);
+});
+
+test('a missing or invalid Arbitrum RPC leaves only Arbitrum off; any other chain still stops the start', () => {
+  const all = loadEvmNetworks({ env: { ELPIDA_MODE: 'mainnet' } }), keys = e => e.networks.map(n => n.key);
+  assert.ok(keys(all).includes('arbitrum-mainnet'));
+  const others = Object.fromEntries(all.networks.filter(n => n.chainId !== 42161).map(n => [`ELPIDA_RPC_${n.chainId}`, 'https://private.example/rpc']));
+  const { ELPIDA_RPC_8453: _, ...base } = goodEnv();
+  for (const [value, word] of [[undefined, 'missing'], ['http://127.0.0.1:8545', 'invalid'], ['secret-words', 'invalid']]) {
+    const env = { ...base, ...others, ...(value ? { ELPIDA_RPC_42161: value } : {}) }, left = withoutUnconnected(all, env);
+    assert.deepEqual(keys(left), keys(all).filter(k => k !== 'arbitrum-mainnet'));
+    const reason = left.skipped.find(s => s.key === 'arbitrum-mainnet').reason;
+    assert.match(reason, new RegExp(`private RPC is ${word}`)); assert.ok(!value || !reason.includes(value), 'no setting value is reported');
+    assert.ok(!codes(productionGuard({ env, solana: disabledSolana, evm: left })).some(c => c.startsWith('evm_rpc')));
+  }
+  assert.deepEqual(keys(withoutUnconnected(all, { ALCHEMY_API_KEYS: 'keyAAAAAAAA' })), keys(all), 'an Alchemy key covers it');
+  const noBase = { ...base, ...others, ELPIDA_RPC_42161: 'https://private.example/rpc', ELPIDA_RPC_8453: undefined };
+  assert.ok(keys(withoutUnconnected(all, noBase)).includes('base-mainnet'));
+  assert.ok(codes(productionGuard({ env: noBase, solana: disabledSolana, evm: withoutUnconnected(all, noBase) })).includes('evm_rpc_missing'));
 });
 
 test('a staging copy (Oracle, before cut-over) starts without the keeper key and backups, and nothing else relaxes', () => {

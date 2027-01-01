@@ -25,7 +25,7 @@ prices, analytics and token pages work from the record alone. No Model 10 or Mod
 | `ELPIDA_MODE=mainnet` | Serve mainnets only |
 | `ELPIDA_RPC_8453` | Private Base RPC (Alchemy). The server's indexer, prices and keeper use it; browsers use `https://mainnet.base.org` |
 | `ELPIDA_RPC_56`, `ELPIDA_RPC_4663`, `ELPIDA_RPC_1` | The same for BNB Chain, Robinhood Chain and Ethereum, once each has a ready record (Alchemy covers all three: `bnb-mainnet`, `robinhood-mainnet`, `eth-mainnet`). Browsers use the public RPC in `packages/core/mainnets.mjs` |
-| `ELPIDA_RPC_42161` | Private HTTPS Arbitrum One RPC. Not needed when `ALCHEMY_API_KEYS` is set and the Alchemy app has Arbitrum switched on. With neither, the production guard stops the whole server from starting. |
+| `ELPIDA_RPC_42161` | Private HTTPS Arbitrum One RPC. Not needed when `ALCHEMY_API_KEYS` is set and the Alchemy app has Arbitrum switched on. With neither, or with an invalid URL, the server starts with only Arbitrum off and logs why. |
 | `ELPIDA_V2_KEEPER_KEY` | The keeper wallet named in the plan: collects fees and pays creator rewards. Fund it with about 0.002 ETH on Base |
 | `ELPIDA_PUBLIC_URL`, `PINATA_JWT`, a volume, `ELPIDA_BACKUP_*` | As for any mainnet (`PRODUCTION_GUARD.md`) |
 

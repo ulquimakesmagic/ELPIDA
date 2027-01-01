@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { evmTestnets } from '../../packages/core/networks.mjs';
-import { EVM_MAINNETS, mainnetNetwork } from '../../packages/core/mainnets.mjs';
+import { EVM_MAINNETS, mainnetNetwork, privateRpcProblem } from '../../packages/core/mainnets.mjs';
 import { tokenLockOf } from '../../packages/core/token-lock.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -40,6 +40,22 @@ export function loadEvmNetworks({ env = process.env, root = ROOT, mainnets = EVM
   return { mode, networks, skipped };
 }
 
+/**
+ * `evm` without the chains marked `offWithoutRpc` whose private RPC setting is missing or invalid: one chain's missing
+ * connection then leaves that chain off, with the reason in the start-up log, and the rest of the site starts. Every
+ * other chain still stops the start (the production guard), so a lost setting cannot quietly hide a chain with tokens.
+ */
+export function withoutUnconnected(evm, env = process.env, mainnets = EVM_MAINNETS) {
+  if (evm.mode !== 'mainnet') return evm;
+  const networks = [], skipped = [...evm.skipped];
+  for (const net of evm.networks) {
+    const problem = mainnets.find(t => t.key === net.key)?.offWithoutRpc ? privateRpcProblem(net, env) : null;
+    if (problem) skipped.push({ key: net.key, reason: `${net.name}: switched off, its private RPC is ${problem}. Set ALCHEMY_API_KEYS, or ELPIDA_RPC_${net.chainId} to a hosted HTTPS URL, and restart.` });
+    else networks.push(net);
+  }
+  return { ...evm, networks, skipped };
+}
+
 /** This process's networks, read once at start-up. */
-export const evm = loadEvmNetworks();
+export const evm = withoutUnconnected(loadEvmNetworks());
 export const evmNetworks = evm.networks;

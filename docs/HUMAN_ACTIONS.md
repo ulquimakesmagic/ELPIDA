@@ -16,11 +16,12 @@
 The V2.3 contracts of 27 November are reused; nothing is redeployed. Read on chain on 1 January 2027: the code of all six
 contracts is the same as Ethereum's (only the addresses inside differ), `verify` passes, launches are open and no token
 has launched yet. Only the $20K start is there: the $3K launchpad was never deployed on Arbitrum.
-1. Before the restart: in the Alchemy dashboard, check that Arbitrum is switched on for the app behind `ALCHEMY_API_KEYS`.
+1. In the Alchemy dashboard, check that Arbitrum is switched on for the app behind `ALCHEMY_API_KEYS`. If it is not, the
+   server falls back to the public RPC. With no Arbitrum connection set at all, the site starts with only Arbitrum off.
 2. Send the keeper `0x10299c3Cff25C3e775e91463c5D9c8670483d39F` 0.002 ETH **on Arbitrum One**. It holds none there, and
-   without it no fees are collected and no airdrop is posted.
-3. Check `ELPIDA_V2_DISTRIBUTIONS=airdrop` is in the server's settings file, then restart.
-4. `/ready` lists `arbitrum-mainnet` with `fresh: true`, and `keeper.distributions` is not false.
+   without it no fees are collected.
+3. Restart. Leave `ELPIDA_V2_DISTRIBUTIONS` unset for now: the trader airdrop stays off on every EVM chain.
+4. `/ready` lists `arbitrum-mainnet` with `fresh: true`.
 5. Launch one token, buy and sell it, and check it on Explore, its token page and in the bot, before announcing.
 
 To hide it again, put `retired: true` back on the Arbitrum entry in `packages/core/mainnets.mjs`.

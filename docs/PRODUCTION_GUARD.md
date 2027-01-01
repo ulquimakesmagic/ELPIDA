@@ -25,7 +25,7 @@ Exit code 0 means the server would start; 1 lists what is missing.
 | `backup_disabled` | `ELPIDA_BACKUP_ENABLED` is not `true` | Configure off-site backups (`RAILWAY_BACKUPS_AND_MONITORING.md`) |
 | `circle_test_funding` | `CIRCLE_API_KEY` or `ELPIDA_CIRCLE_ADMIN_TOKEN` is set | Remove the Circle test-wallet settings from the mainnet service |
 | `evm_mainnet_none` | `ELPIDA_MODE=mainnet` but no EVM mainnet deployment record is `ready` (the reason per chain is printed) | Deploy, run the Safe batch and `verify` (`V2_MAINNET_DEPLOY.md`) |
-| `evm_rpc_missing` / `evm_rpc_invalid` | No `ELPIDA_RPC_<chainId>` (for Base: `ELPIDA_RPC_8453`), or it is not a hosted HTTPS URL | A private RPC (for example Alchemy); browsers keep using the public one |
+| `evm_rpc_missing` / `evm_rpc_invalid` | No `ELPIDA_RPC_<chainId>` (for Base: `ELPIDA_RPC_8453`), or it is not a hosted HTTPS URL | A private RPC (for example Alchemy); browsers keep using the public one. Arbitrum One is the exception: it is left off and the server starts (`mainnet_network_skipped` in the log) |
 | `keeper_missing` / `keeper_invalid` / `keeper_mismatch` | `ELPIDA_V2_KEEPER_KEY` is missing, malformed, or not the keeper named in the deployment plan | The keeper wallet's private key from the plan |
 | `distributions_on` | `ELPIDA_V2_DISTRIBUTIONS=on` | The first mainnet release pays creator rewards only; remove it |
 | `testnet_worker_keys` | A test-network worker key is set (Model 10 graduation, flywheel, buyback, testnet relay) | Keep those on the testnet site |
