@@ -5,7 +5,8 @@ import './helpers/browser-modules.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parseLaunchAt, prelaunchPolicy } from '../apps/api/prelaunch.mjs';
-import { countdownParts, launchDateText } from '../apps/web/launch-countdown.mjs';
+import './helpers/browser-modules.mjs';
+const { countdownParts, launchDateText } = await import('../apps/web/launch-countdown.mjs');
 
 const TEAM = '0x' + 'ab'.repeat(20), OTHER = '0x' + 'cd'.repeat(20);
 const AT = Date.parse('2026-12-05T15:00:00Z') / 1000;

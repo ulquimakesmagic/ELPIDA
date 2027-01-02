@@ -1,6 +1,7 @@
 // The pre-launch countdown (Malik, 1 December 2026). Before ELPIDA_LAUNCH_AT the home page shows a countdown and the
 // launch form is locked for everyone except the team's wallets (apps/api/prelaunch.mjs). No inline styles (CSP).
 import { h } from './ui.mjs';
+import { chainCountText } from '/chain-brands.mjs';
 
 /** Days, hours, minutes and seconds left until `launchAt`, or null once it has passed. */
 export function countdownParts(launchAt, now) {
@@ -38,10 +39,10 @@ export function countdownClock(launchAt, { now, onDone = () => {} }) {
 }
 
 /** The home-page banner. */
-export function countdownBanner(launchAt, { now, onDone }) {
+export function countdownBanner(launchAt, { now, onDone, chains = [] }) {
   return h('section.countdown-banner', { 'aria-label': 'Launch countdown' },
     h('div.countdown-copy', h('p.countdown-kicker', 'Public launch'), h('h2', 'Elpida opens ', h('span.countdown-date', launchDateText(launchAt))),
-      h('p.muted', 'Half of every trading fee goes into the traders’ airdrop. Six chains, one launchpad.')),
+      h('p.muted', `Half of every trading fee goes into the traders’ airdrop. ${chainCountText(chains.length)}, one launchpad.`)),
     countdownClock(launchAt, { now, onDone }));
 }
 
@@ -63,7 +64,7 @@ const HIDDEN_TITLES = { token: 'Tokens go live at launch', portfolio: 'Portfolio
  * What those pages show before the launch. The home page keeps its countdown banner above this, so it carries only
  * what Elpida is; the other pages carry their own clock.
  */
-export function prelaunchHiddenView(launchAt, { page, now, onDone, wallet, connect }) {
+export function prelaunchHiddenView(launchAt, { page, now, onDone, wallet, connect, chains = [] }) {
   const team = wallet ? h('p.small.muted', 'This wallet is not on the early-access list.')
     : h('p.small.muted', 'On the Elpida team? ', h('button.btn.btn-secondary.btn-sm', { type: 'button', on: { click: connect } }, 'Connect your wallet'));
   if (page === 'explore') {
@@ -72,7 +73,7 @@ export function prelaunchHiddenView(launchAt, { page, now, onDone, wallet, conne
       h('div.prelaunch-grid',
         card('50% to the traders’ airdrop', 'Half of every trading fee goes into a pool shared among qualifying traders each month in USDC. No claiming, no leaderboard cut-off.'),
         card('Locked from the first trade', 'Every token trades in one Uniswap v4 pool, with its liquidity locked from the start. No migration, and nobody can pull the liquidity.'),
-        card('Six chains, one launchpad', 'Base, BNB Chain, Ethereum, Robinhood Chain, HyperEVM and Elysium, with the same rules everywhere.')),
+        card(`${chainCountText(chains.length)}, one launchpad`, `${chains.join(', ')}, with the same rules everywhere.`)),
       h('p.muted', 'Read how it works in the ', h('a', { href: '#/docs' }, 'docs'), ', and follow ', h('a', { href: 'https://x.com/elpidadotfun', target: '_blank', rel: 'noopener noreferrer' }, '@elpidadotfun'), ' for launch day.'),
       team);
   }

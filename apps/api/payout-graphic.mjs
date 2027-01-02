@@ -3,12 +3,12 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
+import { chainBrand } from '../../packages/core/chain-brands.mjs';
 import { assetsText, payoutHeadline, plural } from './airdrop-payouts.mjs';
 
 const W = 1200, H = 630, SCALE = 2, MAX_CIRCLES = 600;
 const here = path => fileURLToPath(new URL(path, import.meta.url));
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
-const ICONS = { solana: 'solana.svg', bnb: 'bnb.svg', base: 'base.png', ethereum: 'ethereum.png', robinhood: 'robinhood.png', hyperevm: 'hyperevm.svg', elysium: 'elysium.svg', xlayer: 'xlayer.svg', ink: 'ink.svg', arbitrum: 'arbitrum-one.svg' };
 
 // A font file given to one text picture is known to every later one in this process.
 let fonts = null;
@@ -18,7 +18,7 @@ const loadFonts = () => (fonts ??= Promise.all([['Elpida Card', 'regular'], ['El
 const iconCache = new Map();
 /** A chain's icon as a round picture of `size` (in card pixels), as a data address; null when there is none. */
 async function chainIcon(network, size) {
-  const file = ICONS[String(network).split('-')[0]]; if (!file) return null;
+  const file = chainBrand(network)?.icon; if (!file) return null;
   const key = `${file}:${size}`;
   if (!iconCache.has(key)) iconCache.set(key, (async () => {
     const px = Math.round(size * SCALE), mask = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="${px}"><circle cx="${px / 2}" cy="${px / 2}" r="${px / 2}"/></svg>`);

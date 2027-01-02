@@ -135,6 +135,7 @@ test('the $3K launchpad on every mainnet: BNB, Robinhood, HyperEVM, Elysium and 
     'base-mainnet': '0x694631dE465d25A8e7934A030529Dd66f90E5B60', 'bnb-mainnet': '0x84B5af2d2fa874833838Ad0BF7bAEaDA075A129A',
     'robinhood-mainnet': '0x84B5af2d2fa874833838Ad0BF7bAEaDA075A129A', 'ethereum-mainnet': '0x10A67c9A3e7D0Fb4d0AaB2B35e042aDfF94897bD',
     'hyperevm-mainnet': '0x4fa7d56C0033BD17A882b7A675Cd4a49252D4528', 'elysium-mainnet': '0x942b76041a3D603c14Dae1799834B42222Bd0b8E',
+    'arbitrum-mainnet': null, // brought back 1 Jan 2027 with the $20K start only
   });
   for (const n of networks.filter(n => n.v2?.lowcap)) {
     assert.deepEqual(v2LaunchTiers(n).map(t => [t.label, t.graduationLabel, t.launchFeeUsd]), [['$3K', '$30K', 10], ['$20K', '$100K', 10]], n.key);
@@ -199,6 +200,7 @@ test('USDC trader airdrop distributors on the $3K launchpads: all six chains (El
     'base-mainnet': '0x05b91291e6806869F21853b95D7afF32CfEDd216', 'bnb-mainnet': '0x57ea1102545D4411214B21d8d6E8C952D7b11622',
     'robinhood-mainnet': '0x5a7B3931EdE7a23d5ab115d8458431038EDeC096', 'ethereum-mainnet': '0x05b91291e6806869F21853b95D7afF32CfEDd216',
     'hyperevm-mainnet': '0x26d8f75d709cfA2fAF03dDE01BFF61F0B3A59E35', 'elysium-mainnet': '0x4fa7d56C0033BD17A882b7A675Cd4a49252D4528',
+    'arbitrum-mainnet': null, // no $3K launchpad there
   });
   const { readFileSync } = await import('node:fs');
   for (const chain of ['base', 'bnb', 'robinhood', 'hyperevm', 'ethereum', 'elysium']) {

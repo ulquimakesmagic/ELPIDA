@@ -402,7 +402,7 @@ function rerender(reason) {
   if ((PRELAUNCH_HIDDEN.has(r.name) && launchLocked()) || (tool && launchLocked())) {
     analyticsView?.dispose(); analyticsView = null; closeExplore(); view.setAttribute('aria-busy', 'false');
     const key = `hidden:${r.name}:${wallet?.address ?? ''}`;
-    if (view.dataset.lockKey !== key) { view.dataset.lockKey = key; view.replaceChildren(prelaunchHiddenView(config.launchAt, { page: r.name, now: nowSeconds, onDone: () => { config.launchAt = null; rerender('route'); }, wallet: wallet?.address ?? null, connect: connectCurrent })); }
+    if (view.dataset.lockKey !== key) { view.dataset.lockKey = key; view.replaceChildren(prelaunchHiddenView(config.launchAt, { page: r.name, now: nowSeconds, chains: networks().map(n => n.name), onDone: () => { config.launchAt = null; rerender('route'); }, wallet: wallet?.address ?? null, connect: connectCurrent })); }
     return;
   }
   if (view.dataset.lockKey?.startsWith('hidden:')) delete view.dataset.lockKey;
@@ -640,7 +640,7 @@ async function init() {
   syncClock(config.serverTime, configSent);
   // Pre-launch (1 Dec 2026): a countdown on the home page until ELPIDA_LAUNCH_AT; at zero the site simply opens.
   if (config.launchAt && config.launchAt > nowSeconds()) {
-    const banner = countdownBanner(config.launchAt, { now: nowSeconds, onDone: () => { banner.remove(); config.launchAt = null; rerender('route'); } });
+    const banner = countdownBanner(config.launchAt, { now: nowSeconds, chains: networks().map(n => n.name), onDone: () => { banner.remove(); config.launchAt = null; rerender('route'); } });
     $('#main').insertBefore(banner, $('#view'));
   }
   // Background refresh. Also on returning to the tab: timers do not run while it is hidden, and a dollar reference
