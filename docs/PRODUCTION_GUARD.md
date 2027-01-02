@@ -27,11 +27,12 @@ Exit code 0 means the server would start; 1 lists what is missing.
 | `evm_mainnet_none` | `ELPIDA_MODE=mainnet` but no EVM mainnet deployment record is `ready` (the reason per chain is printed) | Deploy, run the Safe batch and `verify` (`V2_MAINNET_DEPLOY.md`) |
 | `evm_rpc_missing` / `evm_rpc_invalid` | No `ELPIDA_RPC_<chainId>` (for Base: `ELPIDA_RPC_8453`), or it is not a hosted HTTPS URL | A private RPC (for example Alchemy); browsers keep using the public one |
 | `keeper_missing` / `keeper_invalid` / `keeper_mismatch` | `ELPIDA_V2_KEEPER_KEY` is missing, malformed, or not the keeper named in the deployment plan | The keeper wallet's private key from the plan |
-| `distributions_on` | `ELPIDA_V2_DISTRIBUTIONS=on` | The first mainnet release pays creator rewards only; remove it |
 | `testnet_worker_keys` | A test-network worker key is set (Model 10 graduation, flywheel, buyback, testnet relay) | Keep those on the testnet site |
 | `solana_devnet_on_mainnet_site` | The mainnet site would serve Solana devnet | Leave `ELPIDA_SOLANA_CLUSTER` unset (Solana stays off there) or set it to `mainnet` once Solana is on mainnet |
 
-Not refused, but noted in the log: `simulation_present`. The local simulation (fake funds, labelled as a simulation)
+Not refused, but noted in the log: `distributions_off` (`ELPIDA_V2_DISTRIBUTIONS` is missing, so **no EVM chain pays the
+monthly trader airdrop**; the live site needs `ELPIDA_V2_DISTRIBUTIONS=airdrop`), `distributions_airdrop` and
+`distributions_on` (which mode is running). Also: `simulation_present`. The local simulation (fake funds, labelled as a simulation)
 is still served next to mainnet. `tokenized_equity_on` / `tokenized_equity_flags_unused`: stock pairs are allowed on
 mainnet (Malik, 18 November 2026); a stock is offered only when `ELPIDA_TOKENIZED_EQUITY=1`, its capability flag is
 `1`, it is in the verified stock list and the chain's Safe has approved it.

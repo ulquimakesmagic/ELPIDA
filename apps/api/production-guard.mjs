@@ -50,6 +50,9 @@ export function productionGuard({ env = {}, solana = null, evm = null } = {}) {
     // Option B (11 Nov) kept these off; Malik turned them on for mainnet on 20 Nov. Still flagged so the log shows it.
     if (env.ELPIDA_V2_DISTRIBUTIONS === 'airdrop') warn('distributions_airdrop', 'ELPIDA_V2_DISTRIBUTIONS=airdrop: the keeper pays the monthly EWPR trader airdrop in USDC (USDG on Robinhood Chain) with real funds; V2.3 has no holder rewards or flywheel. Keep its gas budget (ELPIDA_V2_KEEPER_DAILY_GAS) small.');
     if (env.ELPIDA_V2_DISTRIBUTIONS === 'on') warn('distributions_on', 'ELPIDA_V2_DISTRIBUTIONS=on: the keeper pays the trader airdrop, holder rewards and flywheel with real funds. Keep its gas budget (ELPIDA_V2_KEEPER_DAILY_GAS) small.');
+    // The site says half of all fees go to traders every month. With a USDC airdrop contract recorded and this setting lost
+    // (as after the move to Altare, December 2026) no EVM chain pays it and nothing else says so.
+    if (!staging && !['airdrop', 'on'].includes(env.ELPIDA_V2_DISTRIBUTIONS) && nets.some(n => n.v2?.shared?.usdcAirdrop)) warn('distributions_off', 'ELPIDA_V2_DISTRIBUTIONS is not set to airdrop: the monthly trader airdrop is OFF on every EVM chain, and its 50% of fees only builds up in the contracts. Set ELPIDA_V2_DISTRIBUTIONS=airdrop.');
     // Keys of test-network workers (Model 10 graduation, flywheel and buyback, the testnet price relay) never belong on it.
     const testKeys = ['ELPIDA_GRADUATION_KEY_FILE', 'ELPIDA_FLYWHEEL_EVM_KEY', 'ELPIDA_BUYBACK_EVM_KEY', 'ELPIDA_BUYBACK_SOLANA_KEY', 'ELPIDA_TESTNET_RELAY_KEY'].filter(k => env[k]);
     if (testKeys.length) error('testnet_worker_keys', `Test-network worker keys are set on the mainnet site (${testKeys.join(', ')}). Remove them; they belong to the testnet site.`);

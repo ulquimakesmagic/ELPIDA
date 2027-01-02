@@ -61,6 +61,8 @@ function poolAccount({ mint, creator, platform = platformId, quote = WSOL_MINT }
   return data;
 }
 function addPool(c, { mint, creator, platform, quote = WSOL_MINT }) { c.connection.pools.set(ll.pool(mint, quote).toBase58(), poolAccount({ mint, creator, platform, quote })); }
+/** Calls `put` for 8 December trades on 4 days over 2 weeks: enough to qualify for the airdrop, given the volume. */
+const active = put => [2, 3, 8, 9].forEach(d => { put(DEC + d * DAY); put(DEC + d * DAY + 60); });
 const transfers = instructions => instructions.filter(ix => ix.programId.equals(web3.SystemProgram.programId)).map(ix => [ix.keys[1].pubkey.toBase58(), ix.data.readBigUInt64LE(4)]);
 
 test('the 1% platform fee splits 20% treasury, 30% creators, 50% airdrop', () => {
@@ -102,10 +104,12 @@ test('a treasury payment that times out after landing, or a restart, never pays 
   assert.equal(second.status().claimed, '70000000', 'the landed claim is recorded once');
 });
 
-test('the month\'s airdrop goes to qualifying traders by the EVM rules, creators excluded, and a timeout never pays twice', async () => {
+test('the month\'s airdrop goes to qualifying traders by the published rules, creators excluded, and a timeout never pays twice', async () => {
   const idx = index(), traders = Array.from({ length: 4 }, () => web3.Keypair.generate().publicKey.toBase58()), creator = web3.Keypair.generate().publicKey.toBase58();
-  // Each trader: two active days and $40+ of volume in December; the creator traded too but is excluded.
-  traders.forEach((t, i) => { idx.addTrade(t, DEC + 2 * DAY, 0.2 * (i + 1)); idx.addTrade(t, DEC + 5 * DAY, 0.2 * (i + 1)); });
+  // Each trader: 8 trades on 4 days over 2 weeks, $160+ of volume in December; the creator traded too but is excluded.
+  traders.forEach((t, i) => active(at => idx.addTrade(t, at, 0.2 * (i + 1))));
+  const casual = web3.Keypair.generate().publicKey.toBase58(); // qualified under the old rules (2 days, $20), not these
+  idx.addTrade(casual, DEC + 2 * DAY, 1); idx.addTrade(casual, DEC + 5 * DAY, 1);
   idx.addTrade(creator, DEC + 2 * DAY, 5); idx.addTrade(creator, DEC + 6 * DAY, 5);
   idx.db.prepare('INSERT INTO ll_launches(mint, pool, creator, signature, timestamp) VALUES(?,?,?,?,?)').run('MINT', 'POOL', creator, 'L', DEC);
   idx.addTrade(traders[0], JAN + DAY, 50); // January: not in December's round
@@ -235,9 +239,9 @@ test('USDC pairs: fees swept, split and paid in USDC, each asset on its own ledg
   c.connection.balances.set(myUsdc, 1_000_000_000n);          // the claim wallet's USDC (the mock does not move tokens)
   const traders = Array.from({ length: 3 }, () => web3.Keypair.generate().publicKey.toBase58());
   const put = idx.db.prepare('INSERT INTO trades VALUES(?,?,?,?,?,?)');
-  // $5,000 of USDC trades (fee $50), two active days per trader.
-  traders.forEach((t, i) => [DEC + 2 * DAY, DEC + 5 * DAY].forEach((at, j) => put.run(`u${i}${j}`, 0, mint.toBase58(), 1, at,
-    JSON.stringify({ account: t, quoteRaw: String(833_333_333n), feeRaw: String(8_333_333n), launchlab: true, quoteMint: USDC, feeVault: usdcVault }))));
+  // $5,000 of USDC trades (fee $50), 8 trades on 4 days over 2 weeks per trader.
+  let j = 0; traders.forEach((t, i) => active(at => put.run(`u${i}-${j++}`, 0, mint.toBase58(), 1, at,
+    JSON.stringify({ account: t, quoteRaw: String(208_333_333n), feeRaw: String(2_083_333n), launchlab: true, quoteMint: USDC, feeVault: usdcVault }))));
   const { k } = keeper({ now: DEC + 20 * DAY, idx, c, launchlab: usdcRec });
   await k.tick();
   assert.equal(k.status().lastError, null);
@@ -249,7 +253,7 @@ test('USDC pairs: fees swept, split and paid in USDC, each asset on its own ledg
   assert.equal(k.status().assets.USDC.airdropAvailable, '25000000');
   assert.equal(k.status().claimed, '0', 'SOL untouched');
   const fees = k.creatorFees(mint.toBase58());
-  assert.equal(fees.asset, 'USDC'); assert.equal(fees.decimals, 6); assert.equal(fees.claimable, '14999999');
+  assert.equal(fees.asset, 'USDC'); assert.equal(fees.decimals, 6); assert.equal(fees.claimable, '14999997');
   const paid = await k.payCreator(mint.toBase58());
   assert.equal(paid.asset, 'USDC'); assert.equal(paid.wallet, creator.toBase58());
   const last = c.sent.at(-1);
@@ -422,4 +426,44 @@ test('a stray sweep LaunchLab refuses is logged and never blocks the treasury sh
   assert.ok(logs.some(e => e.event === 'launchlab_stray_claim_failed' && e.vault === stray), 'the refusal is logged');
   assert.deepEqual(c.sent.flatMap(transfers).filter(([to]) => to === treasury.toBase58()), [[treasury.toBase58(), 14_000_000n]]);
   assert.equal(k.status().claimed, '70000000', 'only the platform vault was claimed');
+});
+
+// 1 January 2027: December paid four Solana wallets by older, looser rules than the site publishes. Ulquiorra: use the
+// published ones. They count all of a trader's Solana trades; each asset's pool goes to those who traded in it.
+const STOCK = { mint: 'XsbEhLAtcf6HdfpFZ5xEMdqW8nfAvcsP5bdudRLJzJp', configId: web3.Keypair.generate().publicKey.toBase58(), symbol: 'AAPLx', name: 'Apple xStock', provider: 'xStocks', decimals: 8 };
+function planner({ now = JAN + 2 * 3_600, sol = 100, stock = 300 } = {}) {
+  const at = { now }, usd = { sol, stock }, idx = index();
+  const k = new LaunchLabKeeper({ web3, connection: chain().connection, launchlab, network: { key: 'solana-devnet' }, payer, treasury, index: idx, now: () => at.now, priceUsd: async () => usd.sol, stockUsd: mint => (mint === STOCK.mint ? usd.stock : null) });
+  const q = { ...k.sol, symbol: 'AAPLx', mint: STOCK.mint, decimals: 8, wsol: false, stock: true };
+  k.quotes = [k.sol, q]; k.quoteOfMint = mint => (mint === STOCK.mint ? q : k.sol);
+  const fund = (asset, amount) => k.db.prepare("INSERT INTO claims(signature, at, lamports, treasury, creators, airdrop, asset) VALUES(?,?,'0','0','0',?,?)").run(asset, DEC, String(amount), asset);
+  const stockTrade = (account, t, shares) => idx.db.prepare('INSERT INTO trades VALUES(?,?,?,?,?,?)').run(`a${t}${account}`, 0, 'S', 1, t, JSON.stringify({ account, quoteRaw: String(Math.round(shares * 1e8)), feeRaw: String(Math.round(shares * 1e6)), launchlab: true, quoteMint: STOCK.mint }));
+  const sends = id => k.db.prepare('SELECT wallet, lamports FROM sends WHERE month=?').all(id), round = id => k.db.prepare('SELECT status, traders FROM rounds WHERE month=?').get(id);
+  return { k, q, at, usd, idx, fund, stockTrade, sends, round, month: previousMonth(now) };
+}
+
+test('nobody meets the published rules: nothing is paid and the whole pool stays for the next month', async () => {
+  const p = planner(); p.fund('SOL', 183_546_507n);
+  for (const w of ['A', 'B']) for (const d of [7, 8]) p.idx.addTrade(w, DEC + d * DAY, 1); // December's real pattern: 2 days
+  await p.k.planRound(p.month);
+  assert.deepEqual({ ...p.round('2026-12') }, { status: 'empty', traders: 0 });
+  assert.equal(p.k.airdropAvailable('SOL'), 183_546_507n);
+});
+
+test('a trader qualifies on SOL and stock trades together, at the stock\'s real price, and is paid in each asset traded', async () => {
+  const p = planner(); p.fund('SOL', 1_000_000_000n); p.fund('AAPLx', 50_000_000n);
+  for (const d of [2, 3]) { p.idx.addTrade('A', DEC + d * DAY, 0.3); p.idx.addTrade('A', DEC + d * DAY + 60, 0.3); } // $120, one week
+  for (const d of [8, 9]) { p.stockTrade('A', DEC + d * DAY, 0.1); p.stockTrade('A', DEC + d * DAY + 60, 0.1); }   // $120, the next
+  await p.k.planRound(p.month); await p.k.planRound(p.month, p.q);
+  assert.deepEqual(p.sends('2026-12').map(s => ({ ...s })), [{ wallet: 'A', lamports: '1000000000' }]);
+  assert.deepEqual(p.sends('2026-12:AAPLx').map(s => ({ ...s })), [{ wallet: 'A', lamports: '50000000' }]);
+});
+
+test('a missing price makes the round wait, and after three days it goes on without it', async () => {
+  const p = planner({ sol: null }); p.fund('SOL', 1_000_000_000n);
+  active(t => p.idx.addTrade('A', t, 1));
+  await p.k.planRound(p.month); assert.equal(p.round('2026-12'), undefined, 'not written off');
+  p.usd.sol = 100; await p.k.planRound(p.month); assert.equal(p.round('2026-12').status, 'sending');
+  const late = planner({ sol: null, now: JAN + 4 * DAY }); late.fund('SOL', 1n); active(t => late.idx.addTrade('A', t, 1));
+  await late.k.planRound(late.month); assert.equal(late.round('2026-12').status, 'empty');
 });

@@ -11,7 +11,7 @@
 //    9 November): wallets first funded by the same personal wallet (never an exchange, faucet, bridge or other
 //    service: LINK_RULES), and wallets that received a token directly from its creator.
 import { AIRDROP_RULES, allocateAirdrop, linkWallets, qualifies, walletPayouts } from './v2-airdrop.mjs';
-import { EWPR_RULES, EWPR_TESTNET_RULES, EWPR_FROM_ROUND, allocateEwpr, ewprScores } from './ewpr.mjs';
+import { EWPR_RULES, EWPR_TESTNET_RULES, EWPR_FROM_ROUND, allocateEwpr, ewprScore, ewprScores } from './ewpr.mjs';
 
 /**
  * Which first funders link wallets (Malik, 9 November: wallets funded by an exchange must not be joined). A funder
@@ -118,6 +118,22 @@ export function ewprAirdropRound({ trades, start, end, usdPerUnit, pools, carrie
   const qualified = scored.map(s => s.id);
   return { byAsset, traders: qualified.length, groups: groups.size, qualified, model: rules.version,
     scores: Object.fromEntries(scored.map(s => { const g = groups.get(s.id); return [s.id, { score: s.score.toString(), feesUsd: g.feesUsd, volumeUsd: g.volumeUsd, trades: g.trades, days: g.days, weeks: g.weeks }]; })) };
+}
+
+/**
+ * One asset's round of Solana's monthly airdrop, by the published EWPR rules (Ulquiorra, 1 January 2027; before, Solana
+ * still used airdropRound's looser ones). Solana pays each asset's pool in that asset, so a trader qualifies on all their
+ * Solana trades of the month together, as on an EVM chain, and shares each pool by the fees they paid in its asset.
+ * `trades`: every asset's trades of the month. Returns { payouts, carried, unallocated, traders }.
+ */
+export function ewprAssetRound({ trades, start, end, usdPerUnit, asset, decimals, pool, carried = new Map(), creatorLinked = [], rules = EWPR_RULES }) {
+  const all = ewprScores({ trades, start, end, usdPerUnit, creatorLinked, rules }), qualified = new Set(all.scored.map(s => s.id)), fees = new Map();
+  const unit = usdPerUnit(asset) ?? 0;
+  for (const t of trades) if (t.asset === asset && t.timestamp >= start && t.timestamp < end && qualified.has(t.account)) fees.set(t.account, (fees.get(t.account) ?? 0) + Number(BigInt(t.feeRaw ?? 0)) / 10 ** decimals * unit);
+  const micro = [...fees].map(([id, usd]) => ({ id, fees: BigInt(Math.round(usd * 1e6)) })).filter(f => f.fees > 0n);
+  const { allocations, unallocated } = allocateEwpr(pool, micro.map(f => ({ id: f.id, score: ewprScore(f.fees, all.groups.get(f.id).days, rules) })));
+  const min = unit > 0 ? BigInt(Math.ceil(rules.minPayoutUsd / unit * 10 ** decimals)) : 0n;
+  return { ...walletPayouts(allocations, micro.map(f => ({ wallet: f.id, group: f.id, fees: f.fees })), min, carried), unallocated, traders: micro.length };
 }
 
 /**
