@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Wallet } from 'ethers';
 import { EVM_MAINNETS, mainnetNetwork, serverRpcUrl } from '../packages/core/mainnets.mjs';
-import { loadEvmNetworks, siteMode } from '../apps/api/evm-networks.mjs';
+import { loadEvmNetworks, withoutUnconnected, siteMode } from '../apps/api/evm-networks.mjs';
 import { productionGuard } from '../apps/api/production-guard.mjs';
 import { configuredV2Keeper } from '../apps/api/v2-keeper.mjs';
 import { usdOracles } from '../packages/core/usd-oracles.mjs';
@@ -56,19 +56,29 @@ test('the server runs the testnets unless ELPIDA_MODE=mainnet, and then only rea
   const ready = loadEvmNetworks({ env: { ELPIDA_MODE: 'mainnet' }, root });
   assert.deepEqual(ready.networks.map(n => n.key), ['base-mainnet']);
   assert.deepEqual(ready.skipped.map(s => s.key), ['bnb-mainnet', 'robinhood-mainnet', 'ethereum-mainnet', 'arbitrum-mainnet', 'hyperevm-mainnet', 'elysium-mainnet', 'xlayer-mainnet', 'ink-mainnet'], 'the other mainnets wait for their own records');
-  assert.ok(ready.skipped.filter(s => s.key !== 'arbitrum-mainnet').every(s => /no mainnet deployment record yet/.test(s.reason)));
-  assert.match(ready.skipped.find(s => s.key === 'arbitrum-mainnet').reason, /retired/, 'Arbitrum is retired (30 Nov), not waiting');
+  assert.ok(ready.skipped.every(s => /no mainnet deployment record yet/.test(s.reason)));
   assert.ok(ready.networks.every(n => n.mainnet), 'no testnet on the mainnet site');
   writeFileSync(join(root, 'deployments', 'base-mainnet.json'), '{ not json');
   assert.match(loadEvmNetworks({ env: { ELPIDA_MODE: 'mainnet' }, root }).skipped.find(s => s.key === 'base-mainnet').reason, /could not be read/);
 });
 
-test('Arbitrum is retired: its ready V2.3 record stays, but the mainnet site does not list it', () => {
-  const real = loadEvmNetworks({ env: { ELPIDA_MODE: 'mainnet' } });
-  assert.ok(!real.networks.some(n => n.key === 'arbitrum-mainnet'));
-  assert.match(real.skipped.find(s => s.key === 'arbitrum-mainnet').reason, /retired/);
-  assert.equal(JSON.parse(readFileSync(new URL('../deployments/arbitrum-mainnet-v23.json', import.meta.url), 'utf8')).status, 'ready');
-  assert.ok(real.networks.every(n => n.retired === undefined), 'the flag never reaches the browser');
+test('Arbitrum is back (1 Jan 2027) on its V2.3 contracts, indexed from the block before which nothing launched', () => {
+  const live = loadEvmNetworks({ env: { ELPIDA_MODE: 'mainnet' } }), net = live.networks.find(n => n.key === 'arbitrum-mainnet');
+  const rec = JSON.parse(readFileSync(new URL('../deployments/arbitrum-mainnet-v23.json', import.meta.url), 'utf8'));
+  assert.equal(net.v2.shared.factory, rec.contracts.factory); assert.equal(net.v2.shared.model, 'v2.3-hook');
+  assert.equal(net.v2.shared.usdcAirdrop, rec.contracts.usdcAirdrop, 'the trader airdrop has its USDC contract');
+  assert.equal(net.v2.lowcap, undefined, 'the $3K launchpad was never deployed there, so it is not offered');
+  assert.ok(rec.scanFrom > rec.block); assert.equal(net.v2.shared.block, rec.scanFrom);
+  // `scanFrom` only ever moves the start forward; the other chains read from their deploy block.
+  const at = scanFrom => mainnetNetwork(EVM_MAINNETS.find(n => n.chainId === 8453), { ...record, scanFrom }, plan).net.v2.shared.block;
+  assert.equal(at(undefined), record.block); assert.equal(at(record.block - 1), record.block); assert.equal(at(record.block + 5), record.block + 5);
+});
+
+test('a retired chain is left out with its reason, and the flag never reaches the browser', () => {
+  const mainnets = EVM_MAINNETS.map(n => (n.key === 'arbitrum-mainnet' ? { ...n, retired: true } : n)), out = loadEvmNetworks({ env: { ELPIDA_MODE: 'mainnet' }, mainnets });
+  assert.ok(!out.networks.some(n => n.key === 'arbitrum-mainnet'));
+  assert.match(out.skipped.find(s => s.key === 'arbitrum-mainnet').reason, /retired/);
+  assert.ok(out.networks.every(n => n.retired === undefined));
 });
 
 test('Elysium uses the verified V2.3 record, native HYPE and the relayed launch price', () => {
@@ -119,6 +129,24 @@ test('the production guard passes a ready mainnet site and names what is missing
   assert.deepEqual(codes(on), [], 'distributions on mainnet: allowed since 20 Nov'); assert.ok(on.warnings.some(w => w.code === 'distributions_on'));
   assert.deepEqual(codes(productionGuard({ env: goodEnv(), solana: { key: 'solana-devnet', mainnet: false, deployment: { programId: 'x' } }, evm: evm() })), ['solana_devnet_on_mainnet_site']);
   assert.match(productionGuard({ env: {}, evm: { mode: 'mainnet', networks: [], skipped: [{ reason: 'Base: the deployment record is "awaiting_safe", not "ready".' }] } }).errors.find(e => e.code === 'evm_mainnet_none').message, /awaiting_safe/);
+});
+
+test('a missing or invalid Arbitrum RPC leaves only Arbitrum off; any other chain still stops the start', () => {
+  const all = loadEvmNetworks({ env: { ELPIDA_MODE: 'mainnet' } }), keys = e => e.networks.map(n => n.key);
+  assert.ok(keys(all).includes('arbitrum-mainnet'));
+  const others = Object.fromEntries(all.networks.filter(n => n.chainId !== 42161).map(n => [`ELPIDA_RPC_${n.chainId}`, 'https://private.example/rpc']));
+  const { ELPIDA_RPC_8453: _, ...base } = goodEnv();
+  for (const [value, word] of [[undefined, 'missing'], ['http://127.0.0.1:8545', 'invalid'], ['secret-words', 'invalid']]) {
+    const env = { ...base, ...others, ...(value ? { ELPIDA_RPC_42161: value } : {}) }, left = withoutUnconnected(all, env);
+    assert.deepEqual(keys(left), keys(all).filter(k => k !== 'arbitrum-mainnet'));
+    const reason = left.skipped.find(s => s.key === 'arbitrum-mainnet').reason;
+    assert.match(reason, new RegExp(`private RPC is ${word}`)); assert.ok(!value || !reason.includes(value), 'no setting value is reported');
+    assert.ok(!codes(productionGuard({ env, solana: disabledSolana, evm: left })).some(c => c.startsWith('evm_rpc')));
+  }
+  assert.deepEqual(keys(withoutUnconnected(all, { ALCHEMY_API_KEYS: 'keyAAAAAAAA' })), keys(all), 'an Alchemy key covers it');
+  const noBase = { ...base, ...others, ELPIDA_RPC_42161: 'https://private.example/rpc', ELPIDA_RPC_8453: undefined };
+  assert.ok(keys(withoutUnconnected(all, noBase)).includes('base-mainnet'));
+  assert.ok(codes(productionGuard({ env: noBase, solana: disabledSolana, evm: withoutUnconnected(all, noBase) })).includes('evm_rpc_missing'));
 });
 
 test('a staging copy (Oracle, before cut-over) starts without the keeper key and backups, and nothing else relaxes', () => {

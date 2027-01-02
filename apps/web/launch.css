@@ -80,6 +80,10 @@
 
 /* Network cards on the create page: each chain with its own icon. */
 .network-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: 8px; }
+.network-grid[data-columns="4"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.network-grid[data-columns="5"] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.network-grid[data-columns="6"] { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.network-grid[data-columns="7"] { grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .network-card { display: grid; justify-items: center; align-content: center; gap: 5px; min-height: 78px; padding: 9px 6px; border-radius: var(--r-tile, 16px); border: .67px solid var(--line-soft); background: var(--panel-2); color: var(--ink-2); font: 500 13px/1.2 var(--font-sans); text-align: center; cursor: pointer; transition: border-color .15s, background-color .15s; }
 .network-card .asset-icon, .network-card .icon { width: 24px; height: 24px; border-radius: 50%; }
 .network-card small { color: var(--muted); font-size: 11px; }
@@ -90,7 +94,7 @@
 .network-card:disabled { opacity: .6; cursor: progress; }
 .network-name { overflow-wrap: anywhere; }
 .pair-grid .choice-title .asset-icon { width: 22px; height: 22px; border-radius: 50%; flex: none; }
-@media (max-width: 640px) { .network-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } .network-card { min-height: 84px; } }
+@media (max-width: 640px) { .network-grid, .network-grid[data-columns] { grid-template-columns: repeat(3, minmax(0, 1fr)); } .network-card { min-height: 84px; } }
 
 /* Tokenized-stock dropdown (stock-picker.mjs): the chosen stock as a button; a searchable list below it. */
 .stock-select{position:relative}

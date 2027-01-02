@@ -500,7 +500,7 @@ main { width: 100%; max-width: 1180px; margin: 0 auto; padding: 28px 24px 48px; 
 
 /* Chain menu: every logo sits in the same 28px round slot, whatever the artwork's shape. */
 .chain-option > .asset-icon, .chain-option > .icon { width: 28px; height: 28px; flex: none; box-sizing: border-box; border-radius: 50%; padding: 5px; object-fit: contain; background: var(--panel-2); border: .67px solid var(--line-soft); }
-.chain-option > .asset-icon[src*="base"], .chain-option > .asset-icon[src*="robinhood"], .chain-option > .asset-icon[src$="/hyperevm.svg"], .chain-option > .asset-icon[src$="/elysium.svg"] { padding: 0; object-fit: cover; border: 0; }
+.chain-option > .asset-icon[data-fit="cover"] { padding: 0; object-fit: cover; border: 0; }
 .chain-option > .icon { padding: 6px; color: var(--ink-2); }
 /* Footer watermark: a deeper green in the light theme so the whole word reads, and room for the descender. */
 .footer-watermark { line-height: .95; margin-bottom: -.18em; }
@@ -508,7 +508,7 @@ main { width: 100%; max-width: 1180px; margin: 0 auto; padding: 28px 24px 48px; 
 [data-theme="light"] .footer-strip { background: rgba(244, 246, 239, .96); }
 
 /* ---------- Phase 6: chain badges (square/wide glyphs sit centred in the round slot) ---------- */
-.chain-option > .asset-icon[src*="ethereum"], .chain-option > .asset-icon[src*="solana"] { padding: 6px; object-fit: contain; border: 0; }
+.chain-option > .asset-icon[data-fit="glyph"] { padding: 6px; object-fit: contain; border: 0; }
 .chain-option > .asset-icon[src*="ethereum"] { background: #eceefb; }
 .chain-option > .asset-icon[src*="solana"] { background: #0c0d12; }
 .app-shell:not([data-dock="open"]) .dock-env > .asset-icon[src*="ethereum"], .app-shell:not([data-dock="open"]) .dock-env > .asset-icon[src*="solana"],

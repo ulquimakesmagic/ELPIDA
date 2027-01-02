@@ -33,7 +33,7 @@ Launch and trade tokens on Elpida from Discord. A default EVM and Solana wallet 
 ```
 Elpida's bot lets you use the Elpida launchpad without leaving Discord.
 
-Launch tokens on Elpida on Base, BNB Chain, Ethereum, Robinhood Chain, HyperEVM, Elysium and Solana.
+Launch tokens on Elpida on Base, BNB Chain, Ethereum, Robinhood Chain, Arbitrum One, HyperEVM, Elysium and Solana.
 
 Wallets
 - A default EVM wallet and a default Solana wallet are created for you.
@@ -66,7 +66,7 @@ trading
 ### General Information → Description (400 characters max)
 
 ```
-Launch and trade tokens on Elpida from Discord: Base, BNB Chain, Ethereum, Robinhood Chain, HyperEVM, Elysium and Solana. You get a default EVM and Solana wallet, can generate or import more, and can split, consolidate, buy, sell, send, burn and lock. Every action is shown for review before it is sent. Elpida holds bot wallet keys, encrypted. High risk; not advice.
+Launch and trade tokens on Elpida from Discord: Base, BNB Chain, Ethereum, Robinhood Chain, Arbitrum One, HyperEVM, Elysium and Solana. You get a default EVM and Solana wallet, can generate or import more, and can split, consolidate, buy, sell, send, burn and lock. Every action is shown for review before it is sent. Elpida holds bot wallet keys, encrypted. High risk; not advice.
 ```
 
 ### Bot → Username
@@ -100,7 +100,7 @@ Elpida
 ### /setdescription (shown before Start, 512 characters max)
 
 ```
-Launch and trade tokens on Elpida from Telegram: Base, BNB Chain, Ethereum, Robinhood Chain, HyperEVM, Elysium and Solana.
+Launch and trade tokens on Elpida from Telegram: Base, BNB Chain, Ethereum, Robinhood Chain, Arbitrum One, HyperEVM, Elysium and Solana.
 
 You get a default EVM and Solana wallet, can generate or import more, and can split, consolidate, buy, sell, send, burn and lock. Every action is shown for review before it is sent.
 

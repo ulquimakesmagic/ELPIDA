@@ -1,5 +1,6 @@
 import {h,icon} from './ui.mjs';
 import {stockIdentity,looksLikeStock} from '/stock-catalog.mjs';
+import {chainBrand,chainFamily,chainShortName} from '/chain-brands.mjs';
 const HYPE_ICON = 'hyperevm.svg';
 const ASSET_ICONS={ETH:'/assets/chains/ethereum.png',WETH:'/assets/chains/ethereum.png',BNB:'/assets/chains/bnb.svg',tBNB:'/assets/chains/bnb.svg',WBNB:'/assets/chains/bnb.svg',SOL:'/assets/chains/solana.svg',WSOL:'/assets/chains/solana.svg',HYPE:`/assets/chains/${HYPE_ICON}`,WHYPE:`/assets/chains/${HYPE_ICON}`,OKB:'/assets/chains/xlayer.svg',WOKB:'/assets/chains/xlayer.svg',USDC:'/assets/tokens/usdc.png',tUSDC:'/assets/tokens/usdc.png',USDG:'/assets/tokens/usdg.png',tUSDG:'/assets/tokens/usdg.png'};
 /**
@@ -28,23 +29,10 @@ export function pairAssetIcon(token, nativeSymbol) {
   const provider = token.stock?.provider ?? (network === 'robinhood-mainnet' ? 'robinhood' : network === 'base-mainnet' ? 'coinbase' : null);
   return stockTile(quoteSymbol, { provider, name: token.quoteName, address: token.quoteAddress, iconOnly: true });
 }
-const CHAIN_ICONS = new Map([
-  ['solana', 'solana.svg'],
-  ['bnb', 'bnb.svg'],
-  ['base', 'base.png'],
-  ['ethereum', 'ethereum.png'],
-  ['robinhood', 'robinhood.png'],
-  ['hyperevm', HYPE_ICON],
-  ['elysium', 'elysium.svg'],
-  ['xlayer', 'xlayer.svg'],
-  ['ink', 'ink.svg'],
-]);
-
 export function chainIcon(key, { label = '' } = {}) {
-  const network = key?.replace(/-v\d+$/, '');
-  const file = network === 'arbitrum-mainnet' ? 'arbitrum-one.svg' : CHAIN_ICONS.get(network?.split('-')[0]);
-  return file
-    ? h('img.asset-icon', { src: `/assets/chains/${file}`, alt: label, width: 20, height: 20 })
+  const brand = chainBrand(key);
+  return brand
+    ? h('img.asset-icon', { src: `/assets/chains/${brand.icon}`, alt: label, width: 20, height: 20, 'data-fit': brand.fit })
     : icon('flask-conical', 'icon-sm');
 }
 
@@ -53,8 +41,7 @@ export function chainLabel(key, name) {
 }
 // Mainnet, testnet and versioned launchpads share the network's Analytics palette.
 export function analyticsChainColor(key) {
-  const family = key?.split('-')[0];
-  return CHAIN_ICONS.has(family) || family === 'arbitrum' ? family : 'other';
+  return chainBrand(key) ? chainFamily(key) : 'other';
 }
 
 export function chainSelector({button,networks,current,onSelect,listId='chain-options',simulation=()=>true}){
@@ -67,5 +54,5 @@ export function chainSelector({button,networks,current,onSelect,listId='chain-op
   document.addEventListener('click',e=>{if(!list.contains(e.target)&&!button.contains(e.target))close();});
   list.addEventListener('focusout',e=>{if(!list.contains(e.relatedTarget)&&e.relatedTarget!==button)close();});
   let rendered=null;
-  return {update(disabled){const key=current(),all=[...networks(),...(simulation()?[{key:'local',name:'Simulation'}]:[])],net=all.find(n=>n.key===key),signature=JSON.stringify([key,...all.map(n=>[n.key,n.name,!!n.mainnet])]);button.disabled=disabled;if(signature===rendered){if(disabled)close();return;}rendered=signature;button.replaceChildren(chainIcon(key),h('span',net?.name??'Choose chain'),h('small',net?.mainnet?'Mainnet':key==='local'?'Demo':'Testnet'),icon('chevron-down','icon-sm'));button.setAttribute('aria-label',`Choose chain. Current: ${net?.name}`);list.replaceChildren(...all.map(n=>h('button.chain-option',{type:'button',role:'option',tabIndex:-1,'aria-selected':String(n.key===key),on:{click:()=>{close();button.focus();onSelect(n.key);}}},chainIcon(n.key),h('span',n.name),h('small',n.mainnet?'Mainnet':n.key==='local'?'Test funds':'Testnet'))));if(disabled)close();}};
+  return {update(disabled){const key=current(),all=[...networks(),...(simulation()?[{key:'local',name:'Simulation'}]:[])],net=all.find(n=>n.key===key),signature=JSON.stringify([key,...all.map(n=>[n.key,n.name,!!n.mainnet])]);button.disabled=disabled;if(signature===rendered){if(disabled)close();return;}rendered=signature;button.replaceChildren(chainIcon(key),h('span',chainShortName(net)||'Choose chain'),h('small',net?.mainnet?'Mainnet':key==='local'?'Demo':'Testnet'),icon('chevron-down','icon-sm'));button.setAttribute('aria-label',`Choose chain. Current: ${net?.name}`);list.replaceChildren(...all.map(n=>h('button.chain-option',{type:'button',role:'option',tabIndex:-1,'aria-selected':String(n.key===key),on:{click:()=>{close();button.focus();onSelect(n.key);}}},chainIcon(n.key),h('span',n.name),h('small',n.mainnet?'Mainnet':n.key==='local'?'Test funds':'Testnet'))));if(disabled)close();}};
 }

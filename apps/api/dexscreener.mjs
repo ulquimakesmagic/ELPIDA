@@ -1,7 +1,7 @@
 // DexScreener charts on mainnet token pages (Malik, 20 November 2026): once DexScreener lists a token's pair, the token
 // page embeds DexScreener's chart instead of Elpida's own. The server looks the pair up (DexScreener's public API) and
 // caches it, so browsers make no third-party API calls; the page only frames dexscreener.com.
-export const DEXSCREENER_CHAINS = Object.freeze({ 'base-mainnet': 'base', 'bnb-mainnet': 'bsc', 'ethereum-mainnet': 'ethereum' });
+export const DEXSCREENER_CHAINS = Object.freeze({ 'base-mainnet': 'base', 'bnb-mainnet': 'bsc', 'ethereum-mainnet': 'ethereum', 'arbitrum-mainnet': 'arbitrum' });
 const API = 'https://api.dexscreener.com/token-pairs/v1';
 const FOUND_MS = 6 * 3600_000, MISSING_MS = 5 * 60_000, ADDRESS = /^0x[0-9a-fA-F]{40}$/, PAIR = /^0x[0-9a-fA-F]{40}([0-9a-fA-F]{24})?$/;
 
