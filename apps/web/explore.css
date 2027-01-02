@@ -133,6 +133,8 @@
 .chip-row-label { display: inline-flex; align-items: center; gap: 6px; flex: none; font-size: 11px; color: var(--muted); }
 .chip-scroll { display: flex; gap: 8px; min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 2px; }
 .chip-scroll::-webkit-scrollbar { display: none; }
+/* With a mouse there is no swipe, so a chain past the edge would be out of sight: wrap instead. */
+@media (min-width: 901px) { .chip-scroll { flex-wrap: wrap; overflow-x: visible; } }
 .filter-chip { display: inline-flex; align-items: center; gap: 7px; flex: none; height: 36px; padding: 4px 5px 4px 12px; border-radius: var(--r-pill); cursor: pointer;
   background: rgba(255, 255, 255, .008); border: .67px solid var(--line); color: var(--muted); font: 500 11.5px var(--font-sans); white-space: nowrap; transition: color .15s, border-color .15s; }
 [data-theme="light"] .filter-chip { background: #fff; }

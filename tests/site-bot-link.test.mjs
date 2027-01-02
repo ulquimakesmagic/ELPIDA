@@ -16,7 +16,7 @@ class FakeNode {
 globalThis.Node = FakeNode;
 globalThis.document = { createElement: t => new FakeNode(t), createElementNS: (_, t) => new FakeNode(t), createTextNode: t => new FakeNode('#text', t), addEventListener: () => {}, removeEventListener: () => {} };
 const read = p => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
-const { telegramBot, resetBotLink, wireFooterBot, BOT_PITCH } = await import('../apps/web/bot-link.mjs');
+const { telegramBot, resetBotLink, wireFooterBot, botPitch } = await import('../apps/web/bot-link.mjs');
 const answer = body => async () => ({ ok: true, json: async () => body });
 const tick = () => new Promise(r => setTimeout(r, 0));
 
@@ -38,7 +38,10 @@ test('the Telegram icon by Connect wallet and the footer link stay hidden until 
   resetBotLink(); globalThis.fetch = answer({ telegram: { username: 'ElpidaFunBot', url: 'https://t.me/ElpidaFunBot' } });
   wireFooterBot(doc); await tick();
   for (const a of [top, footer]) { assert.equal(a.href, 'https://t.me/ElpidaFunBot'); assert.equal(a.hidden, false); }
-  assert.ok(top.title.includes(BOT_PITCH));
+  assert.ok(top.title.includes(botPitch()));
+  resetBotLink(); globalThis.fetch = answer({ telegram: { username: 'ElpidaFunBot', url: 'https://t.me/ElpidaFunBot' }, chains: 8 });
+  wireFooterBot(doc); await tick();
+  assert.match(top.title, /on 8 chains from one USDC balance/, 'the count comes from the server, so a new chain needs no edit');
 });
 
 test('the site wires the bot in: footer placeholder, Explore, Launch, the module served, and the server endpoint', () => {

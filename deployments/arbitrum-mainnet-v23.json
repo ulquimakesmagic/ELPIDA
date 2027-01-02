@@ -44,6 +44,8 @@
   },
   "deployer": "0x9c99387c63A5d893D3bDe9c71CF2fe2b1191F08E",
   "block": 527912769,
+  "scanFrom": 538770000,
+  "scanFromReason": "No Launched event from the factory in blocks 527912769 to 538770455 (read from arb1.arbitrum.io on 1 January 2027), so there is nothing to index before it.",
   "airdropGenesis": 1793491200,
   "hookSalt": "0x0000000000000000000000000000000000000000000000000000000000007e8a",
   "gate": {

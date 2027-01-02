@@ -1,6 +1,6 @@
 # Elpida
 
-A multichain token launchpad on seven chains: BNB Smart Chain, Base, Ethereum, Robinhood Chain, HyperEVM, Elysium and Solana. On the EVM chains every token trades in one Uniswap v4 pool from its first trade, with the liquidity locked for good, and every trading fee is split 50% to traders (a monthly USDC airdrop), 30% to the creator and 20% to Elpida. On Solana, tokens launch through Raydium LaunchLab with a 1.25% trading fee: 1% split the same 50/30/20 way and 0.25% to Raydium.
+A multichain token launchpad on eight chains: BNB Smart Chain, Base, Ethereum, Robinhood Chain, Arbitrum One, HyperEVM, Elysium and Solana. On the EVM chains every token trades in one Uniswap v4 pool from its first trade, with the liquidity locked for good, and every trading fee is split 50% to traders (a monthly USDC airdrop), 30% to the creator and 20% to Elpida. On Solana, tokens launch through Raydium LaunchLab with a 1.25% trading fee: 1% split the same 50/30/20 way and 0.25% to Raydium.
 
 Tokens can be launched and traded on the website or in chat, through the Elpida Telegram bot (and a Discord app). The bot can also trade any token, not only Elpida launches, from one USDC balance.
 
@@ -10,7 +10,7 @@ Tokens can be launched and traded on the website or in chat, through the Elpida 
 - Status: live on mainnet. The contracts are source-verified on the block explorers but have not been independently audited.
 
 ## Technology Stack
-- **Blockchains:** BNB Smart Chain, Base, Ethereum, Robinhood Chain, HyperEVM and Elysium (EVM), and Solana
+- **Blockchains:** BNB Smart Chain, Base, Ethereum, Robinhood Chain, Arbitrum One, HyperEVM and Elysium (EVM), and Solana
 - **Smart contracts:** Solidity 0.8.26 (Cancun), Uniswap v4 hooks; Solana launches through Raydium LaunchLab
 - **Frontend:** vanilla ES modules with ethers.js (no framework, a strict CSP with no inline scripts or styles)
 - **Backend:** Node.js API, per-chain indexers (SQLite) and keepers
@@ -23,11 +23,12 @@ Tokens can be launched and traded on the website or in chat, through the Elpida 
 - Base (Chain ID 8453)
 - Ethereum Mainnet (Chain ID 1)
 - Robinhood Chain (Chain ID 4663)
+- Arbitrum One (Chain ID 42161; $20K start only)
 - HyperEVM (Chain ID 999)
 - Elysium (Chain ID 99901)
 - Solana Mainnet (launches through Raydium LaunchLab)
 
-Arbitrum One was retired on 30 November 2026. X Layer (Chain ID 196) and Ink (Chain ID 57073) are staged and stay hidden until their contracts are deployed and verified ([checks](docs/MAINNET_EXPANSION.md)).
+X Layer (Chain ID 196) and Ink (Chain ID 57073) are staged and stay hidden until their contracts are deployed and verified ([checks](docs/MAINNET_EXPANSION.md)).
 
 ## Hosting
 
@@ -57,7 +58,7 @@ Other networks: `deployments/<network>-mainnet-v23.json` and `deployments/<netwo
 - **Solana:** launches through Raydium LaunchLab, holder fee sharing and Solana analytics.
 
 ### In the Telegram bot (and Discord)
-Launch and trade tokens on 7 chains from one USDC balance. Details are in [chat bots](docs/CHAT_BOTS.md).
+Launch and trade tokens on 8 chains from one USDC balance. Details are in [chat bots](docs/CHAT_BOTS.md).
 - **Launch from chat** on every chain, Solana included: name, ticker, logo, links, fee and first buy, then a review and Confirm.
 - **Wallets held for the user:** an EVM and a Solana wallet made on first use, more on demand (up to 10 at once), imports, a default per kind, and key export behind an authenticator code.
 - **Buy any token:** paste any EVM or Solana address to get a token card with market cap, liquidity, balance and quick buys. Tokens not launched on Elpida carry a 1% Elpida fee; Elpida's own tokens a 0.45% bot fee on top of their trading fee.

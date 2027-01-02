@@ -281,12 +281,14 @@ function openV4Entry({net,provider,dataDir}){
   const metadata=new Map(existsSync(metadataPath)?Object.entries(JSON.parse(readFileSync(metadataPath,'utf8'))):[]);
   return {net,deployment,legacy:false,v4:true,index,provider,metadata,metadataPath,validated:false,error:null,lastSuccess:null};
 }
+// Chains whose public log RPC takes wide ranges and whose blocks come fast (Arbitrum: about 300,000 a day).
+const WIDE_SCAN=new Set(['elysium-mainnet','arbitrum-mainnet']);
 /** An ELPIDA V2 launchpad: factory, hook and router from networks.mjs `v2.shared`, Uniswap's PoolManager from `v4`. */
 // `deployment`: a V2 launchpad of this network; the current one (`v2.shared`) unless an earlier one (`v2.previous`, 23 Nov
 // 2026: the V2.0 launchpad once V2.3 takes new launches). `launchpad` keeps its own model ('v2-hook' or 'v2.3-hook').
 function openV2Entry({net,provider,dataDir,deployment:d=net.v2.shared,legacy=false}){
   const deployment={...d,model:V2_MODEL,launchpad:d.model??'v2-hook'},factory=deployment.factory.toLowerCase();
-  const index=new V2Indexer({provider,launchpad:deployment.launchpad,factory:deployment.factory,hook:deployment.hook,poolManager:net.v4.poolManager,router:deployment.router??null,path:join(dataDir,`public-v2-${net.chainId}-${factory}.sqlite`),chainId:net.chainId,fromBlock:deployment.block,confirmations:EVM_CONFIRMATIONS,nativeSymbol:net.nativeCurrency.symbol,batchSize:net.key==='elysium-mainnet'?2000:100,fullRefreshMs:60000});
+  const index=new V2Indexer({provider,launchpad:deployment.launchpad,factory:deployment.factory,hook:deployment.hook,poolManager:net.v4.poolManager,router:deployment.router??null,path:join(dataDir,`public-v2-${net.chainId}-${factory}.sqlite`),chainId:net.chainId,fromBlock:deployment.block,confirmations:EVM_CONFIRMATIONS,nativeSymbol:net.nativeCurrency.symbol,batchSize:WIDE_SCAN.has(net.key)?2000:100,fullRefreshMs:60000});
   const metadataPath=join(dataDir,`public-metadata-${net.chainId}-${factory}.json`);
   const metadata=new Map(existsSync(metadataPath)?Object.entries(JSON.parse(readFileSync(metadataPath,'utf8'))):[]);
   return {net,deployment,legacy,v4:true,v2:true,index,provider,metadata,metadataPath,validated:false,error:null,lastSuccess:null};

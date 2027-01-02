@@ -155,7 +155,7 @@ test('the site reads a chain\'s lock from its record only when it was read back,
 
 test('the deploy script: known chains only, its own record and approval paths, and a deploy that reads itself back', async t => {
   assert.throws(() => chainFor('solana-mainnet'), /Unknown chain/);
-  assert.throws(() => chainFor('arbitrum-mainnet'), /retired/);
+  assert.equal(chainFor('arbitrum-mainnet').chainId, 42161);
   const elysium = chainFor('elysium-mainnet');
   assert.match(recordPath(elysium), /deployments[\\/]elysium-mainnet-token-lock\.json$/);
   assert.match(approvalPath(elysium), /approvals[\\/]elysium-mainnet-token-lock\.json$/);

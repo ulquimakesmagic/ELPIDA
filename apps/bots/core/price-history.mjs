@@ -9,7 +9,7 @@ export const CANDLES = Object.freeze([
   { codex: '1', s: 60, gecko: ['minute', 1] }, { codex: '5', s: 300, gecko: ['minute', 5] }, { codex: '15', s: 900, gecko: ['minute', 15] },
   { codex: '60', s: 3600, gecko: ['hour', 1] }, { codex: '240', s: 14_400, gecko: ['hour', 4] }, { codex: '720', s: 43_200, gecko: ['hour', 12] }, { codex: '1D', s: 86_400, gecko: ['day', 1] }]);
 export const MAX_CANDLES = 260, MIN_CANDLES = 6;
-const GECKO = 'https://api.geckoterminal.com/api/v2', GECKO_NETWORKS = { solana: 'solana', 'base-mainnet': 'base', 'bnb-mainnet': 'bsc', 'ethereum-mainnet': 'eth', 'hyperevm-mainnet': 'hyperevm' };
+const GECKO = 'https://api.geckoterminal.com/api/v2', GECKO_NETWORKS = { solana: 'solana', 'base-mainnet': 'base', 'bnb-mainnet': 'bsc', 'ethereum-mainnet': 'eth', 'arbitrum-mainnet': 'arbitrum', 'hyperevm-mainnet': 'hyperevm' };
 const DAY = 86_400;
 
 /** The candle sizes to try for from..to (seconds), best first: about 60 to 260 candles, and coarser when that is empty. */

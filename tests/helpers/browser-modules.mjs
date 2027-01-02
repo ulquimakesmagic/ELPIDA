@@ -12,6 +12,7 @@ const map = {
   '/v2-economics.mjs': ${JSON.stringify(new URL('../../packages/core/v2-economics.mjs', import.meta.url).href)},
   '/stock-list.mjs': ${JSON.stringify(new URL('../../packages/core/stock-list.mjs', import.meta.url).href)},
   '/payout-stable.mjs': ${JSON.stringify(new URL('../../packages/core/payout-stable.mjs', import.meta.url).href)},
+  '/chain-brands.mjs': ${JSON.stringify(new URL('../../packages/core/chain-brands.mjs', import.meta.url).href)},
   '/dex-router.mjs': ${JSON.stringify(new URL('../../packages/core/dex-router.mjs', import.meta.url).href)},
   '/elpida-solana.mjs': ${JSON.stringify(new URL('../../packages/solana/client.mjs', import.meta.url).href)},
   '/launchlab.mjs': ${JSON.stringify(new URL('../../packages/solana/launchlab.mjs', import.meta.url).href)},

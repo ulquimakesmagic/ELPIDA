@@ -8,7 +8,7 @@ import { h } from './ui.mjs';
 import { inEnglish, lang } from './i18n.mjs';
 
 export const TERMS_VERSION = 9;
-export const TERMS_UPDATED = '28 December 2026';
+export const TERMS_UPDATED = '1 January 2027';
 export const CONTACT = { x: '@elpidadotfun', xUrl: 'https://x.com/elpidadotfun', telegram: 't.me/elpidadotfun', telegramUrl: 'https://t.me/elpidadotfun' };
 // Not decided yet (21 Dec 2026, the Telegram and Discord bots): shown as written until the operator fills them in. Nothing
 // here is invented; docs/TERMS_AND_RISK_DRAFT.md lists them for counsel.
@@ -94,7 +94,7 @@ export function termsDocument({ mainnet = false, restricted = [] } = {}) {
       ] },
     ]],
     ['Telegram and Discord bots', [
-      'The Bots let you use Elpida from Telegram or Discord: launch tokens on Elpida on Base, BNB Chain, Ethereum, Robinhood Chain, HyperEVM, Elysium and Solana, and buy, sell, send, burn and lock tokens, and split funds across your wallets or gather them into one, using wallets the Bots manage for you (“Bot Wallets”).',
+      'The Bots let you use Elpida from Telegram or Discord: launch tokens on Elpida on Base, BNB Chain, Ethereum, Robinhood Chain, Arbitrum One, HyperEVM, Elysium and Solana, and buy, sell, send, burn and lock tokens, and split funds across your wallets or gather them into one, using wallets the Bots manage for you (“Bot Wallets”).',
       { sub: 'Elpida holds your Bot Wallets' },
       { items: [
         'When you start, Elpida generates a default EVM wallet and a default Solana wallet for you. You can generate more, or import a wallet by sending its private key.',
