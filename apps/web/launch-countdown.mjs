@@ -42,7 +42,7 @@ export function countdownClock(launchAt, { now, onDone = () => {} }) {
 export function countdownBanner(launchAt, { now, onDone, chains = [] }) {
   return h('section.countdown-banner', { 'aria-label': 'Launch countdown' },
     h('div.countdown-copy', h('p.countdown-kicker', 'Public launch'), h('h2', 'Elpida opens ', h('span.countdown-date', launchDateText(launchAt))),
-      h('p.muted', `Half of every trading fee goes back to traders. ${chainCountText(chains.length)}, one launchpad.`)),
+      h('p.muted', `Half of every trading fee goes into the traders’ airdrop. ${chainCountText(chains.length)}, one launchpad.`)),
     countdownClock(launchAt, { now, onDone }));
 }
 
@@ -71,7 +71,7 @@ export function prelaunchHiddenView(launchAt, { page, now, onDone, wallet, conne
     const card = (title, text) => h('div.prelaunch-card', h('h3', title), h('p.muted', text));
     return h('div.prelaunch-home',
       h('div.prelaunch-grid',
-        card('50% back to traders', 'Half of every trading fee is paid to traders each month in USDC. No claiming, no leaderboard cut-off.'),
+        card('50% to the traders’ airdrop', 'Half of every trading fee goes into a pool shared among qualifying traders each month in USDC. No claiming, no leaderboard cut-off.'),
         card('Locked from the first trade', 'Every token trades in one Uniswap v4 pool, with its liquidity locked from the start. No migration, and nobody can pull the liquidity.'),
         card(`${chainCountText(chains.length)}, one launchpad`, `${chains.join(', ')}, with the same rules everywhere.`)),
       h('p.muted', 'Read how it works in the ', h('a', { href: '#/docs' }, 'docs'), ', and follow ', h('a', { href: 'https://x.com/elpidadotfun', target: '_blank', rel: 'noopener noreferrer' }, '@elpidadotfun'), ' for launch day.'),

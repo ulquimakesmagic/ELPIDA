@@ -452,11 +452,21 @@ test('nobody meets the published rules: nothing is paid and the whole pool stays
 
 test('a trader qualifies on SOL and stock trades together, at the stock\'s real price, and is paid in each asset traded', async () => {
   const p = planner(); p.fund('SOL', 1_000_000_000n); p.fund('AAPLx', 50_000_000n);
-  for (const d of [2, 3]) { p.idx.addTrade('A', DEC + d * DAY, 0.3); p.idx.addTrade('A', DEC + d * DAY + 60, 0.3); } // $120, one week
-  for (const d of [8, 9]) { p.stockTrade('A', DEC + d * DAY, 0.1); p.stockTrade('A', DEC + d * DAY + 60, 0.1); }   // $120, the next
+  for (const d of [2, 3]) { p.idx.addTrade('A', DEC + d * DAY, 1); p.idx.addTrade('A', DEC + d * DAY + 60, 1); } // $400, one week
+  for (const d of [8, 9]) { p.stockTrade('A', DEC + d * DAY, 0.5); p.stockTrade('A', DEC + d * DAY + 60, 0.5); } // $600, the next
   await p.k.planRound(p.month); await p.k.planRound(p.month, p.q);
-  assert.deepEqual(p.sends('2026-12').map(s => ({ ...s })), [{ wallet: 'A', lamports: '1000000000' }]);
-  assert.deepEqual(p.sends('2026-12:AAPLx').map(s => ({ ...s })), [{ wallet: 'A', lamports: '50000000' }]);
+  assert.deepEqual(p.sends('2026-12').map(s => ({ ...s })), [{ wallet: 'A', lamports: '40000000' }], 'the 0.04 SOL of fees');
+  assert.deepEqual(p.sends('2026-12:AAPLx').map(s => ({ ...s })), [{ wallet: 'A', lamports: '2000000' }], 'the 0.02 shares of fees');
+});
+
+test('alone in qualifying: the fees back and no more, and the rest of the pool stays for the next month', async () => {
+  const p = planner(); p.fund('SOL', 1_000_000_000n);
+  active(t => p.idx.addTrade('A', t, 1)); // 8 SOL, 0.08 SOL of fees
+  // After graduation a trade is on an open pool, where a trader could earn the fee back: it counts for nothing.
+  active(t => p.idx.addTrade('A', t + 1, 50, false));
+  await p.k.planRound(p.month);
+  assert.deepEqual(p.sends('2026-12').map(s => ({ ...s })), [{ wallet: 'A', lamports: '80000000' }]);
+  assert.equal(p.k.airdropAvailable('SOL'), 920_000_000n);
 });
 
 test('a missing price makes the round wait, and after three days it goes on without it', async () => {

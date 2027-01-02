@@ -3,8 +3,8 @@
 // linked wallets scored once, creator-linked groups excluded, and the keeper's round plan using it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { EWPR_RULES, iroot, consistencyScaled, ewprScore, groupActivity, eligibility, allocateEwpr, ewprScores } from '../packages/core/ewpr.mjs';
-import { ewprAirdropRound, airdropPlanFor } from '../packages/core/v2-keeper-plan.mjs';
+import { EWPR_RULES, iroot, consistencyScaled, ewprScore, groupActivity, eligibility, allocateEwpr, ewprScores, normalFeeRaw } from '../packages/core/ewpr.mjs';
+import { ewprAirdropRound, ewprAssetRound, airdropPlanFor } from '../packages/core/v2-keeper-plan.mjs';
 
 const DAY = 86_400;
 // 2 November 2026 (a Monday) 12:00 UTC.
@@ -84,10 +84,10 @@ test('linked wallets score once, so splitting does not pay; creator-linked group
 });
 
 test('the keeper round: EWPR from round 0, wallets of a group paid by their fees, small payouts carried', () => {
-  assert.equal(EWPR_RULES.version, 'ewpr-1');
+  assert.equal(EWPR_RULES.version, 'ewpr-2');
   const trades = [...indexed('0xa', { days: 12, perDay: 2, value: 200, gap: 2 }), ...indexed('0xb', { days: 4, perDay: 2, value: 60 }), ...indexed('0xc', { days: 2, perDay: 1, value: 60 })];
   const plan = airdropPlanFor(0, { trades, start, end, usdPerUnit: usd, pools: { '0xusdc': 100_000_000n }, decimals: { '0xusdc': 6 } });
-  assert.equal(plan.model, 'ewpr-1');
+  assert.equal(plan.model, 'ewpr-2');
   assert.deepEqual(plan.qualified.sort(), ['0xa', '0xb']);
   const p = plan.byAsset['0xusdc'], paid = [...p.payouts.values()].reduce((a, b) => a + b, 0n);
   assert.ok(paid + p.unallocated <= 100_000_000n);
@@ -95,4 +95,46 @@ test('the keeper round: EWPR from round 0, wallets of a group paid by their fees
   assert.equal(plan.scores['0xa'].days, 12);
   const tiny = ewprAirdropRound({ trades, start, end, usdPerUnit: usd, pools: { '0xusdc': 1_500_000n }, decimals: { '0xusdc': 6 } });
   assert.ok(tiny.byAsset['0xusdc'].carried.size >= 1, 'a share under $1 waits for next month');
+});
+
+const paidOut = p => [...p.payouts.values(), ...p.carried.values()].reduce((a, b) => a + b, 0n);
+const feesOf = (trades, w) => trades.filter(t => t.account.startsWith(w)).reduce((a, t) => a + BigInt(t.feeRaw), 0n);
+
+test('a reward is at most the trader\'s own fees; the rest rolls over and is not given to others', () => {
+  const r = allocateEwpr(1_000n, [{ id: 'a', score: 3n, cap: 100n }, { id: 'b', score: 1n, cap: 900n }]);
+  assert.deepEqual([r.allocations.get('a'), r.allocations.get('b'), r.unallocated], [100n, 250n, 650n]);
+  // Alone in qualifying, with a large pool: EVM and Solana rounds.
+  const trades = indexed('0xa', { days: 4, perDay: 3, value: 100 }), fees = feesOf(trades, '0xa'), pool = 1_000_000_000n;
+  const evm = ewprAirdropRound({ trades, start, end, usdPerUnit: usd, pools: { '0xusdc': pool }, decimals: { '0xusdc': 6 } }).byAsset['0xusdc'];
+  const sol = ewprAssetRound({ trades, start, end, usdPerUnit: usd, asset: '0xusdc', decimals: 6, pool });
+  for (const p of [evm, sol]) { assert.equal(paidOut(p), fees); assert.equal(p.unallocated, pool - fees); }
+});
+
+test('nobody is paid more than they paid in, over any number of wallets; a creator\'s own wallet is paid nothing', () => {
+  for (const wallets of [1, 2, 10, 50]) for (const real of [0, 5]) {
+    const mine = Array.from({ length: wallets }, (_, i) => indexed(`0xf${i}`, { days: 12, perDay: 2, value: 40, gap: 2 })).flat();
+    const others = Array.from({ length: real }, (_, i) => indexed(`0xe${i}`, { days: 4, perDay: 2, value: 5_000 })).flat();
+    const args = { trades: [...mine, ...others], start, end, usdPerUnit: usd }, fees = feesOf(mine, '0xf');
+    const rounds = creatorLinked => [ewprAirdropRound({ ...args, creatorLinked, pools: { '0xusdc': 10n ** 12n }, decimals: { '0xusdc': 6 } }).byAsset['0xusdc'], ewprAssetRound({ ...args, creatorLinked, asset: '0xusdc', decimals: 6, pool: 10n ** 12n })];
+    const back = p => [...p.payouts].filter(([w]) => w.startsWith('0xf')).reduce((a, [, v]) => a + v, 0n);
+    for (const p of rounds([])) assert.ok(back(p) > 0n && back(p) <= fees, `${wallets} wallets, ${real} others: ${back(p)} back of ${fees}`);
+    for (const p of rounds(Array.from({ length: wallets }, (_, i) => `0xf${i}`))) assert.equal(back(p), 0n);
+  }
+});
+
+test('the cap covers all of a month\'s pools together', () => {
+  const trades = indexed('0xa', { days: 4, perDay: 3, value: 100 }), fees = feesOf(trades, '0xa');
+  const two = ewprAirdropRound({ trades, start, end, usdPerUnit: usd, pools: { '0xusdc': 10n ** 9n, '0xeth': 10n ** 9n }, decimals: { '0xusdc': 6, '0xeth': 6 } });
+  const got = paidOut(two.byAsset['0xusdc']) + paidOut(two.byAsset['0xeth']);
+  assert.ok(got <= fees && fees - got <= 2n, `${got} of ${fees}`);
+});
+
+test('the launch-protection fee counts for nothing: not the score, the $1 of fees, or the cap', () => {
+  assert.equal(normalFeeRaw('9000', 9_000, 125), 125n);
+  assert.equal(normalFeeRaw('125', 125, 125), 125n); assert.equal(normalFeeRaw('300', 300, undefined), 300n); assert.equal(normalFeeRaw(undefined, 0, 125), 0n);
+  const plain = indexed('0xa', { days: 4, perDay: 3, value: 100 });
+  const sniped = plain.map(t => ({ ...t, feeRaw: String(BigInt(t.feeRaw) * 72n), scoreFeeRaw: t.feeRaw }));
+  const a = ewprScores({ trades: plain, start, end, usdPerUnit: usd }), b = ewprScores({ trades: sniped, start, end, usdPerUnit: usd });
+  assert.equal(b.scored[0].score, a.scored[0].score);
+  assert.equal(b.groups.get('0xa').maxRewardUsd, a.groups.get('0xa').maxRewardUsd);
 });

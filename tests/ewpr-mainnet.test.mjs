@@ -69,11 +69,12 @@ test('the dashboard: this month\'s progress for a wallet, from indexed trades, a
   trades.push(trade(w.deployment.flywheel, 12, 10_000));
   w.index = () => ({ listings: () => [{ address: a(0x77), creator: a(0xc0) }], transfersOf: () => [], tradesBetween: (from, to) => trades.filter(t => t.timestamp >= from && t.timestamp < to) });
   const s = k.ewprStatus(me), c = s.chains[0];
-  assert.equal(s.model, 'ewpr-1'); assert.equal(s.estimate, true); assert.equal(c.payout, 'USDC');
+  assert.equal(s.model, 'ewpr-2'); assert.equal(s.estimate, true); assert.equal(c.payout, 'USDC');
   assert.equal(c.participants, 2, 'the flywheel vault is not a trader');
   assert.equal(c.you.days, 5); assert.equal(c.you.trades, 10); assert.equal(c.you.eligible, true);
   assert.equal(c.you.multiplier, (9_600 + 200 * 5) / 12_000);
   assert.ok(c.you.share > 0 && c.you.share < 0.5, 'less fees, smaller share, but more than pro rata');
+  assert.ok(Math.abs(c.you.feesUsd - 6.25) < 1e-9 && Math.abs(c.you.maxRewardUsd - 6.25) < 1e-9, 'at most the fees paid');
   assert.ok(c.you.share > 50 / 550, 'F^0.8 favours the smaller trader against plain pro rata');
   assert.equal(k.ewprStatus(a(0xdead)).chains[0].you, null);
 });
