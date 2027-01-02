@@ -1,6 +1,6 @@
 # Elpida's post-quantum layer on X Layer
 
-What was added for the X Layer x Pump.fun Post-Quantum Ecosystem Hackathon, and what state each part is in. Last updated 1 January 2027. Update the tables as parts go live; claim only what has a transaction or address behind it.
+What was added for the X Layer x Pump.fun Post-Quantum Ecosystem Hackathon, and what state each part is in. Last updated 2 January 2027. Update the tables as parts go live; claim only what has a transaction or address behind it.
 
 ## Why
 
@@ -16,7 +16,7 @@ Everything below is new work.
 
 ## What is new
 
-| Part | What it does | State on 1 January 2027 |
+| Part | What it does | State on 2 January 2027 |
 | --- | --- | --- |
 | `PQAccount`, `PQAccountFactory` | A smart account that only an ML-DSA-65 key can control, with an optional offline SLH-DSA recovery key. The owner can also grant a bot a limited, expiring session | Live on testnet |
 | `PQPassport` | A non-transferable badge minted to each new account | Live on testnet |
@@ -70,6 +70,19 @@ Mainnet transactions: none yet. On testnet:
 The demo launchpad makes `finalize` cheaper than it will be: pq-one measured about 1.4 million gas with Elpida's real launchpad on a mainnet fork.
 
 Anyone can repeat the address check with `node scripts/pq-config.mjs check --chain 1952`. It needs no key.
+
+## Tests in this repository
+
+`tests/pq-*.test.mjs` runs pq-one's account, passport and guardian against Elpida's own V2.3 contracts on a local chain. `scripts/pq-test-contracts.mjs` rebuilds that code and refuses it if it differs from the testnet contracts. A local chain has no ML-DSA precompile, so a stand-in checks that each signature fits one key and one message. pq-one tests the signature maths itself, and its testnet runs use the real precompile.
+
+The tests cover launching, the first buy, USDC launches, withdrawing creator fees, replays, wrong chains and accounts, and the guardian. `tests/fixtures/pq/digests.json` holds the exact messages that the site, relayer and bot must sign.
+
+## The creator badge
+
+- Use the tag `Elpida creator`. The passport takes only letters, digits, spaces, dots and hyphens, so the planned `ELPIDA_CREATOR` is refused with `BadTag()`.
+- The tag must be plain text padded to 32 bytes (`encodeBytes32String`), not a hash.
+- The wallet that adds tags must be listed first: the passport admin calls `setTagWriter(wallet, true)`. On testnet nobody has been listed for Elpida yet.
+- Anyone can name someone else's account as `reward`. Before showing the badge, check that the `creator` in the factory's `Launched` event is the same account as the creator vault.
 
 ## Limits to state plainly
 
