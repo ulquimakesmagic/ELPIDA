@@ -10,12 +10,13 @@ import { rehearseLowCap } from './lowcap-mainnet-deploy.mjs';
 import { artifacts, readPlan, rehearse } from './v2-mainnet-deploy.mjs';
 
 const chain = process.argv[2] ?? 'ink';
-assert.ok(['ink','xlayer'].includes(chain),'expected ink or xlayer');
+const chainIds = { ink: 57073, xlayer: 196, arbitrum: 42161 };
+assert.ok(Object.hasOwn(chainIds,chain),'expected ink, xlayer or arbitrum');
 const network = EVM_MAINNETS.find(n=>n.key===chain+'-mainnet');
 const model = process.argv[3] ?? 'v23';
 assert.ok(['lowcap','v23'].includes(model));
 const { plan } = readPlan(new URL('../deployments/plans/'+chain+'-mainnet-'+model+'.json',import.meta.url),{forkRehearsal:true});
-assert.equal(plan.chainId,chain==='ink'?57073:196);
+assert.equal(plan.chainId,chainIds[chain]);
 assert.equal(network.chainId,plan.chainId);
 const dir = mkdtempSync(join(tmpdir(),'elpida-fork-'));
 let traded = false;
